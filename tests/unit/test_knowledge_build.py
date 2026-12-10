@@ -704,3 +704,28 @@ def test_kb_13_code_accepts_the_knowledge_option(monkeypatch):
     with pytest.raises(SystemExit):
         keeplane.main()
     assert str(seen["knowledge"]) == "k"
+
+
+def test_kb_13_code_passes_knowledge_on_only_when_coding_accepts_it(monkeypatch):
+    from types import SimpleNamespace
+
+    args = SimpleNamespace(knowledge="k")
+    assert keeplane.coding_knowledge(args) in ({}, {"knowledge": "k"})
+
+    def accepting(*a, knowledge=None, **k):
+        pass
+
+    def refusing(*a, **k):
+        pass
+
+    monkeypatch.setattr(keeplane.coding, "run", accepting)
+    assert keeplane.coding_knowledge(args) == {"knowledge": "k"}
+    monkeypatch.setattr(keeplane.coding, "run", refusing)
+    assert keeplane.coding_knowledge(args) == {}
+
+
+def test_kb_05_the_map_has_one_heading_per_component_with_its_exact_name(repo):
+    result = knowledge_map.scan(repo)
+    text = knowledge_map.map_markdown(result)
+    headings = [line[3:] for line in text.splitlines() if line.startswith("## ")]
+    assert headings == list(result.components)

@@ -2,6 +2,7 @@
 
 import argparse
 import importlib
+import inspect
 import json
 import subprocess
 import sys
@@ -140,6 +141,13 @@ def profile_path(given, *, create=False):
         except FileExistsError:
             pass
     return str(path)
+
+
+def coding_knowledge(args):
+    """``knowledge=`` for coding.run once it accepts it (task 013-02); nothing before."""
+    if "knowledge" in inspect.signature(coding.run).parameters:
+        return {"knowledge": args.knowledge}
+    return {}
 
 
 def knowledge_signed_in(args):
@@ -411,6 +419,7 @@ def main():
                         cancelled=cancelled, instructions=args.instructions,
                         state_dir=args.state_dir, session=args.session,
                         notify=lambda message: print(message, file=sys.stderr),
+                        **coding_knowledge(args),
                     )
 
             try:
