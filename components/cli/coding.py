@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 if __package__:
     from . import (
+        knowledge_access,
         opencode_adapter,
         project_identity,
         provider_keys,
@@ -29,6 +30,7 @@ if __package__:
         request,
     )
 else:
+    import knowledge_access
     import opencode_adapter
     import project_identity
     import provider_keys
@@ -584,7 +586,7 @@ def problem_message(problem, model, alternatives):
 
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
-        notify=None):
+        notify=None, knowledge=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
     The project comes from the repo, the gateway from the profile, the model
@@ -597,6 +599,12 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     directory = Path(directory).expanduser().resolve(strict=True)
     if not directory.is_dir():
         raise ValueError("Choose a working repository directory.")
+    # Spec 013 K3: the repo's knowledge base, if it has one; a path given with
+    # --knowledge that holds none is refused before anything is sent.
+    try:
+        base = knowledge_access.find(directory, knowledge)
+    except ValueError as error:
+        raise ConnectionError(str(error)) from None
     project = project_identity.resolve(directory, project_id, name)
     project_id = project.id
     binary = find_runtime(binary)
@@ -655,6 +663,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 state_dir=state_dir, session=session,
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},
+                **({} if base is None else {"knowledge": base}),
             )
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
