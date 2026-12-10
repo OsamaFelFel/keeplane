@@ -5,13 +5,12 @@ needs the Docker CLI but no daemon.
 """
 
 import importlib.util
+import json
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("local_up", ROOT / "deploy/local/up.py")
@@ -33,13 +32,14 @@ def rendered(extra=""):
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(env)]
             + ["-f", "compose.yaml", "-f", "deploy/local/runtime.yaml"]
-            + ["--profile", "qwen", "--profile", "runtime", "config"],
+            + ["--profile", "qwen", "--profile", "runtime", "config"]
+            + ["--format", "json"],
             cwd=ROOT,
             text=True,
             capture_output=True,
             check=True,
         )
-    return yaml.safe_load(result.stdout)["services"]
+    return json.loads(result.stdout)["services"]
 
 
 class Requested(unittest.TestCase):
