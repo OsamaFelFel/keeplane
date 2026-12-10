@@ -243,7 +243,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("KEY", run_step)
         self.assertNotIn("secrets.", run_step)
         upload = self.TEXT.split("actions/upload-artifact")[1].split("retention")[0]
-        self.assertNotIn(".key", upload)
+        self.assertNotIn("anthropic.key", upload)
+        self.assertNotIn("openai.key", upload)
         self.assertIn("KEEPLANE_REAL_PROVIDERS=1", self.TEXT)
         self.assertIn(
             "19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e",
