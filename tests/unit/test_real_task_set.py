@@ -483,6 +483,13 @@ class WorkflowTests(unittest.TestCase):
         for event in ("pull_request", "push:", "schedule", "cron", "workflow_run"):
             self.assertNotIn(event, code)
 
+    def test_job_level_env_does_not_use_the_runner_context(self):
+        job_env = self.TEXT.split("    env:\n", 1)[1].split("    steps:")[0]
+        self.assertNotIn("runner.", job_env)
+        first_step = self.TEXT[: self.TEXT.index("- uses: actions/checkout")]
+        for name in ("RESULTS", "DEVELOPER_HOME", "STATE_FILE"):
+            self.assertIn(name + "=$RUNNER_TEMP/", first_step)
+
     def test_each_secret_is_mapped_once_and_masked(self):
         for name in ("LIVE_ANTHROPIC_API_KEY", "LIVE_OPENAI_API_KEY"):
             self.assertEqual(self.TEXT.count("secrets." + name), 1)

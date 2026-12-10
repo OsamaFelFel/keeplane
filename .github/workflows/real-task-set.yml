@@ -36,9 +36,8 @@ jobs:
     timeout-minutes: 120
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
-      RESULTS: ${{ runner.temp }}/real-task-results
-      DEVELOPER_HOME: ${{ runner.temp }}/real-task-home
-      STATE_FILE: ${{ runner.temp }}/real-task-state.json
+      # RESULTS, DEVELOPER_HOME and STATE_FILE are set from the first step below:
+      # the runner context is not available in job-level env.
       # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
       # V2 2.0.27, linux x64 baseline musl build, from npm.
       RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
@@ -56,6 +55,11 @@ jobs:
         run: |
           set -eu
           umask 077
+          {
+            echo "RESULTS=$RUNNER_TEMP/real-task-results"
+            echo "DEVELOPER_HOME=$RUNNER_TEMP/real-task-home"
+            echo "STATE_FILE=$RUNNER_TEMP/real-task-state.json"
+          } >> "$GITHUB_ENV"
           have_anthropic=false
           have_openai=false
           if [ -n "$LIVE_ANTHROPIC_API_KEY" ]; then
