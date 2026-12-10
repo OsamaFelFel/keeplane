@@ -1,6 +1,8 @@
 """Sign in, code in any repo through Keeplane and manage your own provider keys."""
 
 import argparse
+import importlib
+import inspect
 import json
 import subprocess
 import sys
@@ -13,6 +15,10 @@ if __package__:
         coding,
         credential_refresh,
         device_login,
+        knowledge_build,
+        knowledge_map,
+        knowledge_model,
+        knowledge_sources,
         opencode_adapter,
         project_identity,
         provider_keys,
@@ -29,6 +35,10 @@ else:
     import coding
     import credential_refresh
     import device_login
+    import knowledge_build
+    import knowledge_map
+    import knowledge_model
+    import knowledge_sources
     import opencode_adapter
     import project_identity
     import provider_keys
@@ -133,6 +143,84 @@ def profile_path(given, *, create=False):
     return str(path)
 
 
+def coding_knowledge(args):
+    """``knowledge=`` for coding.run once it accepts it (task 013-02); nothing before."""
+    if "knowledge" in inspect.signature(coding.run).parameters:
+        return {"knowledge": args.knowledge}
+    return {}
+
+
+def knowledge_signed_in(args):
+    """Whether a knowledge subcommand sends something with the saved sign-in.
+
+    `sources` and a `build --dry-run` make no request; add each new subcommand
+    that does here.
+    """
+    return args.knowledge_action == "build" and not args.dry_run
+
+
+def knowledge_command(args):
+    """Run one `keeplane knowledge` subcommand; return what to print."""
+    if args.knowledge_action == "sources":
+        return knowledge_sources.listing()
+    if args.knowledge_action == "build":
+        return knowledge_build_command(args)
+    if args.knowledge_action == "backtest" and args.condition != "without" \
+            and args.knowledge is None:
+        print("--knowledge is needed with --condition with or both.", file=sys.stderr)
+        raise SystemExit(2)
+    if args.knowledge_action in ("serve", "backtest"):
+        return lazy_knowledge(args)
+    raise ValueError("Choose a knowledge command")
+
+
+def lazy_knowledge(args):
+    """`serve` and `backtest` live in their own modules, loaded only when used."""
+    name = "knowledge_" + args.knowledge_action
+    try:
+        if __package__:
+            module = importlib.import_module("." + name, __package__)
+        else:
+            module = importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        if error.name not in (name, (__package__ or "") + "." + name):
+            raise
+        print("This command isn't available yet.", file=sys.stderr)
+        raise SystemExit(2) from None
+    status = module.run(args)
+    # `serve` talks on standard output itself: nothing of ours may be printed there.
+    if isinstance(status, str) and args.knowledge_action != "serve":
+        return status  # a report to print
+    return status if type(status) is int else 0
+
+
+def knowledge_build_command(args):
+    directory = args.directory.expanduser().resolve()
+    folder = (args.knowledge.expanduser() if args.knowledge
+              else Path(knowledge_map.repo_root(directory)) / "docs" / "knowledge")
+    notify = lambda message: print(message, file=sys.stderr)  # noqa: E731
+    if args.dry_run:
+        result = knowledge_build.build(directory, folder, dry_run=True,
+                                       rules_pointer=args.rules_pointer, ref=args.commit)
+    else:
+        with knowledge_model.connected(args.profile, args.project, args.name, args.model,
+                                       args.gateway, directory, notify) as (client, report):
+            try:
+                result = knowledge_build.build(directory, folder, client.complete,
+                                               client.model, False, notify,
+                                               rules_pointer=args.rules_pointer, ref=args.commit)
+            finally:
+                # ADR 029: usage counted so far is reported, even if the build stopped.
+                print(report(), end="", file=sys.stderr)
+    lines = result.lines()
+    if not args.dry_run:
+        rows = list(client.counts.values())
+        lines.append("Tokens: %d in, %d out, %d model calls." % (
+            sum(r["input_tokens"] for r in rows), sum(r["output_tokens"] for r in rows),
+            sum(r["requests"] for r in rows)))
+    return "\n".join(lines + ["Knowledge base: " + str(folder)])
+
+
 def repo_project(project_id, name=None, *, need_name=False):
     """--project when given, otherwise the project of the repo in this folder."""
     if project_id is not None and not need_name:
@@ -169,9 +257,56 @@ def main():
     code.add_argument("--directory", type=Path, default=Path.cwd())
     code.add_argument("--timeout", type=float, default=300)
     code.add_argument("--instructions", action="append", default=[], type=Path)
+    code.add_argument("--knowledge", type=Path, metavar="PATH",
+                      help="Default: docs/knowledge in the repo, when it has one")
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("prompt")
+    knowledge = commands.add_parser(
+        "knowledge", help="Build and keep a knowledge base for this repo",
+        description="Write what Keeplane knows about this system as Markdown in Git.")
+    knowledge_commands = knowledge.add_subparsers(dest="knowledge_action", required=True)
+    knowledge_build_parser = knowledge_commands.add_parser(
+        "build", help="Write or update the knowledge base",
+        description="Map the repo's tracked files, then have a model summarise each "
+                    "component that changed and write the main flows. Review the "
+                    "result as an ordinary Git change.")
+    knowledge_build_parser.add_argument("--knowledge", type=Path, metavar="PATH",
+                                        help="Default: docs/knowledge in the repo")
+    knowledge_build_parser.add_argument("--model", help="Default: your `keeplane use` "
+                                        "choice, then the model Keeplane picks for this project")
+    knowledge_build_parser.add_argument("--dry-run", action="store_true", help=(
+        "Write the map and layout only; call no model and need no sign-in"))
+    knowledge_build_parser.add_argument("--commit", default="HEAD", metavar="REF", help=(
+        "Build from the files at this commit, read from Git, not the working folder"))
+    knowledge_build_parser.add_argument("--rules-pointer", action="store_true", help=(
+        "Write rules.md as a pointer to where this repo's agent rules are kept, "
+        "instead of an empty heading for the team"))
+    knowledge_build_parser.add_argument("--profile", help="Default: ~/.config/keeplane/account")
+    knowledge_build_parser.add_argument("--project", help="Default: worked out from the repo")
+    knowledge_build_parser.add_argument("--name", help="Default: the repo's remote path or folder name")
+    knowledge_build_parser.add_argument("--gateway", help="Default: the address your server gave at sign-in, ending in /v1")
+    knowledge_build_parser.add_argument("--directory", type=Path, default=Path.cwd())
+    knowledge_commands.add_parser("sources", help="List where knowledge can come from")
+    serve = knowledge_commands.add_parser(
+        "serve", help="Serve the knowledge base to a coding runtime (read-only)")
+    serve.add_argument("--knowledge", type=Path, metavar="PATH", required=True,
+                       help="The knowledge base folder to serve")
+    backtest = knowledge_commands.add_parser(
+        "backtest", help="Score the knowledge base against past changes")
+    backtest.add_argument("--cases", type=Path, metavar="FILE", required=True,
+                          help="The cases file")
+    backtest.add_argument("--model", required=True, help="The gateway model to score")
+    backtest.add_argument("--out", type=Path, metavar="DIR", required=True,
+                          help="Where to write the report")
+    backtest.add_argument("--knowledge", type=Path, metavar="PATH",
+                          help="The knowledge base folder; required with "
+                               "--condition with or both")
+    backtest.add_argument("--condition", choices=("with", "without", "both"),
+                          default="both")
+    backtest.add_argument("--max-cost", type=float, metavar="USD",
+                          help="Stop before the next case once the estimated cost reaches this")
+    backtest.add_argument("--profile", help="Default: ~/.config/keeplane/account")
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")
     key_commands = keys.add_subparsers(dest="key_action", required=True)
     key_list = key_commands.add_parser("list", help="List allowed models and your saved key status")
@@ -212,10 +347,12 @@ def main():
         parser.error("Name one MODEL, or pass --auto.")
     try:
         if args.command != "init":
-            args.profile = profile_path(args.profile, create=args.command == "login")
+            args.profile = profile_path(getattr(args, "profile", None),
+                                        create=args.command == "login")
         # Clearing a switch is local, so it needs no sign-in.
-        needs_sign_in = args.command in SIGNED_IN_COMMANDS and not (
-            args.command == "use" and args.auto)
+        needs_sign_in = (args.command in SIGNED_IN_COMMANDS and not (
+            args.command == "use" and args.auto)) or (
+            args.command == "knowledge" and knowledge_signed_in(args))
         if needs_sign_in and not sign_in_again.signed_in(args.profile):
             if args.command == "logout":
                 print(sign_in_again.ALREADY_SIGNED_OUT)
@@ -273,6 +410,10 @@ def main():
                 output = use_model(args.profile, project_id, args.model, name)
         elif args.command == "usage":
             output = usage.show(args.profile)
+        elif args.command == "knowledge":
+            output = knowledge_command(args)
+            if type(output) is int:  # an exit status from serve or backtest
+                return output
         elif args.command == "keys":
             if args.key_action == "list":
                 output = provider_keys.list_keys(args.profile, *repo_project(args.project))
@@ -288,6 +429,7 @@ def main():
                         cancelled=cancelled, instructions=args.instructions,
                         state_dir=args.state_dir, session=args.session,
                         notify=lambda message: print(message, file=sys.stderr),
+                        **coding_knowledge(args),
                     )
 
             try:
@@ -315,7 +457,8 @@ def main():
               file=sys.stderr)
         return 1
     except (ProfileError, ConnectionError, project_identity.ProjectIdentityError,
-            settings_file.SettingsError) as error:
+            settings_file.SettingsError, knowledge_map.MapError,
+            knowledge_build.BuildError) as error:
         print(str(error), file=sys.stderr)
         return 1
     except subprocess.TimeoutExpired:
