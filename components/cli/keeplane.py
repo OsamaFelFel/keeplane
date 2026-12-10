@@ -165,6 +165,10 @@ def knowledge_command(args):
         return knowledge_sources.listing()
     if args.knowledge_action == "build":
         return knowledge_build_command(args)
+    if args.knowledge_action == "backtest" and args.condition != "without" \
+            and args.knowledge is None:
+        print("--knowledge is needed with --condition with or both.", file=sys.stderr)
+        raise SystemExit(2)
     if args.knowledge_action in ("serve", "backtest"):
         return lazy_knowledge(args)
     raise ValueError("Choose a knowledge command")
@@ -290,18 +294,18 @@ def main():
                        help="The knowledge base folder to serve")
     backtest = knowledge_commands.add_parser(
         "backtest", help="Score the knowledge base against past changes")
-    backtest.add_argument("--cases", type=Path, metavar="FILE")
-    backtest.add_argument("--model", help="Default: your `keeplane use` choice")
-    backtest.add_argument("--out", type=Path, metavar="DIR")
+    backtest.add_argument("--cases", type=Path, metavar="FILE", required=True,
+                          help="The cases file")
+    backtest.add_argument("--model", required=True, help="The gateway model to score")
+    backtest.add_argument("--out", type=Path, metavar="DIR", required=True,
+                          help="Where to write the report")
     backtest.add_argument("--knowledge", type=Path, metavar="PATH",
-                          help="Default: docs/knowledge in the repo")
+                          help="The knowledge base folder; required with "
+                               "--condition with or both")
     backtest.add_argument("--condition", choices=("with", "without", "both"),
                           default="both")
-    backtest.add_argument("--max-cost", type=float, metavar="USD")
-    backtest.add_argument("--select", action="store_true",
-                          help="Choose the cases by rule instead of reading --cases")
-    backtest.add_argument("--cutoff", metavar="REF")
-    backtest.add_argument("--count", type=int, default=20, metavar="N")
+    backtest.add_argument("--max-cost", type=float, metavar="USD",
+                          help="Stop before the next case once the estimated cost reaches this")
     backtest.add_argument("--profile", help="Default: ~/.config/keeplane/account")
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")
     key_commands = keys.add_subparsers(dest="key_action", required=True)

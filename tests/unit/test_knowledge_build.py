@@ -641,49 +641,54 @@ def test_kb_13_serve_and_backtest_are_registered_and_load_lazily(
     monkeypatch, capsys, tmp_path
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
-    for action in ("serve", "backtest"):
-        monkeypatch.setattr(
-            "sys.argv", ["keeplane", "knowledge", action, "--knowledge", "k"]
-        )
+    for action in (
+        ["serve", "--knowledge", "k"],
+        ["backtest", "--cases", "c", "--model", "m", "--out", "o", "--knowledge", "k"],
+    ):
+        monkeypatch.setattr("sys.argv", ["keeplane", "knowledge", *action])
         try:
             code = keeplane.main()
         except SystemExit as stop:
             code = stop.code
-        err = capsys.readouterr().err
-        if "isn't available yet" in err:
-            assert code == 2
+        assert "isn't available yet" in capsys.readouterr().err and code == 2
+    seen = {}
     monkeypatch.setattr(
-        "sys.argv",
-        [
-            "keeplane",
-            "knowledge",
-            "backtest",
-            "--cases",
-            "f",
-            "--model",
-            "m",
-            "--out",
-            "d",
-            "--knowledge",
-            "k",
-            "--condition",
-            "with",
-            "--max-cost",
-            "1.5",
-            "--select",
-            "--cutoff",
-            "main",
-            "--count",
-            "5",
-        ],
+        keeplane, "lazy_knowledge", lambda args: seen.update(vars(args)) or "ok"
     )
-    parser_seen = {}
+    base = [
+        "keeplane",
+        "knowledge",
+        "backtest",
+        "--cases",
+        "c",
+        "--model",
+        "m",
+        "--out",
+        "o",
+    ]
     monkeypatch.setattr(
-        keeplane, "lazy_knowledge", lambda args: parser_seen.update(vars(args)) or "ok"
+        "sys.argv", [*base, "--condition", "without", "--max-cost", "1.5"]
     )
     assert keeplane.main() == 0
-    assert parser_seen["condition"] == "with" and parser_seen["count"] == 5
-    assert parser_seen["max_cost"] == 1.5 and parser_seen["cutoff"] == "main"
+    assert seen["condition"] == "without" and seen["max_cost"] == 1.5
+    assert not hasattr(type("N", (), seen), "select")
+    # With the knowledge base in the run, the folder must be named.
+    monkeypatch.setattr("sys.argv", base)
+    with pytest.raises(SystemExit) as stop:
+        keeplane.main()
+    assert stop.value.code == 2
+    assert "--knowledge is needed" in capsys.readouterr().err
+    # --cases, --out and --model are required; --select is gone.
+    for missing in ("--cases", "--out", "--model"):
+        arguments = list(base)
+        at = arguments.index(missing)
+        del arguments[at : at + 2]
+        monkeypatch.setattr("sys.argv", [*arguments, "--knowledge", "k"])
+        with pytest.raises(SystemExit):
+            keeplane.main()
+    monkeypatch.setattr("sys.argv", [*base, "--knowledge", "k", "--select"])
+    with pytest.raises(SystemExit):
+        keeplane.main()
 
 
 def test_kb_13_code_accepts_the_knowledge_option(monkeypatch):
@@ -899,9 +904,31 @@ def test_kb_16_serve_and_backtest_use_the_modules_status(monkeypatch, capsys):
     assert (code, out.out) == (0, "")
     code, out = run("serve", "--knowledge", "k", result=None)
     assert (code, out.out) == (0, "")
-    code, out = run("backtest", result="the report")
+    code, out = run(
+        "backtest",
+        "--cases",
+        "c",
+        "--model",
+        "m",
+        "--out",
+        "o",
+        "--knowledge",
+        "k",
+        result="the report",
+    )
     assert (code, out.out) == (0, "the report\n")
-    code, out = run("backtest", result=1)
+    code, out = run(
+        "backtest",
+        "--cases",
+        "c",
+        "--model",
+        "m",
+        "--out",
+        "o",
+        "--knowledge",
+        "k",
+        result=1,
+    )
     assert (code, out.out) == (1, "")
 
 
