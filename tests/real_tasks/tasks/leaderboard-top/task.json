@@ -1,6 +1,6 @@
 {
   "id": "leaderboard-top",
   "title": "Add a missing feature with an edge case",
-  "prompt": "Add two methods to Leaderboard in leaderboard.py. top(n) returns the best n players as a list of (player, score) tuples, highest score first; players with equal scores are ordered alphabetically by name (plain string order). If n is 0 or negative it returns an empty list, if n is larger than the number of players it returns all of them, and if n is not an int (or is a bool) it raises TypeError. rank(player) returns the player's 1-based place using the same ordering, or None for a player that has no recorded points. Do not change record() or score().",
+  "prompt": "Add two methods to Leaderboard in leaderboard.py. top(n) returns the best n players as a list of (player, score) tuples, highest score first; players with equal scores are ordered alphabetically by name (plain string order). If n is 0 or negative it returns an empty list, if n is larger than the number of players it returns all of them, and if n is not an int (or is a bool) it raises TypeError. rank(player) returns the player's 1-based place using the same ordering, or None for a player that has no recorded points. Do not change record() or score(). Make the change in leaderboard.py; nothing else is scored.",
   "tests": 13
 }

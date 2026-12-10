@@ -5,7 +5,9 @@ It speaks only what the runner uses: ``usage`` prints the real usage table
 "solves" the task by copying its reference solution in, then adds tokens to
 the model's total. ``FAKE_KEEPLANE_STATE`` names the state file;
 ``FAKE_KEEPLANE_MODE`` is ``solve`` (default), ``nothing``, ``tamper`` (also
-overwrites the scoring test), ``hang``, ``fail`` or ``no-usage``. No network,
+overwrites the scoring test), ``hang``, ``fail``, ``no-usage``, ``silent`` (answers but records no
+tokens) or ``shadow`` (leaves a pytest.py and json.py that write a perfect
+score, and fixes nothing). No network,
 no model.
 """
 
@@ -77,12 +79,25 @@ def main(argv):
     for folder in (REPO / "tests/real_tasks/tasks").iterdir():
         task = folder / "task.json"
         if task.is_file() and json.loads(task.read_text())["prompt"] == prompt:
-            if mode != "nothing":
+            if mode not in ("nothing", "shadow"):
                 shutil.copytree(folder / "solution", Path.cwd(), dirs_exist_ok=True)
             break
+    if mode == "shadow":
+        Path("pytest.py").write_text(
+            "import sys\n"
+            "for i, a in enumerate(sys.argv):\n"
+            "    if a == '--junitxml':\n"
+            "        open(sys.argv[i + 1], 'w').write('<testsuite tests=\"999\" "
+            'failures="0" errors="0" skipped="0"></testsuite>\')\n'
+            "raise SystemExit(0)\n"
+        )
+        Path("json.py").write_text("raise SystemExit(0)\n")
     if mode == "tamper":
         Path("test_hidden.py").write_text("def test_nothing():\n    pass\n")
         Path("conftest.py").write_text("collect_ignore_glob = ['*']\n")
+    if mode == "silent":
+        print("The task ended early.")
+        return 0
     old = state.get(model, [0, 0])
     state[model] = [old[0] + TOKENS[0], old[1] + TOKENS[1]]
     state_file.write_text(json.dumps(state))

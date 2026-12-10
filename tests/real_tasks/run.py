@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -41,6 +42,9 @@ REMOTE = "https://git.example.test/keeplane-real-tasks/{task}.git"
 SECRET_NAMES = re.compile(r"api[_-]?key|secret|password|token|^live_", re.IGNORECASE)
 GRACE = 30  # Seconds the CLI gets to stop on its own after its own timeout.
 LOG_LIMIT = 200_000
+REPORT_LIMIT = 1_000_000  # Bytes of junit XML read back from a scoring run.
+UNPRIVILEGED = 65534
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 
 USAGE_TODAY = re.compile(r"^(\S+)\s+Today\s+[\d,]+\s+[\d,]+(?:\s|$)")
 USAGE_MONTH = re.compile(r"^\s*(?:(\S+)\s+)?This month\s+([\d,]+)\s+([\d,]+)(?:\s|$)")
@@ -54,6 +58,17 @@ def clean_environment(environ=None):
     """The environment for `keeplane`: the caller's, without anything secret-like."""
     environ = os.environ if environ is None else environ
     return {k: v for k, v in environ.items() if not SECRET_NAMES.search(k)}
+
+
+def cli_environment(options):
+    """What `keeplane` gets: no secrets, no PYTHONPATH, the developer's home."""
+    env = {k: v for k, v in clean_environment().items() if not k.startswith("PYTHON")}
+    home = getattr(options, "developer_home", None)
+    if home:
+        env["HOME"] = str(home)
+        env["PATH"] = str(Path(home) / "bin") + os.pathsep + env.get("PATH", "")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
 
 
 def load_tasks(root=TASKS, only=None):
@@ -118,6 +133,7 @@ class Prices:
     def __init__(self, path=PRICE_LIST):
         data = json.loads(Path(path).read_text())
         self.date = data.get("date")
+        self.listed = {(row["provider"], row["model"]) for row in data["prices"]}
         self.rows = {
             row["model"]: (
                 Decimal(row["input_per_million"]),
@@ -125,6 +141,12 @@ class Prices:
             )
             for row in data["prices"]
         }
+
+    def has(self, model, provider=None):
+        """True when the list has a row for the model (of that provider, if given)."""
+        if provider is None:
+            return model in self.rows
+        return (provider, model) in self.listed
 
     def cost(self, model, tokens_in, tokens_out):
         """Estimated US dollars, or None when the model has no list price."""
@@ -134,7 +156,24 @@ class Prices:
         return (price[0] * tokens_in + price[1] * tokens_out) / Decimal(1_000_000)
 
 
-def run_process(command, cwd, env, timeout):
+def privileges(drop):
+    """Arguments that run a child as uid/gid 65534 with no extra groups."""
+    if not drop:
+        return {}
+    return {"user": UNPRIVILEGED, "group": UNPRIVILEGED, "extra_groups": []}
+
+
+def should_drop(options):
+    return os.geteuid() == 0 and not options.keep_privileges
+
+
+def hand_over(path):
+    """Give a folder and everything in it to the unprivileged user."""
+    for item in (path, *path.rglob("*")):
+        os.chown(item, UNPRIVILEGED, UNPRIVILEGED, follow_symlinks=False)
+
+
+def run_process(command, cwd, env, timeout, drop=False):
     """Run a command in its own process group; (exit code or None, output, timed out)."""
     process = subprocess.Popen(
         command,
@@ -146,6 +185,7 @@ def run_process(command, cwd, env, timeout):
         text=True,
         errors="replace",
         start_new_session=True,
+        **privileges(drop),
     )
     try:
         out, _ = process.communicate(timeout=timeout)
@@ -156,8 +196,8 @@ def run_process(command, cwd, env, timeout):
         return None, out or "", True
 
 
-def read_usage(keeplane, cwd, env, timeout=60):
-    code, out, timed_out = run_process([*keeplane, "usage"], cwd, env, timeout)
+def read_usage(keeplane, cwd, env, timeout=60, drop=False):
+    code, out, timed_out = run_process([*keeplane, "usage"], cwd, env, timeout, drop)
     if timed_out or code != 0:
         raise UsageUnavailable("`keeplane usage` failed")
     return parse_usage(out)
@@ -180,58 +220,72 @@ def git_init(directory, task_id):
     )
 
 
-def score(work, task, python=sys.executable, timeout=180):
-    """Copy the pristine scoring tests in, run pytest, return (passed, total)."""
-    scoring = task["dir"] / "scoring"
-    for stale in work.rglob("__pycache__"):
-        shutil.rmtree(stale, ignore_errors=True)
-    # What the model left is overwritten, and nothing it added can change the run.
-    for name in ("conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml"):
-        (work / name).unlink(missing_ok=True)
-    shutil.copyfile(scoring / "hidden_tests.py", work / "test_hidden.py")
-    report = work.parent / (work.name + "-junit.xml")
-    ini = work.parent / (work.name + "-pytest.ini")
-    ini.write_text("[pytest]\n")
-    command = [
-        python,
-        "-m",
-        "pytest",
-        "-q",
-        "-c",
-        str(ini),
-        "--rootdir",
-        str(work),
-        "-p",
-        "no:cacheprovider",
-        "--noconftest",
-        "--junitxml",
-        str(report),
-        "test_hidden.py",
-    ]
-    # A bare pytest: no plugins, and nothing from the pytest or Django that
-    # started this runner.
-    env = {
-        k: v
-        for k, v in clean_environment().items()
-        if not k.startswith(("PYTEST_", "DJANGO_", "PYTHONPATH"))
-    }
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-    run_process(command, work, env, timeout)
+def score(work, task, python=sys.executable, timeout=180, drop=False):
+    """Score what the model left: return (passed, total).
+
+    pytest runs in a fresh folder holding only the task's expected source
+    files, copied from the working copy, and the pristine hidden tests. Nothing
+    else the model left (a conftest, a ``pytest.py``, a ``json.py``) is there to
+    shadow the test tools, and the working copy is never the working folder.
+    ``python -I`` keeps the current folder and the environment out of imports.
+    With ``drop`` the run is uid/gid 65534: this process never runs model code.
+    """
     expected = int(task["tests"])
-    try:
-        suite = ET.parse(report).getroot()
-        suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
-        total = int(suite.get("tests"))
-        bad = sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))
-        passed = total - bad
-    except (OSError, ET.ParseError, AttributeError, TypeError, ValueError):
-        return 0, expected  # pytest never finished: nothing passed.
-    finally:
-        report.unlink(missing_ok=True)
-        ini.unlink(missing_ok=True)
+    names = sorted(p.name for p in (task["dir"] / "solution").iterdir() if p.is_file())
+    with tempfile.TemporaryDirectory(prefix="keeplane-score-") as scratch:
+        scratch = Path(scratch)
+        fresh = scratch / "run"
+        fresh.mkdir()
+        for name in names:
+            source = work / name
+            if source.is_file() and not source.is_symlink():
+                shutil.copyfile(source, fresh / name)
+        shutil.copyfile(
+            task["dir"] / "scoring/hidden_tests.py", fresh / "test_hidden.py"
+        )
+        ini = scratch / "pytest.ini"
+        ini.write_text("[pytest]\n")
+        reports = scratch / "reports"
+        reports.mkdir()
+        report = reports / (secrets.token_hex(8) + ".xml")
+        if drop:
+            hand_over(scratch)
+        command = [
+            python,
+            "-I",
+            "-m",
+            "pytest",
+            "-q",
+            "-c",
+            str(ini),
+            "--rootdir",
+            str(fresh),
+            "-p",
+            "no:cacheprovider",
+            "--noconftest",
+            "--junitxml",
+            str(report),
+            "test_hidden.py",
+        ]
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(scratch),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        }
+        run_process(command, fresh, env, timeout, drop)
+        try:
+            if report.stat().st_size > REPORT_LIMIT:
+                raise ValueError("report too large")
+            suite = ET.parse(report).getroot()
+            suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
+            total = int(suite.get("tests"))
+            bad = sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))
+            passed = total - bad
+        except (OSError, ET.ParseError, AttributeError, TypeError, ValueError):
+            return 0, expected  # pytest never finished: nothing passed.
     # A collection error or deleted tests can't lower the bar.
-    return passed, max(total, expected)
+    return max(passed, 0), max(total, expected)
 
 
 def scrub(text, environ):
@@ -256,13 +310,16 @@ def run_one(task, model, options, prices):
         "exit_status": None,
         "per_model": {},
     }
-    env = clean_environment()
+    drop = should_drop(options)
+    env = cli_environment(options)
     with tempfile.TemporaryDirectory(prefix="keeplane-real-task-") as scratch:
         work = Path(scratch) / "repo"
         shutil.copytree(task["dir"] / "repo", work)
         git_init(work, task["id"])
+        if drop:
+            hand_over(Path(scratch))
         try:
-            before = read_usage(options.keeplane, work, env)
+            before = read_usage(options.keeplane, work, env, drop=drop)
         except UsageUnavailable:
             before = None
         started = time.monotonic()
@@ -279,11 +336,12 @@ def run_one(task, model, options, prices):
             work,
             env,
             options.timeout + GRACE,
+            drop,
         )
         record["seconds"] = round(time.monotonic() - started, 1)
         record["exit_status"] = "timeout" if timed_out else code
         try:
-            after = read_usage(options.keeplane, work, env)
+            after = read_usage(options.keeplane, work, env, drop=drop)
         except UsageUnavailable:
             after = None
         delta = usage_delta(before, after)
@@ -307,10 +365,11 @@ def run_one(task, model, options, prices):
             elif delta:
                 record["cost_note"] = "no list price"
             else:
+                # Nothing was recorded (a killed or failed run): no cost is
+                # claimed, which is not the same as costing nothing.
                 record["cost_note"] = "no tokens recorded"
-                record["cost_usd"] = "0"
         record["tests_passed"], record["tests_total"] = score(
-            work, task, options.python, options.score_timeout
+            work, task, options.python, options.score_timeout, drop
         )
         logs = Path(options.out) / "logs"
         logs.mkdir(exist_ok=True)
@@ -404,6 +463,16 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, default=600, help="Seconds per task")
     parser.add_argument("--score-timeout", type=int, default=180)
     parser.add_argument("--python", default=sys.executable, help="Python for pytest")
+    parser.add_argument(
+        "--developer-home",
+        type=Path,
+        help="The signed-in developer's home folder (HOME for the CLI)",
+    )
+    parser.add_argument(
+        "--keep-privileges",
+        action="store_true",
+        help="As root, don't run the CLI and scoring as uid 65534 (rehearsals only)",
+    )
     parser.add_argument("--price-list", default=str(PRICE_LIST))
     parser.add_argument("--list", action="store_true", help="List the tasks and stop")
     options = parser.parse_args(argv)
@@ -418,6 +487,15 @@ def main(argv=None):
         parser.error("--models and --out are required")
     if not outside_repo(options.out):
         parser.error("--out must be outside the repository")
+    bad = [m for m in models if not MODEL_NAME.fullmatch(m)]
+    if bad:
+        parser.error("Model names start with a letter or digit: " + ", ".join(bad))
+    prices = Prices(options.price_list)
+    unpriced = [m for m in models if not prices.has(m)]
+    if unpriced:
+        parser.error(
+            "No list price for: " + ", ".join(unpriced) + " (no run was started)"
+        )
     options.out = Path(options.out)
     options.out.mkdir(parents=True, exist_ok=True)
     options.keeplane = (
@@ -425,7 +503,8 @@ def main(argv=None):
         if options.keeplane
         else [sys.executable, str(CLI)]
     )
-    prices = Prices(options.price_list)
+    if should_drop(options) and options.developer_home:
+        hand_over(options.developer_home)
     records = []
     for model in models:
         for task in tasks:

@@ -38,6 +38,7 @@ jobs:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       RESULTS: ${{ runner.temp }}/real-task-results
       DEVELOPER_HOME: ${{ runner.temp }}/real-task-home
+      STATE_FILE: ${{ runner.temp }}/real-task-state.json
       # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
       # V2 2.0.27, linux x64 baseline musl build, from npm.
       RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
@@ -90,7 +91,7 @@ jobs:
               *) [ "$have_openai" = true ] || { echo "::error::$model needs the LIVE_OPENAI_API_KEY secret"; exit 1; } ;;
             esac
             case "$model" in
-              *[!A-Za-z0-9._:-]*) echo "::error::Model names use letters, numbers and . _ : - only"; exit 1 ;;
+              ""|-*|*[!A-Za-z0-9._:-]*) echo "::error::Model names start with a letter or number and use only letters, numbers and . _ : -"; exit 1 ;;
             esac
             args="$args --model $model"
           done
@@ -116,6 +117,10 @@ jobs:
           set -o pipefail
           mkdir -p "$RESULTS"
           KEEPLANE_REAL_PROVIDERS=1 python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+          if ! grep -qi 'real provider' "$RESULTS/startup.log"; then
+            echo "::error::The preview did not start in real-provider mode"
+            exit 1
+          fi
       - name: Install Python test dependencies
         if: steps.keys.outputs.run == 'true'
         run: |
@@ -131,7 +136,10 @@ jobs:
         run: |
           set -eu
           # shellcheck disable=SC2086
-          .venv/bin/python -m tests.real_tasks.live_setup $SETUP_ARGS \
+          # live_setup itself refuses to send a key unless the preview's app
+          # reports an empty fixture address, and records everything it creates in
+          # the state file so the teardown step below can always remove it.
+          .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" $SETUP_ARGS \
             ${ANTHROPIC_KEY_FILE:+--anthropic-key-file "$ANTHROPIC_KEY_FILE"} \
             ${OPENAI_KEY_FILE:+--openai-key-file "$OPENAI_KEY_FILE"} \
             --home "$DEVELOPER_HOME"
@@ -151,24 +159,37 @@ jobs:
           MODELS: ${{ steps.keys.outputs.models }}
           TASKS: ${{ inputs.tasks }}
         # The runtime is built for musl, so the tasks run in Alpine with
-        # libstdc++, host networking to reach the preview on loopback. No key
-        # is in this container's environment or mounted into it.
+        # libstdc++, host networking to reach the preview on loopback. The
+        # container is root only to set things up: `keeplane code`, the runtime
+        # and the scoring run as uid/gid 65534 with no extra groups, and see
+        # only the developer's home, their working copy and the scoring folder.
+        # The checkout is mounted read-only under /root (not readable by that
+        # user), so the preview's credentials, the hidden tests and the reference
+        # solutions are out of reach; the CLI is copied to /opt/cli, and the
+        # pytest environment is root-owned and read-only. No key is in this
+        # container's environment or mounted into it, and there is no Docker
+        # socket.
         run: |
           docker run --rm --network host \
-            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            -v "$GITHUB_WORKSPACE:/root/src:ro" -w /root/src \
             -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
-            -v "$RESULTS:$RESULTS" \
+            -v "$RESULTS:/root/results" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
-            -e HOME="$DEVELOPER_HOME" -e RESULTS -e MODELS -e TASKS \
+            -e DEVELOPER_HOME -e MODELS -e TASKS -e PYTHONDONTWRITEBYTECODE=1 \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
-              python -m venv /tmp/venv
-              /tmp/venv/bin/pip install --quiet pytest
-              mkdir -p "$HOME/bin"
-              ln -sf /opt/runtime/opencode "$HOME/bin/opencode"
-              export PATH="$HOME/bin:$PATH"
-              set -- --models "$MODELS" --out "$RESULTS" --python /tmp/venv/bin/python
+              python -m venv /opt/score-venv
+              /opt/score-venv/bin/pip install --quiet pytest
+              mkdir /opt/cli
+              cp -R /root/src/components/cli/. /opt/cli/
+              chmod -R a+rX,go-w /opt/cli /opt/score-venv
+              mkdir -p "$DEVELOPER_HOME/bin"
+              ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
+              set -- --models "$MODELS" --out /root/results \
+                --python /opt/score-venv/bin/python \
+                --keeplane "python /opt/cli/keeplane.py" \
+                --developer-home "$DEVELOPER_HOME"
               if [ -n "$TASKS" ]; then set -- "$@" --tasks "$TASKS"; fi
               python -m tests.real_tasks.run "$@"
             '
@@ -197,6 +218,16 @@ jobs:
             ${{ runner.temp }}/real-task-results/results.md
             ${{ runner.temp }}/real-task-results/logs/
           retention-days: 30
+      # Always runs: removes the models (and with them the billed key) and the
+      # developer the setup created, even when the setup or the tasks failed.
+      - name: Remove the models and the developer
+        if: ${{ always() && steps.keys.outputs.run == 'true' }}
+        env:
+          PYTHONPATH: .:components/control-plane
+        run: |
+          if [ -f "$STATE_FILE" ]; then
+            .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" --teardown
+          fi
       - name: Remove the key files
         if: always()
         run: rm -f "$RUNNER_TEMP/anthropic.key" "$RUNNER_TEMP/openai.key"
