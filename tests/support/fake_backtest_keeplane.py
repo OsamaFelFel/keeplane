@@ -17,7 +17,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from components.cli import usage  # noqa: E402
+from components.cli import usage
 
 
 def period(tokens_in, tokens_out):
@@ -57,12 +57,48 @@ def main(argv):
     if argv[:1] == ["usage"]:
         show(state)
         return 0
+    if argv[:2] == ["knowledge", "serve"]:
+        if os.environ.get("FAKE_NO_SERVER"):
+            return 1
+        for line in sys.stdin:
+            message = json.loads(line)
+            if message.get("method") == "initialize":
+                print(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": message["id"],
+                            "result": {"capabilities": {}},
+                        }
+                    )
+                )
+            elif message.get("method") == "tools/list":
+                print(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": message["id"],
+                            "result": {"tools": [{"name": "knowledge_overview"}]},
+                        }
+                    )
+                )
+            sys.stdout.flush()
+        return 0
+    if argv[:2] == ["code", "--help"]:
+        print(
+            "usage: keeplane code"
+            + ("" if os.environ.get("FAKE_NO_FLAG") else " [--knowledge PATH]")
+        )
+        return 0
     if argv[:1] != ["code"]:
         return 2
     model = argv[argv.index("--model") + 1]
     knowledge = argv[argv.index("--knowledge") + 1] if "--knowledge" in argv else None
     commits = subprocess.run(
-        ["git", "rev-list", "--count", "HEAD"], capture_output=True, text=True
+        ["git", "rev-list", "--count", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
     ).stdout.strip()
     seen = {
         "cwd": os.getcwd(),
@@ -86,18 +122,29 @@ def main(argv):
     }
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps(seen) + "\n")
+    if os.environ.get("FAKE_EXIT"):
+        return int(os.environ["FAKE_EXIT"])
     tokens = [int(v) for v in os.environ.get("FAKE_COUNTS", "1000,200").split(",")]
-    old = state.get(model, [0, 0])
-    state[model] = [old[0] + tokens[0], old[1] + tokens[1]]
-    state_file.write_text(json.dumps(state))
+    if not os.environ.get("FAKE_SILENT"):
+        old = state.get(model, [0, 0])
+        state[model] = [old[0] + tokens[0], old[1] + tokens[1]]
+        state_file.write_text(json.dumps(state))
     answers = json.loads(os.environ["FAKE_ANSWERS"])
     answer = answers["with" if knowledge else "without"]
     print("I looked around.")
-    print(
-        json.dumps(
-            {"type": "text", "part": {"text": "Done " + json.dumps({"files": answer})}}
-        )
-    )
+    if knowledge:
+        for index in (1, 2):
+            call = {
+                "type": "tool_use",
+                "part": {"tool": "keeplane_knowledge_overview", "callID": f"c{index}"},
+            }
+            print(json.dumps(call))
+            print(json.dumps(call))  # a second event for the same call
+    # A tool's output may hold anything, such as a file's contents: never the answer.
+    leak = {"files": ["from_tool_output.py"]}
+    print(json.dumps({"type": "tool_result", "part": {"text": json.dumps(leak)}}))
+    final = "Done " + json.dumps({"files": answer})
+    print(json.dumps({"type": "text", "part": {"text": final}}))
     return 0
 
 

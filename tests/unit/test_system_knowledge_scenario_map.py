@@ -7,8 +7,8 @@ in the backtest tests; a scenario another task owns says "Not proven yet:".
 import re
 from pathlib import Path
 
-from tests.unit.test_knowledge_backtest import CASES
 import tests.unit.test_knowledge_backtest as backtest_tests
+from tests.unit.test_knowledge_backtest import CASES
 
 TESTS = Path(__file__).resolve().parents[1]
 MAP = TESTS / "e2e/system-knowledge-cases.md"

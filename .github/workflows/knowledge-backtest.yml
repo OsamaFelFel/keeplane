@@ -25,15 +25,13 @@ on:
         default: "20"
         type: string
       cutoff:
-        description: The commit the cases are chosen before (default is keeplane main, merge of #298)
+        description: The full 40-character commit SHA the cases are chosen before (default is keeplane main, merge of #298)
         required: false
         default: 8c7e7520ac657b0ad9a978433291210bccef42e5
         type: string
 
 permissions:
   contents: read
-  pull-requests: read
-  actions: read
 
 concurrency:
   group: knowledge-backtest
@@ -53,6 +51,9 @@ jobs:
   backtest:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -81,8 +82,12 @@ jobs:
             ""|*[!0-9.]*) echo "::error::max_cost is a number of US dollars"; exit 1 ;;
           esac
           case "$REQUESTED_CUTOFF" in
-            ""|-*|*[!A-Za-z0-9._/-]*) echo "::error::The cutoff is a commit or branch name"; exit 1 ;;
+            *[!0-9a-f]*) echo "::error::The cutoff is a full 40-character commit SHA"; exit 1 ;;
           esac
+          if [ "${#REQUESTED_CUTOFF}" -ne 40 ]; then
+            echo "::error::The cutoff is a full 40-character commit SHA"
+            exit 1
+          fi
           {
             echo "INPUTS=$RUNNER_TEMP/backtest-inputs"
             echo "RESULTS=$RUNNER_TEMP/backtest-results"
@@ -163,6 +168,43 @@ jobs:
           mkdir "$RUNNER_TEMP/runtime"
           tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
           echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
+      # The model's own processes (uid 65534) get no network except loopback: the
+      # preview listens there, and the gateway's calls to the provider come from
+      # its own container, which this rule does not touch. The limit: the model
+      # can still reach anything else on this runner's loopback.
+      - name: Cut the model's outside network
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          set -eu
+          sudo iptables -I OUTPUT -m owner --uid-owner 65534 ! -o lo -j REJECT
+          sudo ip6tables -I OUTPUT -m owner --uid-owner 65534 ! -o lo -j REJECT
+      - name: Prove the model has no outside network and still reaches the preview
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          docker run --rm --network host --user 65534:65534 \
+            python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
+            python -c '
+          import socket, sys, urllib.request
+
+          def reachable(host, port):
+              try:
+                  socket.create_connection((host, port), 5).close()
+                  return True
+              except OSError:
+                  return False
+
+          if reachable("1.1.1.1", 443):
+              sys.exit("The unprivileged user reached the internet")
+          try:
+              urllib.request.urlopen("https://api.github.com", timeout=5)
+          except OSError:
+              pass
+          else:
+              sys.exit("The unprivileged user reached api.github.com")
+          if not reachable("127.0.0.1", 3000):
+              sys.exit("The unprivileged user cannot reach the preview")
+          print("Outside network cut; the preview is reachable")
+          '
       - name: Build the knowledge base
         if: ${{ steps.keys.outputs.run == 'true' && matrix.condition == 'with' }}
         env:

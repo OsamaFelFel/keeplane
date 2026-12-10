@@ -54,7 +54,7 @@ VERDICT_NO = "The knowledge base did not improve the score."
 VERDICT_YES = "The knowledge base improved the mean F1 from {without} to {with_}."
 VERDICT_NOISE = (
     "The knowledge base improved the mean F1 from {without} to {with_}, a gain "
-    "within the noise of 20 cases from one run."
+    "within the noise of {n} cases from one run."
 )
 NOISE = 0.05
 PRICE_LIST = (
@@ -106,7 +106,7 @@ def read_cases(path):
     """The cases document from the JSON block of a cases file."""
     try:
         text = Path(path).read_text()
-        blocks = re.findall(r"```json\n(.*?)\n```", text, flags=re.S)
+        blocks = re.findall(r"```json\n(.*?)\n```", text, flags=re.DOTALL)
         document = json.loads(blocks[-1])
         for case in document["cases"]:
             case["pr"], case["parent_commit"], case["requirement"]
@@ -125,29 +125,42 @@ def normalise(path):
     return path.lstrip("/")
 
 
-def parse_answer(output):
-    """The paths in the last ``{"files": [...]}`` object of the model's output.
-
-    Returns ``(paths, parsed)``. The runtime prints JSON events, so strings
-    inside events are searched first, in order; plain text is searched as is.
-    An empty answer or one with more than 15 paths is not valid: ``([], False)``.
-    """
-    texts = []
+def runtime_events(output):
+    """The JSON events the runtime printed, in order (dicts only)."""
+    events = []
     for line in output.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        stack = [event]
-        while stack:
-            value = stack.pop()
-            if isinstance(value, str):
-                texts.append(value)
-            elif isinstance(value, dict):
-                stack.extend(reversed(list(value.values())))
-            elif isinstance(value, list):
-                stack.extend(reversed(value))
-    found = last_files_object(texts) or last_files_object([output])
+        if isinstance(event, dict) and "type" in event:
+            events.append(event)
+    return events
+
+
+def event_text(event):
+    part = event.get("part")
+    text = part.get("text") if isinstance(part, dict) else event.get("text")
+    return text if isinstance(text, str) else None
+
+
+def parse_answer(output):
+    """The paths in the last ``{"files": [...]}`` object of the model's final text.
+
+    Returns ``(paths, parsed)``. The runtime prints JSON events: only the last
+    ``text`` event (the model's own final words) is read, never a tool's output,
+    which could hold a file's contents. Plain text with no events is read as is.
+    An empty answer or one with more than 15 paths is not valid: ``([], False)``.
+    """
+    events = runtime_events(output)
+    if events:
+        texts = [
+            t for t in (event_text(e) for e in events if e.get("type") == "text") if t
+        ]
+        text = texts[-1] if texts else ""
+    else:
+        text = output
+    found = last_files_object([text])
     if found is None:
         return [], False
     paths = []
@@ -158,6 +171,29 @@ def parse_answer(output):
     if not paths or len(paths) > ANSWER_LIMIT:
         return [], False
     return paths, True
+
+
+KNOWLEDGE_TOOL = "keeplane_knowledge_"
+
+
+def count_knowledge_calls(output):
+    """How many different knowledge tool calls the runtime's events show."""
+    calls, anonymous = set(), 0
+    stack = runtime_events(output)
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            name = value.get("tool") or value.get("name")
+            if isinstance(name, str) and name.startswith(KNOWLEDGE_TOOL):
+                key = value.get("callID") or value.get("id")
+                if key is None:
+                    anonymous += 1
+                else:
+                    calls.add(str(key))
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return len(calls) + anonymous
 
 
 def last_files_object(texts):
@@ -453,6 +489,27 @@ def stage_knowledge(source, destination):
     return destination
 
 
+def check_knowledge_commit(knowledge, base_commit):
+    """Refuse a knowledge base that wasn't built from the cases' base commit."""
+    try:
+        state = json.loads((Path(knowledge) / "state.json").read_text())
+        commit = state["commit"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise BacktestError(
+            "The knowledge base has no readable state.json commit."
+        ) from None
+    if not (
+        isinstance(commit, str)
+        and len(commit) >= 7
+        and isinstance(base_commit, str)
+        and base_commit.startswith(commit)
+    ):
+        raise BacktestError(
+            "The knowledge base was built from a different commit than the "
+            "cases' base commit; build it again at the base commit."
+        )
+
+
 def prompt_for(requirement):
     """The one prompt both conditions get. The knowledge condition adds only the
     knowledge note and the server's tools, which ``keeplane code`` supplies."""
@@ -469,6 +526,56 @@ def prompt_for(requirement):
 
 
 # ------------------------------------------------------------------ running
+
+
+def serve_check(command, env, drop, timeout=30):
+    """The knowledge server must answer MCP ``initialize`` and ``tools/list``."""
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "backtest-preflight", "version": "1"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    process = subprocess.Popen(
+        command,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
+        **privileges(drop),
+    )
+    try:
+        answer, _ = process.communicate(
+            "".join(json.dumps(r) + "\n" for r in requests), timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise BacktestError("The knowledge server did not answer in time.") from None
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(process.pid, signal.SIGKILL)
+    replies = {}
+    for line in answer.splitlines():
+        with contextlib.suppress(ValueError):
+            reply = json.loads(line)
+            if isinstance(reply, dict) and "id" in reply:
+                replies[reply["id"]] = reply
+    tools = (replies.get(2, {}).get("result") or {}).get("tools")
+    if "result" not in replies.get(1, {}) or not isinstance(tools, list) or not tools:
+        raise BacktestError(
+            "The knowledge server did not answer initialize and tools/list."
+        )
 
 
 def dollars(value):
@@ -493,6 +600,32 @@ class Runner:
             raise UsageUnavailable("`keeplane usage` failed")
         return parse_usage(out)
 
+    def preflight(self):
+        """Prove the knowledge base can be served before any case is spent on it."""
+        code, out, timed_out = run_process(
+            [*self.options.keeplane, "code", "--help", *self.profile],
+            Path.cwd(),
+            self.env,
+            60,
+            self.drop,
+        )
+        if timed_out or code != 0 or "--knowledge" not in out:
+            raise BacktestError(
+                "`keeplane code` does not offer --knowledge, so the with "
+                "condition can't use a knowledge base."
+            )
+        serve_check(
+            [
+                *self.options.keeplane,
+                "knowledge",
+                "serve",
+                "--knowledge",
+                str(self.knowledge),
+            ],
+            self.env,
+            self.drop,
+        )
+
     def run_case(self, case, condition):
         options = self.options
         record = {
@@ -509,6 +642,7 @@ class Runner:
             "cost_note": None,
             "seconds": None,
             "exit_status": None,
+            "knowledge_calls": 0,
         }
         with scratch_folder("keeplane-backtest-") as scratch:
             scratch = Path(scratch)
@@ -545,6 +679,7 @@ class Runner:
             if self.drop:
                 kill_user()
         self.add_tokens(record, usage_delta(before, after))
+        record["knowledge_calls"] = count_knowledge_calls(out)
         files, parsed = parse_answer(out)
         # The same rule as the truth: tests, docs, workflows and Markdown don't count.
         files = [f for f in files if is_scored(f)]
@@ -653,11 +788,13 @@ def run_backtest(options):
         knowledge = None
         if "with" in conditions:
             staging = stack.enter_context(scratch_folder("keeplane-knowledge-"))
+            check_knowledge_commit(options.knowledge, document.get("base_commit"))
             knowledge = stage_knowledge(options.knowledge, staging)
         runner = Runner(options, prices, knowledge)
-        if runner.drop:
-            if options.developer_home:
-                hand_over(options.developer_home)
+        if knowledge is not None:
+            runner.preflight()
+        if runner.drop and options.developer_home:
+            hand_over(options.developer_home)
         for case in document["cases"]:
             if options.max_cost is not None and spent(results["runs"]) >= Decimal(
                 str(options.max_cost)
@@ -679,6 +816,17 @@ def run_backtest(options):
                     f"exit {record['exit_status']}",
                     flush=True,
                 )
+                if options.max_cost is not None and record["cost_usd"] is None:
+                    # Fails closed: without an estimate the limit can't be kept.
+                    results["stopped"] = (
+                        f"Stopped after PR #{case['pr']} ({condition}): the cost "
+                        f"could not be estimated ({record['cost_note']}), so "
+                        "--max-cost can't be kept."
+                    )
+                    print(results["stopped"], flush=True)
+                    break
+            if results["stopped"]:
+                break
     write_results(options.out, results)
     return (options.out / "report.md").read_text()
 
@@ -696,12 +844,12 @@ def mean(values):
     return sum(values) / len(values) if values else 0.0
 
 
-def verdict(f1_with, f1_without):
+def verdict(f1_with, f1_without, n=20):
     """The sentence the report ends on. Compared as printed, to three places."""
     with_, without = round(f1_with, 3), round(f1_without, 3)
     if with_ <= without:
         return VERDICT_NO
-    numbers = {"without": f"{without:.3f}", "with_": f"{with_:.3f}"}
+    numbers = {"without": f"{without:.3f}", "with_": f"{with_:.3f}", "n": n}
     if round(with_ - without, 3) < NOISE:
         return VERDICT_NOISE.format(**numbers)
     return VERDICT_YES.format(**numbers)
@@ -765,17 +913,26 @@ def build_report(documents):
     lines = [
         "# Knowledge base backtest",
         "",
-        f"Model: {document.get('model')}. Base commit: `{document.get('base_commit')}`. "
-        f"Cutoff commit: `{document.get('cutoff_commit')}`.",
+        (
+            f"Model: {document.get('model')}. Base commit: `{document.get('base_commit')}`. "
+            f"Cutoff commit: `{document.get('cutoff_commit')}`."
+        ),
         "",
         f"n = {n}, single run. A difference of a few points is noise at this size.",
         "",
     ]
-    if paired is not None:
+    failed = [r for r in runs if r.get("exit_status") != 0]
+    if failed:
+        lines += [
+            f"{len(failed)} run{'s' if len(failed) != 1 else ''} failed, so there is no verdict.",
+            "",
+        ]
+    elif paired is not None:
         lines += [
             verdict(
                 mean(r["f1"] for r in scored["with"]),
                 mean(r["f1"] for r in scored["without"]),
+                n,
             ),
             "",
         ]
@@ -783,11 +940,19 @@ def build_report(documents):
         lines += ["Only one condition was run, so there is nothing to compare.", ""]
     if document.get("stopped"):
         lines += [document["stopped"], ""]
+    if by_condition["with"]:
+        used = sum(1 for r in by_condition["with"] if r.get("knowledge_calls"))
+        lines += [
+            f"Knowledge tools used in {used} of {len(by_condition['with'])} cases.",
+            "",
+        ]
     lines += [
         "## Totals",
         "",
-        "| Condition | Cases | Mean F1 | Mean recall | Mean precision "
-        "| Input tokens | Output tokens | Estimated cost |",
+        (
+            "| Condition | Cases | Mean F1 | Mean recall | Mean precision "
+            "| Input tokens | Output tokens | Estimated cost |"
+        ),
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for condition in present:
@@ -814,16 +979,20 @@ def build_report(documents):
             "",
             "## Knowledge base build",
             "",
-            f"The model's tokens to write the knowledge base once: "
-            f"{tokens_text(build.get('input_tokens'))} input, "
-            f"{tokens_text(build.get('output_tokens'))} output, estimated cost "
-            f"{cost_text(build.get('cost_usd'))}. It is not part of the per-case totals above.",
+            (
+                f"The model's tokens to write the knowledge base once: "
+                f"{tokens_text(build.get('input_tokens'))} input, "
+                f"{tokens_text(build.get('output_tokens'))} output, estimated cost "
+                f"{cost_text(build.get('cost_usd'))}. It is not part of the per-case totals above."
+            ),
         ]
     lines += ["", "## Per case", ""]
     lines += [
-        "| PR | Scored files | Condition | F1 | Recall | Precision | Input tokens "
-        "| Output tokens | Estimated cost | Answer |",
-        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        (
+            "| PR | Scored files | Condition | F1 | Recall | Precision | Input tokens "
+            "| Output tokens | Estimated cost | Exit | Knowledge calls | Answer |"
+        ),
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
     ]
     counts = {c["pr"]: len(c["scored_files"]) for c in document.get("cases", [])}
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
@@ -839,17 +1008,20 @@ def build_report(documents):
             f"| #{r['pr']} | {counts.get(r['pr'], '')} | {r['condition']} "
             f"| {r['f1']:.2f} | {r['recall']:.2f} | {r['precision']:.2f} "
             f"| {tokens_text(r['input_tokens'])} | {tokens_text(r['output_tokens'])} "
-            f"| {cost} | {answer} |"
+            f"| {cost} | {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
+            f"| {answer} |"
         )
     lines += [
         "",
-        "Scores compare the files the model named (at most 15) with the files the "
-        "change modified or added (not tests, docs, workflows or Markdown). A case "
-        "with no readable answer scores 0. Costs are estimates from the list price "
-        f"of {document.get('price_list_date')} (tokens times list price, never a "
-        "bill); a trailing + means some runs had no cost. Tokens come from "
-        "`keeplane usage`, so they are the model's own and may include "
-        "retries.",
+        (
+            "Scores compare the files the model named (at most 15) with the files the "
+            "change modified or added (not tests, docs, workflows or Markdown). A case "
+            "with no readable answer scores 0. Costs are estimates from the list price "
+            f"of {document.get('price_list_date')} (tokens times list price, never a "
+            "bill); a trailing + means some runs had no cost. Tokens come from "
+            "`keeplane usage`, so they are the model's own and may include "
+            "retries."
+        ),
         "",
     ]
     return "\n".join(lines)
@@ -879,7 +1051,6 @@ def run_snapshot(options):
     Path(options.usage_snapshot).write_text(
         json.dumps({m: list(v) for m, v in totals.items()})
     )
-    return None
 
 
 def build_usage(before, after, prices):
@@ -976,7 +1147,7 @@ def add_arguments(parser):
         help="The Git repo the cases come from (full history)",
     )
     parser.add_argument("--keeplane", help="The command to run (default: this CLI)")
-    parser.add_argument("--timeout", type=int, default=600, help="Seconds per case")
+    parser.add_argument("--timeout", type=int, default=300, help="Seconds per case")
     parser.add_argument("--price-list", default=str(PRICE_LIST))
     parser.add_argument(
         "--developer-home", type=Path, help="The signed-in developer's home folder"
@@ -1007,7 +1178,7 @@ DEFAULTS = {
     "max_cost": None,
     "repo": None,
     "keeplane": None,
-    "timeout": 600,
+    "timeout": 300,
     "price_list": str(PRICE_LIST),
     "developer_home": None,
     "sandbox_users": False,

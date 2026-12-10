@@ -57,6 +57,17 @@ CASES = {
     ],
     "KBT-12": ["RunTests.test_max_cost_stops_before_the_next_case"],
     "KBT-13": ["RunTests.test_no_secret_like_environment_variable_reaches_the_command"],
+    "KBT-15": [
+        "RunTests.test_failed_runs_give_no_verdict_and_show_their_exit_status",
+        "RunTests.test_the_answer_is_read_only_from_the_final_text_not_tool_output",
+    ],
+    "KBT-16": [
+        "RunTests.test_the_with_condition_needs_the_knowledge_flag_and_a_working_server",
+        "RunTests.test_a_knowledge_base_built_at_another_commit_is_refused",
+        "RunTests.test_knowledge_tool_calls_are_counted_once_per_call",
+    ],
+    "KBT-17": ["RunTests.test_max_cost_fails_closed_when_a_cost_cannot_be_estimated"],
+    "KBT-18": ["WorkflowTests.test_the_models_outside_network_is_cut_and_proven_cut"],
     "KBT-14": ["WorkflowTests.test_it_starts_only_by_hand_with_the_three_inputs"],
 }
 
@@ -152,7 +163,7 @@ class SelectionTests(unittest.TestCase):
         self.repo, self.prs, self.cutoff = make_history(self.tmp.name)
 
     def test_the_most_recent_qualifying_prs_before_the_cutoff_are_chosen(self):
-        cases, base, cutoff = sel.select_cases(self.repo, self.prs, self.cutoff)
+        cases, _base, cutoff = sel.select_cases(self.repo, self.prs, self.cutoff)
         # 8 is after the cutoff; 4 (13 files), 5 and 2 (nothing scored) are skipped.
         self.assertEqual([c["pr"] for c in cases], [7, 6, 3, 1])
         self.assertEqual(cutoff, self.cutoff)
@@ -302,6 +313,7 @@ class ScoreTests(unittest.TestCase):
             env={**os.environ, "FAKE_STATE": "/nonexistent"},
             capture_output=True,
             text=True,
+            check=False,
         ).stdout
         self.assertEqual(kb.parse_usage(out), real.parse_usage(out))
 
@@ -331,6 +343,9 @@ class VerdictTests(unittest.TestCase):
             kb.verdict(0.45, 0.40),
             "The knowledge base improved the mean F1 from 0.400 to 0.450.",
         )
+
+    def test_the_noise_sentence_names_the_number_of_cases(self):
+        self.assertIn("within the noise of 7 cases", kb.verdict(0.44, 0.40, n=7))
 
     def test_a_difference_that_rounds_away_is_not_an_improvement(self):
         self.assertEqual(kb.verdict(0.4001, 0.4), kb.VERDICT_NO)
@@ -369,9 +384,8 @@ class CaseFolderTests(unittest.TestCase):
             self.assertFalse((staged / "backtest").exists())
 
     def test_a_folder_that_is_not_a_knowledge_base_is_refused(self):
-        with TemporaryDirectory() as tmp:
-            with self.assertRaises(kb.BacktestError):
-                kb.stage_knowledge(tmp, Path(tmp) / "out")
+        with TemporaryDirectory() as tmp, self.assertRaises(kb.BacktestError):
+            kb.stage_knowledge(tmp, Path(tmp) / "out")
 
     def test_the_prompt_asks_for_no_changes_and_a_json_answer(self):
         prompt = kb.prompt_for("do the thing")
@@ -401,6 +415,7 @@ class Rehearsal:
         write(self.knowledge, "README.md", "# overview\n")
         write(self.knowledge, "components/src.md", "src\n")
         write(self.knowledge, "backtest/cases.md", self.cases_file.read_text())
+        write(self.knowledge, "state.json", json.dumps({"commit": base}))
         prices = self.root / "prices.json"
         prices.write_text(
             json.dumps(
@@ -544,7 +559,8 @@ class RunTests(unittest.TestCase):
         for seen in r.seen:
             self.assertNotIn(seen["cwd"], seen["knowledge"])
             self.assertEqual(
-                seen["knowledge_files"], ["README.md", "components/src.md"]
+                seen["knowledge_files"],
+                ["README.md", "components/src.md", "state.json"],
             )
             self.assertFalse(seen["repo_has_knowledge"])
 
@@ -592,6 +608,70 @@ class RunTests(unittest.TestCase):
         r = self.rehearse(tokens="1000000,0", max_cost="2")
         r.run()
         self.assertEqual(len(r.results["runs"]), 2)
+
+    def test_failed_runs_give_no_verdict_and_show_their_exit_status(self):
+        r = self.rehearse()
+        r.env["FAKE_EXIT"] = "3"
+        r.run()
+        report = (r.out / "report.md").read_text()
+        self.assertIn("6 runs failed, so there is no verdict.", report)
+        self.assertNotIn("The knowledge base did not", report)
+        self.assertNotIn("improved the mean F1", report)
+        self.assertIn("| Exit |", report)
+        self.assertTrue(all(x["exit_status"] == 3 for x in r.results["runs"]))
+
+    def test_the_answer_is_read_only_from_the_final_text_not_tool_output(self):
+        r = self.rehearse()
+        r.options.condition = "with"
+        r.run()
+        for run in r.results["runs"]:
+            self.assertNotIn("from_tool_output.py", run["files"])
+
+    def test_knowledge_tool_calls_are_counted_once_per_call(self):
+        r = self.rehearse()
+        r.run()
+        runs = r.results["runs"]
+        self.assertTrue(
+            all(x["knowledge_calls"] == 2 for x in runs if x["condition"] == "with")
+        )
+        self.assertTrue(
+            all(x["knowledge_calls"] == 0 for x in runs if x["condition"] == "without")
+        )
+        self.assertIn(
+            "Knowledge tools used in 3 of 3 cases.", (r.out / "report.md").read_text()
+        )
+
+    def test_the_with_condition_needs_the_knowledge_flag_and_a_working_server(self):
+        for variable in ("FAKE_NO_FLAG", "FAKE_NO_SERVER"):
+            r = self.rehearse()
+            r.env[variable] = "1"
+            with self.assertRaises(kb.BacktestError):
+                r.run()
+            self.assertFalse(r.log.exists())
+
+    def test_the_without_condition_does_not_need_the_server(self):
+        r = self.rehearse()
+        r.env["FAKE_NO_SERVER"] = "1"
+        r.options.condition = "without"
+        self.assertIsInstance(r.run(), str)
+
+    def test_a_knowledge_base_built_at_another_commit_is_refused(self):
+        r = self.rehearse()
+        write(r.knowledge, "state.json", json.dumps({"commit": "0" * 40}))
+        with self.assertRaises(kb.BacktestError):
+            r.run()
+        self.assertFalse(r.log.exists())
+        r = self.rehearse()
+        write(r.knowledge, "state.json", "{}")
+        with self.assertRaises(kb.BacktestError):
+            r.run()
+
+    def test_max_cost_fails_closed_when_a_cost_cannot_be_estimated(self):
+        r = self.rehearse(max_cost="100")
+        r.env["FAKE_SILENT"] = "1"
+        r.run()
+        self.assertEqual(len(r.results["runs"]), 1)
+        self.assertIn("could not be estimated", r.results["stopped"])
 
     def test_a_model_without_a_list_price_starts_nothing(self):
         r = self.rehearse()
@@ -666,7 +746,7 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn("## Per case", text)
         self.assertIn(
-            "| #2 | 2 | with | 1.00 | 1.00 | 1.00 | 1,000 | 200 | $0.5000 | 1 files |",
+            "| #2 | 2 | with | 1.00 | 1.00 | 1.00 | 1,000 | 200 | $0.5000 | 0 |  | 1 files |",
             text,
         )
         self.assertIn(
@@ -766,6 +846,7 @@ class CommandTests(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(done.returncode, 0)
         for option in (
@@ -798,16 +879,66 @@ class CommandTests(unittest.TestCase):
                     str(saved),
                     "--cases",
                     str(cases),
+                    "--count",
+                    "4",
                 ],
                 capture_output=True,
                 text=True,
                 cwd=ROOT,
                 env={**os.environ, "PYTHONPATH": str(ROOT)},
+                check=False,
             )
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn("Selected 4 cases", done.stdout)
             self.assertIn("Requirement characters:", done.stdout)
             self.assertEqual(len(kb.read_cases(cases)["cases"]), 4)
+
+    def test_selection_fails_loudly_with_fewer_cases_than_asked_for(self):
+        with TemporaryDirectory() as tmp:
+            repo, prs, cutoff = make_history(tmp)
+            saved = Path(tmp) / "prs.json"
+            saved.write_text(json.dumps(prs))
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "tests.support.select_backtest_cases",
+                    "--repo",
+                    str(repo),
+                    "--cutoff",
+                    cutoff,
+                    "--prs-json",
+                    str(saved),
+                    "--cases",
+                    str(Path(tmp) / "c.md"),
+                ],
+                capture_output=True,
+                text=True,
+                cwd=ROOT,
+                env={**os.environ, "PYTHONPATH": str(ROOT)},
+                check=False,
+            )
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("Only 4 pull requests qualify", done.stderr)
+            self.assertFalse((Path(tmp) / "c.md").exists())
+
+    def test_a_full_listing_means_older_pull_requests_may_be_missing(self):
+        import io
+        from unittest import mock
+
+        rows = json.dumps(
+            [{"number": 1, "title": "t", "merged_at": "x", "merge_commit_sha": "a"}]
+            * 100
+        ).encode()
+        with (
+            mock.patch.object(
+                sel.urllib.request,
+                "urlopen",
+                side_effect=lambda *a, **k: io.BytesIO(rows),
+            ),
+            self.assertRaises(kb.BacktestError),
+        ):
+            sel.fetch_prs("o/r")
 
     def test_a_bad_github_repo_name_is_refused_before_any_request(self):
         with self.assertRaises(kb.BacktestError):
@@ -915,6 +1046,31 @@ class WorkflowTests(unittest.TestCase):
         ]
         self.assertIn("matrix.condition == 'with'", build)
         self.assertIn("--commit", build)
+
+    def test_the_models_outside_network_is_cut_and_proven_cut(self):
+        text = self.TEXT
+        self.assertIn(
+            "iptables -I OUTPUT -m owner --uid-owner 65534 ! -o lo -j REJECT", text
+        )
+        self.assertIn(
+            "ip6tables -I OUTPUT -m owner --uid-owner 65534 ! -o lo -j REJECT", text
+        )
+        proof = text.split("- name: Prove the model has no outside network")[1]
+        proof = proof.split("      - name:")[0]
+        self.assertIn("--user 65534:65534", proof)
+        self.assertIn("sys.exit", proof)
+        self.assertIn("127.0.0.1", proof)
+        # Before anything the model runs.
+        for later in ("- name: Build the knowledge base", "- name: Run the cases"):
+            self.assertLess(text.index("- name: Prove the model"), text.index(later))
+
+    def test_the_cutoff_must_be_a_full_sha_and_permissions_are_per_job(self):
+        self.assertIn("40-character commit SHA", self.TEXT)
+        top = self.TEXT.split("\njobs:")[0]
+        self.assertNotIn("pull-requests", top)
+        self.assertNotIn("actions: read", top)
+        backtest = self.TEXT.split("  backtest:")[1].split("  report:")[0]
+        self.assertIn("pull-requests: read", backtest)
 
     def test_max_cost_applies_to_each_conditions_cases(self):
         job = self.TEXT.split("  backtest:")[1].split("  report:")[0]

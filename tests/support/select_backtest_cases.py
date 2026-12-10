@@ -43,7 +43,7 @@ KNOWN_NAMES = re.compile(
 
 def strip_answers(text):
     """Remove what would name the files: paths, file names, backticked text."""
-    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
     text = re.sub(r"`[^`]*`", " ", text)
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://\S+", " ", text)
@@ -132,7 +132,7 @@ def fetch_prs(slug, token=None, pages=5):
         if token:
             headers["Authorization"] = "Bearer " + token
         try:
-            with urllib.request.urlopen(  # noqa: S310 - fixed https URL
+            with urllib.request.urlopen(
                 urllib.request.Request(url, headers=headers), timeout=60
             ) as response:
                 rows = json.load(response)
@@ -155,6 +155,11 @@ def fetch_prs(slug, token=None, pages=5):
                 )
         if len(rows) < 100:
             break
+    else:
+        raise BacktestError(
+            f"The pull request listing reached its limit of {pages * 100}; "
+            "older pull requests may be missing, so the cases can't be trusted."
+        )
     return prs
 
 
@@ -170,17 +175,21 @@ def write_cases(path, cases, base, cutoff):
     lines = [
         "# Backtest cases",
         "",
-        "Chosen by rule, not by hand: the most recent pull requests merged into main "
-        f"up to the cutoff that change {MIN_FILES} to {MAX_FILES} scored files "
-        "(modified or added, not under `tests/`, `docs/` or `.github/`, not Markdown).",
+        (
+            "Chosen by rule, not by hand: the most recent pull requests merged into main "
+            f"up to the cutoff that change {MIN_FILES} to {MAX_FILES} scored files "
+            "(modified or added, not under `tests/`, `docs/` or `.github/`, not Markdown)."
+        ),
         "",
         f"- Cutoff commit: `{cutoff}`",
         f"- Base commit (parent of the earliest case; the knowledge base is built here): `{base}`",
         f"- Cases: {len(cases)}",
         "",
-        "The requirement is the pull request title without its type and scope, with "
-        "paths, file names and anything in backticks removed, at most "
-        f"{REQUIREMENT_LIMIT} characters. Check that none gives the answer away.",
+        (
+            "The requirement is the pull request title without its type and scope, with "
+            "paths, file names and anything in backticks removed, at most "
+            f"{REQUIREMENT_LIMIT} characters. Check that none gives the answer away."
+        ),
         "",
         "| PR | Merge commit | Parent commit | Requirement |",
         "| ---: | --- | --- | --- |",
@@ -241,6 +250,11 @@ def main(argv=None):
         cases, base, cutoff = select_cases(
             options.repo, prs, options.cutoff, options.count
         )
+        if len(cases) < options.count:
+            raise kb.BacktestError(
+                f"Only {len(cases)} pull requests qualify before the cutoff; "
+                f"{options.count} are needed."
+            )
     except kb.BacktestError as error:
         print(str(error), file=sys.stderr)
         return 2

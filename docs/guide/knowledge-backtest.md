@@ -47,7 +47,7 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | --- | --- | --- |
 | `model` | `claude-sonnet-5-5` | The model that writes the knowledge base and is scored |
 | `max_cost` | `20` | US dollars each condition's cases may spend; the knowledge base build is reported separately |
-| `cutoff` | the commit above | The commit the cases are chosen before |
+| `cutoff` | the commit above | The full 40-character SHA the cases are chosen before |
 
 Two jobs run in parallel, each on its own disposable preview. Both choose the
 cases by the same rule from the same pinned cutoff. The `with` job also builds
@@ -92,6 +92,30 @@ build tokens and cost, and a row per case and condition. The verdict is one of:
 - "The knowledge base improved the mean F1 from X to Y, a gain within the noise of
   20 cases from one run." when the gain is under 0.05.
 - "The knowledge base improved the mean F1 from X to Y." otherwise.
+
+## Safeguards
+
+- **No outside network for the model.** Before the build and the cases, the
+  workflow rejects every connection of the runtime's unprivileged user except
+  over loopback, then proves from a container as that user that an internet
+  address can't be reached and the preview can; the job fails otherwise. The
+  preview's own calls to the provider come from its container and are not
+  affected. The limit: the model can still reach anything else listening on the
+  runner's loopback.
+- **The knowledge base must match.** The backtest refuses a knowledge base whose
+  `state.json` commit isn't the cases' base commit.
+- **The with condition is proven before it is paid for.** Before any case it
+  checks that `keeplane code` offers `--knowledge` and that
+  `keeplane knowledge serve` answers MCP `initialize` and `tools/list`. The
+  report says how many cases used the knowledge tools.
+- **Failed runs give no verdict.** Each case's exit status is in the per-case
+  table; if any run in either condition failed or timed out (300 seconds per case
+  by default), the report says how many runs failed and gives no verdict.
+- **`--max-cost` fails closed.** If a case's cost can't be estimated, the run
+  stops and says why.
+- **Only the model's final text is read for the answer,** never a tool's output.
+- The case selection fails if fewer than 20 pull requests qualify or the 500-pull-request
+  listing limit is reached.
 
 ## Limits
 
