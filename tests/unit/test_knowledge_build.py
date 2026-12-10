@@ -75,9 +75,11 @@ class FakeModel:
 
     def __init__(self):
         self.calls = []
+        self.tokens = []
 
-    def __call__(self, system, user):
+    def __call__(self, system, user, max_tokens=None):
         self.calls.append((system, user))
+        self.tokens.append(max_tokens)
         if user.startswith(knowledge_build.FLOWS_ASK[:30]):
             return (
                 "=== overview ===\nA small shop system.\n"
@@ -130,6 +132,15 @@ def test_kb_02_components_follow_one_fixed_rule(path, name):
     assert knowledge_map.component_of(path) == name
 
 
+def test_kb_02_the_rule_version_is_recorded(repo, tmp_path):
+    folder = tmp_path / "kb"
+    knowledge_build.build(repo, folder, dry_run=True)
+    assert (
+        json.loads((folder / "state.json").read_text())["rule_version"]
+        == "components-v2"
+    )
+
+
 def test_kb_02_two_scans_of_one_commit_are_identical(repo):
     first = knowledge_map.scan(repo)
     second = knowledge_map.scan(repo)
@@ -148,33 +159,121 @@ def test_kb_02_two_scans_of_one_commit_are_identical(repo):
     ]
 
 
-def test_kb_03_only_tracked_files_and_no_secrets(tmp_path):
+PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj\n-----END RSA PRIVATE KEY-----\n"
+)
+
+
+def test_kb_03_only_committed_files_read_from_git_and_no_secrets(tmp_path):
     repo = make_repo(
         tmp_path / "r",
         {
             "app/main.py": "print('hello')\n",
             "app/.env": "TOKEN=hunter2-tracked\n",
-            "app/server.pem": "-----BEGIN PRIVATE KEY-----\n",
-            "app/credentials.json": '{"k": "tracked-credential-value"}\n',
+            "app/.env.production": "TOKEN=prod-value\n",
+            "app/server.pem": "-----BEGIN CERTIFICATE-----\n",
+            "app/id_rsa.pub": "ssh-rsa AAA\n",
+            "app/vault.kdbx": "binaryish\n",
+            "app/notes.txt": PEM,
+            "app/credential_profile.py": "def load_credential():\n    return 1\n",
+            "app/secrets_guide.md": "How we handle secrets.\n",
             "app/big.txt": "x" * (knowledge_map.MAX_FILE_BYTES + 10),
         },
     )
     write_file(repo, "app/untracked.py", "UNTRACKED_MARKER = 1\n")
     write_file(repo, ".env.local", "UNTRACKED_SECRET=1\n")
+    write_file(
+        repo, "app/main.py", "print('EDITED_NOT_COMMITTED')\n"
+    )  # uncommitted edit
     result = knowledge_map.scan(repo)
     text = knowledge_map.map_markdown(result)
     assert "untracked" not in text and ".env.local" not in text
     files = {f.path: f for f in result.components["app"].files}
-    assert files["app/.env"].status == knowledge_map.SECRET
-    assert files["app/server.pem"].status == knowledge_map.SECRET
-    assert files["app/credentials.json"].status == knowledge_map.SECRET
+    for name in (
+        "app/.env",
+        "app/.env.production",
+        "app/server.pem",
+        "app/id_rsa.pub",
+        "app/vault.kdbx",
+        "app/notes.txt",
+    ):
+        assert files[name].status == knowledge_map.SECRET, name
+    assert files["app/credential_profile.py"].status == knowledge_map.READ
+    assert files["app/secrets_guide.md"].status == knowledge_map.READ
     assert files["app/big.txt"].status == knowledge_map.LARGE
-    assert result.skipped_secrets == 3
+    assert result.skipped_secrets == 6
     sent = knowledge_build.component_prompt(result.components["app"])
-    for leaked in ("hunter2", "tracked-credential-value", "BEGIN PRIVATE", "UNTRACKED"):
+    for leaked in (
+        "hunter2",
+        "prod-value",
+        "PRIVATE KEY",
+        "MIIBOg",
+        "UNTRACKED",
+        "EDITED_NOT_COMMITTED",
+    ):
         assert leaked not in sent
-    assert "print('hello')" in sent
-    assert "not read: the name looks like a secret" in text
+    assert "print('hello')" in sent and "def load_credential" in sent
+    assert "not read: holds a secret" in text
+
+
+def test_kb_03b_a_build_can_target_an_earlier_commit(tmp_path):
+    repo = make_repo(tmp_path / "r", {"a/x.py": "OLD = 1\n"})
+    first = knowledge_map.resolve_commit(repo, "HEAD")
+    write_file(repo, "a/x.py", "NEW = 2\n")
+    write_file(repo, "b/y.py", "y = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "second")
+    old = knowledge_map.scan(repo, ref=first)
+    assert old.commit == first and list(old.components) == ["a"]
+    assert "OLD" in old.components["a"].files[0].text
+    assert list(knowledge_map.scan(repo).components) == ["a", "b"]
+    with pytest.raises(knowledge_map.MapError):
+        knowledge_map.scan(repo, ref="no-such-ref")
+
+
+def test_kb_03c_the_build_records_its_commit_in_state(repo, tmp_path):
+    folder = tmp_path / "kb"
+    result = knowledge_build.build(repo, folder, FakeModel(), "coder")
+    assert (
+        json.loads((folder / "state.json").read_text())["commit"] == result.scan.commit
+    )
+
+
+def test_kb_03d_a_big_component_is_split_by_folder_levels(tmp_path):
+    files = {"components/big/top.py": "# top\n" * 10}
+    for folder in ("alpha", "beta", "gamma"):
+        for number in range(6):
+            files["components/big/%s/m%d.py" % (folder, number)] = "x = 1\n" * 1800
+    files["components/small/s.py"] = "s = 1\n"
+    repo = make_repo(tmp_path / "r", files)
+    result = knowledge_map.scan(repo)
+    assert list(result.components) == [
+        "components-big-alpha",
+        "components-big-beta",
+        "components-big-gamma",
+        "components-big-root",
+        "components-small",
+    ]
+    assert [f.path for f in result.components["components-big-root"].files] == [
+        "components/big/top.py"
+    ]
+    assert result.components["components-big-alpha"].path == "components/big/alpha"
+    again = knowledge_map.scan(repo)
+    assert list(again.components) == list(result.components)
+    assert [c.digest for c in again.components.values()] == [
+        c.digest for c in result.components.values()
+    ]
+
+
+def test_kb_03e_a_part_that_is_still_too_big_splits_again_but_only_twice(tmp_path):
+    files = {}
+    for number in range(8):
+        files["components/big/a/b/c/d/m%d.py" % number] = "x = 1\n" * 2000
+        files["components/big/a/b/c/other%d.py" % number] = "y = 1\n" * 2000
+    repo = make_repo(tmp_path / "r", files)
+    names = list(knowledge_map.scan(repo).components)
+    assert names == ["components-big"] or all(n.count("-") <= 4 for n in names)
+    assert not any(n.startswith("components-big-a-b-c") for n in names)
 
 
 def test_kb_03_symbolic_links_are_not_followed(tmp_path):
@@ -290,10 +389,10 @@ def test_kb_07_a_failed_call_keeps_what_was_written(repo):
     folder = repo / "docs" / "knowledge"
     model = FakeModel()
 
-    def failing(system, user):
+    def failing(system, user, max_tokens=None):
         if len(model.calls) == 3:
             raise knowledge_model.ConnectionError("down")
-        return model(system, user)
+        return model(system, user, max_tokens)
 
     with pytest.raises(knowledge_model.ConnectionError):
         knowledge_build.build(repo, folder, failing, "coder")
@@ -371,7 +470,7 @@ def test_kb_10_prompts_ask_for_description_not_instructions():
 def test_kb_10_an_unusable_flows_answer_writes_nothing(repo):
     folder = repo / "docs" / "knowledge"
 
-    def bad(system, user):
+    def bad(system, user, max_tokens=None):
         if user.startswith(knowledge_build.FLOWS_ASK[:30]):
             return "Here are some flows without markers."
         return "One line.\n\nBody\n"
@@ -473,7 +572,8 @@ def test_kb_11_build_goes_through_the_gateway_and_reports_usage(
     assert len(gateway.requests) == 8
     path, headers, body = gateway.requests[0]
     assert path == "/v1/chat/completions" and body["model"] == "coder"
-    assert body["stream"] is False
+    assert body["stream"] is False and body["max_tokens"] == 1500
+    assert [r[2]["max_tokens"] for r in gateway.requests].count(3000) == 1
     assert headers["Authorization"] == "Bearer " + signed_in.access
     lowered = {k.lower(): v for k, v in headers.items()}
     assert lowered["x-keeplane-project-id"] in {

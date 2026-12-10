@@ -12,7 +12,8 @@ Run it inside a Git repo, signed in (`keeplane login`):
 keeplane knowledge build
 ```
 
-It writes `docs/knowledge/` (use `--knowledge PATH` for another folder):
+It writes `docs/knowledge/` (use `--knowledge PATH` for another folder, and
+`--commit REF` to build from a commit other than `HEAD`):
 
 | File | What it holds |
 | --- | --- |
@@ -30,19 +31,26 @@ and `state.json`.
 
 ## How it picks files and components
 
-- Only files Git tracks (`git ls-files`) are listed or read, so nothing in your
-  working folder that Git doesn't track is sent. Symbolic links and submodules are
-  left out.
-- A file over 200 KB, a file that isn't text, and a file named like a secret
-  (`.env*`, `*.key`, `*.pem`, `*credential*`, `*secret*`, and a few more) is
-  listed in the map as not read; its content is never sent. Note that this also
-  hides source files that only have `credential` or `secret` in their name.
-- Components come from one fixed rule, `components-v1`, so two builds of the same
-  commit give the same ones. A file at the top of the repo is `root`. Inside a
-  folder such as `components`, `integrations`, `deploy` or `tests`, each folder is
-  a component named `<folder>-<name>` (`components/cli` is `components-cli`).
-  Any other top-level folder is a component named after it (`.github` is
-  `github`).
+- Files are read from Git's objects at one commit, never from your working
+  folder: `--commit REF` (default `HEAD`). The text sent to the model, the hash
+  and "tracked files only" therefore agree, and uncommitted edits and untracked
+  files are never read or sent. Symbolic links and submodules are left out.
+  The commit is recorded in `state.json`.
+- A file over 200 KB and a file that isn't text are listed in the map as not
+  read. So is a file that holds a secret: one named `.env`, `.env.*`, `*.key`,
+  `*.pem`, `*.p12`, `*.pfx`, `id_rsa*` or `*.kdbx`, or whose content starts with a
+  private-key header. Its content is never sent. Source code about credentials is
+  read like any other file.
+- Components come from one fixed rule, `components-v2`, recorded in `state.json`,
+  so two builds of the same commit give the same ones. A file at the top of the
+  repo is `root`. Inside a folder such as `components`, `integrations`, `deploy`
+  or `tests`, each folder is a component named `<folder>-<name>`
+  (`components/cli` is `components-cli`). Any other top-level folder is a
+  component named after it (`.github` is `github`). A component too big for one
+  request (over 60,000 characters of file text) is split by its next folder level
+  (`components-control-plane-model-registry`), with the files directly in it as
+  `<name>-root`, and a part that is still too big is split again, up to two
+  extra levels.
 - For each component the model gets the file list and up to 60,000 characters of
   file text, README first, then source, configuration and tests, shorter files
   first and long files cut at 12,000 characters.

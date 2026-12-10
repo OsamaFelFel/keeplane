@@ -1,13 +1,17 @@
 """The code map of a repo: tracked files, grouped into components (Spec 013 K1, K2).
 
-No model is used here. Only files Git tracks are listed, so nothing from the
-working tree that Git doesn't track, such as a preview's secrets, is read.
+No model is used here. Everything is read from Git's objects at one commit
+(``git ls-tree`` and ``git cat-file``, ``--commit REF``, default HEAD), never from
+the working tree, so the text sent to a model, the hash of a component and
+"tracked files only" always agree, and nothing uncommitted is read.
 
 Git is run with a fixed argument list and no shell, with the user's and the
 system's Git configuration switched off and the file system monitor disabled,
 because a repo's own configuration can run commands (ADR 031 section 3).
-Files are never read past MAX_FILE_BYTES, and a file whose name looks like a
-secret is listed but never opened.
+Files are never read past MAX_FILE_BYTES. A file that holds a secret is listed
+but never read: one named like ``.env``, ``.env.*``, ``*.key``, ``*.pem``,
+``*.p12``, ``*.pfx``, ``id_rsa*`` or ``*.kdbx``, or whose content starts with a
+PEM private-key header. Source code about credentials is read like any other.
 
 Components are chosen by one fixed rule, RULE_VERSION, so two builds of the same
 commit give the same components (ADR 031 section 2):
@@ -21,6 +25,11 @@ commit give the same components (ADR 031 section 2):
   container belongs to a component named after the container.
 * Any other top-level folder is one component named after it, without a
   leading dot (``.github`` is ``github``).
+* A component whose text would not fit in one model request (more than
+  INPUT_CAP characters, files shortened to FILE_CAP) is split by its next folder
+  level, into ``<name>-<folder>`` components, with the files directly in it as
+  ``<name>-root``; a part that is still too big is split again, up to two
+  extra levels. A split that would give one part is not made.
 * Names are lower case: letters, digits and hyphens.
 """
 
@@ -32,7 +41,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-RULE_VERSION = "components-v1"
+RULE_VERSION = "components-v2"
 CONTAINERS = (
     "components",
     "integrations",
@@ -49,23 +58,14 @@ CONTAINERS = (
 )
 MAX_FILE_BYTES = 200 * 1024
 MAX_NAMES = 40
+INPUT_CAP = 60_000
+FILE_CAP = 12_000
+LISTING_CAP = 8_000
+SPLIT_LEVELS = 2
 SYMLINK_MODE, SUBMODULE_MODE = "120000", "160000"
 
-SECRET_SUFFIXES = (".key", ".pem", ".p12", ".pfx", ".jks", ".keystore", ".kdbx")
-SECRET_WORDS = ("credential", "secret")
-SECRET_NAMES = {
-    "id_rsa",
-    "id_dsa",
-    "id_ecdsa",
-    "id_ed25519",
-    ".netrc",
-    ".npmrc",
-    ".pypirc",
-    ".htpasswd",
-    "token",
-    "tokens",
-}
-SECRET_FOLDERS = {".ssh", ".aws", ".gnupg", "secrets"}
+SECRET_SUFFIXES = (".key", ".pem", ".p12", ".pfx", ".kdbx")
+PEM_PRIVATE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----")
 
 READ, SECRET, LARGE, BINARY, UNREADABLE = (
     "read",
@@ -75,7 +75,7 @@ READ, SECRET, LARGE, BINARY, UNREADABLE = (
     "unreadable",
 )
 NOT_READ = {
-    SECRET: "not read: the name looks like a secret",
+    SECRET: "not read: holds a secret",
     LARGE: "not read: larger than %d KB" % (MAX_FILE_BYTES // 1024),
     BINARY: "not read: not text",
     UNREADABLE: "not read: can't be opened",
@@ -100,6 +100,7 @@ class TrackedFile:
 class Component:
     name: str
     files: list
+    prefix: tuple = None  # folder parts the component starts at; None for root
 
     @property
     def path(self):
@@ -162,12 +163,19 @@ def head_commit(repo):
     return done.stdout.decode().strip() if not done.returncode else "none"
 
 
-def tracked(repo):
-    """(path, blob id) of each regular tracked file, sorted by path.
+def resolve_commit(repo, ref):
+    done = git(repo, "rev-parse", "--verify", "--quiet", str(ref) + "^{commit}")
+    if done.returncode:
+        raise MapError("Git has no commit called %s here." % ref)
+    return done.stdout.decode().strip()
+
+
+def tracked(repo, commit):
+    """(path, blob id, size) of each regular file in the commit, sorted by path.
 
     Symbolic links and submodules are left out: they could point outside the repo.
     """
-    done = git(repo, "ls-files", "-s", "-z")
+    done = git(repo, "ls-tree", "-r", "-l", "-z", "--full-tree", commit)
     if done.returncode:
         raise MapError("Git couldn't list this repo's files.")
     rows = []
@@ -175,11 +183,55 @@ def tracked(repo):
         if not entry:
             continue
         head, _, path = entry.partition("\t")
-        mode, blob, stage = head.split(" ")
-        if mode in (SYMLINK_MODE, SUBMODULE_MODE) or stage != "0":
+        mode, kind, blob, size = head.split()
+        if kind != "blob" or mode in (SYMLINK_MODE, SUBMODULE_MODE):
             continue
-        rows.append((path, blob))
+        rows.append((path, blob, int(size)))
     return sorted(set(rows))
+
+
+def blobs(repo, wanted):
+    """{blob id: bytes} for the blob ids asked for, read from Git's objects."""
+    ids = sorted(set(wanted))
+    if not ids:
+        return {}
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name in ("PATH", "HOME", "LANG", "LC_ALL", "SYSTEMROOT")
+    }
+    environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    try:
+        done = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                str(repo),
+                "cat-file",
+                "--batch",
+            ],
+            input=("\n".join(ids) + "\n").encode(),
+            capture_output=True,
+            env=environment,
+            timeout=300,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise MapError(
+            "Keeplane can't run Git here, so it can't read the repo's files."
+        ) from None
+    out, data, at = {}, done.stdout, 0
+    for blob in ids:
+        end = data.index(b"\n", at)
+        header = data[at:end].split()
+        if len(header) != 3 or header[1] != b"blob":
+            raise MapError("Git couldn't read a file of this repo.")
+        size = int(header[2])
+        out[blob] = data[end + 1 : end + 1 + size]
+        at = end + 1 + size + 1
+    return out
 
 
 def slug(text):
@@ -197,16 +249,19 @@ def component_of(path):
     return slug(top)
 
 
-def secret_like(path):
-    parts = PurePosixPath(path).parts
-    name = parts[-1].lower()
+def secret_named(path):
+    """Whether the file's name is one that holds a secret."""
+    name = PurePosixPath(path).name.lower()
     return (
-        name.startswith(".env")
+        name == ".env"
+        or name.startswith(".env.")
         or name.endswith(SECRET_SUFFIXES)
-        or name in SECRET_NAMES
-        or any(word in name for word in SECRET_WORDS)
-        or any(part.lower() in SECRET_FOLDERS for part in parts[:-1])
+        or name.startswith("id_rsa")
     )
+
+
+def holds_private_key(text):
+    return bool(PEM_PRIVATE.match(text.lstrip()[:200]))
 
 
 def python_names(text):
@@ -228,48 +283,71 @@ def python_names(text):
     return names[:MAX_NAMES]
 
 
-def opened(repo, path):
-    """The file's bytes (at most the cap and one byte more), or None if unsafe to open."""
-    full = os.path.join(repo, path)
-    try:
-        if os.path.islink(full) or not os.path.isfile(full):
-            return None
-        root = os.path.realpath(repo)
-        if os.path.commonpath([root, os.path.realpath(full)]) != root:
-            return None
-        with open(full, "rb") as handle:
-            return handle.read(MAX_FILE_BYTES + 1)
-    except (OSError, ValueError):
-        return None
-
-
-def load(repo, path, blob):
-    entry = TrackedFile(path, blob)
-    if secret_like(path):
+def load(path, blob, size, data):
+    """One file from its content in Git (``data`` is None when it wasn't fetched)."""
+    entry = TrackedFile(path, blob, size=size)
+    if secret_named(path):
         entry.status = SECRET
-        return entry
-    data = opened(repo, path)
-    if data is None:
+    elif size > MAX_FILE_BYTES:
+        entry.status = LARGE
+    elif data is None:
         entry.status = UNREADABLE
-    elif len(data) > MAX_FILE_BYTES:
-        entry.status, entry.size = LARGE, len(data)
     elif b"\0" in data[:8000]:
-        entry.status, entry.size = BINARY, len(data)
+        entry.status = BINARY
     else:
-        entry.size = len(data)
-        entry.text = data.decode("utf-8", "replace")
-        if path.endswith(".py"):
-            entry.names = python_names(entry.text)
+        text = data.decode("utf-8", "replace")
+        if holds_private_key(text):
+            entry.status = SECRET
+        else:
+            entry.text = text
+            if path.endswith(".py"):
+                entry.names = python_names(text)
     return entry
 
 
-def scan(directory, exclude=None):
-    """Group the repo's tracked files into components.
+def demand(component):
+    """About how many characters one request for the component would need, uncapped."""
+    listing = sum(len(f.path) + 25 for f in component.files)
+    content = sum(
+        len(f.path) + 12 + min(len(f.text), FILE_CAP)
+        for f in component.files
+        if f.status == READ and f.text.strip()
+    )
+    return 300 + min(LISTING_CAP, listing) + content
+
+
+def split(component, levels=SPLIT_LEVELS):
+    """The component, or its parts when it is too big for one request (see the top)."""
+    if levels == 0 or component.prefix is None or demand(component) <= INPUT_CAP:
+        return [component]
+    depth = len(component.prefix)
+    groups = {}
+    for entry in component.files:
+        parts = PurePosixPath(entry.path).parts
+        key = "root" if len(parts) == depth + 1 else slug(parts[depth])
+        groups.setdefault(key, []).append(entry)
+    if len(groups) < 2:
+        return [component]
+    parts = []
+    for key, files in sorted(groups.items()):
+        prefix = (
+            None
+            if key == "root"
+            else component.prefix + (PurePosixPath(files[0].path).parts[depth],)
+        )
+        child = Component(component.name + "-" + key, files, prefix)
+        parts += split(child, levels - 1) if prefix else [child]
+    return parts
+
+
+def scan(directory, exclude=None, ref="HEAD"):
+    """Group the repo's files at one commit into components.
 
     ``exclude`` is a folder inside the repo (the knowledge base itself): its
     files are not part of the system, so a build never changes its own input.
     """
     repo = repo_root(directory)
+    commit = resolve_commit(repo, ref)
     prefix = None
     if exclude is not None:
         try:
@@ -280,16 +358,39 @@ def scan(directory, exclude=None):
             relative = ".."
         if relative != "." and not relative.startswith(".."):
             prefix = PurePosixPath(*relative.split(os.sep)).as_posix() + "/"
+    rows = [
+        row
+        for row in tracked(repo, commit)
+        if not (prefix and row[0].startswith(prefix))
+    ]
+    fetched = blobs(
+        repo,
+        [
+            blob
+            for path, blob, size in rows
+            if size <= MAX_FILE_BYTES and not secret_named(path)
+        ],
+    )
     groups = {}
-    for path, blob in tracked(repo):
-        if prefix and path.startswith(prefix):
-            continue
-        groups.setdefault(component_of(path), []).append(load(repo, path, blob))
-    components = {
-        name: Component(name, files) for name, files in sorted(groups.items())
-    }
+    for path, blob, size in rows:
+        groups.setdefault(component_of(path), []).append(
+            load(path, blob, size, fetched.get(blob))
+        )
+    components = {}
+    for name, files in sorted(groups.items()):
+        parts = PurePosixPath(files[0].path).parts
+        top = parts[0].lower()
+        folder = (
+            (parts[:2] if top in CONTAINERS and len(parts) > 2 else parts[:1])
+            if len(parts) > 1
+            else None
+        )
+        base = Component(name, files, tuple(folder) if folder else None)
+        for part in split(base):
+            components[part.name] = part
+    components = dict(sorted(components.items()))
     skipped = sum(1 for c in components.values() for f in c.files if f.status == SECRET)
-    return Scan(head_commit(repo), components, skipped)
+    return Scan(commit, components, skipped)
 
 
 def names_text(names):

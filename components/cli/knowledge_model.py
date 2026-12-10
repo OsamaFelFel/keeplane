@@ -89,7 +89,7 @@ class Gateway:
         self.timeout = timeout
         self.counts = {}
 
-    def complete(self, system, user):
+    def complete(self, system, user, max_tokens=None):
         """The model's text for one system and one user message."""
         body = {
             "model": self.model,
@@ -104,6 +104,9 @@ class Gateway:
             body.update(request_settings.for_model(self.model))
         except settings_file.SettingsError as error:
             raise ConnectionError(str(error)) from None
+        if max_tokens is not None:
+            # Explicit, so the cost of one answer is bounded; never above the developer's own.
+            body["max_tokens"] = min(max_tokens, body.get("max_tokens", max_tokens))
         outgoing = Request(
             self.url,
             method="POST",

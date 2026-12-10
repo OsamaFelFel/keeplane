@@ -185,14 +185,14 @@ def knowledge_build_command(args):
     notify = lambda message: print(message, file=sys.stderr)  # noqa: E731
     if args.dry_run:
         result = knowledge_build.build(directory, folder, dry_run=True,
-                                       rules_pointer=args.rules_pointer)
+                                       rules_pointer=args.rules_pointer, ref=args.commit)
     else:
         with knowledge_model.connected(args.profile, args.project, args.name, args.model,
                                        args.gateway, directory, notify) as (client, report):
             try:
                 result = knowledge_build.build(directory, folder, client.complete,
                                                client.model, False, notify,
-                                               rules_pointer=args.rules_pointer)
+                                               rules_pointer=args.rules_pointer, ref=args.commit)
             finally:
                 # ADR 029: usage counted so far is reported, even if the build stopped.
                 print(report(), end="", file=sys.stderr)
@@ -261,6 +261,8 @@ def main():
                                         "choice, then the model Keeplane picks for this project")
     knowledge_build_parser.add_argument("--dry-run", action="store_true", help=(
         "Write the map and layout only; call no model and need no sign-in"))
+    knowledge_build_parser.add_argument("--commit", default="HEAD", metavar="REF", help=(
+        "Build from the files at this commit, read from Git, not the working folder"))
     knowledge_build_parser.add_argument("--rules-pointer", action="store_true", help=(
         "Write rules.md as a pointer to where this repo's agent rules are kept, "
         "instead of an empty heading for the team"))

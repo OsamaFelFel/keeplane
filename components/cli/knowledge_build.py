@@ -30,10 +30,12 @@ else:
     import knowledge_sources
 
 FORMAT = 1
-INPUT_CAP = 60_000
-LISTING_CAP = 8_000
+INPUT_CAP = knowledge_map.INPUT_CAP
+LISTING_CAP = knowledge_map.LISTING_CAP
+FILE_CAP = knowledge_map.FILE_CAP
 LISTED_PATHS = 400
-FILE_CAP = 12_000
+SUMMARY_TOKENS = 1500
+FLOWS_TOKENS = 3000
 SUMMARY_IN_FLOWS = 4_000
 MAX_FLOWS = 6
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -146,12 +148,13 @@ class Result:
         """What the command prints."""
         scan = self.scan
         out = [
-            "%d components from %d files (rule %s)%s."
+            "%d components from %d files at %s (rule %s)%s."
             % (
                 len(scan.components),
                 scan.file_count,
+                scan.commit[:10],
                 knowledge_map.RULE_VERSION,
-                ", %d with a secret-like name not read" % scan.skipped_secrets
+                ", %d holding a secret and not read" % scan.skipped_secrets
                 if scan.skipped_secrets
                 else "",
             )
@@ -393,15 +396,16 @@ def build(
     dry_run=False,
     notify=None,
     rules_pointer=False,
+    ref="HEAD",
 ):
     """Write or update the knowledge base; return a Result.
 
-    ``complete(system, user)`` is the model call (see knowledge_model.Gateway);
+    ``complete(system, user, max_tokens)`` is the model call (see knowledge_model.Gateway);
     it is not used, and may be None, for a dry run.
     """
     notify = notify or (lambda message: None)
     folder = Path(knowledge)
-    scan = knowledge_map.scan(directory, exclude=folder)
+    scan = knowledge_map.scan(directory, exclude=folder, ref=ref)
     if not scan.components:
         raise BuildError("Git tracks no files here, so there is nothing to describe.")
     state = read_state(folder)
@@ -441,11 +445,14 @@ def build(
         if not dry_run:
             if complete is None:
                 raise BuildError("No model is set up for this build.")
+            state["commit"] = scan.commit
             for number, name in enumerate(result.stale, 1):
                 notify("Summarising %s (%d of %d)" % (name, number, len(result.stale)))
                 one, body = split_summary(
                     complete(
-                        SYSTEM, COMPONENT_ASK + component_prompt(scan.components[name])
+                        SYSTEM,
+                        COMPONENT_ASK + component_prompt(scan.components[name]),
+                        SUMMARY_TOKENS,
                     )
                 )
                 write(
@@ -470,7 +477,9 @@ def build(
                         state["components"][name]["one_line"],
                         text.split("\n\n", 2)[-1],
                     )
-                overview, flows = parse_flows(complete(SYSTEM, flows_prompt(summaries)))
+                overview, flows = parse_flows(
+                    complete(SYSTEM, flows_prompt(summaries), FLOWS_TOKENS)
+                )
                 old = {row["name"] for row in state.get("flows") or []}
                 for name in old - {name for name, _, _ in flows}:
                     remove(folder / "flows" / (name + ".md"))
