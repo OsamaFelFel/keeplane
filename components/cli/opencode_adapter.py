@@ -161,7 +161,7 @@ def relay_address(value):
             and value == url.geturl())
 
 
-def check_settings(config, relay, instruction_plugin=None, knowledge=False):
+def check_settings(config, relay, instruction_plugin=None, knowledge=None):
     """Refuse runtime settings other than the reviewed gateway-only shape (D185).
 
     Exactly these keys, each with its reviewed value: one provider, `keeplane`,
@@ -182,10 +182,15 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=False):
     if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if knowledge else set()):
         raise ValueError("Runtime settings have a missing or unreviewed key.")
     if knowledge:
-        servers = config["mcp"].get("servers") if isinstance(config["mcp"], dict) else None
-        if (set(config["mcp"]) != {"servers"} or not isinstance(servers, dict)
-                or list(servers) != [knowledge_access.SERVER]
-                or not knowledge_access.entry_is_reviewed(servers[knowledge_access.SERVER])):
+        mcp = config["mcp"]
+        servers = mcp.get("servers") if isinstance(mcp, dict) else None
+        if (
+            not isinstance(mcp, dict)
+            or set(mcp) != {"servers"}
+            or not isinstance(servers, dict)
+            or list(servers) != [knowledge_access.SERVER]
+            or not knowledge_access.entry_is_reviewed(servers[knowledge_access.SERVER], knowledge)
+        ):
             raise ValueError("Runtime settings may only add Keeplane's knowledge server.")
     providers = config["providers"]
     if not isinstance(providers, dict) or list(providers) != [PROVIDER]:
@@ -349,7 +354,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 "options": instruction_snapshot,
             })
         check_settings(config, relay.url, instruction_plugin,
-                       **({} if knowledge is None else {"knowledge": True}))
+                       **({} if knowledge is None else {"knowledge": knowledge}))
         configuration = json.dumps(config, ensure_ascii=False)
         if len(configuration.encode("utf-8")) > 120 * 1024:
             raise ValueError("Serialized runtime configuration exceeds 120 KiB; choose smaller instruction files.")

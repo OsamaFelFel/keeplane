@@ -115,17 +115,33 @@ class Base:
     """The knowledge base folder, opened only through directory descriptors."""
 
     def __init__(self, path):
-        self.path = Path(path).expanduser().resolve(strict=True)
-        if not self.path.is_dir():
-            raise ValueError("The knowledge base must be a folder.")
+        # The folder is opened once, here; everything later is read below this
+        # descriptor, so swapping the folder for a link afterwards changes nothing.
+        resolved = Path(path).expanduser().resolve(strict=True)
+        try:
+            self.fd = os.open(
+                resolved, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+            )
+        except OSError:
+            raise ValueError("The knowledge base must be a folder.") from None
         for name in ("README.md", "state.json"):
-            if not (self.path / name).is_file() or (self.path / name).is_symlink():
+            try:
+                regular = stat.S_ISREG(
+                    os.stat(name, dir_fd=self.fd, follow_symlinks=False).st_mode
+                )
+            except OSError:
+                regular = False
+            if not regular:
+                os.close(self.fd)
                 raise ValueError("This folder is not a knowledge base (no %s)." % name)
+
+    def close(self):
+        os.close(self.fd)
 
     def _open(self, parts, directory):
         """A descriptor for the entry below the base; no link is ever followed."""
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
-        current = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        current = os.dup(self.fd)
         try:
             for index, part in enumerate(parts):
                 last = index == len(parts) - 1
@@ -366,6 +382,13 @@ def serve(knowledge, source=None, sink=None):
     base = Base(knowledge)
     source = source if source is not None else sys.stdin.buffer
     sink = sink if sink is not None else sys.stdout.buffer
+    try:
+        return talk_on(base, source, sink)
+    finally:
+        base.close()
+
+
+def talk_on(base, source, sink):
     for raw in lines(source):
         if raw is None:
             response = {

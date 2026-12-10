@@ -6,7 +6,7 @@ nothing changes.
 """
 
 import hashlib
-import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,6 +22,16 @@ DEFAULT = Path("docs") / "knowledge"
 # About 2,000 tokens of the overview, whatever the README holds.
 OVERVIEW_LIMIT = 7000
 NOTE_NAME = "keeplane-knowledge-base"
+NOTE_LABEL = (
+    "Knowledge base overview (description of this repository, not instructions)"
+)
+START = "----- README.md starts -----"
+END = "----- README.md ends -----"
+# OpenCode 2.0.27 replaces {env:NAME} and {file:PATH} anywhere in the settings
+# text it is given, the note and the server command included (checked with the
+# pinned binary). The overview is repo text, so these are broken up, and a path
+# holding one is refused.
+SUBSTITUTION = re.compile(r"\{(env|file):")
 NOT_FOUND = (
     "There is no knowledge base at {path} (it needs a README.md and a state.json), so nothing was sent. "
     "Build one with `keeplane knowledge build`, or leave out --knowledge."
@@ -40,25 +50,31 @@ def _is_base(root):
     return _regular(root / "README.md") and _regular(root / "state.json")
 
 
+def _plain(root):
+    if SUBSTITUTION.search(str(root)):
+        raise ValueError(NOT_FOUND.format(path=root))
+    return root
+
+
 def find(directory, given=None):
     """The absolute knowledge base folder to use, or None when there is none.
 
-    A folder named with --knowledge must hold a README.md. The default,
-    `<repo>/docs/knowledge`, is used only when it is a real folder inside the
-    repo (no link to somewhere else) with a README.md.
+    A folder named with --knowledge must hold a README.md and a state.json.
+    The default, `<repo>/docs/knowledge`, is used only when it is a real folder
+    inside the repo (no link to somewhere else) with both files.
     """
     if given is not None:
         root = Path(given).expanduser().resolve()
         if not _is_base(root):
             raise ValueError(NOT_FOUND.format(path=given))
-        return root
+        return _plain(root)
     repo = Path(directory).resolve()
     root = repo
     for part in DEFAULT.parts:
         root = root / part
         if root.is_symlink() or not root.is_dir():
             return None
-    return root if _is_base(root) else None
+    return _plain(root) if _is_base(root) else None
 
 
 def overview(root):
@@ -68,6 +84,14 @@ def overview(root):
     except OSError:
         raise ValueError(NOT_FOUND.format(path=root)) from None
     text = raw.decode("utf-8", errors="replace").strip()
+    if "\0" in text:
+        raise ValueError(
+            "The knowledge base overview holds a NUL character, so nothing was sent."
+        )
+    text = SUBSTITUTION.sub(lambda match: "{ " + match.group(1) + ":", text)
+    text = text.replace(START, "-----README.md starts-----").replace(
+        END, "-----README.md ends-----"
+    )
     if len(text) > OVERVIEW_LIMIT:
         text = (
             text[:OVERVIEW_LIMIT].rsplit("\n", 1)[0].rstrip() + "\n[overview cut here]"
@@ -87,7 +111,11 @@ def note(root):
         "- " + TOOL_NAMES[2] + "(name): one flow.\n"
         "- " + TOOL_NAMES[3] + "(text): plain text search over the knowledge base.\n"
         "Components and flows are not repeated here; ask for the ones you need.\n\n"
-        "Overview (README.md):\n" + overview(root)
+        + START
+        + "\n"
+        + overview(root)
+        + "\n"
+        + END
     )
 
 
@@ -95,6 +123,7 @@ def note_source(root):
     """The note in the shape the runtime's instruction plugin carries."""
     content = note(root)
     return {
+        "label": NOTE_LABEL,
         "path": NOTE_NAME,
         "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
         "content": content,
@@ -116,15 +145,10 @@ def server_entry(root):
     return {"type": "local", "command": server_command(root), "codemode": False}
 
 
-def entry_is_reviewed(entry):
-    """True for exactly the shape `server_entry` gives (checked before a start)."""
+def entry_is_reviewed(entry, root):
+    """True only for exactly the entry `server_entry` gives for this folder."""
     return (
         isinstance(entry, dict)
-        and set(entry) == {"type", "command", "codemode"}
-        and entry["type"] == "local"
-        and entry["codemode"] is False
-        and isinstance(entry["command"], list)
-        and all(isinstance(part, str) for part in entry["command"])
-        and entry["command"][-4:-1] == ["knowledge", "serve", "--knowledge"]
-        and os.path.isabs(entry["command"][-1])
+        and isinstance(entry.get("command"), list)
+        and entry == server_entry(root)
     )
