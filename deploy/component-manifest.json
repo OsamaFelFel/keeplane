@@ -51,7 +51,7 @@
       "optional": {
         "postgres": {
           "psycopg": "3.3.6",
-          "libpq": "18.6-r0"
+          "libpq": "18.7-r0"
         },
         "cli_sign_in": {
           "django-oauth-toolkit": "3.4.1"

@@ -31,7 +31,7 @@ docker build --target postgres -t keeplane-postgres:local \
 ```
 
 It builds the unmodified Psycopg C extension from hash-verified source and
-dynamically links Alpine libpq 18.6-r0. Compiler tools stay in the build stage.
+dynamically links Alpine libpq 18.7-r0. Compiler tools stay in the build stage.
 The image includes both driver source archives, notices and a runtime package
 inventory under `/usr/share/keeplane/`. Retain these when distributing it and
 allow replacement of the drivers. Complete native/base-image source and notice
