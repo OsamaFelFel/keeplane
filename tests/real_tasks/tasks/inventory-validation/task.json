@@ -1,0 +1,6 @@
+{
+  "id": "inventory-validation",
+  "title": "Add input validation",
+  "prompt": "inventory.py accepts any input. Add validation to Inventory.add, Inventory.remove and Inventory.count. Names: a name that is not a str raises TypeError; a name that is empty or only whitespace raises ValueError; otherwise names are treated case-insensitively with surrounding whitespace ignored, so ' Widget ' and 'widget' are the same item and items() lists the cleaned lower-case name. Quantities (add and remove): a quantity that is not an int, or is a bool, raises TypeError; an int below 1 raises ValueError. remove() of an unknown item, or of more units than are in stock, raises ValueError and leaves the stock unchanged; removing every unit takes the item out of items() entirely. Valid calls must behave as before. Make the change in inventory.py; nothing else is scored.",
+  "tests": 18
+}
