@@ -42,7 +42,9 @@ services:
       GATEWAY_ADMIN_KEY_HASH: ${GATEWAY_ADMIN_KEY_HASH}
       # Preview only: the gateway sends cloud requests, with the shared key or
       # a developer's own key, to the HTTPS fixture and trusts just its test CA.
-      SSL_CERT_FILE: /run/preview-ca/ca.pem
+      # `up.py --real-providers` sets KEEPLANE_PREVIEW_CA_FILE to the image's
+      # system bundle instead (never empty: an empty value trusts nothing).
+      SSL_CERT_FILE: ${KEEPLANE_PREVIEW_CA_FILE:-/run/preview-ca/ca.pem}
     depends_on:
       volume-init:
         condition: service_completed_successfully
@@ -129,10 +131,13 @@ services:
       PROVIDER_KEY_DIR: /provider-keys
       GATEWAY_RUNTIME_KEY_FILE: /run/secrets/gateway-runtime-key
       GATEWAY_ADMIN_KEY_FILE: /run/secrets/gateway-admin-key
-      PREVIEW_OPENAI_BASE_URL: https://cloud-provider:18443/v1
-      PREVIEW_ANTHROPIC_BASE_URL: https://cloud-provider:18443/v1
-      # Preview only: trust just the fixture's test CA (deploy/local/up.py).
-      SSL_CERT_FILE: /run/preview-ca/ca.pem
+      # `-`, not `:-`: `up.py --real-providers` sets these empty, which means
+      # each provider's own address (registration.py).
+      PREVIEW_OPENAI_BASE_URL: ${KEEPLANE_PREVIEW_OPENAI_BASE_URL-https://cloud-provider:18443/v1}
+      PREVIEW_ANTHROPIC_BASE_URL: ${KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL-https://cloud-provider:18443/v1}
+      # Preview only: trust just the fixture's test CA (deploy/local/up.py),
+      # or the system bundle with --real-providers.
+      SSL_CERT_FILE: ${KEEPLANE_PREVIEW_CA_FILE:-/run/preview-ca/ca.pem}
       # In its own folder, so the model enroller can mount only the database.
       KEEPLANE_SQLITE_PATH: /state/database/keeplane.sqlite3
     depends_on:

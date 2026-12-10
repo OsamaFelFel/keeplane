@@ -190,7 +190,31 @@ def prerequisites(verbose=False):
         )
 
 
-def prepare(port=3000, context_size=4096, runtime_port=5000):
+# Opt-in `--real-providers` / KEEPLANE_REAL_PROVIDERS=1: cloud models go to
+# OpenAI and Anthropic themselves. Empty base URLs mean each provider's own
+# address; the app and gateway trust the images' system CA bundle instead of
+# the fixture's test CA. Only non-secret values go in the .env file; the
+# provider key is never given to this launcher.
+SYSTEM_CA_FILE = "/etc/ssl/certs/ca-certificates.crt"
+REAL_PROVIDERS_NOTICE = (
+    "Real providers: cloud models go to their real providers over HTTPS and use "
+    "real keys. Enter a key in Add model or with 'keeplane keys set'; usage is billed."
+)
+
+
+def real_providers_env():
+    return (
+        "KEEPLANE_PREVIEW_OPENAI_BASE_URL=\n"
+        "KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL=\n"
+        f"KEEPLANE_PREVIEW_CA_FILE={SYSTEM_CA_FILE}\n"
+    )
+
+
+def real_providers_requested(flag, environ=os.environ):
+    return bool(flag) or environ.get("KEEPLANE_REAL_PROVIDERS", "") not in ("", "0")
+
+
+def prepare(port=3000, context_size=4096, runtime_port=5000, real_providers=False):
     if not MODEL.is_file():
         MODEL.parent.mkdir(parents=True, exist_ok=True)
         partial = MODEL.with_suffix(MODEL.suffix + ".part")
@@ -241,7 +265,8 @@ def prepare(port=3000, context_size=4096, runtime_port=5000):
         f"KEEPLANE_PORT={port}\nKEEPLANE_RUNTIME_PORT={runtime_port}\n"
         f"QWEN_CONTEXT_TOKENS={context_size}\n"
         f"GATEWAY_RUNTIME_KEY_HASH=sha256:{key_hashes['gateway-runtime-key']}\n"
-        f"GATEWAY_ADMIN_KEY_HASH=sha256:{key_hashes['gateway-admin-key']}\n",
+        f"GATEWAY_ADMIN_KEY_HASH=sha256:{key_hashes['gateway-admin-key']}\n"
+        + (real_providers_env() if real_providers else ""),
     )
 
 
@@ -423,7 +448,14 @@ def main(argv=None):
         default=5000,
         help="Loopback port of the guarded model gateway for the CLI (default: 5000)",
     )
+    parser.add_argument(
+        "--real-providers",
+        action="store_true",
+        help="Send cloud models to OpenAI and Anthropic themselves, with keys "
+        "entered in Add model or 'keeplane keys set' (or KEEPLANE_REAL_PROVIDERS=1)",
+    )
     args = parser.parse_args(argv)
+    args.real_providers = real_providers_requested(args.real_providers)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.context_size < 512:
@@ -433,10 +465,12 @@ def main(argv=None):
             "--runtime-port must be between 1 and 65535 and different from --port"
         )
     RUNTIME = Path(args.runtime_dir).expanduser().resolve()
+    if args.real_providers:
+        print(REAL_PROVIDERS_NOTICE, flush=True)
     print("Checking Python, Node.js and Docker…", flush=True)
     prerequisites(args.verbose)
     print("Preparing the demo model and local credentials…", flush=True)
-    prepare(args.port, args.context_size, args.runtime_port)
+    prepare(args.port, args.context_size, args.runtime_port, args.real_providers)
     print("Installing dependencies and building the web UI…", flush=True)
     build_admin_ui(args.verbose)
     retire_old_preview()

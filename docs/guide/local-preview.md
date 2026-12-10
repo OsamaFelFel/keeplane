@@ -145,11 +145,56 @@ between containers stay the same.
 | `--runtime-dir` / `KEEPLANE_RUNTIME_DIR` | Local credential directory | Existing legacy directory, otherwise `.keeplane/local/` |
 | `--runtime-port` | Loopback port of the guarded model gateway | `5000` |
 | `--context-size` / `QWEN_CONTEXT_TOKENS` | Bundled runner context, in tokens | `4096` |
+| `--real-providers` / `KEEPLANE_REAL_PROVIDERS=1` | Send cloud models to their real providers (see [Use real model providers](#use-real-model-providers)) | Off: the fixture provider |
 | `--verbose` | Show dependency and container build output | Off |
 
 Command-line options override environment variables. Keep using the same
 credential directory when restarting. Choosing another directory does not create
 another installation: this launcher manages one Compose project and its volumes.
+
+## Use real model providers
+
+By default, OpenAI and Anthropic models go to the fixture provider and cost
+nothing. To send them to the real providers instead:
+
+```sh
+python3 deploy/local/up.py --real-providers
+```
+
+`KEEPLANE_REAL_PROVIDERS=1` does the same. The launcher prints one line saying
+that cloud models now go to their real providers. It never asks for a key and
+accepts none as an option or environment variable.
+
+What changes: the app leaves the provider address empty, so a new OpenAI or
+Anthropic model uses `api.openai.com` or `api.anthropic.com`, and the app and
+the gateway, including the guarded gateway the CLI uses, trust the container
+images' normal CA bundle instead of the fixture's test CA. Nothing else changes:
+a provider key is still sent only over HTTPS, and Keeplane still checks a key
+with the provider before saving it.
+
+Add a key one of two ways:
+
+1. As the admin, choose **Add model**, pick OpenAI or Anthropic, and enter a
+   shared key. Developers on the project then use the model without a key of
+   their own.
+2. Add the model for developers' own keys, and each developer runs
+   `keeplane keys set --model <model> --key-stdin` and pastes their key on
+   standard input. See [provider key commands](cli-provider-key-commands.md).
+
+Where requests go: the check of a key and every task on that model go from your
+computer's Docker containers to the provider, with that key. Keeplane's own
+checks and the Qwen demo model stay local.
+
+Real requests are billed by the provider to the owner of the key. Use a key with
+a spending limit, and expect `keeplane code` to make several requests per task.
+A key the provider refuses (for example a wrong one) is refused when you save
+it.
+
+Models you added before switching keep the address they were saved with: a
+model added in fixture mode still points at the fixture, which a real-providers
+start cannot reach with the system trust, so add it again. To go back, start
+without the option; new cloud models use the fixture again. Models saved for
+real providers then fail until you delete and add them again.
 
 ## Try the application
 
