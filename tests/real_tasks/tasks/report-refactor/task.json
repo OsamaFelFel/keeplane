@@ -1,0 +1,6 @@
+{
+  "id": "report-refactor",
+  "title": "Refactor keeping behaviour",
+  "prompt": "report.py has three functions (sales_report, refund_report, stock_report) that repeat almost the same code. Refactor it so the shared logic lives in one place, for example a private helper that the three public functions call. Their names, arguments and exact output text must not change.",
+  "tests": 7
+}

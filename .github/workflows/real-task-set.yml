@@ -1,0 +1,209 @@
+name: Real task set
+
+# Runs the small set of real coding tasks (tests/real_tasks) through
+# `keeplane code` against the real-provider Docker preview, on one or more real
+# models, and records tests passed, tokens, estimated cost and time per model.
+# It spends real provider money, so it only runs when someone starts it by hand,
+# never on pull requests, pushes or a schedule, and it does nothing when the
+# repository has no provider key secret.
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: >-
+          Comma-separated model names. Default: claude-sonnet-5-5 when the
+          Anthropic secret exists, gpt-5-mini when the OpenAI one does.
+        required: false
+        default: ""
+        type: string
+      tasks:
+        description: Comma-separated task ids; empty runs all of them
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-task-set
+  cancel-in-progress: false
+
+jobs:
+  real-task-set:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+      RESULTS: ${{ runner.temp }}/real-task-results
+      DEVELOPER_HOME: ${{ runner.temp }}/real-task-home
+      # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
+      # V2 2.0.27, linux x64 baseline musl build, from npm.
+      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
+      RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
+      RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
+    steps:
+      # The only step that sees the secrets. It masks them, writes each to a
+      # file only the runner user can read and passes on file paths, never values.
+      - name: Find the provider keys
+        id: keys
+        env:
+          LIVE_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          LIVE_OPENAI_API_KEY: ${{ secrets.LIVE_OPENAI_API_KEY }}
+          REQUESTED_MODELS: ${{ inputs.models }}
+        run: |
+          set -eu
+          umask 077
+          have_anthropic=false
+          have_openai=false
+          if [ -n "$LIVE_ANTHROPIC_API_KEY" ]; then
+            echo "::add-mask::$LIVE_ANTHROPIC_API_KEY"
+            printf '%s' "$LIVE_ANTHROPIC_API_KEY" > "$RUNNER_TEMP/anthropic.key"
+            chmod 600 "$RUNNER_TEMP/anthropic.key"
+            have_anthropic=true
+          fi
+          if [ -n "$LIVE_OPENAI_API_KEY" ]; then
+            echo "::add-mask::$LIVE_OPENAI_API_KEY"
+            printf '%s' "$LIVE_OPENAI_API_KEY" > "$RUNNER_TEMP/openai.key"
+            chmod 600 "$RUNNER_TEMP/openai.key"
+            have_openai=true
+          fi
+          if [ "$have_anthropic" = false ] && [ "$have_openai" = false ]; then
+            echo "::notice title=Real task set skipped::No LIVE_ANTHROPIC_API_KEY or LIVE_OPENAI_API_KEY secret is set, so no real task was run."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          models="$REQUESTED_MODELS"
+          if [ -z "$models" ]; then
+            [ "$have_anthropic" = true ] && models="claude-sonnet-5-5"
+            if [ "$have_openai" = true ]; then
+              models="${models:+$models,}gpt-5-mini"
+            fi
+          fi
+          # Each model needs the key of its provider (claude* is Anthropic).
+          args=""
+          IFS=','
+          for model in $models; do
+            case "$model" in
+              claude*) [ "$have_anthropic" = true ] || { echo "::error::$model needs the LIVE_ANTHROPIC_API_KEY secret"; exit 1; } ;;
+              *) [ "$have_openai" = true ] || { echo "::error::$model needs the LIVE_OPENAI_API_KEY secret"; exit 1; } ;;
+            esac
+            case "$model" in
+              *[!A-Za-z0-9._:-]*) echo "::error::Model names use letters, numbers and . _ : - only"; exit 1 ;;
+            esac
+            args="$args --model $model"
+          done
+          unset IFS
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "models=$models" >> "$GITHUB_OUTPUT"
+          echo "setup_args=$args" >> "$GITHUB_OUTPUT"
+          echo "anthropic=$have_anthropic" >> "$GITHUB_OUTPUT"
+          echo "openai=$have_openai" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.keys.outputs.run == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.keys.outputs.run == 'true'
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: components/admin-ui/package-lock.json
+      - name: Start the Docker preview with real providers
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          set -o pipefail
+          mkdir -p "$RESULTS"
+          KEEPLANE_REAL_PROVIDERS=1 python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+      - name: Install Python test dependencies
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r tests/requirements.txt
+      - name: Add the models and sign a developer in
+        if: steps.keys.outputs.run == 'true'
+        env:
+          PYTHONPATH: .:components/control-plane
+          SETUP_ARGS: ${{ steps.keys.outputs.setup_args }}
+          ANTHROPIC_KEY_FILE: ${{ steps.keys.outputs.anthropic == 'true' && format('{0}/anthropic.key', runner.temp) || '' }}
+          OPENAI_KEY_FILE: ${{ steps.keys.outputs.openai == 'true' && format('{0}/openai.key', runner.temp) || '' }}
+        run: |
+          set -eu
+          # shellcheck disable=SC2086
+          .venv/bin/python -m tests.real_tasks.live_setup $SETUP_ARGS \
+            ${ANTHROPIC_KEY_FILE:+--anthropic-key-file "$ANTHROPIC_KEY_FILE"} \
+            ${OPENAI_KEY_FILE:+--openai-key-file "$OPENAI_KEY_FILE"} \
+            --home "$DEVELOPER_HOME"
+          # The tasks run without the key files: nothing below can read them.
+          rm -f "$RUNNER_TEMP/anthropic.key" "$RUNNER_TEMP/openai.key"
+      - name: Download and check the pinned coding runtime
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
+          echo "$RUNTIME_ARCHIVE_SHA256  $RUNNER_TEMP/runtime.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/runtime"
+          tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
+          echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
+      - name: Run the tasks
+        if: steps.keys.outputs.run == 'true'
+        env:
+          MODELS: ${{ steps.keys.outputs.models }}
+          TASKS: ${{ inputs.tasks }}
+        # The runtime is built for musl, so the tasks run in Alpine with
+        # libstdc++, host networking to reach the preview on loopback. No key
+        # is in this container's environment or mounted into it.
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
+            -v "$RESULTS:$RESULTS" \
+            -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
+            -e HOME="$DEVELOPER_HOME" -e RESULTS -e MODELS -e TASKS \
+            python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
+            sh -euc '
+              apk add --no-cache libstdc++ git >/dev/null
+              python -m venv /tmp/venv
+              /tmp/venv/bin/pip install --quiet pytest
+              mkdir -p "$HOME/bin"
+              ln -sf /opt/runtime/opencode "$HOME/bin/opencode"
+              export PATH="$HOME/bin:$PATH"
+              set -- --models "$MODELS" --out "$RESULTS" --python /tmp/venv/bin/python
+              if [ -n "$TASKS" ]; then set -- "$@" --tasks "$TASKS"; fi
+              python -m tests.real_tasks.run "$@"
+            '
+      - name: Show the results
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        run: |
+          if [ ! -f "$RESULTS/results.md" ]; then
+            echo "::error::The task set wrote no results"
+            exit 1
+          fi
+          cat "$RESULTS/results.md" >> "$GITHUB_STEP_SUMMARY"
+          python3 - "$RESULTS/results.md" <<'EOF'
+          import sys
+
+          text = open(sys.argv[1]).read().strip()
+          text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::notice title=Real task set results::" + text)
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        with:
+          name: real-task-set-${{ github.run_id }}
+          # Results and the CLI's own logs only: never a key or a key file.
+          path: |
+            ${{ runner.temp }}/real-task-results/results.json
+            ${{ runner.temp }}/real-task-results/results.md
+            ${{ runner.temp }}/real-task-results/logs/
+          retention-days: 30
+      - name: Remove the key files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/anthropic.key" "$RUNNER_TEMP/openai.key"
+      - name: Stop the disposable application
+        if: ${{ always() && steps.keys.outputs.run == 'true' }}
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile qwen --profile runtime down
+          fi

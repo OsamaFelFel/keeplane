@@ -1,0 +1,6 @@
+{
+  "id": "roman-numerals",
+  "title": "Implement from a docstring",
+  "prompt": "roman.py has a to_roman() function that only raises NotImplementedError. Implement it exactly as its docstring describes.",
+  "tests": 15
+}

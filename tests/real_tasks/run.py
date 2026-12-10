@@ -1,0 +1,447 @@
+"""Run the real task set through ``keeplane code`` and record what each run cost.
+
+For every model and task, one at a time: copy the task's starting repo to a
+temporary folder, ``git init`` it, read ``keeplane usage``, run
+``keeplane code --model MODEL "PROMPT"``, read ``keeplane usage`` again, then
+copy the task's hidden scoring tests in over whatever the model left and run
+pytest. Tokens are the change in the model's "This month" row of
+``keeplane usage`` (the CLI prints no machine-readable usage), so tasks must
+not run in parallel and nobody else should use the same account meanwhile.
+Cost is those tokens times the shipped list price (ADR 029).
+
+    python3 -m tests.real_tasks.run --models MODEL[,MODEL] --out DIR
+
+Results (``results.json``, ``results.md`` and one log per run) go to ``DIR``,
+which must be outside the repository. They are never committed.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+TASKS = Path(__file__).resolve().parent / "tasks"
+CLI = REPO / "components/cli/keeplane.py"
+PRICE_LIST = REPO / "components/control-plane/model_registry/prices/list-prices.json"
+# A new, harmless remote so each task is its own Keeplane project.
+REMOTE = "https://git.example.test/keeplane-real-tasks/{task}.git"
+# Environment names that may hold a credential never reach `keeplane code`.
+SECRET_NAMES = re.compile(r"api[_-]?key|secret|password|token|^live_", re.IGNORECASE)
+GRACE = 30  # Seconds the CLI gets to stop on its own after its own timeout.
+LOG_LIMIT = 200_000
+
+USAGE_TODAY = re.compile(r"^(\S+)\s+Today\s+[\d,]+\s+[\d,]+(?:\s|$)")
+USAGE_MONTH = re.compile(r"^\s*(?:(\S+)\s+)?This month\s+([\d,]+)\s+([\d,]+)(?:\s|$)")
+
+
+class UsageUnavailable(Exception):
+    """`keeplane usage` didn't give a table this runner can read."""
+
+
+def clean_environment(environ=None):
+    """The environment for `keeplane`: the caller's, without anything secret-like."""
+    environ = os.environ if environ is None else environ
+    return {k: v for k, v in environ.items() if not SECRET_NAMES.search(k)}
+
+
+def load_tasks(root=TASKS, only=None):
+    tasks = []
+    for folder in sorted(Path(root).iterdir()):
+        if not (folder / "task.json").is_file():
+            continue
+        task = json.loads((folder / "task.json").read_text())
+        task["dir"] = folder
+        tasks.append(task)
+    if only:
+        known = {t["id"] for t in tasks}
+        missing = [name for name in only if name not in known]
+        if missing:
+            raise SystemExit("Unknown task: " + ", ".join(missing))
+        tasks = [t for t in tasks if t["id"] in only]
+    return tasks
+
+
+def parse_usage(text):
+    """``{model: (input_tokens, output_tokens)}`` for this month, from the table."""
+    lines = text.splitlines()
+    if not any(line.startswith("Your usage for today") for line in lines):
+        raise UsageUnavailable("no usage heading")
+    if any("haven't used any models" in line for line in lines):
+        return {}
+    totals, current = {}, None
+    for line in lines:
+        today = USAGE_TODAY.match(line)
+        if today:
+            current = today.group(1)
+            continue
+        month = USAGE_MONTH.match(line)
+        if month and current:
+            totals[current] = (
+                int(month.group(2).replace(",", "")),
+                int(month.group(3).replace(",", "")),
+            )
+    if not totals:
+        raise UsageUnavailable("no usage rows")
+    return totals
+
+
+def usage_delta(before, after):
+    """``{model: (input, output)}`` used between two readings; None if unreadable."""
+    if before is None or after is None:
+        return None
+    delta = {}
+    for model, (tokens_in, tokens_out) in after.items():
+        old_in, old_out = before.get(model, (0, 0))
+        change = (tokens_in - old_in, tokens_out - old_out)
+        if min(change) < 0:  # The month rolled over mid-run.
+            return None
+        if any(change):
+            delta[model] = change
+    return delta
+
+
+class Prices:
+    """Per-million list prices by model name, from the shipped price list."""
+
+    def __init__(self, path=PRICE_LIST):
+        data = json.loads(Path(path).read_text())
+        self.date = data.get("date")
+        self.rows = {
+            row["model"]: (
+                Decimal(row["input_per_million"]),
+                Decimal(row["output_per_million"]),
+            )
+            for row in data["prices"]
+        }
+
+    def cost(self, model, tokens_in, tokens_out):
+        """Estimated US dollars, or None when the model has no list price."""
+        price = self.rows.get(model)
+        if price is None:
+            return None
+        return (price[0] * tokens_in + price[1] * tokens_out) / Decimal(1_000_000)
+
+
+def run_process(command, cwd, env, timeout):
+    """Run a command in its own process group; (exit code or None, output, timed out)."""
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+    )
+    try:
+        out, _ = process.communicate(timeout=timeout)
+        return process.returncode, out, False
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        out, _ = process.communicate()
+        return None, out or "", True
+
+
+def read_usage(keeplane, cwd, env, timeout=60):
+    code, out, timed_out = run_process([*keeplane, "usage"], cwd, env, timeout)
+    if timed_out or code != 0:
+        raise UsageUnavailable("`keeplane usage` failed")
+    return parse_usage(out)
+
+
+def git_init(directory, task_id):
+    base = ["git", "-C", str(directory), "-c", "init.defaultBranch=main"]
+    identity = ["-c", "user.name=Real tasks", "-c", "user.email=tasks@example.test"]
+    subprocess.run([*base, "init", "-q"], check=True, timeout=60)
+    subprocess.run(
+        [*base, "remote", "add", "origin", REMOTE.format(task=task_id)],
+        check=True,
+        timeout=60,
+    )
+    subprocess.run([*base, "add", "."], check=True, timeout=60)
+    subprocess.run(
+        [*base, *identity, "commit", "-q", "-m", "Starting point"],
+        check=True,
+        timeout=60,
+    )
+
+
+def score(work, task, python=sys.executable, timeout=180):
+    """Copy the pristine scoring tests in, run pytest, return (passed, total)."""
+    scoring = task["dir"] / "scoring"
+    for stale in work.rglob("__pycache__"):
+        shutil.rmtree(stale, ignore_errors=True)
+    # What the model left is overwritten, and nothing it added can change the run.
+    for name in ("conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml"):
+        (work / name).unlink(missing_ok=True)
+    shutil.copyfile(scoring / "hidden_tests.py", work / "test_hidden.py")
+    report = work.parent / (work.name + "-junit.xml")
+    ini = work.parent / (work.name + "-pytest.ini")
+    ini.write_text("[pytest]\n")
+    command = [
+        python,
+        "-m",
+        "pytest",
+        "-q",
+        "-c",
+        str(ini),
+        "--rootdir",
+        str(work),
+        "-p",
+        "no:cacheprovider",
+        "--noconftest",
+        "--junitxml",
+        str(report),
+        "test_hidden.py",
+    ]
+    # A bare pytest: no plugins, and nothing from the pytest or Django that
+    # started this runner.
+    env = {
+        k: v
+        for k, v in clean_environment().items()
+        if not k.startswith(("PYTEST_", "DJANGO_", "PYTHONPATH"))
+    }
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    run_process(command, work, env, timeout)
+    expected = int(task["tests"])
+    try:
+        suite = ET.parse(report).getroot()
+        suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
+        total = int(suite.get("tests"))
+        bad = sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))
+        passed = total - bad
+    except (OSError, ET.ParseError, AttributeError, TypeError, ValueError):
+        return 0, expected  # pytest never finished: nothing passed.
+    finally:
+        report.unlink(missing_ok=True)
+        ini.unlink(missing_ok=True)
+    # A collection error or deleted tests can't lower the bar.
+    return passed, max(total, expected)
+
+
+def scrub(text, environ):
+    for name, value in environ.items():
+        if SECRET_NAMES.search(name) and len(value) >= 8:
+            text = text.replace(value, "[redacted]")
+    return text[-LOG_LIMIT:]
+
+
+def run_one(task, model, options, prices):
+    """One task on one model; the record that goes into results.json."""
+    record = {
+        "task": task["id"],
+        "model": model,
+        "tests_passed": 0,
+        "tests_total": int(task["tests"]),
+        "input_tokens": None,
+        "output_tokens": None,
+        "cost_usd": None,
+        "cost_note": None,
+        "seconds": None,
+        "exit_status": None,
+        "per_model": {},
+    }
+    env = clean_environment()
+    with tempfile.TemporaryDirectory(prefix="keeplane-real-task-") as scratch:
+        work = Path(scratch) / "repo"
+        shutil.copytree(task["dir"] / "repo", work)
+        git_init(work, task["id"])
+        try:
+            before = read_usage(options.keeplane, work, env)
+        except UsageUnavailable:
+            before = None
+        started = time.monotonic()
+        code, out, timed_out = run_process(
+            [
+                *options.keeplane,
+                "code",
+                "--model",
+                model,
+                "--timeout",
+                str(options.timeout),
+                task["prompt"],
+            ],
+            work,
+            env,
+            options.timeout + GRACE,
+        )
+        record["seconds"] = round(time.monotonic() - started, 1)
+        record["exit_status"] = "timeout" if timed_out else code
+        try:
+            after = read_usage(options.keeplane, work, env)
+        except UsageUnavailable:
+            after = None
+        delta = usage_delta(before, after)
+        if delta is None:
+            record["cost_note"] = "tokens unavailable"
+        else:
+            total_in = sum(v[0] for v in delta.values())
+            total_out = sum(v[1] for v in delta.values())
+            record["input_tokens"], record["output_tokens"] = total_in, total_out
+            costs = {m: prices.cost(m, *v) for m, v in delta.items()}
+            record["per_model"] = {
+                m: {
+                    "input_tokens": v[0],
+                    "output_tokens": v[1],
+                    "cost_usd": None if costs[m] is None else str(costs[m]),
+                }
+                for m, v in delta.items()
+            }
+            if delta and all(c is not None for c in costs.values()):
+                record["cost_usd"] = str(sum(costs.values()))
+            elif delta:
+                record["cost_note"] = "no list price"
+            else:
+                record["cost_note"] = "no tokens recorded"
+                record["cost_usd"] = "0"
+        record["tests_passed"], record["tests_total"] = score(
+            work, task, options.python, options.score_timeout
+        )
+        logs = Path(options.out) / "logs"
+        logs.mkdir(exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{task['id']}--{model}.log")
+        (logs / name).write_text(scrub(out, os.environ))
+    return record
+
+
+def dollars(value):
+    return "$" + format(Decimal(value).quantize(Decimal("0.0001")), "f")
+
+
+def table(records):
+    """The markdown table of a results list."""
+    head = (
+        "| Task | Model | Tests passed | Input tokens | Output tokens "
+        "| Estimated cost | Seconds | Exit status |"
+    )
+    lines = [head, "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |"]
+    for r in records:
+        tokens = [
+            "n/a" if r[k] is None else format(r[k], ",")
+            for k in ("input_tokens", "output_tokens")
+        ]
+        if r["cost_usd"] is not None:
+            cost = dollars(r["cost_usd"])
+        else:
+            cost = r["cost_note"] or "n/a"
+        lines.append(
+            f"| {r['task']} | {r['model']} | {r['tests_passed']}/{r['tests_total']} "
+            f"| {tokens[0]} | {tokens[1]} | {cost} | {r['seconds']} "
+            f"| {r['exit_status']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def summary(records):
+    models = []
+    for r in records:
+        if r["model"] not in models:
+            models.append(r["model"])
+    lines = []
+    for model in models:
+        rows = [r for r in records if r["model"] == model]
+        passed = sum(r["tests_passed"] for r in rows)
+        total = sum(r["tests_total"] for r in rows)
+        costs = [Decimal(r["cost_usd"]) for r in rows if r["cost_usd"] is not None]
+        spent = dollars(sum(costs)) if costs else "n/a"
+        lines.append(
+            f"{model}: {passed}/{total} tests, {spent} estimated, "
+            f"{round(sum(r['seconds'] or 0 for r in rows))} s"
+        )
+    return "\n".join(lines)
+
+
+def outside_repo(path):
+    resolved = Path(path).resolve()
+    return resolved != REPO and REPO not in resolved.parents
+
+
+def write_results(out, records, prices, models):
+    out = Path(out)
+    document = {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "price_list_date": prices.date,
+        "models": models,
+        "runs": records,
+    }
+    (out / "results.json").write_text(json.dumps(document, indent=2) + "\n")
+    text = (
+        "# Real task set\n\n"
+        + table(records)
+        + "\nCosts are estimates from the list price of "
+        + str(prices.date)
+        + " (tokens times list price, never a bill).\n"
+    )
+    (out / "results.md").write_text(text)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--models", help="Comma-separated model names to run")
+    parser.add_argument("--out", help="Folder for results; must be outside the repo")
+    parser.add_argument("--tasks", help="Comma-separated task ids (default: all)")
+    parser.add_argument(
+        "--keeplane",
+        default=os.environ.get("KEEPLANE_CLI_COMMAND"),
+        help="The command to run (default: this checkout's CLI, or "
+        "$KEEPLANE_CLI_COMMAND)",
+    )
+    parser.add_argument("--timeout", type=int, default=600, help="Seconds per task")
+    parser.add_argument("--score-timeout", type=int, default=180)
+    parser.add_argument("--python", default=sys.executable, help="Python for pytest")
+    parser.add_argument("--price-list", default=str(PRICE_LIST))
+    parser.add_argument("--list", action="store_true", help="List the tasks and stop")
+    options = parser.parse_args(argv)
+    only = [t for t in (options.tasks or "").split(",") if t]
+    tasks = load_tasks(only=only)
+    if options.list:
+        for task in tasks:
+            print(f"{task['id']}\t{task['title']}\t{task['tests']} tests")
+        return 0
+    models = [m.strip() for m in (options.models or "").split(",") if m.strip()]
+    if not models or not options.out:
+        parser.error("--models and --out are required")
+    if not outside_repo(options.out):
+        parser.error("--out must be outside the repository")
+    options.out = Path(options.out)
+    options.out.mkdir(parents=True, exist_ok=True)
+    options.keeplane = (
+        shlex.split(options.keeplane)
+        if options.keeplane
+        else [sys.executable, str(CLI)]
+    )
+    prices = Prices(options.price_list)
+    records = []
+    for model in models:
+        for task in tasks:
+            print(f"== {task['id']} on {model}", flush=True)
+            records.append(run_one(task, model, options, prices))
+            write_results(options.out, records, prices, models)
+            last = records[-1]
+            print(
+                f"   {last['tests_passed']}/{last['tests_total']} tests, "
+                f"{last['seconds']} s, exit {last['exit_status']}",
+                flush=True,
+            )
+    print(table(records))
+    print(summary(records))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
