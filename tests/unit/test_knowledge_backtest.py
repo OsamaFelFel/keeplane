@@ -873,18 +873,23 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(f"      {name}:", trigger)
             self.assertRegex(trigger, rf"default: \"?{default}\"?\n")
 
-    def test_each_secret_is_named_once_per_job_in_its_first_step_and_masked(self):
-        self.assertEqual(self.TEXT.count("secrets.LIVE_ANTHROPIC_API_KEY"), 2)
-        for job in ("  prepare:", "  backtest:"):
-            body = self.TEXT.split(job)[1]
-            first_step = body.split("- uses:")[0]
-            self.assertIn("secrets.LIVE_ANTHROPIC_API_KEY", first_step)
-            self.assertIn("::add-mask::", first_step)
-            self.assertIn("chmod 600", first_step)
-        self.assertNotIn("secrets.", self.TEXT.split("  report:")[1])
+    def test_the_secret_is_named_once_in_the_first_step_and_masked(self):
+        self.assertEqual(self.TEXT.count("secrets."), 1)
+        first_step = self.TEXT.split("  backtest:")[1].split("- uses:")[0]
+        self.assertIn("secrets.LIVE_ANTHROPIC_API_KEY", first_step)
+        self.assertIn("::add-mask::", first_step)
+        self.assertIn("chmod 600", first_step)
+        self.assertIn("::notice", first_step)
         self.assertNotIn("LIVE_OPENAI", self.TEXT)
+        self.assertNotIn("secrets.", self.TEXT.split("  report:")[1])
 
-    def test_the_workflow_never_puts_a_key_in_an_artifact_or_gives_one_to_the_run(self):
+    def test_nothing_unverified_is_used_and_the_pins_are_the_proven_ones(self):
+        self.assertNotIn("download-artifact", self.TEXT)
+        for action in self.TEXT.split("uses: ")[1:]:
+            self.assertRegex(action, r"^[\w./-]+@[0-9a-f]{40} # v")
+        self.assertIn("gh run download", self.TEXT)
+
+    def test_the_run_gets_no_key_and_no_artifact_holds_one(self):
         for upload in self.TEXT.split("actions/upload-artifact")[1:]:
             block = upload.split("retention-days")[0]
             self.assertNotIn("anthropic.key", block)
@@ -903,27 +908,42 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("condition: [with, without]", job)
         self.assertIn("KEEPLANE_REAL_PROVIDERS=1", job)
         self.assertIn("grep -qi 'real provider'", job)
-        self.assertIn("needs: prepare", job)
         self.assertIn("--condition", job)
+        self.assertIn("select_backtest_cases", job)
+        build = job.split("- name: Build the knowledge base")[1].split("      - name:")[
+            0
+        ]
+        self.assertIn("matrix.condition == 'with'", build)
+        self.assertIn("--commit", build)
 
-    def test_the_report_job_writes_the_log_and_the_summary_and_uploads_inputs(self):
+    def test_max_cost_applies_to_each_conditions_cases(self):
+        job = self.TEXT.split("  backtest:")[1].split("  report:")[0]
+        self.assertIn('--max-cost "$MAX_COST"', job)
+        self.assertNotIn("/ 2", self.TEXT)
+
+    def test_the_report_job_compares_the_cases_then_writes_log_summary_and_artifact(
+        self,
+    ):
         job = self.TEXT.split("  report:")[1]
+        self.assertIn("needs: backtest", job)
+        self.assertIn("actions: read", job)
+        self.assertIn("sha256sum", job)
+        self.assertIn("chose different cases", job)
         self.assertIn("--report", job)
-        self.assertIn("GITHUB_STEP_SUMMARY", job)
         self.assertIn("--build-usage", job)
+        self.assertIn("GITHUB_STEP_SUMMARY", job)
         for needed in ("report.md", "cases.md", "knowledge"):
             self.assertIn(needed, job)
 
     def test_models_are_always_removed_before_the_preview_stops(self):
-        for job in ("  prepare:", "  backtest:"):
-            body = self.TEXT.split(job)[1].split("\n  report:")[0]
-            self.assertLess(
-                body.index("- name: Remove the models"),
-                body.index("- name: Stop the disposable"),
-            )
-            step = body.split("- name: Remove the models")[1].split("- name:")[0]
-            self.assertIn("always()", step)
-            self.assertIn("--teardown", step)
+        body = self.TEXT.split("  backtest:")[1].split("\n  report:")[0]
+        self.assertLess(
+            body.index("- name: Remove the models"),
+            body.index("- name: Stop the disposable"),
+        )
+        step = body.split("- name: Remove the models")[1].split("- name:")[0]
+        self.assertIn("always()", step)
+        self.assertIn("--teardown", step)
 
     def test_the_pinned_runtime_and_a_token_for_the_pull_request_list(self):
         self.assertIn(

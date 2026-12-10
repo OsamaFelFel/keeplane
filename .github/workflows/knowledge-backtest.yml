@@ -6,9 +6,10 @@ name: Knowledge base backtest
 # per case with no history, which files each change touched, once with and once
 # without the knowledge base. It spends real provider money, so it only runs when
 # someone starts it by hand, never on pull requests, pushes or a schedule, and it
-# does nothing when the repository has no provider key secret. The build's cost is
-# reported but not counted against max_cost, which is split between the two
-# conditions.
+# does nothing when the repository has no provider key secret. Two parallel jobs
+# select the same cases by the same rule and pinned cutoff; the with job also
+# builds the knowledge base. max_cost applies to each condition's cases; the
+# build's cost is reported separately.
 
 on:
   workflow_dispatch:
@@ -19,7 +20,7 @@ on:
         default: claude-sonnet-5-5
         type: string
       max_cost:
-        description: Estimated US dollars the two conditions may spend together (the build is not counted)
+        description: Estimated US dollars each condition's cases may spend (the knowledge base build is reported separately)
         required: false
         default: "20"
         type: string
@@ -32,6 +33,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: read
 
 concurrency:
   group: knowledge-backtest
@@ -46,13 +48,15 @@ env:
   KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
 
 jobs:
-  # Chooses the cases and builds the knowledge base at the base commit.
-  prepare:
+  # One job per condition, in parallel, each on its own preview. Both choose the
+  # cases the same way; only the with job builds and uses the knowledge base.
+  backtest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    outputs:
-      run: ${{ steps.keys.outputs.run }}
-      model: ${{ steps.keys.outputs.model }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        condition: [with, without]
     steps:
       # The only step that sees the secret. It masks it, writes it to a file only
       # the runner user can read and passes on the file's path, never the value.
@@ -82,6 +86,7 @@ jobs:
           {
             echo "INPUTS=$RUNNER_TEMP/backtest-inputs"
             echo "RESULTS=$RUNNER_TEMP/backtest-results"
+            echo "UPLOAD=$RUNNER_TEMP/backtest-upload"
             echo "DEVELOPER_HOME=$RUNNER_TEMP/backtest-home"
             echo "STATE_FILE=$RUNNER_TEMP/backtest-state.json"
           } >> "$GITHUB_ENV"
@@ -113,7 +118,7 @@ jobs:
           CUTOFF: ${{ inputs.cutoff }}
         run: |
           set -eu
-          mkdir -p "$INPUTS" "$RESULTS"
+          mkdir -p "$INPUTS" "$RESULTS" "$UPLOAD"
           PYTHONPATH=. python3 -m tests.support.select_backtest_cases \
             --cutoff "$CUTOFF" --cases "$INPUTS/cases.md" | tee "$RESULTS/selection.log"
           base=$(PYTHONPATH=. python3 -c 'import sys; from components.cli import knowledge_backtest as kb; print(kb.read_cases(sys.argv[1])["base_commit"])' "$INPUTS/cases.md")
@@ -159,7 +164,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
           echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
       - name: Build the knowledge base
-        if: steps.keys.outputs.run == 'true'
+        if: ${{ steps.keys.outputs.run == 'true' && matrix.condition == 'with' }}
         env:
           MODEL: ${{ steps.keys.outputs.model }}
         # The build reads the base commit's files from Git objects (--commit) in a
@@ -205,119 +210,12 @@ jobs:
               cp -R /out/knowledge /root/inputs/knowledge
               chmod -R a+rX /root/inputs
             '
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
-        with:
-          name: backtest-inputs-${{ github.run_id }}
-          # The cases, the knowledge base and the build's usage only: never a key.
-          path: |
-            ${{ runner.temp }}/backtest-inputs/cases.md
-            ${{ runner.temp }}/backtest-inputs/knowledge/
-            ${{ runner.temp }}/backtest-inputs/build-usage-before.json
-            ${{ runner.temp }}/backtest-inputs/build-usage-after.json
-          retention-days: 30
-          if-no-files-found: error
-      # Always runs: removes the model (and with it the billed key) and the
-      # developer the setup created, even when the build failed.
-      - name: Remove the models and the developer
-        if: ${{ always() && steps.keys.outputs.run == 'true' }}
-        env:
-          PYTHONPATH: .:components/control-plane
-        run: |
-          if [ -f "$STATE_FILE" ]; then
-            .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" --teardown
-          fi
-      - name: Remove the key file
-        if: always()
-        run: rm -f "$RUNNER_TEMP/anthropic.key"
-      - name: Stop the disposable application
-        if: ${{ always() && steps.keys.outputs.run == 'true' }}
-        run: |
-          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
-            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
-              --profile qwen --profile runtime down
-          fi
-
-  # One job per condition, each with its own preview, in parallel.
-  backtest:
-    needs: prepare
-    if: ${{ needs.prepare.outputs.run == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        condition: [with, without]
-    steps:
-      - name: Find the provider key
-        id: keys
-        env:
-          LIVE_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
-          REQUESTED_COST: ${{ inputs.max_cost }}
-        run: |
-          set -eu
-          umask 077
-          case "$REQUESTED_COST" in
-            ""|*[!0-9.]*) echo "::error::max_cost is a number of US dollars"; exit 1 ;;
-          esac
-          {
-            echo "INPUTS=$RUNNER_TEMP/backtest-inputs"
-            echo "RESULTS=$RUNNER_TEMP/backtest-results"
-            echo "DEVELOPER_HOME=$RUNNER_TEMP/backtest-home"
-            echo "STATE_FILE=$RUNNER_TEMP/backtest-state.json"
-            echo "MAX_EACH=$(python3 -c 'import sys; from decimal import Decimal; print(Decimal(sys.argv[1]) / 2)' "$REQUESTED_COST")"
-          } >> "$GITHUB_ENV"
-          echo "::add-mask::$LIVE_ANTHROPIC_API_KEY"
-          printf '%s' "$LIVE_ANTHROPIC_API_KEY" > "$RUNNER_TEMP/anthropic.key"
-          chmod 600 "$RUNNER_TEMP/anthropic.key"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22.22.2
-          cache: npm
-          cache-dependency-path: components/admin-ui/package-lock.json
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: backtest-inputs-${{ github.run_id }}
-          path: ${{ runner.temp }}/backtest-inputs
-      - name: Start the Docker preview with real providers
-        run: |
-          set -o pipefail
-          mkdir -p "$RESULTS"
-          KEEPLANE_REAL_PROVIDERS=1 python3 deploy/local/up.py | tee "$RESULTS/startup.log"
-          if ! grep -qi 'real provider' "$RESULTS/startup.log"; then
-            echo "::error::The preview did not start in real-provider mode"
-            exit 1
-          fi
-      - name: Install Python test dependencies
-        run: |
-          python3 -m venv .venv
-          .venv/bin/pip install -r tests/requirements.txt
-      - name: Add the model and sign a developer in
-        env:
-          PYTHONPATH: .:components/control-plane
-          MODEL: ${{ needs.prepare.outputs.model }}
-        run: |
-          set -eu
-          .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" \
-            --model "$MODEL" --anthropic-key-file "$RUNNER_TEMP/anthropic.key" \
-            --home "$DEVELOPER_HOME"
-          # The cases run without the key file: nothing below can read it.
-          rm -f "$RUNNER_TEMP/anthropic.key"
-      - name: Download and check the pinned coding runtime
-        run: |
-          curl --fail --location --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
-          echo "$RUNTIME_ARCHIVE_SHA256  $RUNNER_TEMP/runtime.tgz" | sha256sum --check
-          mkdir "$RUNNER_TEMP/runtime"
-          tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
-          echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
       - name: Run the cases
+        if: steps.keys.outputs.run == 'true'
         env:
-          MODEL: ${{ needs.prepare.outputs.model }}
+          MODEL: ${{ steps.keys.outputs.model }}
           CONDITION: ${{ matrix.condition }}
+          MAX_COST: ${{ inputs.max_cost }}
         # The runtime is built for musl, so the cases run in Alpine with host
         # networking to reach the preview. The container is root only to set
         # things up: `keeplane code` and the runtime run as uid/gid 65534 with no
@@ -334,7 +232,7 @@ jobs:
             -v "$RESULTS:/root/results" \
             -v "$INPUTS:/root/inputs:ro" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
-            -e DEVELOPER_HOME -e MODEL -e CONDITION -e MAX_EACH -e PYTHONDONTWRITEBYTECODE=1 \
+            -e DEVELOPER_HOME -e MODEL -e CONDITION -e MAX_COST -e PYTHONDONTWRITEBYTECODE=1 \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
@@ -348,24 +246,42 @@ jobs:
               python /opt/cli/knowledge_backtest.py \
                 --cases /root/inputs/cases.md --knowledge /root/inputs/knowledge \
                 --repo /root/src --model "$MODEL" --condition "$CONDITION" \
-                --max-cost "$MAX_EACH" --out /root/results/run \
+                --max-cost "$MAX_COST" --out /root/results/run \
                 --price-list /root/src/components/control-plane/model_registry/prices/list-prices.json \
                 --keeplane "python /opt/cli/keeplane.py" \
                 --developer-home "$DEVELOPER_HOME" --sandbox-users
             '
+      - name: Show and collect the results
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        env:
+          CONDITION: ${{ matrix.condition }}
+        run: |
+          set -eu
+          if [ ! -f "$RESULTS/run/report.md" ]; then
+            echo "::error::The run wrote no results"
+            exit 1
+          fi
+          cat "$RESULTS/run/report.md"
+          mkdir -p "$UPLOAD"
+          cp "$RESULTS/run/results.json" "$RESULTS/run/report.md" "$INPUTS/cases.md" "$UPLOAD/"
+          cp -R "$RESULTS/run/logs" "$UPLOAD/logs"
+          if [ "$CONDITION" = with ]; then
+            cp "$INPUTS/build-usage-before.json" "$INPUTS/build-usage-after.json" "$UPLOAD/"
+            cp -R "$INPUTS/knowledge" "$UPLOAD/knowledge"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         with:
-          name: backtest-results-${{ matrix.condition }}-${{ github.run_id }}
-          # Results and the CLI's own logs only: never a key or a key file.
-          path: |
-            ${{ runner.temp }}/backtest-results/run/results.json
-            ${{ runner.temp }}/backtest-results/run/report.md
-            ${{ runner.temp }}/backtest-results/run/logs/
+          name: backtest-${{ matrix.condition }}-${{ github.run_id }}
+          # Results, the CLI's own logs, the cases and (with) the knowledge base
+          # and the build's usage only: never a key or a key file.
+          path: ${{ runner.temp }}/backtest-upload
           retention-days: 30
           if-no-files-found: error
+      # Always runs: removes the model (and with it the billed key) and the
+      # developer the setup created, even when the build or the cases failed.
       - name: Remove the models and the developer
-        if: ${{ always() }}
+        if: ${{ always() && steps.keys.outputs.run == 'true' }}
         env:
           PYTHONPATH: .:components/control-plane
         run: |
@@ -376,7 +292,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/anthropic.key"
       - name: Stop the disposable application
-        if: ${{ always() }}
+        if: ${{ always() && steps.keys.outputs.run == 'true' }}
         run: |
           if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
             docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
@@ -385,48 +301,68 @@ jobs:
 
   # Combines both conditions into the report. It never sees a secret.
   report:
-    needs: [prepare, backtest]
-    if: ${{ !cancelled() && needs.prepare.outputs.run == 'true' && needs.prepare.result == 'success' }}
+    needs: backtest
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: backtest-*-${{ github.run_id }}
-          path: ${{ runner.temp }}/parts
       - name: Write the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BACKTEST_RESULT: ${{ needs.backtest.result }}
         run: |
           set -eu
           parts="$RUNNER_TEMP/parts"
           out="$RUNNER_TEMP/knowledge-backtest"
-          mkdir -p "$out"
+          mkdir -p "$parts" "$out"
+          for condition in with without; do
+            gh run download "$GITHUB_RUN_ID" -n "backtest-$condition-$GITHUB_RUN_ID" -D "$parts/$condition" || true
+          done
           set --
           for condition in with without; do
-            file="$parts/backtest-results-$condition-$GITHUB_RUN_ID/results.json"
-            if [ -f "$file" ]; then set -- "$@" "$file"; fi
+            if [ -f "$parts/$condition/results.json" ]; then set -- "$@" "$parts/$condition/results.json"; fi
           done
           if [ "$#" -eq 0 ]; then
+            if [ "$BACKTEST_RESULT" = success ]; then
+              echo "::notice title=Knowledge base backtest::No results: the key secret is not set."
+              exit 0
+            fi
             echo "::error::No condition wrote results"
             exit 1
           fi
-          inputs="$parts/backtest-inputs-$GITHUB_RUN_ID"
-          python3 components/cli/knowledge_backtest.py --report "$@" \
-            --build-usage "$inputs/build-usage-before.json" "$inputs/build-usage-after.json" \
-            --price-list components/control-plane/model_registry/prices/list-prices.json \
-            --out "$out"
-          cp "$inputs/cases.md" "$out/cases.md"
-          cp -R "$inputs/knowledge" "$out/knowledge"
+          # Both jobs must have chosen the same cases.
+          if [ -f "$parts/with/cases.md" ] && [ -f "$parts/without/cases.md" ]; then
+            if [ "$(sha256sum < "$parts/with/cases.md")" != "$(sha256sum < "$parts/without/cases.md")" ]; then
+              echo "::error::The two jobs chose different cases, so the scores can't be compared"
+              exit 1
+            fi
+          fi
+          if [ -f "$parts/with/build-usage-after.json" ]; then
+            python3 components/cli/knowledge_backtest.py --report "$@" \
+              --build-usage "$parts/with/build-usage-before.json" "$parts/with/build-usage-after.json" \
+              --price-list components/control-plane/model_registry/prices/list-prices.json \
+              --out "$out"
+          else
+            python3 components/cli/knowledge_backtest.py --report "$@" \
+              --price-list components/control-plane/model_registry/prices/list-prices.json \
+              --out "$out"
+          fi
+          for condition in with without; do
+            if [ -f "$parts/$condition/cases.md" ]; then cp "$parts/$condition/cases.md" "$out/cases.md"; fi
+          done
+          if [ -d "$parts/with/knowledge" ]; then cp -R "$parts/with/knowledge" "$out/knowledge"; fi
           cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: knowledge-backtest-${{ github.run_id }}
           # The report, the combined results, the cases and the knowledge base.
-          path: |
-            ${{ runner.temp }}/knowledge-backtest/report.md
-            ${{ runner.temp }}/knowledge-backtest/results.json
-            ${{ runner.temp }}/knowledge-backtest/cases.md
-            ${{ runner.temp }}/knowledge-backtest/knowledge/
+          path: ${{ runner.temp }}/knowledge-backtest
           retention-days: 30
+          if-no-files-found: ignore

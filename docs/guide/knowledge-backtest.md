@@ -46,18 +46,21 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `model` | `claude-sonnet-5-5` | The model that writes the knowledge base and is scored |
-| `max_cost` | `20` | US dollars the two conditions may spend together (split in two); the build is not counted |
+| `max_cost` | `20` | US dollars each condition's cases may spend; the knowledge base build is reported separately |
 | `cutoff` | the commit above | The commit the cases are chosen before |
 
-The workflow chooses the cases, builds the knowledge base at the base commit
-(the parent of the earliest case) with `keeplane knowledge build --commit`, then
-runs the with and without conditions in parallel, each on its own disposable
-preview. The coding runtime and `keeplane code` run as an unprivileged user with
-no key in their environment and no Docker socket; the provider key lives only in
-the first step of each job, in a private file that is deleted before the cases
-run. A final job combines both results into `report.md`, prints it in the job
-log and the run summary, and uploads the report, the combined results, the cases
-file and the knowledge base as one artifact (never a key).
+Two jobs run in parallel, each on its own disposable preview. Both choose the
+cases by the same rule from the same pinned cutoff. The `with` job also builds
+the knowledge base at the base commit (the parent of the earliest case) with
+`keeplane knowledge build --commit` and runs the with condition; the `without`
+job runs the baseline. Each prints its results in its job log and uploads them.
+The coding runtime and `keeplane code` run as an unprivileged user with no key
+in their environment and no Docker socket; the provider key lives only in the
+first step of each job, in a private file that is deleted before the cases run.
+A final job downloads both results, fails if the two jobs chose different cases
+(it compares the cases files' hashes), writes `report.md`, prints it in the job
+log and the run summary, and uploads the report, the combined results, the
+cases file and the knowledge base as one artifact (never a key).
 
 ## Run it yourself
 
