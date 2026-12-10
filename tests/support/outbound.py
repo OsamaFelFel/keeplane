@@ -376,6 +376,11 @@ CLI_CALL_SITES = {
         {"coding-runtime"},
         "Starts the coding runtime with its own outbound features off and only the usage relay as a provider",
     ),
+    "knowledge_backtest.py": (
+        {"subprocess"},
+        {"coding-runtime"},
+        "Runs `keeplane code` and `keeplane usage` as child processes, and git and tar to export each case's files; the backtest has no connection of its own",
+    ),
     "usage_relay.py": (
         {"http.client", "socket", "socketserver", "ssl"},
         {"usage-relay", "gateway"},
@@ -396,6 +401,8 @@ CLI_CALL_SITES = {
 # Every full address written in CLI code. None: never contacted as written.
 CLI_ADDRESS_LITERALS = {
     "http://127.0.0.1:": None,  # start of the loopback sign-in redirect
+    # The backtest's case folders name this remote only to be one project; never contacted.
+    "https://git.example.test/keeplane-backtest/repo.git": None,
 }
 
 # What `keeplane code` sets so the coding runtime (OpenCode V2 2.0.27) makes
