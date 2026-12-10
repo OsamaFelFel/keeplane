@@ -348,7 +348,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 "package": instruction_plugin,
                 "options": instruction_snapshot,
             })
-        check_settings(config, relay.url, instruction_plugin, knowledge is not None)
+        check_settings(config, relay.url, instruction_plugin,
+                       **({} if knowledge is None else {"knowledge": True}))
         configuration = json.dumps(config, ensure_ascii=False)
         if len(configuration.encode("utf-8")) > 120 * 1024:
             raise ValueError("Serialized runtime configuration exceeds 120 KiB; choose smaller instruction files.")

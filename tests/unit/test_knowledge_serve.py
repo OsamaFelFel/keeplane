@@ -472,8 +472,8 @@ def test_kns_12_the_note_comes_before_instruction_files(tmp_path, monkeypatch, b
     )
     [package] = [row for row in config["plugins"] if not isinstance(row, str)]
     assert [row["path"] for row in package["options"]["sources"]] == [
-        "AGENTS.md",
         knowledge_access.NOTE_NAME,
+        "AGENTS.md",
     ]
 
 
