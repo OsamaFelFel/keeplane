@@ -192,7 +192,7 @@ jobs:
               set -- --models "$MODELS" --out /root/results \
                 --python /opt/score-venv/bin/python \
                 --keeplane "python /opt/cli/keeplane.py" \
-                --developer-home "$DEVELOPER_HOME"
+                --developer-home "$DEVELOPER_HOME" --sandbox-users
               if [ -n "$TASKS" ]; then set -- "$@" --tasks "$TASKS"; fi
               python -m tests.real_tasks.run "$@"
             '

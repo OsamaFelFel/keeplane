@@ -23,3 +23,5 @@ Run with `.venv/bin/python -m pytest tests/unit/test_real_task_set.py`.
 | RT-11 | Set up with a server that is plain `http` away from this machine, an unpriced model, or a preview whose provider address is not empty or cannot be read. | Setup stops before a key is sent. |
 | RT-12 | Tear down with nothing registered, twice. | Both succeed and change nothing. |
 | RT-13 | Read the workflow. | Manual start only; each secret named once in the first step, masked, private file, notice when absent; real-provider mode must be confirmed; the tasks get no key, no Docker socket and a read-only checkout; the models and developer are always removed before the preview stops; the artifact holds no key. |
+| RT-14 | Run as root without `--sandbox-users` or `--keep-privileges`, or pass `--sandbox-users` as a normal user. | The runner stops with a message and starts nothing; users are only dropped and killed when the container is declared. |
+| RT-15 | Swap a task's scratch folder for a link. | The failed removal is logged and the run goes on. |

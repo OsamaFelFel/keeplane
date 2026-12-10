@@ -16,6 +16,7 @@ which must be outside the repository. They are never committed.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -166,7 +167,27 @@ def privileges(drop, uid=UNPRIVILEGED):
 
 
 def should_drop(options):
-    return os.geteuid() == 0 and not options.keep_privileges
+    """Drop to the sandbox users only when told this is the disposable container."""
+    return os.geteuid() == 0 and options.sandbox_users and not options.keep_privileges
+
+
+@contextlib.contextmanager
+def scratch_folder(prefix):
+    """A temporary folder; a failure to remove it is logged, never raised.
+
+    The model can swap its folder for a link or leave it unremovable. That must
+    not stop the rest of the run.
+    """
+    folder = tempfile.mkdtemp(prefix=prefix)
+    try:
+        yield folder
+    finally:
+        try:
+            if os.path.islink(folder):
+                raise OSError("the folder was replaced by a link")
+            shutil.rmtree(folder)
+        except OSError as error:
+            print(f"Could not remove {folder}: {error}", file=sys.stderr, flush=True)
 
 
 def hand_over(path, uid=UNPRIVILEGED):
@@ -308,7 +329,7 @@ def score(work, task, python=sys.executable, timeout=180, drop=False):
     # Root reads the working copy only through paths that are real directories
     # all the way down from its scratch folder, and never follows a link.
     sources = {n: read_source(str(work.parent), work.name, n) for n in names}
-    with tempfile.TemporaryDirectory(prefix="keeplane-score-") as scratch:
+    with scratch_folder("keeplane-score-") as scratch:
         scratch = Path(scratch)
         fresh = scratch / "run"
         fresh.mkdir()
@@ -390,7 +411,7 @@ def run_one(task, model, options, prices):
     }
     drop = should_drop(options)
     env = cli_environment(options)
-    with tempfile.TemporaryDirectory(prefix="keeplane-real-task-") as scratch:
+    with scratch_folder("keeplane-real-task-") as scratch:
         work = Path(scratch) / "repo"
         shutil.copytree(task["dir"] / "repo", work)
         git_init(work, task["id"])
@@ -547,9 +568,16 @@ def main(argv=None):
         help="The signed-in developer's home folder (HOME for the CLI)",
     )
     parser.add_argument(
+        "--sandbox-users",
+        action="store_true",
+        help="Say this is a disposable container: as root, run the CLI as uid "
+        "65534 and scoring as 65533, and kill every process of those users "
+        "after each task. Never use it on a machine with other users.",
+    )
+    parser.add_argument(
         "--keep-privileges",
         action="store_true",
-        help="As root, don't run the CLI and scoring as uid 65534 (rehearsals only)",
+        help="As root, run everything as root (rehearsals with the fake command)",
     )
     parser.add_argument("--price-list", default=str(PRICE_LIST))
     parser.add_argument("--list", action="store_true", help="List the tasks and stop")
@@ -565,6 +593,16 @@ def main(argv=None):
         parser.error("--models and --out are required")
     if not outside_repo(options.out):
         parser.error("--out must be outside the repository")
+    if options.sandbox_users and options.keep_privileges:
+        parser.error("--sandbox-users and --keep-privileges exclude each other")
+    if options.sandbox_users and os.geteuid() != 0:
+        parser.error("--sandbox-users needs root, in the disposable container")
+    if os.geteuid() == 0 and not (options.sandbox_users or options.keep_privileges):
+        parser.error(
+            "Running as root: pass --sandbox-users inside the disposable "
+            "container (it kills every process of uid 65534 and 65533), or "
+            "--keep-privileges to run everything as root for a rehearsal"
+        )
     bad = [m for m in models if not MODEL_NAME.fullmatch(m)]
     if bad:
         parser.error("Model names start with a letter or digit: " + ", ".join(bad))

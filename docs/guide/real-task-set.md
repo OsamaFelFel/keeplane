@@ -94,6 +94,14 @@ checkout (with the hidden tests, the reference solutions and the preview's
 credentials) is mounted read-only where that user cannot read it, the container
 has no Docker socket, and `keeplane code` never has a key in its environment.
 
+`--sandbox-users` is for the disposable container only. As root it runs the CLI
+as uid 65534 and scoring as 65533 and **kills every process of those two users**
+after each task, so never use it on a machine with other users or other work.
+As root without it (or `--keep-privileges`, which runs everything as root for a
+rehearsal with the fake command) the runner stops with a message. A scratch
+folder the model swapped for a link or left unremovable is logged and skipped,
+and the run goes on.
+
 ## How scoring is protected
 
 After the run, every process the model's user still has is killed, so nothing it

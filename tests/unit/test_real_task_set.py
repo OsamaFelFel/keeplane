@@ -265,7 +265,7 @@ class FakeKeeplaneRunTests(unittest.TestCase):
             }
             return real(*args, **kwargs)
 
-        options = mock.Mock(keep_privileges=False)
+        options = mock.Mock(keep_privileges=False, sandbox_users=True)
         with mock.patch("os.geteuid", return_value=0):
             self.assertTrue(run.should_drop(options))
         with (
@@ -346,6 +346,7 @@ class FakeKeeplaneRunTests(unittest.TestCase):
                 f"{sys.executable} {FAKE}",
                 "--timeout",
                 "60",
+                "--sandbox-users",
             ]
             environment = {
                 "FAKE_KEEPLANE_STATE": str(self.state),
@@ -366,6 +367,47 @@ class FakeKeeplaneRunTests(unittest.TestCase):
             (work / "chunks.py").unlink()
             (work / "chunks.py").symlink_to("/etc/hostname")
             self.assertEqual(run.score(work, task)[0], 0)
+
+    def test_users_are_only_dropped_and_killed_when_the_container_is_declared(self):
+        for sandbox, keep, root, expected in (
+            (True, False, True, True),
+            (False, False, True, False),
+            (True, True, True, False),
+            (True, False, False, False),
+        ):
+            options = mock.Mock(sandbox_users=sandbox, keep_privileges=keep)
+            with mock.patch("os.geteuid", return_value=0 if root else 1000):
+                self.assertEqual(run.should_drop(options), expected)
+
+    def test_as_root_the_runner_refuses_without_saying_where_it_is(self):
+        base = ["--models", "gpt-5-mini", "--out", str(self.out)]
+        with (
+            mock.patch("os.geteuid", return_value=0),
+            mock.patch("sys.stderr") as err,
+            self.assertRaises(SystemExit),
+        ):
+            run.main(base)
+        written = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("--sandbox-users", written)
+        self.assertFalse(self.out.exists())
+        with (
+            mock.patch("os.geteuid", return_value=1000),
+            mock.patch("sys.stderr"),
+            self.assertRaises(SystemExit),
+        ):
+            run.main([*base, "--sandbox-users"])
+
+    def test_a_scratch_folder_swapped_for_a_link_is_logged_not_raised(self):
+        target = Path(self.scratch.name) / "elsewhere"
+        target.mkdir()
+        with mock.patch("sys.stderr") as err:
+            with run.scratch_folder("keeplane-test-") as folder:
+                shutil.rmtree(folder)
+                os.symlink(target, folder)
+            os.unlink(folder)
+        written = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("Could not remove", written)
+        self.assertTrue(target.is_dir())
 
     def test_an_output_folder_inside_the_repo_is_refused(self):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
