@@ -13,6 +13,9 @@ Run with `.venv/bin/python -m pytest tests/unit/test_real_task_set.py`.
 | RT-04 | Run a model with a list price and one without. | The priced model gets tokens times its list price; a model with no price stops the run before any task starts. |
 | RT-05 | Run a task whose run recorded no tokens. | The cost is empty with the note "no tokens recorded", never $0. |
 | RT-06 | Leave a `pytest.py`, `json.py` or `conftest.py` that fakes a perfect score, or a symlinked source file, in the working copy. | They are not used: the score is what the untouched code earns. |
+| RT-06b | Replace the working copy with a link to the reference solution, or put a link in the path above it. | The source files count as missing; nothing is read through the link. |
+| RT-06c | Leave a background process (even in its own session) that rewrites the scoring run's junit report. As root only. | Every process of the CLI's user is killed before scoring, scoring runs as a different user, and the score is what the untouched code earns. |
+| RT-06d | Let the CLI leave a detached background process. As root only. | No process of that user is left after the task. |
 | RT-07 | Overwrite the scoring test inside the working copy. | The pristine test is used; the score is unchanged. |
 | RT-08 | Run as root. | `keeplane` and the scoring run as uid and gid 65534 with no extra groups. |
 | RT-09 | Let a run fail, or hang past its time. | It is recorded with its exit status or `timeout`; the other tasks still run. |

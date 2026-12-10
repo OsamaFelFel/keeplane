@@ -6,7 +6,7 @@ It speaks only what the runner uses: ``usage`` prints the real usage table
 the model's total. ``FAKE_KEEPLANE_STATE`` names the state file;
 ``FAKE_KEEPLANE_MODE`` is ``solve`` (default), ``nothing``, ``tamper`` (also
 overwrites the scoring test), ``hang``, ``fail``, ``no-usage``, ``silent`` (answers but records no
-tokens) or ``shadow`` (leaves a pytest.py and json.py that write a perfect
+tokens), ``leave`` (solves, and leaves a detached background process) or ``shadow`` (leaves a pytest.py and json.py that write a perfect
 score, and fixes nothing). No network,
 no model.
 """
@@ -14,6 +14,7 @@ no model.
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -71,6 +72,14 @@ def main(argv):
         return 2
     model = argv[argv.index("--model") + 1]
     prompt = argv[-1]
+    if mode == "leave":
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(600)"],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     if mode == "hang":
         time.sleep(600)
     if mode == "fail":

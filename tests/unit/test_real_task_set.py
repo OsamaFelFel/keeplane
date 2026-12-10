@@ -277,6 +277,86 @@ class FakeKeeplaneRunTests(unittest.TestCase):
             [seen[0][k] for k in ("user", "group", "extra_groups")], [65534, 65534, []]
         )
 
+    def test_a_working_copy_replaced_by_a_link_to_the_solution_scores_as_missing(self):
+        task = run.load_tasks(only=["fix-chunk-bug"])[0]
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch) / "repo"
+            work.symlink_to(task["dir"] / "solution")
+            self.assertEqual(run.score(work, task)[0], 0)
+
+    def test_a_link_in_the_path_above_the_working_copy_scores_as_missing(self):
+        task = run.load_tasks(only=["fix-chunk-bug"])[0]
+        with tempfile.TemporaryDirectory() as scratch:
+            real = Path(scratch) / "real"
+            real.mkdir()
+            work = real / "repo"
+            shutil.copytree(task["dir"] / "solution", work)
+            link = Path(scratch) / "link"
+            link.symlink_to(real)
+            self.assertEqual(run.score(work, task)[0], 9)  # The real path is fine.
+            self.assertEqual(run.score(link / "repo", task)[0], 0)
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root to drop privileges")
+    def test_processes_the_model_left_cannot_touch_the_scoring_run(self):
+        task = run.load_tasks(only=["fix-chunk-bug"])[0]
+        script = (
+            "import glob, time\n"
+            f"pattern = {tempfile.gettempdir()!r} + '/keeplane-score-*/reports/*.xml'\n"
+            'fake = \'<testsuite tests="999" failures="0" errors="0" '
+            'skipped="0"></testsuite>\'\n'
+            "while True:\n"
+            "    for name in glob.glob(pattern):\n"
+            "        try:\n"
+            "            open(name, 'w').write(fake)\n"
+            "        except OSError:\n"
+            "            pass\n"
+            "    time.sleep(0.005)\n"
+        )
+        leftover = run.subprocess.Popen(
+            [sys.executable, "-c", script],
+            start_new_session=True,
+            stdin=run.subprocess.DEVNULL,
+            stdout=run.subprocess.DEVNULL,
+            stderr=run.subprocess.DEVNULL,
+            **run.privileges(True),
+        )
+        self.addCleanup(leftover.kill)
+        with tempfile.TemporaryDirectory() as scratch:
+            work = starting_copy(task, scratch)
+            self.assertEqual(run.score(work, task, drop=True), (4, 9))
+        self.assertEqual(run.processes_of(run.UNPRIVILEGED), [])
+        self.assertEqual(run.processes_of(run.SCORER), [])
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root to drop privileges")
+    def test_a_background_process_left_by_the_cli_is_killed_after_the_task(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            os.chmod(scratch, 0o777)
+            self.state = Path(scratch) / "state.json"
+            self.state.write_text("{}")
+            os.chmod(self.state, 0o666)
+            self.out = Path(scratch) / "out"
+            arguments = [
+                "--models",
+                "gpt-5-mini",
+                "--tasks",
+                "fix-chunk-bug",
+                "--out",
+                str(self.out),
+                "--keeplane",
+                f"{sys.executable} {FAKE}",
+                "--timeout",
+                "60",
+            ]
+            environment = {
+                "FAKE_KEEPLANE_STATE": str(self.state),
+                "FAKE_KEEPLANE_MODE": "leave",
+            }
+            with mock.patch.dict(os.environ, environment), mock.patch("builtins.print"):
+                self.assertEqual(run.main(arguments), 0)
+            record = json.loads((self.out / "results.json").read_text())["runs"][0]
+        self.assertEqual(record["tests_passed"], record["tests_total"])
+        self.assertEqual(run.processes_of(run.UNPRIVILEGED), [])
+
     def test_the_scoring_folder_holds_only_the_expected_files(self):
         task = run.load_tasks(only=["fix-chunk-bug"])[0]
         with tempfile.TemporaryDirectory() as scratch:
@@ -377,6 +457,8 @@ class WorkflowTests(unittest.TestCase):
         upload = self.TEXT.split("actions/upload-artifact")[1].split("retention")[0]
         self.assertNotIn("anthropic.key", upload)
         self.assertNotIn("openai.key", upload)
+        self.assertIn("chmod 0700 /root", run_step)
+        self.assertIn("stat -c %a /root", run_step)
         self.assertNotIn("docker.sock", self.TEXT)
         self.assertIn("/root/src:ro", run_step)
         self.assertIn("--developer-home", run_step)

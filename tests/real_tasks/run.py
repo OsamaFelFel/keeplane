@@ -23,6 +23,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -43,7 +44,8 @@ SECRET_NAMES = re.compile(r"api[_-]?key|secret|password|token|^live_", re.IGNORE
 GRACE = 30  # Seconds the CLI gets to stop on its own after its own timeout.
 LOG_LIMIT = 200_000
 REPORT_LIMIT = 1_000_000  # Bytes of junit XML read back from a scoring run.
-UNPRIVILEGED = 65534
+UNPRIVILEGED = 65534  # The CLI, the runtime and whatever the model starts.
+SCORER = 65533  # Scoring only: a uid the model's processes never had.
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 
 USAGE_TODAY = re.compile(r"^(\S+)\s+Today\s+[\d,]+\s+[\d,]+(?:\s|$)")
@@ -156,24 +158,93 @@ class Prices:
         return (price[0] * tokens_in + price[1] * tokens_out) / Decimal(1_000_000)
 
 
-def privileges(drop):
-    """Arguments that run a child as uid/gid 65534 with no extra groups."""
+def privileges(drop, uid=UNPRIVILEGED):
+    """Arguments that run a child as the given uid/gid with no extra groups."""
     if not drop:
         return {}
-    return {"user": UNPRIVILEGED, "group": UNPRIVILEGED, "extra_groups": []}
+    return {"user": uid, "group": uid, "extra_groups": []}
 
 
 def should_drop(options):
     return os.geteuid() == 0 and not options.keep_privileges
 
 
-def hand_over(path):
-    """Give a folder and everything in it to the unprivileged user."""
+def hand_over(path, uid=UNPRIVILEGED):
+    """Give a folder and everything in it to an unprivileged user."""
     for item in (path, *path.rglob("*")):
-        os.chown(item, UNPRIVILEGED, UNPRIVILEGED, follow_symlinks=False)
+        os.chown(item, uid, uid, follow_symlinks=False)
 
 
-def run_process(command, cwd, env, timeout, drop=False):
+def processes_of(uid):
+    """The pids of live (not zombie) processes whose real uid is ``uid``."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            status = (entry / "status").read_text()
+        except OSError:
+            continue
+        fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+        state = fields.get("State", "").strip()
+        owner = fields.get("Uid", "").split()
+        if owner and owner[0] == str(uid) and not state.startswith("Z"):
+            found.append(int(entry.name))
+    return found
+
+
+def kill_user(uid, seconds=15):
+    """Kill every process of ``uid`` (as ``uid``: ``kill(-1)``), until none is left.
+
+    A model's tool call can leave a process behind, even in its own session.
+    Nothing it started may outlive the task, and none may be running while its
+    files are read or the work is scored.
+    """
+    deadline = time.monotonic() + seconds
+    while processes_of(uid):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Processes of uid {uid} would not stop")
+        subprocess.run(
+            [sys.executable, "-c", "import os, signal; os.kill(-1, signal.SIGKILL)"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+            check=False,
+            **privileges(True, uid),
+        )
+        time.sleep(0.05)
+
+
+def read_source(root, folder, name, limit=1_000_000):
+    """The bytes of ``root/folder/name`` or None, never following a link.
+
+    ``root`` and ``folder`` must be real directories (not symlinks) and ``name``
+    a regular file, each opened with O_NOFOLLOW, so a path the model controls
+    can't send a root-owned read somewhere else.
+    """
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    opened = []
+    try:
+        for target, parent in ((root, None), (folder, 0), (name, 1)):
+            extra = os.O_DIRECTORY if parent is None or parent == 0 else os.O_NONBLOCK
+            descriptor = os.open(
+                target,
+                flags | extra,
+                dir_fd=None if parent is None else opened[parent],
+            )
+            opened.append(descriptor)
+        info = os.fstat(opened[2])
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        return os.read(opened[2], limit + 1)
+    except OSError:
+        return None
+    finally:
+        for descriptor in opened:
+            os.close(descriptor)
+
+
+def run_process(command, cwd, env, timeout, drop=False, uid=UNPRIVILEGED):
     """Run a command in its own process group; (exit code or None, output, timed out)."""
     process = subprocess.Popen(
         command,
@@ -185,7 +256,7 @@ def run_process(command, cwd, env, timeout, drop=False):
         text=True,
         errors="replace",
         start_new_session=True,
-        **privileges(drop),
+        **privileges(drop, uid),
     )
     try:
         out, _ = process.communicate(timeout=timeout)
@@ -232,14 +303,18 @@ def score(work, task, python=sys.executable, timeout=180, drop=False):
     """
     expected = int(task["tests"])
     names = sorted(p.name for p in (task["dir"] / "solution").iterdir() if p.is_file())
+    if drop:
+        kill_user(UNPRIVILEGED)  # Nothing the model started is still running.
+    # Root reads the working copy only through paths that are real directories
+    # all the way down from its scratch folder, and never follows a link.
+    sources = {n: read_source(str(work.parent), work.name, n) for n in names}
     with tempfile.TemporaryDirectory(prefix="keeplane-score-") as scratch:
         scratch = Path(scratch)
         fresh = scratch / "run"
         fresh.mkdir()
-        for name in names:
-            source = work / name
-            if source.is_file() and not source.is_symlink():
-                shutil.copyfile(source, fresh / name)
+        for name, data in sources.items():
+            if data is not None:
+                (fresh / name).write_bytes(data)
         shutil.copyfile(
             task["dir"] / "scoring/hidden_tests.py", fresh / "test_hidden.py"
         )
@@ -249,7 +324,7 @@ def score(work, task, python=sys.executable, timeout=180, drop=False):
         reports.mkdir()
         report = reports / (secrets.token_hex(8) + ".xml")
         if drop:
-            hand_over(scratch)
+            hand_over(scratch, SCORER)  # A different user from the model's.
         command = [
             python,
             "-I",
@@ -273,11 +348,14 @@ def score(work, task, python=sys.executable, timeout=180, drop=False):
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
         }
-        run_process(command, fresh, env, timeout, drop)
+        run_process(command, fresh, env, timeout, drop, SCORER)
+        if drop:
+            kill_user(SCORER)
         try:
-            if report.stat().st_size > REPORT_LIMIT:
-                raise ValueError("report too large")
-            suite = ET.parse(report).getroot()
+            raw = read_source(str(scratch), "reports", report.name, REPORT_LIMIT)
+            if raw is None:
+                raise ValueError("no report")
+            suite = ET.fromstring(raw)
             suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
             total = int(suite.get("tests"))
             bad = sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))

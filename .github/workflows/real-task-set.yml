@@ -179,6 +179,9 @@ jobs:
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
+              # The checkout lives under /root: nobody else may even look in.
+              chmod 0700 /root
+              [ "$(stat -c %a /root)" = 700 ] && [ "$(stat -c %u /root)" = 0 ]
               python -m venv /opt/score-venv
               /opt/score-venv/bin/pip install --quiet pytest
               mkdir /opt/cli

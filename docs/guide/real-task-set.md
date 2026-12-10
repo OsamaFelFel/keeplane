@@ -96,9 +96,13 @@ has no Docker socket, and `keeplane code` never has a key in its environment.
 
 ## How scoring is protected
 
-After the run, pytest runs in a fresh folder that holds only the task's source
-file (copied from the working copy) and the pristine hidden tests, as the
-unprivileged user and with `python -I`, so a `pytest.py`, `conftest.py` or
+After the run, every process the model's user still has is killed, so nothing it
+started can outlive the task. The runner then reads the task's source file as
+root only through real directories, never following a link (a working copy
+swapped for a link to somewhere else counts as missing), and pytest runs in a
+fresh folder that holds only the task's source
+file (copied from the working copy) and the pristine hidden tests, as a
+second unprivileged user (uid 65533) the model never ran as, with `python -I`, so a `pytest.py`, `conftest.py` or
 `json.py` the model left cannot take the place of the test tools. The runner
 never runs git or tests inside the working copy after the model has finished.
 
