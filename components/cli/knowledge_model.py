@@ -1,0 +1,217 @@
+"""Ask a model through the Keeplane gateway for one answer at a time (Spec 013 K1).
+
+`keeplane knowledge build` reaches the gateway the way `keeplane code` does
+(ADR 030, ADR 031 section 3): with the developer's sign-in as the bearer, the
+repo's project in the ``X-Keeplane-Project-ID`` header, the gateway address the
+server gave at sign-in (or ``--gateway``), and a model the server's project
+policy allows. The model comes from ``--model`` or, with none, from the same
+choice as a coding turn: the developer's ``keeplane use`` switch, else the
+server's task-model route. The gateway checks project and model policy on every
+request. Usage is counted from each answer and reported like a coding turn
+(ADR 029), even when the build stops part way.
+"""
+
+import json
+from contextlib import contextmanager
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
+
+if __package__:
+    from . import (
+        coding,
+        project_identity,
+        request_settings,
+        settings_file,
+        usage,
+        usage_relay,
+    )
+    from .credential_profile import ProfileError, opened
+    from .project_registration import register
+    from .server_connection import (
+        ConnectionError,
+        NoRedirects,
+        SignInExpired,
+        Unreachable,
+        account,
+        gateway_endpoint,
+        models,
+    )
+else:
+    import coding
+    import project_identity
+    import request_settings
+    import settings_file
+    import usage
+    import usage_relay
+    from credential_profile import ProfileError, opened
+    from project_registration import register
+    from server_connection import (
+        ConnectionError,
+        NoRedirects,
+        SignInExpired,
+        Unreachable,
+        account,
+        gateway_endpoint,
+        models,
+    )
+
+ANSWER_LIMIT = 8 * 1024 * 1024
+GATEWAY_DOWN = (
+    "Keeplane's gateway can't be reached right now. What was already written "
+    "is kept; run the build again in a few minutes to carry on."
+)
+MODEL_DOWN = (
+    "{model} is unavailable right now. What was already written is kept; run "
+    "the build again in a few minutes, or choose another allowed model with "
+    "--model."
+)
+TOO_BIG = (
+    "{model} refused a request as too big for its context. Choose a model with a "
+    "larger context with --model."
+)
+REFUSED = (
+    "The gateway refused the request for {model}. Run `keeplane models` to see "
+    "the models this project allows."
+)
+BAD_ANSWER = (
+    "The model's answer wasn't in the expected shape, so nothing was written for it."
+)
+
+
+class Gateway:
+    """One signed-in way to ask the gateway's chat route; counts every answer's tokens."""
+
+    def __init__(self, gateway, project_id, token, model, timeout=300):
+        self.url = gateway_endpoint(gateway) + "/chat/completions"
+        self.project_id = project_id
+        self.token = token
+        self.model = model
+        self.timeout = timeout
+        self.counts = {}
+
+    def complete(self, system, user, max_tokens=None):
+        """The model's text for one system and one user message."""
+        body = {
+            "model": self.model,
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        # The developer's own settings for this model (Spec 004 ST26), as `code` sends them.
+        try:
+            body.update(request_settings.for_model(self.model))
+        except settings_file.SettingsError as error:
+            raise ConnectionError(str(error)) from None
+        if max_tokens is not None:
+            # Explicit, so the cost of one answer is bounded; never above the developer's own.
+            body["max_tokens"] = min(max_tokens, body.get("max_tokens", max_tokens))
+        outgoing = Request(
+            self.url,
+            method="POST",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "X-Keeplane-Project-ID": self.project_id,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        )
+        # No ambient proxy or redirect can carry the credential elsewhere.
+        opener = build_opener(ProxyHandler({}), NoRedirects())
+        try:
+            with opener.open(outgoing, timeout=self.timeout) as answer:
+                raw = answer.read(ANSWER_LIMIT + 1)
+        except HTTPError as error:
+            try:
+                text = error.read(4096).decode("utf-8", "replace").lower()
+            finally:
+                error.close()
+            raise self.refusal(error.code, text) from None
+        except (URLError, OSError):
+            raise Unreachable(GATEWAY_DOWN) from None
+        if len(raw) > ANSWER_LIMIT:
+            raise ConnectionError(BAD_ANSWER)
+        try:
+            data = json.loads(raw)
+            text = data["choices"][0]["message"]["content"]
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+            raise ConnectionError(BAD_ANSWER) from None
+        self.count(data.get("usage"))
+        return text
+
+    def refusal(self, status, text):
+        if status == 401:
+            return SignInExpired()
+        if any(sign in text for sign in coding.CONTEXT_SIGNS):
+            return ConnectionError(TOO_BIG.format(model=self.model), status)
+        if status == 429 or status >= 500:
+            return ConnectionError(MODEL_DOWN.format(model=self.model), status)
+        return ConnectionError(REFUSED.format(model=self.model), status)
+
+    def count(self, used):
+        row = self.counts.setdefault(self.model, dict.fromkeys(usage_relay.COUNTS, 0))
+        row["requests"] += 1
+        found = usage_relay.tokens(used)
+        if found is None:
+            row["requests_without_usage"] += 1
+        else:
+            row["input_tokens"] += found[0]
+            row["output_tokens"] += found[1]
+
+
+@contextmanager
+def connected(profile_path, project_id, name, model, gateway, directory, notify):
+    """Sign in checks as `keeplane code` makes them; yield a Gateway and its report.
+
+    The yielded ``report()`` sends the usage counted so far and returns a warning
+    line ("" when none), like a coding turn's (ADR 029).
+    """
+    project = project_identity.resolve(directory, project_id, name)
+    if gateway is not None:
+        gateway = gateway_endpoint(gateway)
+    with opened(profile_path) as profile:
+        credential = profile.load()
+        if gateway is None:
+            saved = getattr(credential, "gateway", None)
+            if not saved:
+                raise ConnectionError(coding.NO_GATEWAY)
+            gateway = gateway_endpoint(saved)
+        secrets = (credential.access_token, credential.refresh_token)
+
+        def say(message):
+            for secret in secrets:
+                message = message.replace(secret, "[redacted]")
+            notify(message)
+
+        actor = account(credential.issuer, credential.access_token)
+        if actor["id"] != credential.actor_id:
+            raise ProfileError("The server account changed; sign in again.")
+        register(credential.issuer, project.id, project.name, credential.access_token)
+        catalog = models(credential.issuer, project.id, credential.access_token)
+        if not catalog["models"]:
+            raise ConnectionError(coding.NO_MODELS)
+        allowed = {row["id"] for row in catalog["models"]}
+        if model is None:
+            model = coding.routed_model(
+                credential.issuer, project.id, credential.access_token, allowed, say
+            )
+        else:
+            if model not in allowed:
+                raise ConnectionError(coding.NOT_ALLOWED)
+            model = coding.chosen_model(
+                credential.issuer, project.id, model, credential.access_token, say
+            )
+        if model not in allowed:
+            raise ConnectionError(coding.NOT_ALLOWED)
+        client = Gateway(gateway, project.id, credential.access_token, model)
+
+        def report():
+            return usage.report_turn(
+                credential.issuer, project.id, credential.access_token, client.counts
+            )
+
+        yield client, report

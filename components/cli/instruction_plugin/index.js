@@ -7,11 +7,11 @@ export default {
     const { directory, sources } = context.options
     const hook = await context.session.hook("context", input => {
       if (context.location.directory !== directory) throw new Error("Instruction directory changed")
-      for (const { path, sha256, content } of sources) {
+      for (const { path, sha256, content, label } of sources) {
         if (createHash("sha256").update(content, "utf8").digest("hex") !== sha256) {
           throw new Error("Instruction snapshot changed")
         }
-        input.system.push({ type: "text", text: `Repository instruction: ${path} (SHA-256 ${sha256})\n${content}` })
+        input.system.push({ type: "text", text: `${label ?? `Repository instruction: ${path}`} (SHA-256 ${sha256})\n${content}` })
       }
     }, { providerID: "keeplane" })
     return () => hook.dispose()
