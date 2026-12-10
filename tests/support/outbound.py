@@ -384,7 +384,7 @@ CLI_CALL_SITES = {
     "knowledge_map.py": (
         {"subprocess"},
         set(),
-        "`keeplane knowledge build`: runs `git ls-files` and `git rev-parse` with a fixed argument list, no shell, and the user's and system's Git configuration off; connects nowhere",
+        "`keeplane knowledge build`: runs `git ls-tree`, `git cat-file` and `git rev-parse` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, so it never fetches; connects nowhere",
     ),
     "knowledge_model.py": (
         {"urllib.request"},

@@ -24,8 +24,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 if __package__:
-    from . import knowledge_map, knowledge_sources
+    from . import knowledge_files, knowledge_map, knowledge_sources
 else:
+    import knowledge_files
     import knowledge_map
     import knowledge_sources
 
@@ -307,36 +308,50 @@ def flows_prompt(summaries):
     return "".join(parts)
 
 
-def write(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+def line(value, default=""):
+    """A string from state.json as one line of text; anything else is the default."""
+    if not isinstance(value, str):
+        return default
+    return " ".join(value.split())[:300] or default
 
 
-def remove(path):
+def read_state(files):
+    """The saved state, with only what is safe to use: names must match NAME."""
+    state = {"format": FORMAT, "components": {}}
+    text = files.read("state.json")
     try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
+        raw = json.loads(text) if text is not None else None
+    except (ValueError, RecursionError):
+        raw = None
+    if not isinstance(raw, dict) or raw.get("format") != FORMAT:
+        return state
+    if isinstance(raw.get("components"), dict):
+        for name, row in raw["components"].items():
+            if isinstance(name, str) and NAME.fullmatch(name) and isinstance(row, dict):
+                state["components"][name] = {
+                    "hash": line(row.get("hash")),
+                    "commit": line(row.get("commit")),
+                    "model": line(row.get("model")) or None,
+                    "one_line": line(row.get("one_line"), NOT_SUMMARISED),
+                }
+    flows = []
+    for row in raw.get("flows") if isinstance(raw.get("flows"), list) else []:
+        name = row.get("name") if isinstance(row, dict) else None
+        if isinstance(name, str) and NAME.fullmatch(name):
+            flows.append({"name": name, "title": line(row.get("title"), name)})
+    state["flows"] = flows
+    if isinstance(raw.get("overview"), str):
+        state["overview"] = raw["overview"][:8000]
+    for key in ("commit", "flows_model", "rule_version"):
+        if isinstance(raw.get(key), str):
+            state[key] = line(raw[key])
+    return state
 
 
-def read_state(folder):
-    try:
-        state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
-        if (
-            isinstance(state, dict)
-            and state.get("format") == FORMAT
-            and isinstance(state.get("components"), dict)
-        ):
-            return state
-    except (OSError, ValueError, RecursionError):
-        pass
-    return {"format": FORMAT, "components": {}}
-
-
-def save_state(folder, state):
+def save_state(files, state):
     state["format"] = FORMAT
     state["rule_version"] = knowledge_map.RULE_VERSION
-    write(folder / "state.json", json.dumps(state, indent=2, sort_keys=True) + "\n")
+    files.write("state.json", json.dumps(state, indent=2, sort_keys=True) + "\n")
 
 
 def component_file(name, one, body):
@@ -347,7 +362,7 @@ def component_file(name, one, body):
     )
 
 
-def readme(scan, state, folder):
+def readme(scan, state, files):
     entries = state.get("components", {})
     lines = [
         "# System knowledge",
@@ -365,7 +380,7 @@ def readme(scan, state, folder):
         known = entries.get(name)
         what = (
             known["one_line"]
-            if known and (folder / "components" / (name + ".md")).exists()
+            if known and files.exists("components/" + name + ".md")
             else NOT_SUMMARISED
         )
         link = "[%s](components/%s.md)" % (name, name) if known else name
@@ -388,7 +403,7 @@ def readme(scan, state, folder):
     return "\n".join(lines)
 
 
-def build(
+def build_in(
     directory,
     knowledge,
     complete=None,
@@ -408,21 +423,23 @@ def build(
     scan = knowledge_map.scan(directory, exclude=folder, ref=ref)
     if not scan.components:
         raise BuildError("Git tracks no files here, so there is nothing to describe.")
-    state = read_state(folder)
+    if not all(NAME.fullmatch(name) for name in scan.components):
+        raise BuildError("A component name isn't plain letters, digits and hyphens.")
+    files = knowledge_files.Files(folder, scan.repo)
+    state = read_state(files)
     outdated = state.get("rule_version") != knowledge_map.RULE_VERSION
     result = Result(scan, dry_run=dry_run, model=model)
     # Layout that needs no model, every time.
-    write(folder / "map.md", knowledge_map.map_markdown(scan))
-    write(folder / "sources.md", knowledge_sources.sources_markdown())
-    rules = folder / "rules.md"
-    if not rules.exists():  # Never changed once it exists: the team owns it.
-        write(rules, RULES_POINTER if rules_pointer else RULES)
-    if not (folder / "backtest" / "cases.md").exists():
-        write(folder / "backtest" / "cases.md", CASES)
+    files.write("map.md", knowledge_map.map_markdown(scan))
+    files.write("sources.md", knowledge_sources.sources_markdown())
+    if not files.exists("rules.md"):  # Never changed once it exists: the team owns it.
+        files.write("rules.md", RULES_POINTER if rules_pointer else RULES)
+    if not files.exists("backtest/cases.md"):
+        files.write("backtest/cases.md", CASES)
     # A component that is gone loses its summary.
     for name in sorted(set(state["components"]) - set(scan.components)):
         state["components"].pop(name)
-        remove(folder / "components" / (name + ".md"))
+        files.remove("components/" + name + ".md")
         result.removed.append(name)
     for name, component in scan.components.items():
         known = state["components"].get(name)
@@ -430,7 +447,7 @@ def build(
             known
             and not outdated
             and known.get("hash") == component.digest
-            and (folder / "components" / (name + ".md")).exists()
+            and files.exists("components/" + name + ".md")
         )
         (result.kept if fresh else result.stale).append(name)
     for name in result.stale:
@@ -455,9 +472,8 @@ def build(
                         SUMMARY_TOKENS,
                     )
                 )
-                write(
-                    folder / "components" / (name + ".md"),
-                    component_file(name, one, body),
+                files.write(
+                    "components/" + name + ".md", component_file(name, one, body)
                 )
                 state["components"][name] = {
                     "hash": scan.components[name].digest,
@@ -465,14 +481,17 @@ def build(
                     "model": model,
                     "one_line": one,
                 }
-                save_state(folder, state)
+                save_state(files, state)
             if result.flows_pending:
                 notify("Writing the overview and flows")
                 summaries = {}
                 for name in scan.components:
-                    text = (folder / "components" / (name + ".md")).read_text(
-                        encoding="utf-8"
-                    )
+                    text = files.read("components/" + name + ".md")
+                    if text is None:
+                        raise BuildError(
+                            "components/%s.md isn't a regular file, so it wasn't read."
+                            % name
+                        )
                     summaries[name] = (
                         state["components"][name]["one_line"],
                         text.split("\n\n", 2)[-1],
@@ -482,19 +501,24 @@ def build(
                 )
                 old = {row["name"] for row in state.get("flows") or []}
                 for name in old - {name for name, _, _ in flows}:
-                    remove(folder / "flows" / (name + ".md"))
+                    files.remove("flows/" + name + ".md")
                 for name, title, body in flows:
-                    write(
-                        folder / "flows" / (name + ".md"),
-                        "# %s\n\n%s\n" % (title, body),
-                    )
+                    files.write("flows/" + name + ".md", "# %s\n\n%s\n" % (title, body))
                 state["overview"] = overview
                 state["flows"] = [{"name": n, "title": t} for n, t, _ in flows]
                 state["flows_model"] = model
                 state["commit"] = scan.commit
                 result.flows_written = True
     finally:
-        if not dry_run or not (folder / "state.json").exists():
-            save_state(folder, state)
-        write(folder / "README.md", readme(scan, state, folder))
+        if not dry_run or not files.exists("state.json"):
+            save_state(files, state)
+        files.write("README.md", readme(scan, state, files))
     return result
+
+
+def build(directory, knowledge, *args, **kwargs):
+    """Write or update the knowledge base; see build_in. Refuses links in the folder."""
+    try:
+        return build_in(directory, knowledge, *args, **kwargs)
+    except knowledge_files.UnsafeFolder as error:
+        raise BuildError(str(error)) from None

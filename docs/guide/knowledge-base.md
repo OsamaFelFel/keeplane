@@ -38,9 +38,11 @@ and `state.json`.
   The commit is recorded in `state.json`.
 - A file over 200 KB and a file that isn't text are listed in the map as not
   read. So is a file that holds a secret: one named `.env`, `.env.*`, `*.key`,
-  `*.pem`, `*.p12`, `*.pfx`, `id_rsa*` or `*.kdbx`, or whose content starts with a
-  private-key header. Its content is never sent. Source code about credentials is
-  read like any other file.
+  `*.pem`, `*.p12`, `*.pfx`, `id_rsa*` or `*.kdbx`, or has a private-key header anywhere
+  in its content. Its content is never sent. Source code about credentials is
+  read like any other file. A path with a control character, a backtick or bytes
+  that aren't UTF-8 is left out. Git never downloads anything for the build: in a
+  partial clone, a file Git doesn't have is listed as not read.
 - Components come from one fixed rule, `components-v2`, recorded in `state.json`,
   so two builds of the same commit give the same ones. A file at the top of the
   repo is `root`. Inside a folder such as `components`, `integrations`, `deploy`
@@ -96,3 +98,10 @@ an existing `rules.md` or `backtest/cases.md`.
 
 `keeplane knowledge sources` lists where knowledge can come from. Only `code` is
 built; database configuration, documents and vendor exports are not built yet.
+
+## Safety of the folder
+
+The knowledge folder is part of your repo, so the build treats what is in it as
+untrusted. It writes and removes only regular files, never follows a link, and
+refuses a knowledge folder that is a link or has a link on its way inside the
+repo. Names read from `state.json` must be plain letters, digits and hyphens.

@@ -10,8 +10,8 @@ system's Git configuration switched off and the file system monitor disabled,
 because a repo's own configuration can run commands (ADR 031 section 3).
 Files are never read past MAX_FILE_BYTES. A file that holds a secret is listed
 but never read: one named like ``.env``, ``.env.*``, ``*.key``, ``*.pem``,
-``*.p12``, ``*.pfx``, ``id_rsa*`` or ``*.kdbx``, or whose content starts with a
-PEM private-key header. Source code about credentials is read like any other.
+``*.p12``, ``*.pfx``, ``id_rsa*`` or ``*.kdbx``, or whose content has a
+PEM private-key header anywhere. Source code about credentials is read like any other.
 
 Components are chosen by one fixed rule, RULE_VERSION, so two builds of the same
 commit give the same components (ADR 031 section 2):
@@ -78,7 +78,7 @@ NOT_READ = {
     SECRET: "not read: holds a secret",
     LARGE: "not read: larger than %d KB" % (MAX_FILE_BYTES // 1024),
     BINARY: "not read: not text",
-    UNREADABLE: "not read: can't be opened",
+    UNREADABLE: "not read: not available in this clone",
 }
 
 
@@ -121,32 +121,50 @@ class Scan:
     commit: str
     components: dict
     skipped_secrets: int = 0
+    skipped_paths: int = 0  # names with control characters, backticks or bad UTF-8
+    missing: int = 0  # files whose object isn't in this clone
+    repo: str = ""
 
     @property
     def file_count(self):
         return sum(len(c.files) for c in self.components.values())
 
 
-def git(repo, *arguments):
+def git(repo, *arguments, data=None, timeout=120):
+    """Run Git for ``repo``. It never fetches: no transport is allowed, so a missing
+    object in a partial clone stays missing instead of being downloaded."""
     environment = {
         name: value
         for name, value in os.environ.items()
         if name in ("PATH", "HOME", "LANG", "LC_ALL", "SYSTEMROOT")
     }
     environment.update(
-        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0"
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_TERMINAL_PROMPT="0",
+        GIT_NO_LAZY_FETCH="1",
     )
     try:
         done = subprocess.run(
-            ["git", "-c", "core.fsmonitor=false", "-C", str(repo), *arguments],
+            [
+                "git",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "protocol.allow=never",
+                "-C",
+                str(repo),
+                *arguments,
+            ],
+            input=data,
             capture_output=True,
             env=environment,
-            timeout=120,
+            timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         raise MapError(
-            "Keeplane can't run Git here, so it can't list the repo's files."
+            "Keeplane can't run Git here, so it can't read the repo's files."
         ) from None
     return done
 
@@ -164,68 +182,88 @@ def head_commit(repo):
 
 
 def resolve_commit(repo, ref):
-    done = git(repo, "rev-parse", "--verify", "--quiet", str(ref) + "^{commit}")
+    done = git(
+        repo,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        str(ref) + "^{commit}",
+    )
     if done.returncode:
         raise MapError("Git has no commit called %s here." % ref)
     return done.stdout.decode().strip()
 
 
+def usable_path(path):
+    """A path that is valid UTF-8 with no control character or backtick.
+
+    Such a name could break the Markdown it is written into, or the prompt.
+    """
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return not any(ord(c) < 32 or ord(c) == 127 or c == "`" for c in path)
+
+
 def tracked(repo, commit):
-    """(path, blob id, size) of each regular file in the commit, sorted by path.
+    """([(path, blob id, size or None)], paths skipped) for the regular files of a commit.
 
     Symbolic links and submodules are left out: they could point outside the repo.
+    A size of None means the object isn't in this clone (a partial clone).
     """
-    done = git(repo, "ls-tree", "-r", "-l", "-z", "--full-tree", commit)
+    done = git(repo, "ls-tree", "-r", "-z", "--full-tree", commit)
     if done.returncode:
         raise MapError("Git couldn't list this repo's files.")
-    rows = []
+    found, skipped = [], 0
     for entry in done.stdout.decode("utf-8", "surrogateescape").split("\0"):
         if not entry:
             continue
         head, _, path = entry.partition("\t")
-        mode, kind, blob, size = head.split()
+        mode, kind, blob = head.split()
         if kind != "blob" or mode in (SYMLINK_MODE, SUBMODULE_MODE):
             continue
-        rows.append((path, blob, int(size)))
-    return sorted(set(rows))
+        if not usable_path(path):
+            skipped += 1
+            continue
+        found.append((path, blob))
+    ids = sorted({blob for _, blob in found})
+    sizes = {}
+    if ids:
+        checked = git(
+            repo,
+            "cat-file",
+            "--batch-check",
+            data=("\n".join(ids) + "\n").encode(),
+            timeout=300,
+        )
+        for line in checked.stdout.decode("utf-8", "replace").splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1] == "blob" and parts[2].isdigit():
+                sizes[parts[0]] = int(parts[2])
+    return sorted({(path, blob, sizes.get(blob)) for path, blob in found}), skipped
 
 
 def blobs(repo, wanted):
-    """{blob id: bytes} for the blob ids asked for, read from Git's objects."""
+    """{blob id: bytes, or None if Git doesn't have it} read from Git's objects."""
     ids = sorted(set(wanted))
     if not ids:
         return {}
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name in ("PATH", "HOME", "LANG", "LC_ALL", "SYSTEMROOT")
-    }
-    environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    try:
-        done = subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.fsmonitor=false",
-                "-C",
-                str(repo),
-                "cat-file",
-                "--batch",
-            ],
-            input=("\n".join(ids) + "\n").encode(),
-            capture_output=True,
-            env=environment,
-            timeout=300,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        raise MapError(
-            "Keeplane can't run Git here, so it can't read the repo's files."
-        ) from None
+    done = git(
+        repo, "cat-file", "--batch", data=("\n".join(ids) + "\n").encode(), timeout=300
+    )
     out, data, at = {}, done.stdout, 0
     for blob in ids:
-        end = data.index(b"\n", at)
+        end = data.find(b"\n", at)
+        if end < 0:
+            out[blob] = None
+            continue
         header = data[at:end].split()
+        if len(header) == 2 and header[1] == b"missing":
+            out[blob] = None
+            at = end + 1
+            continue
         if len(header) != 3 or header[1] != b"blob":
             raise MapError("Git couldn't read a file of this repo.")
         size = int(header[2])
@@ -261,7 +299,8 @@ def secret_named(path):
 
 
 def holds_private_key(text):
-    return bool(PEM_PRIVATE.match(text.lstrip()[:200]))
+    """Whether a private-key header is anywhere in the text (a certificate may come first)."""
+    return bool(PEM_PRIVATE.search(text))
 
 
 def python_names(text):
@@ -285,9 +324,11 @@ def python_names(text):
 
 def load(path, blob, size, data):
     """One file from its content in Git (``data`` is None when it wasn't fetched)."""
-    entry = TrackedFile(path, blob, size=size)
+    entry = TrackedFile(path, blob, size=size or 0)
     if secret_named(path):
         entry.status = SECRET
+    elif size is None:
+        entry.status = UNREADABLE
     elif size > MAX_FILE_BYTES:
         entry.status = LARGE
     elif data is None:
@@ -358,17 +399,14 @@ def scan(directory, exclude=None, ref="HEAD"):
             relative = ".."
         if relative != "." and not relative.startswith(".."):
             prefix = PurePosixPath(*relative.split(os.sep)).as_posix() + "/"
-    rows = [
-        row
-        for row in tracked(repo, commit)
-        if not (prefix and row[0].startswith(prefix))
-    ]
+    found, skipped_paths = tracked(repo, commit)
+    rows = [row for row in found if not (prefix and row[0].startswith(prefix))]
     fetched = blobs(
         repo,
         [
             blob
             for path, blob, size in rows
-            if size <= MAX_FILE_BYTES and not secret_named(path)
+            if size is not None and size <= MAX_FILE_BYTES and not secret_named(path)
         ],
     )
     groups = {}
@@ -390,7 +428,10 @@ def scan(directory, exclude=None, ref="HEAD"):
             components[part.name] = part
     components = dict(sorted(components.items()))
     skipped = sum(1 for c in components.values() for f in c.files if f.status == SECRET)
-    return Scan(commit, components, skipped)
+    missing = sum(
+        1 for c in components.values() for f in c.files if f.status == UNREADABLE
+    )
+    return Scan(commit, components, skipped, skipped_paths, missing, repo)
 
 
 def names_text(names):
@@ -417,7 +458,13 @@ def map_markdown(result):
         "",
         "Components are chosen by rule `%s`: see the overview." % RULE_VERSION,
         "",
-        "%d files in %d components." % (result.file_count, len(result.components)),
+        "%d files in %d components." % (result.file_count, len(result.components))
+        + (
+            " %d paths with unusable names (control characters, backticks or "
+            "bad UTF-8) are left out." % result.skipped_paths
+            if result.skipped_paths
+            else ""
+        ),
         "",
     ]
     for name, component in result.components.items():

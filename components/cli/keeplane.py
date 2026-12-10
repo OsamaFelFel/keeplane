@@ -183,7 +183,11 @@ def lazy_knowledge(args):
             raise
         print("This command isn't available yet.", file=sys.stderr)
         raise SystemExit(2) from None
-    return module.run(args)
+    status = module.run(args)
+    # `serve` talks on standard output itself: nothing of ours may be printed there.
+    if isinstance(status, str) and args.knowledge_action != "serve":
+        return status  # a report to print
+    return status if type(status) is int else 0
 
 
 def knowledge_build_command(args):
@@ -282,8 +286,8 @@ def main():
     knowledge_commands.add_parser("sources", help="List where knowledge can come from")
     serve = knowledge_commands.add_parser(
         "serve", help="Serve the knowledge base to a coding runtime (read-only)")
-    serve.add_argument("--knowledge", type=Path, metavar="PATH",
-                       help="Default: docs/knowledge in the repo")
+    serve.add_argument("--knowledge", type=Path, metavar="PATH", required=True,
+                       help="The knowledge base folder to serve")
     backtest = knowledge_commands.add_parser(
         "backtest", help="Score the knowledge base against past changes")
     backtest.add_argument("--cases", type=Path, metavar="FILE")
@@ -404,6 +408,8 @@ def main():
             output = usage.show(args.profile)
         elif args.command == "knowledge":
             output = knowledge_command(args)
+            if type(output) is int:  # an exit status from serve or backtest
+                return output
         elif args.command == "keys":
             if args.key_action == "list":
                 output = provider_keys.list_keys(args.profile, *repo_project(args.project))

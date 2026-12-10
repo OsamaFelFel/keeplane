@@ -642,7 +642,9 @@ def test_kb_13_serve_and_backtest_are_registered_and_load_lazily(
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
     for action in ("serve", "backtest"):
-        monkeypatch.setattr("sys.argv", ["keeplane", "knowledge", action])
+        monkeypatch.setattr(
+            "sys.argv", ["keeplane", "knowledge", action, "--knowledge", "k"]
+        )
         try:
             code = keeplane.main()
         except SystemExit as stop:
@@ -729,3 +731,188 @@ def test_kb_05_the_map_has_one_heading_per_component_with_its_exact_name(repo):
     text = knowledge_map.map_markdown(result)
     headings = [line[3:] for line in text.splitlines() if line.startswith("## ")]
     assert headings == list(result.components)
+
+
+# --- hostile repository content (review of PR 299) ---
+
+
+def commit_link(repo, link, target):
+    """Commit a symbolic link ``link`` (relative to the repo) pointing at ``target``."""
+    path = repo / link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(target)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "link " + link)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_kb_14_a_committed_link_for_map_md_is_not_written_through(tmp_path, dry_run):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("KEEP\n")
+    repo = make_repo(tmp_path / "r", {"a/x.py": "x = 1\n"})
+    commit_link(repo, "docs/knowledge/map.md", victim)
+    with pytest.raises(knowledge_build.BuildError):
+        knowledge_build.build(
+            repo, repo / "docs" / "knowledge", FakeModel(), "coder", dry_run=dry_run
+        )
+    assert victim.read_text() == "KEEP\n"
+
+
+def test_kb_14_a_state_name_that_is_a_path_is_ignored_and_nothing_is_deleted(
+    repo, tmp_path
+):
+    folder = tmp_path / "kb"
+    victim = tmp_path / "victim.md"
+    victim.write_text("KEEP\n")
+    folder.mkdir()
+    (folder / "state.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "rule_version": knowledge_map.RULE_VERSION,
+                "components": {
+                    "../victim": {"hash": "x", "one_line": "x"},
+                    "../../../../victim": {"hash": "x", "one_line": "x"},
+                },
+                "flows": [{"name": "../victim", "title": "t"}],
+            }
+        )
+    )
+    knowledge_build.build(repo, folder, FakeModel(), "coder")
+    assert victim.read_text() == "KEEP\n"
+    state = json.loads((folder / "state.json").read_text())
+    assert all("/" not in name for name in state["components"])
+    assert [row["name"] for row in state["flows"]] == ["place-order", "pay"]
+
+
+def test_kb_14_a_summary_that_is_a_link_is_never_read_into_the_flows_prompt(
+    repo, tmp_path
+):
+    folder = tmp_path / "kb"
+    knowledge_build.build(repo, folder, FakeModel(), "coder")
+    outside = tmp_path / "outside.md"
+    outside.write_text("OUTSIDE-SECRET\n")
+    (folder / "components" / "components-api.md").unlink()
+    (folder / "components" / "components-api.md").symlink_to(outside)
+    model = FakeModel()
+    with pytest.raises(knowledge_build.BuildError):
+        knowledge_build.build(repo, folder, model, "coder")
+    assert not any("OUTSIDE-SECRET" in user for _, user in model.calls)
+    assert outside.read_text() == "OUTSIDE-SECRET\n"
+
+
+def test_kb_14_a_knowledge_folder_that_is_a_link_is_refused(repo, tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    with pytest.raises(knowledge_build.BuildError):
+        knowledge_build.build(repo, link, dry_run=True)
+    assert list(real.iterdir()) == []
+    # A link inside the repo, on the way to the folder, is refused too.
+    commit_link(repo, "docs", real)
+    with pytest.raises(knowledge_build.BuildError):
+        knowledge_build.build(repo, repo / "docs" / "knowledge", dry_run=True)
+    assert list(real.iterdir()) == []
+
+
+def test_kb_03_a_private_key_after_a_certificate_is_not_read(tmp_path):
+    bundle = (
+        "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n"
+        "-----BEGIN PRIVATE KEY-----\nMIIEv-KEYMATERIAL\n-----END PRIVATE KEY-----\n"
+    )
+    repo = make_repo(tmp_path / "r", {"a/bundle.txt": bundle, "a/x.py": "x = 1\n"})
+    result = knowledge_map.scan(repo)
+    files = {f.path: f for f in result.components["a"].files}
+    assert files["a/bundle.txt"].status == knowledge_map.SECRET
+    assert "KEYMATERIAL" not in knowledge_build.component_prompt(result.components["a"])
+
+
+def test_kb_03_paths_with_odd_characters_are_left_out_everywhere(tmp_path):
+    repo = make_repo(tmp_path / "r", {"a/x.py": "x = 1\n"})
+    names = [b"a/new\nline.py", b"a/tick`.py", b"a/bad\xff.py"]
+    for name in names:
+        target = os.path.join(os.fsencode(repo), name)
+        with open(target, "wb") as handle:
+            handle.write(b"ODD = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "odd")
+    result = knowledge_map.scan(repo)
+    assert result.skipped_paths == 3
+    text = knowledge_map.map_markdown(result)
+    assert "3 paths with unusable names" in text and "ODD" not in text
+    assert "a/new" not in text and "a/tick" not in text and "a/bad" not in text
+    assert "ODD" not in knowledge_build.component_prompt(result.components["a"])
+    assert [f.path for f in result.components["a"].files] == ["a/x.py"]
+
+
+def test_kb_15_a_partial_clone_never_fetches_and_missing_files_are_skipped(
+    repo, tmp_path
+):
+    git(repo, "config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "clone"
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=blob:none",
+            "file://" + str(repo),
+            str(clone),
+        ],
+        check=True,
+        capture_output=True,
+        env=dict(os.environ, **GIT_ENV),
+    )
+    # Fetching is closed even for a remote that would answer.
+    result = knowledge_map.scan(clone)
+    assert result.missing == result.file_count > 0
+    assert all(
+        f.status == knowledge_map.UNREADABLE
+        for c in result.components.values()
+        for f in c.files
+    )
+    assert "not available in this clone" in knowledge_map.map_markdown(result)
+    count = subprocess.run(
+        ["git", "-C", str(clone), "rev-list", "--objects", "--all", "--missing=print"],
+        capture_output=True,
+        text=True,
+    ).stdout.count("?")
+    assert count > 0  # the blobs are still missing: nothing was downloaded
+
+
+def test_kb_16_serve_and_backtest_use_the_modules_status(monkeypatch, capsys):
+    import sys
+    from types import SimpleNamespace
+
+    def run(action, *arguments, result):
+        module = SimpleNamespace(run=lambda args: result)
+        monkeypatch.setitem(sys.modules, "components.cli.knowledge_" + action, module)
+        monkeypatch.setattr("sys.argv", ["keeplane", "knowledge", action, *arguments])
+        code = keeplane.main()
+        return code, capsys.readouterr()
+
+    code, out = run("serve", "--knowledge", "k", result=3)
+    assert (code, out.out) == (3, "")
+    code, out = run("serve", "--knowledge", "k", result="must not print")
+    assert (code, out.out) == (0, "")
+    code, out = run("serve", "--knowledge", "k", result=None)
+    assert (code, out.out) == (0, "")
+    code, out = run("backtest", result="the report")
+    assert (code, out.out) == (0, "the report\n")
+    code, out = run("backtest", result=1)
+    assert (code, out.out) == (1, "")
+
+
+def test_kb_16_serve_needs_a_knowledge_folder(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["keeplane", "knowledge", "serve"])
+    with pytest.raises(SystemExit) as stop:
+        keeplane.main()
+    assert stop.value.code == 2
+    assert "--knowledge" in capsys.readouterr().err
+
+
+def test_kb_03_a_ref_that_looks_like_an_option_is_not_taken_as_one(repo):
+    with pytest.raises(knowledge_map.MapError):
+        knowledge_map.scan(repo, ref="--all")
