@@ -29,8 +29,9 @@ def started(monkeypatch, tmp_path):
     """Run up.main() with every outside effect recorded instead of done."""
     f = SimpleNamespace(steps=[], installs=[], fail=None)
 
-    def prepare(port, context_size, runtime_port):
+    def prepare(port, context_size, runtime_port, real_providers):
         f.steps.append(("prepare", port, context_size, runtime_port))
+        f.real_providers = real_providers
         (tmp_path / ".env").write_text(
             f"KEEPLANE_RUNTIME_DIR={tmp_path}\nKEEPLANE_PORT={port}\n"
             f"KEEPLANE_RUNTIME_PORT={runtime_port}\n"
@@ -67,9 +68,24 @@ def started(monkeypatch, tmp_path):
     return f
 
 
+# RPP-12
+def test_the_real_providers_flag_and_variable_reach_prepare(started, monkeypatch):
+    started.main("--real-providers")
+    assert started.real_providers is True
+    started.main()
+    assert started.real_providers is False
+    monkeypatch.setenv("KEEPLANE_REAL_PROVIDERS", "1")
+    started.main()
+    assert started.real_providers is True
+    monkeypatch.setenv("KEEPLANE_REAL_PROVIDERS", "false")
+    with pytest.raises(SystemExit):
+        started.main()
+
+
 # PSL-01
 def test_a_plain_start_turns_on_sign_in_and_the_guarded_gateway(started, capsys):
     started.main()
+    assert started.real_providers is False
     out = capsys.readouterr().out
     assert started.installs == [
         {"models": [], "port": 5000, "env": started.installs[0]["env"]}

@@ -202,16 +202,42 @@ REAL_PROVIDERS_NOTICE = (
 )
 
 
-def real_providers_env():
-    return (
-        "KEEPLANE_PREVIEW_OPENAI_BASE_URL=\n"
-        "KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL=\n"
-        f"KEEPLANE_PREVIEW_CA_FILE={SYSTEM_CA_FILE}\n"
-    )
+FIXTURE_URL = "https://cloud-provider:18443/v1"
+FIXTURE_CA_FILE = "/run/preview-ca/ca.pem"
+# Always written to .env, in both modes, so a value in the host's environment
+# can never reach the app: that could send a key over plain HTTP or change trust.
+PREVIEW_PROVIDER_NAMES = (
+    "KEEPLANE_PREVIEW_OPENAI_BASE_URL",
+    "KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL",
+    "KEEPLANE_PREVIEW_CA_FILE",
+)
+
+
+def provider_env(real_providers=False):
+    if real_providers:
+        values = ("", "", SYSTEM_CA_FILE)
+    else:
+        values = (FIXTURE_URL, FIXTURE_URL, FIXTURE_CA_FILE)
+    return "".join(f"{n}={v}\n" for n, v in zip(PREVIEW_PROVIDER_NAMES, values))
+
+
+def refuse_host_overrides(environ):
+    set_here = [n for n in PREVIEW_PROVIDER_NAMES if n in environ]
+    if set_here:
+        raise RuntimeError(
+            f"{', '.join(set_here)} is set in your environment. The launcher "
+            "controls these; unset it and start again."
+        )
 
 
 def real_providers_requested(flag, environ=os.environ):
-    return bool(flag) or environ.get("KEEPLANE_REAL_PROVIDERS", "") not in ("", "0")
+    value = environ.get("KEEPLANE_REAL_PROVIDERS", "")
+    if value not in ("", "0", "1"):
+        raise ValueError(
+            "KEEPLANE_REAL_PROVIDERS must be 1 (real providers) or 0 or empty "
+            "(the fixture provider)."
+        )
+    return bool(flag) or value == "1"
 
 
 def prepare(port=3000, context_size=4096, runtime_port=5000, real_providers=False):
@@ -266,7 +292,7 @@ def prepare(port=3000, context_size=4096, runtime_port=5000, real_providers=Fals
         f"QWEN_CONTEXT_TOKENS={context_size}\n"
         f"GATEWAY_RUNTIME_KEY_HASH=sha256:{key_hashes['gateway-runtime-key']}\n"
         f"GATEWAY_ADMIN_KEY_HASH=sha256:{key_hashes['gateway-admin-key']}\n"
-        + (real_providers_env() if real_providers else ""),
+        + provider_env(real_providers),
     )
 
 
@@ -455,7 +481,10 @@ def main(argv=None):
         "entered in Add model or 'keeplane keys set' (or KEEPLANE_REAL_PROVIDERS=1)",
     )
     args = parser.parse_args(argv)
-    args.real_providers = real_providers_requested(args.real_providers)
+    try:
+        args.real_providers = real_providers_requested(args.real_providers)
+    except ValueError as error:
+        parser.error(str(error))
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.context_size < 512:
@@ -467,6 +496,7 @@ def main(argv=None):
     RUNTIME = Path(args.runtime_dir).expanduser().resolve()
     if args.real_providers:
         print(REAL_PROVIDERS_NOTICE, flush=True)
+    refuse_host_overrides(os.environ)
     print("Checking Python, Node.js and Docker…", flush=True)
     prerequisites(args.verbose)
     print("Preparing the demo model and local credentials…", flush=True)

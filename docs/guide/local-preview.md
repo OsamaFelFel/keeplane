@@ -161,7 +161,7 @@ nothing. To send them to the real providers instead:
 python3 deploy/local/up.py --real-providers
 ```
 
-`KEEPLANE_REAL_PROVIDERS=1` does the same. The launcher prints one line saying
+`KEEPLANE_REAL_PROVIDERS=1` does the same; any other value except `0` or empty is refused. The launcher also refuses to start if `KEEPLANE_PREVIEW_OPENAI_BASE_URL`, `KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL` or `KEEPLANE_PREVIEW_CA_FILE` is set in your environment: it writes those itself. The launcher prints one line saying
 that cloud models now go to their real providers. It never asks for a key and
 accepts none as an option or environment variable.
 
