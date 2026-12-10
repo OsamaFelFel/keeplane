@@ -380,6 +380,86 @@ def test_native_coding_with_explicit_instructions():
     native_turn(binary, instructions=True)
 
 
+def test_native_knowledge_server_connects():
+    # KNS-14. Uses this checkout's server module as the command until `keeplane knowledge serve`
+    # is registered (task 013-01); then the command `keeplane code` writes can be used as is.
+    import base64, signal, subprocess, time
+    from urllib.error import URLError
+    from urllib.request import Request, urlopen
+
+    from components.cli import knowledge_access
+
+    root_dir = Path(__file__).resolve().parents[2]
+    sample = root_dir / 'tests/fixtures/knowledge/sample'
+    starter = ("import sys; sys.path.insert(0, sys.argv[1]); import knowledge_serve; "
+               "sys.exit(knowledge_serve.main(sys.argv[2]))")
+    binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
+    if not binary:
+        pytest.skip("Set KEEPLANE_OPENCODE_V2_BIN to the pinned local runtime")
+    with tempfile.TemporaryDirectory(prefix="keeplane-kb-") as directory:
+        root = Path(directory)
+        folder = root / "knowledge"
+        shutil.copytree(sample, folder)
+        environment = {
+            "PATH": os.defpath,
+            "OPENCODE_PASSWORD": "synthetic-resident-password",
+            "OPENCODE_DISABLE_MODELS_FETCH": "1",
+            "OPENCODE_DISABLE_FFF": "1",
+            "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
+        }
+        for name, child in (
+            ("HOME", "home"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"),
+            ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("TMPDIR", "tmp"),
+        ):
+            (root / child).mkdir(mode=0o700)
+            environment[name] = str(root / child)
+        (root / "config/opencode").mkdir()
+        (root / "config/opencode/opencode.json").write_text('{"update":"disable"}')
+        # The entry `keeplane code` writes, with this checkout's server module as
+        # the command (the installed command is `keeplane knowledge serve`).
+        entry = knowledge_access.server_entry(folder)
+        entry["command"] = [sys.executable, "-c", starter, str(root_dir / "components/cli"), str(folder)]
+        config = {
+            "providers": {"keeplane": {
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": "http://127.0.0.1:9/v1", "apiKey": "synthetic"},
+                "models": {"fixture": {"name": "fixture"}}}},
+            "model": "keeplane/fixture", "share": "disabled", "snapshots": False,
+            "mcp": {"servers": {knowledge_access.SERVER: entry}},
+        }
+        environment["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = reserve.getsockname()[1]
+        token = base64.b64encode(b"opencode:synthetic-resident-password").decode()
+        request = Request(f"http://127.0.0.1:{port}/api/mcp", headers={"Authorization": "Basic " + token})
+        with (root / "server.log").open("w") as log:
+            process = subprocess.Popen(
+                [binary, "serve", "--hostname", "127.0.0.1", "--port", str(port)],
+                env=environment, cwd=root, stdout=log, stderr=log, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 20
+                state = None
+                while time.monotonic() < deadline:
+                    try:
+                        with urlopen(request, timeout=2) as response:
+                            rows = [row for row in json.load(response)["data"]
+                                    if row["name"] == knowledge_access.SERVER]
+                    except (URLError, TimeoutError, ConnectionError):
+                        rows = []
+                    state = rows[0]["status"]["status"] if rows else None
+                    if state in ("connected", "failed", "disabled"):
+                        break
+                    time.sleep(0.05)
+                assert state == "connected", state
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=2)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["api-keys"]:
         native_api_keys_only(os.environ["KEEPLANE_OPENCODE_V2_BIN"])

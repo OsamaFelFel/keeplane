@@ -258,6 +258,34 @@ how to fix it:
 Keeplane needs OpenCode V2 2.0.27, and /usr/local/bin/opencode is another version or doesn't run. Install 2.0.27, then put it on your PATH, pass --runtime PATH, or set "runtime" in your Keeplane settings file.
 ```
 
+### Using a knowledge base
+
+If your repo has a knowledge base (`docs/knowledge/`, with a `README.md` and a
+`state.json`), `keeplane code` finds it by itself and gives the model two
+things: a short note at the start, and four tools to read the rest on demand.
+Use `--knowledge PATH` to name another folder; a folder with no `README.md` and
+`state.json` is refused before anything is sent. With no knowledge base nothing
+changes: the runtime is set up exactly as before.
+
+The note says the knowledge base exists, names the tools and holds the overview
+from `README.md` (about 2,000 tokens at most). Components and flows are not in
+it; the model asks for the ones it needs. The runtime shows each tool with the
+prefix `keeplane_`.
+
+| Tool | What it gives |
+| --- | --- |
+| `knowledge_overview` | The overview: what the system is, its components and flows |
+| `knowledge_component(name)` | One component's summary and its section of `map.md` |
+| `knowledge_flow(name)` | One main flow |
+| `knowledge_search(text)` | Plain, case-insensitive text search over the knowledge files, at most 20 matching lines |
+
+The tools come from `keeplane knowledge serve --knowledge PATH`, a small local
+server that `code` starts for the runtime on standard input and output. It is
+read-only, opens no network connection and reads nothing outside the knowledge
+base (links are never followed). It never serves `backtest/` or `state.json`,
+and each answer is capped at 20,000 characters. Web search, web fetch, plugins
+and provider sign-ins stay off.
+
 ### The settings file
 
 Your CLI settings live outside every repo, in
