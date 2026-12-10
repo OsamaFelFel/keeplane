@@ -192,6 +192,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None):
             or not knowledge_access.entry_is_reviewed(servers[knowledge_access.SERVER], knowledge)
         ):
             raise ValueError("Runtime settings may only add Keeplane's knowledge server.")
+        knowledge_access.check_path(knowledge)
     providers = config["providers"]
     if not isinstance(providers, dict) or list(providers) != [PROVIDER]:
         raise ValueError("Runtime settings must name only the Keeplane gateway as a provider.")
@@ -247,6 +248,14 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None):
     if (not all(isinstance(row, dict) and set(row) == {"package", "options"} for row in packages)
             or [row["package"] for row in packages] != allowed):
         raise ValueError("Runtime settings may only add Keeplane's instruction plugin.")
+    # Only the knowledge note may carry its own label.
+    for row in packages:
+        sources = row["options"].get("sources") if isinstance(row["options"], dict) else None
+        for source in sources if isinstance(sources, list) else []:
+            if isinstance(source, dict) and "label" in source and not (
+                    knowledge and source.get("path") == knowledge_access.NOTE_NAME
+                    and source["label"] == knowledge_access.NOTE_LABEL):
+                raise ValueError("Only the knowledge base note may carry a label.")
 
 
 def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None):

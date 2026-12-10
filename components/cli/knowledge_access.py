@@ -31,7 +31,14 @@ END = "----- README.md ends -----"
 # text it is given, the note and the server command included (checked with the
 # pinned binary). The overview is repo text, so these are broken up, and a path
 # holding one is refused.
-SUBSTITUTION = re.compile(r"\{(env|file):")
+SUBSTITUTION = re.compile(r"\{(env|file):", re.IGNORECASE)
+# Text that could pass for the note's own start or end line.
+MARKER_WORDS = re.compile(r"README\.md\s+(starts|ends)", re.IGNORECASE)
+LEADING_DASHES = re.compile(r"^([ \t]*)-{3,}", re.MULTILINE)
+PATH_REFUSED = (
+    "The knowledge base path {path} holds {{env: or {{file:, which the coding "
+    "runtime would expand, so nothing was sent. Use a path without them."
+)
 NOT_FOUND = (
     "There is no knowledge base at {path} (it needs a README.md and a state.json), so nothing was sent. "
     "Build one with `keeplane knowledge build`, or leave out --knowledge."
@@ -50,9 +57,10 @@ def _is_base(root):
     return _regular(root / "README.md") and _regular(root / "state.json")
 
 
-def _plain(root):
+def check_path(root):
+    """Refuse a folder path the runtime would rewrite ({env:...}, {file:...})."""
     if SUBSTITUTION.search(str(root)):
-        raise ValueError(NOT_FOUND.format(path=root))
+        raise ValueError(PATH_REFUSED.format(path=root))
     return root
 
 
@@ -67,14 +75,14 @@ def find(directory, given=None):
         root = Path(given).expanduser().resolve()
         if not _is_base(root):
             raise ValueError(NOT_FOUND.format(path=given))
-        return _plain(root)
+        return check_path(root)
     repo = Path(directory).resolve()
     root = repo
     for part in DEFAULT.parts:
         root = root / part
         if root.is_symlink() or not root.is_dir():
             return None
-    return _plain(root) if _is_base(root) else None
+    return check_path(root) if _is_base(root) else None
 
 
 def overview(root):
@@ -89,9 +97,14 @@ def overview(root):
             "The knowledge base overview holds a NUL character, so nothing was sent."
         )
     text = SUBSTITUTION.sub(lambda match: "{ " + match.group(1) + ":", text)
-    text = text.replace(START, "-----README.md starts-----").replace(
-        END, "-----README.md ends-----"
-    )
+    # Neither marker can be formed from the text, however it overlaps itself.
+    previous = None
+    while previous != text:
+        previous = text
+        text = MARKER_WORDS.sub(
+            lambda match: "README.md [" + match.group(1) + "]", text
+        )
+        text = LEADING_DASHES.sub(lambda match: match.group(1) + "===", text)
     if len(text) > OVERVIEW_LIMIT:
         text = (
             text[:OVERVIEW_LIMIT].rsplit("\n", 1)[0].rstrip() + "\n[overview cut here]"
