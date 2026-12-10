@@ -94,6 +94,10 @@ jobs:
           set -o pipefail
           mkdir -p "$RESULTS"
           python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+          if ! grep -qi 'real provider' "$RESULTS/startup.log"; then
+            echo "::error::The preview did not start in real-provider mode"
+            exit 1
+          fi
       - name: Install Python test dependencies
         if: ${{ steps.choose.outputs.provider != '' }}
         run: |

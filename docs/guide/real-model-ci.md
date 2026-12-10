@@ -32,8 +32,8 @@ LIVE_ANTHROPIC_API_KEY or LIVE_OPENAI_API_KEY secret`.
 - On request: **Actions**, **Real-model developer journey**, **Run workflow**.
   The optional **model** box takes another model ID instead of the default
   (`claude-sonnet-5-5` for Anthropic, `gpt-5-mini` for OpenAI). Use an ID that has
-  a row in the shipped price list, or the cost shows as having no list price and
-  the run fails.
+  a row in the shipped price list; otherwise the run fails at once, before
+  spending anything.
 - Never on a pull request, and never from a fork: it has no pull request
   trigger, because it spends your money.
 

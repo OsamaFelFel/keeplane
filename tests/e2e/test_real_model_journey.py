@@ -13,13 +13,15 @@ optionally ``KEEPLANE_REAL_MODEL`` (an upstream model ID to use instead of the
 default). Without the first two, the test skips.
 
 The key is read once, wrapped so that no repr, message or report can show it,
-sent only to the admin API over loopback, and the file is deleted straight
-after the model is added. The developer's CLI and the runtime it starts get a
+sent only to the admin API over loopback, and the file is deleted
+before it is sent. The developer's CLI and the runtime it starts get a
 minimal environment with no key and no path to the file.
 """
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import uuid
 from datetime import datetime, timezone
@@ -41,6 +43,78 @@ REPORT = report_path("real-model-journey.json")
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-5-mini"}
 KEY_FILE_VARIABLE = "KEEPLANE_REAL_PROVIDER_KEY_FILE"
 CASES = ("RM-01", "RM-02", "RM-03", "RM-04", "RM-05")
+
+
+PRICES = (
+    Path(__file__).resolve().parents[2]
+    / "components/control-plane/model_registry/prices/list-prices.json"
+)
+# The preview's addresses that send a provider's calls to the fixture instead.
+FIXTURE_ADDRESS = {
+    "anthropic": "PREVIEW_ANTHROPIC_BASE_URL",
+    "openai": "PREVIEW_OPENAI_BASE_URL",
+}
+UNPRIVILEGED = 65534
+
+
+def has_list_price(provider, model):
+    rows = json.loads(PRICES.read_text())["prices"]
+    return any(r["provider"] == provider and r["model"] == model for r in rows)
+
+
+def preview_is_real(install, provider):
+    """True when the app sends this provider's calls to the provider, not the fixture."""
+    result = install.exec("app", "printenv", FIXTURE_ADDRESS[provider])
+    return result.returncode != 0 or not result.stdout.strip()
+
+
+class Developer(journey.Developer):
+    """The developer's CLI and runtime, run without the test's privileges.
+
+    The runtime's tool calls run shell commands. As root in the CI container
+    they could use the Docker socket and read the test process, so each
+    process runs as an unprivileged user that owns only the developer's home
+    and the sample repo. Elsewhere (a hand run as a normal user) it runs as
+    that user.
+    """
+
+    def run(self, *arguments, cwd=None, timeout=300, stdin=None):
+        extra = {}
+        if os.geteuid() == 0:
+            extra = {"user": UNPRIVILEGED, "group": UNPRIVILEGED, "extra_groups": []}
+        result = subprocess.run(
+            [sys.executable, str(preview.CLI), *arguments],
+            env=self.env,
+            cwd=cwd or self.home,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            **extra,
+        )
+        return result.returncode, result.stdout.strip(), result.stderr.strip()
+
+
+def hand_over(root):
+    """Give the developer's folders to the unprivileged user when running as root."""
+    if os.geteuid() != 0:
+        return
+    root.chmod(0o755)
+    for path in (root / "dev", *(root / "dev").rglob("*")):
+        os.chown(path, UNPRIVILEGED, UNPRIVILEGED, follow_symlinks=False)
+
+
+def changed_files(directory):
+    """The sample repo's changed files (the repo belongs to another user here)."""
+    result = subprocess.run(
+        ["git", "-c", "safe.directory=*", "-C", str(directory), "diff", "--name-only"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    return result.stdout.split()
 
 
 class Secret:
@@ -131,9 +205,20 @@ def test_real_model_journey():
     provider, upstream, key_file = given
     if not key_file.is_file():
         pytest.skip("The key file named by " + KEY_FILE_VARIABLE + " does not exist.")
+    # Fail before any money is spent.
+    if not has_list_price(provider, upstream):
+        pytest.fail(
+            f"{upstream} has no row for {provider} in the shipped price list, so "
+            "its cost could not be estimated. Use a priced model."
+        )
     reason = preview.unavailable_reason()
     if reason:
         pytest.skip(reason)
+    if not preview_is_real(journey.PREVIEW, provider):
+        pytest.fail(
+            f"The preview sends {provider} calls to the fixture provider. Start it "
+            "with KEEPLANE_REAL_PROVIDERS=1 python3 deploy/local/up.py."
+        )
     binary = journey.runtime_binary()
     if binary is None:
         pytest.skip("KEEPLANE_OPENCODE_V2_BIN does not name the pinned runtime")
@@ -155,10 +240,9 @@ def test_real_model_journey():
 
     with tempfile.TemporaryDirectory(prefix="keeplane-real-") as directory:
         root = Path(directory)
-        developer = journey.Developer(
-            root / "dev", username, secret, binary, install.base
-        )
+        developer = Developer(root / "dev", username, secret, binary, install.base)
         repo = journey.sample_repo(root / "dev/sample", remote)
+        hand_over(root)
         try:
             if admin.login("first-admin", password)[0] != 200:
                 pytest.fail("The first admin could not sign in")
@@ -176,8 +260,9 @@ def test_real_model_journey():
             state["users"].append(user["id"])
 
             # RM-01: the admin adds the real model on a shared key.
-            status, message = add_model(admin, model_name, provider, upstream, key)
+            # Listed first, so clean-up removes it even if the add times out.
             state["models"].append(model_name)
+            status, message = add_model(admin, model_name, provider, upstream, key)
             steps["RM-01"] = status == 200
             observed["add_status"] = status
             if status != 200:
@@ -220,7 +305,7 @@ def test_real_model_journey():
                 code_exit=code,
                 test_passes_after=tests_pass,
                 answered_by_model=answered,
-                changed_files=journey.changed_files(repo),
+                changed_files=changed_files(repo),
                 cli_messages_tail=[
                     line for line in err.splitlines() if not key.appears_in(line)
                 ][-5:],
@@ -236,7 +321,10 @@ def test_real_model_journey():
             cost = Decimal(today.get("estimated_cost") or "0")
             steps["RM-04"] = (
                 shown_usage[0] == 0
-                and model_name in shown_usage[1]
+                and any(
+                    line.startswith(model_name) and "$" in line
+                    for line in shown_usage[1].splitlines()
+                )
                 and tokens[0] > 0
                 and tokens[1] > 0
                 and row.get("cost_status") == "estimate"
