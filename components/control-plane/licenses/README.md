@@ -6,7 +6,7 @@ For the CLI sign-in packages in the preview image, see the
 The default preview image has no PostgreSQL driver. The optional `postgres`
 Docker target installs Psycopg 3.3.6 and its unmodified, source-built C extension,
 both LGPL-3.0-only, as independently replaceable Python distributions. The
-extension dynamically links to Alpine `libpq` 18.6-r0. Compiler tools remain in
+extension dynamically links to Alpine `libpq` 18.7-r0. Compiler tools remain in
 the build stage. This avoids bundling a second OpenSSL or other native client
 stack from a binary wheel.
 

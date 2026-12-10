@@ -78,8 +78,8 @@
     },
     {
       "origin": "postgresql18",
-      "url": "https://raw.githubusercontent.com/alpinelinux/aports/dfa1ed81e8a73b5eef80e2f5d180377e5c99c08f/main/postgresql18/APKBUILD",
-      "sha256": "ed57518e9d6a45c992bcf7993b4f23a3b5e7134bf26a27d5c91018c04b438205"
+      "url": "https://raw.githubusercontent.com/alpinelinux/aports/33a57d3919ee0227231f5a3e599540514584e309/main/postgresql18/APKBUILD",
+      "sha256": "c991c60d37b704d51a98e094af7966176b8139d85257cd87074152d3fa12fde0"
     },
     {
       "origin": "readline",
