@@ -65,7 +65,10 @@ def test_every_named_case_is_in_its_own_catalog_and_has_tests():
         for case in CASE_ID.findall(proof):
             prefix = case.rsplit("-", 1)[0]
             catalog = CATALOGS[prefix].read_text()
-            assert re.search(rf"^\| {re.escape(case)}\b", catalog, re.M), (name, case)
+            assert re.search(rf"^\| {re.escape(case)}\b", catalog, re.MULTILINE), (
+                name,
+                case,
+            )
             if prefix == "KBT":
                 assert CASES.get(case), (name, case)
                 for test in CASES[case]:
