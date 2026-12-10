@@ -641,6 +641,16 @@ def test_kb_13_serve_and_backtest_are_registered_and_load_lazily(
     monkeypatch, capsys, tmp_path
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
+    import importlib
+
+    real = importlib.import_module
+
+    def missing(name, package=None):
+        if name.endswith(("knowledge_serve", "knowledge_backtest")):
+            raise ModuleNotFoundError("No module named " + name, name=name.lstrip("."))
+        return real(name, package)
+
+    monkeypatch.setattr(keeplane.importlib, "import_module", missing)
     for action in (
         ["serve", "--knowledge", "k"],
         ["backtest", "--cases", "c", "--model", "m", "--out", "o", "--knowledge", "k"],
@@ -943,3 +953,28 @@ def test_kb_16_serve_needs_a_knowledge_folder(monkeypatch, capsys):
 def test_kb_03_a_ref_that_looks_like_an_option_is_not_taken_as_one(repo):
     with pytest.raises(knowledge_map.MapError):
         knowledge_map.scan(repo, ref="--all")
+
+
+def test_kb_14_a_repo_reached_through_a_linked_path_still_has_its_parents_checked(
+    tmp_path,
+):
+    from components.cli import knowledge_files
+
+    real = tmp_path / "real"
+    (real / "repo" / "docs").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (tmp_path / "via").symlink_to(real)
+    # Above the repo root a link is fine...
+    knowledge_files.Files(
+        tmp_path / "via" / "repo" / "docs" / "kb", tmp_path / "via" / "repo"
+    )
+    # ...inside the repo it is refused.
+    (real / "repo" / "docs" / "kb").rmdir()
+    (real / "repo" / "docs").rmdir()
+    (real / "repo" / "docs").symlink_to(outside)
+    with pytest.raises(knowledge_files.UnsafeFolder):
+        knowledge_files.Files(
+            tmp_path / "via" / "repo" / "docs" / "kb", tmp_path / "via" / "repo"
+        )
+    assert list(outside.iterdir()) == []

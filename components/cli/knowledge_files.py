@@ -25,9 +25,16 @@ class Files:
         folder = Path(os.path.abspath(os.path.expanduser(str(folder))))
         checked = [folder]
         if repo is not None:
-            root = Path(os.path.abspath(str(repo)))
-            if root in folder.parents:
-                checked += [p for p in folder.parents if root in p.parents]
+            # The repo's own path may go through a link (such as /tmp on macOS):
+            # resolve what is above the repo root, then check each part below it.
+            lexical = Path(os.path.abspath(str(repo)))
+            root = Path(os.path.realpath(str(lexical)))
+            if lexical in folder.parents:
+                below = folder.relative_to(lexical)
+                folder = root / below
+                checked = [folder] + [
+                    root.joinpath(*below.parts[:n]) for n in range(1, len(below.parts))
+                ]
         for part in checked:
             if os.path.islink(part):
                 raise UnsafeFolder(
