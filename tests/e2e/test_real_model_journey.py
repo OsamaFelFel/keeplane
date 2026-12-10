@@ -63,9 +63,48 @@ def has_list_price(provider, model):
 
 
 def preview_is_real(install, provider):
-    """True when the app sends this provider's calls to the provider, not the fixture."""
-    result = install.exec("app", "printenv", FIXTURE_ADDRESS[provider])
-    return result.returncode != 0 or not result.stdout.strip()
+    """True only when the app answers and its fixture address is empty.
+
+    The variable is always set in the preview's app (empty in real mode), so a
+    failed exec, a missing Docker or any other error counts as not real.
+    """
+    result = install.exec(
+        "app", "sh", "-c", f'printf %s "${{{FIXTURE_ADDRESS[provider]}-}}"'
+    )
+    return result.returncode == 0 and not result.stdout.strip()
+
+
+def unprivileged(arguments, directory, home, timeout=60):
+    """Run a command in the sample repo as the unprivileged user, with a bare environment.
+
+    Used for everything that runs files the model may have written (the sample's
+    tests, Git with the repo's own config), so none of it runs as root.
+    """
+    extra = {}
+    if os.geteuid() == 0:
+        extra = {"user": UNPRIVILEGED, "group": UNPRIVILEGED, "extra_groups": []}
+    return subprocess.run(
+        arguments,
+        cwd=directory,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(home),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+        **extra,
+    )
+
+
+def sample_passes(directory, home):
+    return (
+        unprivileged([sys.executable, "test_calc.py"], directory, home).returncode == 0
+    )
 
 
 class Developer(journey.Developer):
@@ -105,15 +144,8 @@ def hand_over(root):
         os.chown(path, UNPRIVILEGED, UNPRIVILEGED, follow_symlinks=False)
 
 
-def changed_files(directory):
-    """The sample repo's changed files (the repo belongs to another user here)."""
-    result = subprocess.run(
-        ["git", "-c", "safe.directory=*", "-C", str(directory), "diff", "--name-only"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+def changed_files(directory, home):
+    result = unprivileged(["git", "diff", "--name-only"], directory, home, timeout=30)
     return result.stdout.split()
 
 
@@ -293,19 +325,19 @@ def test_real_model_journey():
             )
 
             # RM-03: one real coding task fixes the sample's failing test.
-            failing_before = not journey.sample_tests_pass(repo)
+            failing_before = not sample_passes(repo, developer.home)
             code, out, err = developer.run(
                 "code", "--model", model_name, journey.TASK, cwd=repo, timeout=900
             )
-            tests_pass = journey.sample_tests_pass(repo)
+            passes_after = sample_passes(repo, developer.home)
             answered = coding.ANSWERED_BY.format(models=model_name) in err
-            steps["RM-03"] = failing_before and code == 0 and tests_pass and answered
+            steps["RM-03"] = failing_before and code == 0 and passes_after and answered
             observed.update(
                 test_failed_before=failing_before,
                 code_exit=code,
-                test_passes_after=tests_pass,
+                test_passes_after=passes_after,
                 answered_by_model=answered,
-                changed_files=changed_files(repo),
+                changed_files=changed_files(repo, developer.home),
                 cli_messages_tail=[
                     line for line in err.splitlines() if not key.appears_in(line)
                 ][-5:],
