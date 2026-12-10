@@ -1,0 +1,219 @@
+name: Real-model developer journey
+
+# Runs the developer journey once against a real cloud model: an admin adds the
+# model on a shared key, a developer signs in from the CLI and runs a coding task
+# with the pinned OpenCode runtime, and the usage shows tokens and a cost.
+# It needs a provider key in the repository Actions secret LIVE_ANTHROPIC_API_KEY
+# or LIVE_OPENAI_API_KEY (Anthropic is used when both exist). With neither, the
+# run is green and says so in a notice. It runs only on a push to main and on a
+# manual request, never on a pull request or anything a fork can start, because
+# it spends the owner's money. The key is read in one step, written to a private
+# file that is deleted at the end, and never put in a later step's environment,
+# a command line or an artifact.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model ID to use instead of the default (claude-sonnet-5-5 or gpt-5-mini)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-model-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-model-journey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+      RESULTS: ${{ github.workspace }}/test-results/real-model
+      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
+      RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
+      RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
+    steps:
+      # The only step that sees a secret.
+      - name: Choose the provider and keep its key in a private file
+        id: choose
+        env:
+          ANTHROPIC_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          OPENAI_KEY: ${{ secrets.LIVE_OPENAI_API_KEY }}
+          MODEL_OVERRIDE: ${{ inputs.model }}
+        run: |
+          set -eu
+          provider=""
+          if [ -n "$ANTHROPIC_KEY" ]; then
+            provider=anthropic
+            model=claude-sonnet-5-5
+            chosen=$ANTHROPIC_KEY
+          elif [ -n "$OPENAI_KEY" ]; then
+            provider=openai
+            model=gpt-5-mini
+            chosen=$OPENAI_KEY
+          fi
+          if [ -z "$provider" ]; then
+            echo "::notice::Real-model journey skipped: no LIVE_ANTHROPIC_API_KEY or LIVE_OPENAI_API_KEY secret"
+            echo "provider=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$chosen"
+          if [ -n "$MODEL_OVERRIDE" ]; then
+            case "$MODEL_OVERRIDE" in
+              *[!A-Za-z0-9._:-]*) echo "::error::The model input may hold only letters, digits and . _ : -"; exit 1 ;;
+            esac
+            model=$MODEL_OVERRIDE
+          fi
+          umask 077
+          mkdir "$RUNNER_TEMP/real-key"
+          printf '%s' "$chosen" > "$RUNNER_TEMP/real-key/key"
+          chmod 600 "$RUNNER_TEMP/real-key/key"
+          echo "provider=$provider" >> "$GITHUB_OUTPUT"
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: ${{ steps.choose.outputs.provider != '' }}
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: ${{ steps.choose.outputs.provider != '' }}
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: components/admin-ui/package-lock.json
+      - name: Start the Docker preview with real providers
+        if: ${{ steps.choose.outputs.provider != '' }}
+        env:
+          KEEPLANE_REAL_PROVIDERS: "1"
+        run: |
+          set -o pipefail
+          mkdir -p "$RESULTS"
+          python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+      - name: Install Python test dependencies
+        if: ${{ steps.choose.outputs.provider != '' }}
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r tests/requirements.txt
+      - name: List the case that must run
+        if: ${{ steps.choose.outputs.provider != '' }}
+        run: |
+          .venv/bin/python -m pytest tests/e2e/test_real_model_journey.py \
+            -m live --collect-only -q | grep '::' > "$RESULTS/expected-cases.txt"
+          cat "$RESULTS/expected-cases.txt"
+      - name: Download and check the pinned coding runtime
+        if: ${{ steps.choose.outputs.provider != '' }}
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
+          echo "$RUNTIME_ARCHIVE_SHA256  $RUNNER_TEMP/runtime.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/runtime"
+          tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
+          echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
+      - name: Real-model journey with the pinned runtime
+        if: ${{ steps.choose.outputs.provider != '' }}
+        # Alpine for the musl runtime, as in live-preview.yml. The container gets
+        # only the provider's name, the model and the key file's path (the test
+        # deletes the file once the model is added); never the key itself.
+        env:
+          KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/real-model/cases
+          REAL_PROVIDER: ${{ steps.choose.outputs.provider }}
+          REAL_MODEL: ${{ steps.choose.outputs.model }}
+        run: |
+          docker run --rm --network host \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
+            -v "$RUNNER_TEMP/real-key:/run/real-key" \
+            -e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode \
+            -e KEEPLANE_REAL_PROVIDER="$REAL_PROVIDER" \
+            -e KEEPLANE_REAL_MODEL="$REAL_MODEL" \
+            -e KEEPLANE_REAL_PROVIDER_KEY_FILE=/run/real-key/key \
+            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS \
+            python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
+            sh -euc '
+              apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
+              python -m venv /tmp/venv
+              /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
+              /tmp/venv/bin/python -m pytest tests/e2e/test_real_model_journey.py -m live \
+                -p no:cacheprovider -rs --junitxml="$RESULTS/real-model-junit.xml"
+            '
+      - name: Fail if the real-model case was skipped or did not run
+        if: ${{ !cancelled() && steps.choose.outputs.provider != '' }}
+        run: |
+          python3 - "$RESULTS/expected-cases.txt" "$RESULTS/real-model-junit.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          expected = set(Path(sys.argv[1]).read_text().split())
+          ran, skipped = set(), set()
+          for report in sys.argv[2:]:
+              if not Path(report).is_file():
+                  print(f"No report: {report}", file=sys.stderr)
+                  continue
+              for case in ET.parse(report).iter("testcase"):
+                  module = case.get("classname", "").replace(".", "/") + ".py"
+                  node = f"{module}::{case.get('name')}"
+                  ran.add(node)
+                  if case.find("skipped") is not None:
+                      skipped.add(node)
+          missing = sorted(expected - ran)
+          for node in missing:
+              print(f"Real-model case did not run: {node}", file=sys.stderr)
+          for node in sorted(skipped):
+              print(f"Real-model case was skipped: {node}", file=sys.stderr)
+          print(f"{len(expected)} real-model cases expected, {len(ran - skipped)} ran")
+          sys.exit(1 if missing or skipped or not expected else 0)
+          PY
+      - name: Summarise the run
+        if: ${{ always() && steps.choose.outputs.provider != '' }}
+        run: |
+          python3 - "$RESULTS/cases/real-model-journey.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          if not path.is_file():
+              print("::notice::Real-model journey failed: no report was written")
+              sys.exit(0)
+          report = json.loads(path.read_text())
+          seen = report.get("observed", {})
+          verdict = "passed" if report.get("passed") else "failed"
+          print(
+              f"::notice::Real-model journey {verdict} ({report.get('provider')}, "
+              f"model {report.get('model')}): input tokens {seen.get('input_tokens')}, "
+              f"output tokens {seen.get('output_tokens')}, estimated cost "
+              f"${seen.get('estimated_cost_usd')}"
+          )
+          PY
+      - name: Collect container diagnostics
+        if: failure() && steps.choose.outputs.provider != ''
+        run: |
+          for service in model-enroller gateway app; do
+            echo "::group::$service (last 100 lines)"
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile runtime logs --no-color --tail 100 "$service" 2>&1 || true
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ always() && steps.choose.outputs.provider != '' }}
+        with:
+          name: real-model-${{ github.sha }}
+          path: test-results/real-model/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Stop the disposable application
+        if: ${{ always() && steps.choose.outputs.provider != '' }}
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile qwen --profile runtime down
+          fi
+      - name: Delete the key file
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/real-key"
