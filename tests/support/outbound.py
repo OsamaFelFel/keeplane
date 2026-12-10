@@ -348,7 +348,7 @@ CLI_DESTINATIONS = {
         "guide": "Usage relay",
     },
     "gateway": {
-        "what": "The gateway URL the developer gave or the server saved at sign-in; the usage relay sends model calls to it, and `code` only opens and closes a connection to it when Keeplane can't choose a model",
+        "what": "The gateway URL the developer gave or the server saved at sign-in; the usage relay sends model calls to it, `keeplane knowledge build` sends its summary requests to it, and `code` only opens and closes a connection to it when Keeplane can't choose a model",
         "guide": "`keeplane code --gateway`",
     },
 }
@@ -380,6 +380,16 @@ CLI_CALL_SITES = {
         {"http.client", "socket", "socketserver", "ssl"},
         {"usage-relay", "gateway"},
         "One turn's loopback relay: sends each runtime request unchanged to the gateway, adds no credential, reads each answer's usage; no proxy, no redirects",
+    ),
+    "knowledge_map.py": (
+        {"subprocess"},
+        set(),
+        "`keeplane knowledge build`: runs `git ls-files` and `git rev-parse` with a fixed argument list, no shell, and the user's and system's Git configuration off; connects nowhere",
+    ),
+    "knowledge_model.py": (
+        {"urllib.request"},
+        {"gateway"},
+        "`keeplane knowledge build`: one chat request per component summary and one for the flows, to the gateway address saved at sign-in or given with --gateway, with the developer's sign-in and the project header, as a coding turn sends them; no proxy, no redirects (ADR 031)",
     ),
     "coding.py": (
         {"socket"},

@@ -23,7 +23,10 @@ Start with the installed `keeplane` command:
    outside the repository.
 6. [See your own usage](../../docs/guide/cli-usage.md) per model, today and this
    month, with `keeplane usage`.
-7. [Refresh or sign out](../../docs/guide/cli-account-profile.md) with
+7. [Build a knowledge base](../../docs/guide/knowledge-base.md) for the repo with
+   `keeplane knowledge build` (try `--dry-run` first) and list its sources with
+   `keeplane knowledge sources`.
+8. [Refresh or sign out](../../docs/guide/cli-account-profile.md) with
    `keeplane refresh` or `keeplane logout`, using the same private profile.
 
 These commands need macOS or Linux and Python 3.9+ unless noted above. Sign-in

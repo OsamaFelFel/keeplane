@@ -44,6 +44,7 @@ SIGNED_OUT_MESSAGES = {
     "models": SIGNED_OUT,
     "usage": SIGNED_OUT,
     "keys": SIGNED_OUT,
+    "knowledge": SIGNED_OUT,
     "register-project": SIGNED_OUT,
     "whoami": SIGNED_OUT_SHORT,
     "refresh": SIGNED_OUT_SHORT,
