@@ -103,7 +103,7 @@ build reserve is the remaining margin under $15. Cache writes are priced at
 them separately; otherwise all input is priced at the list price. The
 expected cost is about 250,000 input tokens per case (measured with another
 model on a smaller repo, so only an estimate): about $11.10 for both
-conditions with Haiku 4.5, about $5.80 when the baseline is reused. The cost
+conditions with Haiku 4.5, about $5.80 when the baseline is reused (the with job keeps its $7.00 share). The cost
 shown is always an estimate from the shipped list price, never a bill.
 
 **The kept baseline.** The without job uploads its results as an artifact with

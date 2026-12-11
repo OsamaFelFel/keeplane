@@ -1457,10 +1457,16 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
             "kept for building the knowledge base."
         )
     conditions = ["with"] if reuse_baseline else ["with", "without"]
-    share = ((total - BUILD_RESERVE) / len(conditions) / SHARE_STEP).to_integral_value(
-        rounding=ROUND_DOWN
-    ) * SHARE_STEP
-    share = share.quantize(Decimal("0.01"))
+
+    def split(jobs):
+        each = ((total - BUILD_RESERVE) / jobs / SHARE_STEP).to_integral_value(
+            rounding=ROUND_DOWN
+        ) * SHARE_STEP
+        return each.quantize(Decimal("0.01"))
+
+    # Reusing the baseline does not raise the with job's share: it stays what
+    # it would be with both jobs, so the unused money is a margin, not spending.
+    share = split(2)
     per_condition = expected_cost(prices, model, cases)
     if per_condition > share:
         raise BacktestError(

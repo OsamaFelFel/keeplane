@@ -1102,7 +1102,7 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(plan["expected_per_condition"], "5.30")
             self.assertEqual(plan["expected_cost"], "11.10")
             reused = kb.plan_budget("15", True, prices, "claude-test")
-            self.assertEqual(reused["job_share"], "14.50")
+            self.assertEqual(reused["job_share"], "7.00")  # not raised by reuse
             self.assertEqual(reused["conditions"], ["with"])
             self.assertEqual(reused["expected_cost"], "5.80")
             odd = kb.plan_budget("12.35", False, prices, "claude-test")
