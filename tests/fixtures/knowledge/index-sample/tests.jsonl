@@ -1,0 +1,5 @@
+{"covers":"order-service/src/main/java/com/acme/order/Order.java","test":"order-service/src/test/java/com/acme/order/OrderServiceTest.java","why":"uses"}
+{"covers":"order-service/src/main/java/com/acme/order/OrderController.java","test":"order-service/src/test/java/com/acme/order/OrderControllerTest.java","why":"name"}
+{"covers":"order-service/src/main/java/com/acme/order/OrderService.java","test":"order-service/src/test/java/com/acme/order/OrderControllerTest.java","why":"uses"}
+{"covers":"order-service/src/main/java/com/acme/order/OrderService.java","test":"order-service/src/test/java/com/acme/order/OrderServiceTest.java","why":"name"}
+{"covers":"tools/sync.py","test":"tools/test_sync.py","why":"name"}
