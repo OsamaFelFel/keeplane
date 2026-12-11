@@ -98,14 +98,47 @@ def test_every_named_case_is_in_its_own_catalog_and_has_tests():
                     assert hasattr(getattr(backtest_tests, owner), method), test
 
 
+def prefix_problems(found):
+    """What is wrong with ``(story, name, proof)`` rows: a K4 row must cite only
+    KBT cases, a SERVE_PROVEN row only KNS cases, and every other row none."""
+    problems = []
+    for story, name, proof in found:
+        ids = CASE_ID.findall(proof)
+        if story == "K4":
+            wanted = "KBT"
+        elif name in SERVE_PROVEN:
+            wanted = "KNS"
+        else:
+            wanted = None
+            if not proof.startswith("Not proven yet:"):
+                problems.append((name, "needs Not proven yet:"))
+        if wanted is None and ids:
+            problems.append((name, "cites a case"))
+        if wanted and not ids:
+            problems.append((name, "cites no case"))
+        if wanted and any(not i.startswith(wanted + "-") for i in ids):
+            problems.append((name, f"cites a case that is not {wanted}"))
+    return problems
+
+
 def test_every_k4_scenario_is_proven_here_and_the_rest_wait_for_their_tasks():
-    for story, name, proof in rows():
-        assert (
-            story == "K4" or name in SERVE_PROVEN or proof.startswith("Not proven yet:")
-        ), name
-        assert (story == "K4" or name in SERVE_PROVEN) == bool(CASE_ID.search(proof)), (
-            name
-        )
+    assert prefix_problems(rows()) == []
+
+
+def test_a_k4_row_citing_a_serve_case_or_the_ask_first_row_citing_a_backtest_case_fails():
+    ask = "The model asks before it searches"
+    assert prefix_problems([("K4", "x", "KNS-20")])
+    assert prefix_problems([("K4", "x", "KBT-01, KNS-20")])
+    assert prefix_problems([("K3", ask, "KBT-01")])
+    assert prefix_problems([("K3", ask, "KNS-20, KBT-01")])
+    assert prefix_problems([("K3", "other", "KNS-20")])
+    assert prefix_problems([("K4", "x", "")])
+    assert prefix_problems([("K3", "other", "something")])
+    assert not prefix_problems([("K4", "x", "KBT-01, KBT-02")])
+    assert not prefix_problems([("K3", ask, "KNS-20")])
+    assert not prefix_problems(
+        [("K3", "other", "Not proven yet: it is a later task here.")]
+    )
 
 
 def test_every_backtest_case_is_named_by_a_scenario_or_a_test():
