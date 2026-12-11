@@ -1,0 +1,8 @@
+{"access":"","file":"order-service/src/main/java/com/acme/order/OrderService.java","kind":"http","line":37,"name":"GET /customers/{}","part":"OrderService.create","role":"call","target":"customer-service"}
+{"access":"","file":"order-service/src/main/java/com/acme/order/OrderService.java","kind":"message","line":39,"name":"orders.created","part":"OrderService.create","role":"call","target":""}
+{"access":"read","file":"order-service/src/main/java/com/acme/order/OrderMapper.xml","kind":"table","line":26,"name":"customers","part":"findOrder","role":"call","target":""}
+{"access":"read","file":"order-service/src/main/java/com/acme/order/OrderMapper.xml","kind":"table","line":20,"name":"orders","part":"findOrder","role":"call","target":""}
+{"access":"","file":"order-service/src/main/java/com/acme/order/OrderController.java","kind":"http","line":30,"name":"GET /orders/{}","part":"OrderController.get","role":"offer","target":""}
+{"access":"","file":"order-service/src/main/java/com/acme/order/OrderController.java","kind":"http","line":22,"name":"POST /orders","part":"OrderController.create","role":"offer","target":""}
+{"access":"","file":"tools/sync.py","kind":"message","line":14,"name":"orders.cancelled","part":"sync","role":"offer","target":""}
+{"access":"write","file":"order-service/src/main/java/com/acme/order/OrderMapper.xml","kind":"table","line":14,"name":"orders","part":"insertOrder","role":"offer","target":""}

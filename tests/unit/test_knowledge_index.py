@@ -125,7 +125,7 @@ def test_entry_points(index):
     assert index.entry_points("sync").matches[0].file == "tools/sync.py"
     legacy = index.entry_points("legacy").matches[0]
     assert "declared in order-service/src/main/webapp/WEB-INF/web.xml" in legacy.note
-    assert index.entry_points("").total == 6
+    assert index.entry_points("").total == 7
 
 
 def test_tests_for(index):

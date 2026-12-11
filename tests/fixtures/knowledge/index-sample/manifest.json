@@ -2,8 +2,10 @@
   "commit": "0123456789abcdef0123456789abcdef01234567",
   "counts": {
     "cochange": 4,
+    "comments": 2,
     "docs": 2,
     "entry_points": 6,
+    "interfaces": 8,
     "last_change": 8,
     "settings": 5,
     "tables": 4,
@@ -20,11 +22,14 @@
       "parsed": 2
     }
   },
-  "format": 1,
+  "format": 2,
   "history": {
     "commits": 12,
     "depth_limit": 2000,
     "max_files_per_commit": 50
+  },
+  "interfaces": {
+    "not_literal": 2
   },
   "languages": {
     "built": [
