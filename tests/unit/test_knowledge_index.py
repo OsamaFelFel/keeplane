@@ -125,7 +125,7 @@ def test_entry_points(index):
     assert index.entry_points("sync").matches[0].file == "tools/sync.py"
     legacy = index.entry_points("legacy").matches[0]
     assert "declared in order-service/src/main/webapp/WEB-INF/web.xml" in legacy.note
-    assert index.entry_points("").total == 6
+    assert index.entry_points("").total == 7
 
 
 def test_tests_for(index):
@@ -225,3 +225,90 @@ def test_index_folder_is_inside_the_git_folder_and_shared_by_worktrees(tmp_path)
     assert git(linked, "status", "--porcelain").stdout == b""
     with pytest.raises(knowledge_map.MapError):
         ki.default_index_dir(tmp_path)
+
+
+def test_interfaces_export_has_a_stable_shape(index):
+    """KI-23"""
+    found = index.interfaces()
+    assert list(found) == ["format", "commit", "offers", "calls"]
+    assert found["format"] == ki.FORMAT
+    assert found["commit"] == "0123456789abcdef0123456789abcdef01234567"
+    assert [r["name"] for r in found["offers"]] == [
+        "GET /orders/{}",
+        "POST /orders",
+        "orders.cancelled",
+        "orders",
+    ]
+    assert [(r["kind"], r["name"]) for r in found["calls"]] == [
+        ("http", "GET /customers/{}"),
+        ("message", "orders.created"),
+        ("table", "customers"),
+        ("table", "orders"),
+    ]
+    call = found["calls"][0]
+    assert list(call) == ["kind", "name", "file", "line", "part", "target"]
+    assert call["target"] == "customer-service"
+    table = found["calls"][2]
+    assert list(table) == ["kind", "name", "file", "line", "part", "access"]
+    assert "access" not in found["offers"][0] and "target" not in found["offers"][0]
+    assert index.interfaces() == found
+
+
+def test_interfaces_command_prints_json(index, monkeypatch, capsys):
+    """KI-23"""
+    import sys
+
+    from components.cli import keeplane
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["keeplane", "knowledge", "interfaces", "--json", "--index", str(FIXTURE)],
+    )
+    assert keeplane.main() == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed == index.interfaces()
+    monkeypatch.setattr(
+        sys, "argv", ["keeplane", "knowledge", "interfaces", "--index", str(FIXTURE)]
+    )
+    assert keeplane.main() == 0
+    text = capsys.readouterr().out
+    assert "Offers: 4" in text and "http GET /customers/{}" in text
+
+
+def test_interfaces_command_without_an_index(tmp_path, monkeypatch, capsys):
+    """KI-23"""
+    import sys
+
+    from components.cli import keeplane
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "keeplane",
+            "knowledge",
+            "interfaces",
+            "--json",
+            "--index",
+            str(tmp_path / "none"),
+        ],
+    )
+    assert keeplane.main() == 1
+    assert "There is no index" in capsys.readouterr().err
+
+
+def test_entry_points_and_touches_also_read_interfaces(index):
+    """KI-23"""
+    asked = index.entry_points("customers")
+    assert (
+        asked.matches[0].note
+        == "calls http GET /customers/{} to customer-service in OrderService.create"
+    )
+    assert (
+        index.entry_points("orders.cancelled")
+        .matches[0]
+        .note.startswith("offers message")
+    )
+    touched = index.touches("/customers/{id}")
+    assert [m.note.split()[0] for m in touched.matches] == ["calls"]

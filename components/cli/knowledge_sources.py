@@ -22,7 +22,7 @@ SOURCES = (
         "code",
         BUILT,
         "The files Git tracks at one commit: classes, functions, wiring, entry "
-        "points, tests, tables and settings (Java and Python)",
+        "points, what it offers and calls, tests, tables and settings (Java and Python)",
     ),
     Source(
         "history",

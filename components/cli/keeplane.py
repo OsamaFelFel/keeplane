@@ -15,6 +15,7 @@ if __package__:
         credential_refresh,
         device_login,
         knowledge_build,
+        knowledge_index,
         knowledge_map,
         knowledge_model,
         knowledge_sources,
@@ -36,6 +37,7 @@ else:
     import credential_refresh
     import device_login
     import knowledge_build
+    import knowledge_index
     import knowledge_map
     import knowledge_model
     import knowledge_sources
@@ -160,6 +162,9 @@ def knowledge_signed_in(args):
 
 def knowledge_command(args):
     """Run one `keeplane knowledge` subcommand; return what to print."""
+    if args.knowledge_action == "interfaces":
+        return knowledge_index.interfaces_output(
+            args.directory.expanduser().resolve(), args.index, args.json)
     if args.knowledge_action == "sources":
         return knowledge_sources.listing()
     if args.knowledge_action == "build":
@@ -295,6 +300,14 @@ def main():
     knowledge_build_parser.add_argument("--gateway", help="Default: the address your server gave at sign-in, ending in /v1")
     knowledge_build_parser.add_argument("--directory", type=Path, default=Path.cwd())
     knowledge_commands.add_parser("sources", help="List where knowledge can come from")
+    interfaces = knowledge_commands.add_parser(
+        "interfaces", help="List what the system offers to others and calls in others",
+        description="Print the routes, topics, queues and tables the system offers and "
+                    "calls, read from the index (no model, no network).")
+    interfaces.add_argument("--json", action="store_true", help="Print JSON")
+    interfaces.add_argument("--index", type=Path, metavar="PATH",
+                            help="Default: keeplane/index in the clone's Git folder")
+    interfaces.add_argument("--directory", type=Path, default=Path.cwd())
     serve = knowledge_commands.add_parser(
         "serve", help="Answer the model's five questions from the index (read-only)")
     serve.add_argument("--knowledge", type=Path, metavar="PATH", required=True,

@@ -1,0 +1,2 @@
+{"file":"order-service/src/main/java/com/acme/order/OrderService.java","line":12,"part":"OrderService","text":"Places and expires orders."}
+{"file":"order-service/src/main/java/com/acme/order/OrderService.java","line":44,"part":"OrderService.expire","text":"Cancels orders that were never paid."}
