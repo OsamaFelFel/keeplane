@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from accounts.authentication import RuntimeSessionAuthentication, runtime_bearer_only
 from accounts.cli_credentials import RuntimeIdentity
-from common.api import IDENTITY, MODEL_GATEWAY, MODEL_GATEWAY_COPIES
+from common.api import DATA_CLASSES, IDENTITY, MODEL_GATEWAY, MODEL_GATEWAY_COPIES
 from common.errors import StorageUnavailable
 from common.middleware import CHECK_LIMIT
 from django.conf import settings
@@ -38,6 +38,12 @@ from .personal_dispatch import DjangoPersonalDispatch
 from .policy import ModelPolicyUnavailable
 from .provider_keys import DjangoSharedKeyAvailability
 from .runtime_views import model_policy
+
+
+PROMPT_CACHE_OFF = (
+    "Provider prompt caching is turned off for this project's data class, so "
+    "nothing was sent."
+)
 
 
 def private_key(filename):
@@ -140,8 +146,14 @@ class RuntimeKeyAuthentication(BaseAuthentication):
         return SimpleNamespace(is_authenticated=True), None
 
 
-def callback_metadata(request, *, selected=False, with_project=True, copy=False):
-    """The check's metadata; ``copy`` requires the sending gateway copy's name."""
+def callback_metadata(
+    request, *, selected=False, with_project=True, copy=False, cache=False
+):
+    """The check's metadata; ``copy`` requires the sending gateway copy's name.
+
+    ``cache`` is the installed entry check, which may also say whether the
+    request carries prompt-cache breakpoints (``"prompt_cache"``, a boolean).
+    """
     expected = gateway_key()
     supplied = request.headers.get("X-Keeplane-Gateway-Credential", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", supplied) or not hmac.compare_digest(
@@ -175,6 +187,10 @@ def callback_metadata(request, *, selected=False, with_project=True, copy=False)
         fields.add("definition_fingerprint")
     if copy:
         fields.add("gateway_copy")
+    if cache and isinstance(body, dict) and "prompt_cache" in body:
+        if type(body["prompt_cache"]) is not bool:
+            return Response({"error": "Send only a project ID and model ID"}, status=400)
+        fields.add("prompt_cache")
     if (
         not isinstance(body, dict)
         or set(body) != fields
@@ -248,10 +264,12 @@ def records_hold(check, verdict):
     return check == FINAL and getattr(verdict, "reason", None) in FINAL_CHECK_REASONS
 
 
-def authorized_model(request, body, *, record_hold=None):
+def authorized_model(request, body, *, record_hold=None, refuse=None):
     """Authorize; at a recording gateway check, also record a held request.
 
     ``record_hold`` is ENTRY, FINAL or None (this check never records).
+    ``refuse`` may raise ModelAccessDenied for an authorized request; it runs
+    before any hold is recorded, so a request refused by it records none.
     """
     policy = model_policy()
     verdict = personal_data_verdict(policy, body)
@@ -267,6 +285,8 @@ def authorized_model(request, body, *, record_hold=None):
         if error.held is not None and records_hold(record_hold, verdict):
             held_request(error.held, verdict)
         raise
+    if refuse is not None:
+        refuse(result)
     if "held_class" in result and records_hold(record_hold, verdict):
         held_request({**result, "allowed": True}, verdict)
     return result, verdict
@@ -330,9 +350,15 @@ def authorize(request, *, selected=False):
 def authorize_installed(request, *, selected=False):
     """Fixed operator enrollment only; this does not install a public listener."""
     try:
-        body = callback_metadata(request, selected=selected, copy=per_copy_check())
+        body = callback_metadata(
+            request,
+            selected=selected,
+            copy=per_copy_check(),
+            cache=not selected,
+        )
         if isinstance(body, Response):
             return body
+        prompt_cache = body.pop("prompt_cache", False)
         if os.environ.get("GATEWAY_MODE", "managed") != "managed":
             raise ModelPolicyUnavailable("Managed runtime installation is required")
         # In Kubernetes (ADR 027) the sending copy's own confirmed guard-status
@@ -345,8 +371,20 @@ def authorize_installed(request, *, selected=False):
             MODEL_GATEWAY_COPIES,
         ).require_installed(body["model_id"], body.get("definition_fingerprint"))
         body.pop("gateway_copy", None)
+        def caching(result):
+            # D108: the class decides, never the client's header. Caching is on
+            # unless the project's class (or the class a detected request is
+            # handled as) turns it off. Checked before a hold is recorded.
+            if prompt_cache and not DATA_CLASSES.prompt_caching_allowed(
+                result["project_id"], result.get("held_class")
+            ):
+                raise ModelAccessDenied(403, PROMPT_CACHE_OFF)
+
         result, _ = authorized_model(
-            request, body, record_hold=FINAL if selected else ENTRY
+            request,
+            body,
+            record_hold=FINAL if selected else ENTRY,
+            refuse=caching,
         )
         if not selected and enrollment["key_choice"] == "personal":
             # Missing keys must fail before native backend selection, where a

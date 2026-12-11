@@ -29,6 +29,9 @@ class DataClass(models.Model):
     id = models.CharField(max_length=64, primary_key=True)
     name = models.CharField(max_length=80, unique=True)
     position = models.PositiveIntegerField()
+    # D108 (11 December 2026): provider prompt caching is on unless the class
+    # turns it off. The database default keeps older writers working.
+    prompt_caching = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         db_table = "accounts_dataclass"

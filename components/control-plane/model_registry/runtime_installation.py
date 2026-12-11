@@ -292,6 +292,8 @@ class DjangoRuntimeInstallation:
             personal_providers=providers,
             send_messages=settings.PERSONAL_DATA_DETECTION_INSTALLED,
             gateway_copy=self.gateway_copy,
+            # D108: Docker preview only; Kubernetes copies are named.
+            prompt_cache_check=self.gateway_copy is None,
         )
         expected = deepcopy(generated)
         expected["llm"]["models"].extend(deepcopy([row["value"] for row in resources]))

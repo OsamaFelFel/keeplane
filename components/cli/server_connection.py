@@ -244,6 +244,31 @@ def models(server, project_id, credential):
     return {"project_id": project_id, "models": [{"id": value} for value in sorted(ids)]}
 
 
+def prompt_caching(server, project_id, model_id, credential):
+    """Whether the turn's model may get prompt-cache markers (D108).
+
+    True only for an exact, current answer for this project and model that says
+    so; the server says yes only for a model on the anthropic provider whose
+    project class allows caching. An older server has no such route and a
+    changed or unclear answer is not trusted: both mean off, so the relay adds
+    nothing and the turn runs without caching.
+    """
+    try:
+        project_id = str(uuid.UUID(str(project_id)))
+    except (ValueError, TypeError, AttributeError):
+        raise ConnectionError("Use a valid project UUID.") from None
+    body = request(server, "/api/runtime/projects/" + project_id + "/prompt-caching",
+                   credential, query={"model_id": model_id})
+    try:
+        data = json.loads(body)
+        return (isinstance(data, dict)
+                and set(data) == {"project_id", "model_id", "prompt_caching"}
+                and data["project_id"] == project_id and data["model_id"] == model_id
+                and data["prompt_caching"] is True)
+    except (ValueError, UnicodeError, RecursionError):
+        return False
+
+
 def model_choice(server, project_id, model_id, credential):
     """Ask which allowed model a task should use; the gateway still checks it."""
     try:

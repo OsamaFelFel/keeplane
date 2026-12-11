@@ -17,7 +17,7 @@ from accounts.authentication import RuntimeSessionAuthentication, runtime_bearer
 from accounts.cli_credentials import RuntimeIdentity
 from accounts.models import User
 from django.db import transaction
-from common.api import IDENTITY, MODEL_GATEWAY
+from common.api import DATA_CLASSES, IDENTITY, MODEL_GATEWAY
 from common.errors import StorageUnavailable
 from projects.access import organization_project_access
 from projects.services import DjangoProjectStore, ProjectError
@@ -26,6 +26,7 @@ from .policy import (
     DjangoModelPolicy,
     GatewayUnavailable,
     ModelPolicyUnavailable,
+    registry_rows,
 )
 
 
@@ -57,6 +58,49 @@ def project_models(request, project_id):
         return Response({"error": "Model policy is unavailable"}, status=503)
     return Response(
         {"project_id": project_id, "models": [{"id": name} for name in sorted(models)]}
+    )
+
+
+@never_cache
+@runtime_bearer_only
+@api_view(["GET"])
+@authentication_classes([RuntimeSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def project_prompt_caching(request, project_id):
+    """Whether this turn's model may get Keeplane's prompt-cache markers (D108).
+
+    Yes only when the model is served by the anthropic provider (the gateway
+    passes the markers on to other providers unchanged, and a strict
+    OpenAI-compatible server may refuse them) and the project's data class
+    allows caching. The gateway's entry check enforces the class rule too.
+    """
+    model_id = request.query_params.get("model_id", "")
+    if (
+        request.body
+        or set(request.query_params) != {"model_id"}
+        or len(request.query_params.getlist("model_id")) != 1
+        or not 0 < len(model_id) <= 256
+        or any(ord(c) < 32 or ord(c) == 127 for c in model_id)
+    ):
+        return Response({"error": "Send one model ID"}, status=400)
+    try:
+        project_id = str(uuid.UUID(project_id))
+    except (ValueError, TypeError, AttributeError):
+        return Response({"error": "This project is unavailable"}, status=403)
+    if not organization_project_access(str(request.user.pk), project_id):
+        return Response({"error": "This project is unavailable"}, status=403)
+    try:
+        status, registry = MODEL_GATEWAY.resources()
+        if status != 200:
+            return gateway_unreachable()
+        rows = registry_rows(registry, "resources")
+        value = next((row.get("value") for row in rows if row["id"] == model_id), None)
+        anthropic = isinstance(value, dict) and value.get("provider") == "anthropic"
+        allowed = anthropic and DATA_CLASSES.prompt_caching_allowed(project_id)
+    except (ModelPolicyUnavailable, StorageUnavailable):
+        return Response({"error": "Prompt caching setting is unavailable"}, status=503)
+    return Response(
+        {"project_id": project_id, "model_id": model_id, "prompt_caching": allowed}
     )
 
 

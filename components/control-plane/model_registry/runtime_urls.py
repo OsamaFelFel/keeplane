@@ -44,6 +44,10 @@ urlpatterns = [
     path("api/runtime/provider-keys/support", runtime_keys.provider_key_support),
     path("api/runtime/projects/<str:project_id>/models", runtime_views.project_models),
     path(
+        "api/runtime/projects/<str:project_id>/prompt-caching",
+        runtime_views.project_prompt_caching,
+    ),
+    path(
         "api/runtime/projects/<str:project_id>/model-choice",
         model_choice.project_model_choice,
     ),

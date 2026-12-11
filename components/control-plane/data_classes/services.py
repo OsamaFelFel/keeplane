@@ -22,10 +22,32 @@ class DjangoDataClassStore:
     def __init__(self, audit):
         self.audit = audit
 
+    def prompt_caching_allowed(self, project_id, held_class=None):
+        """Whether provider prompt caching may be used for this project's request.
+
+        On unless data classes are enabled and the project's class (or the
+        class a detected request is handled as) turns it off. A project with
+        no class keeps the default, on.
+        """
+        if not self.enabled():
+            return True
+        class_id = (
+            ProjectClass.objects.filter(pk=project_id)
+            .values_list("data_class_id", flat=True)
+            .first()
+        )
+        off = DataClass.objects.filter(prompt_caching=False)
+        if class_id is not None and off.filter(pk=class_id).exists():
+            return False
+        return held_class is None or not off.filter(name=held_class).exists()
+
     def _rows(self):
         return list(
             DataClass.objects.order_by("position", "name").values_list("id", "name")
         )
+
+    def _caching(self):
+        return dict(DataClass.objects.values_list("id", "prompt_caching"))
 
     def _approvals(self):
         return list(
@@ -138,10 +160,12 @@ class DjangoDataClassStore:
             .annotate(count=Count("project_id"))
             .values_list("data_class_id", "count")
         )
+        caching = self._caching()
         return [
             {
                 "id": identifier,
                 "name": name,
+                "prompt_caching": caching.get(identifier, True),
                 "approved_model_ids": [
                     model_id
                     for model_id, classes in approvals
@@ -172,19 +196,25 @@ class DjangoDataClassStore:
             )
             last = DataClass.objects.aggregate(position=Max("position"))["position"]
             identifier = uuid.uuid4().hex
+            caching = self._caching_choice(body, True)
             DataClass.objects.create(
-                id=identifier, name=name, position=0 if last is None else last + 1
+                id=identifier,
+                name=name,
+                position=0 if last is None else last + 1,
+                prompt_caching=caching,
             )
             self._set_models(None, name, body["approved_model_ids"])
             if actor:
                 self.audit.record_in_transaction(
                     "settings",
                     *actor,
-                    f"Added data class {name}; approved models: {', '.join(body['approved_model_ids']) or 'none'}",
+                    f"Added data class {name}; approved models: {', '.join(body['approved_model_ids']) or 'none'}"
+                    + ("" if caching else "; provider prompt caching off"),
                 )
         return {
             "id": identifier,
             "name": name,
+            "prompt_caching": caching,
             "approved_model_ids": body["approved_model_ids"],
             "project_count": 0,
         }
@@ -207,8 +237,11 @@ class DjangoDataClassStore:
                 if row.name in classes
             }
             old_name = row.name
+            caching = self._caching_choice(body, row.prompt_caching)
+            changed_caching = caching != row.prompt_caching
             row.name = name
-            row.save(update_fields=["name"])
+            row.prompt_caching = caching
+            row.save(update_fields=["name", "prompt_caching"])
             self._set_models(old_name, name, body["approved_model_ids"])
             changes = []
             if name != old_name:
@@ -217,6 +250,10 @@ class DjangoDataClassStore:
                 changes.append(
                     f"approved models: {', '.join(sorted(previous_models)) or 'none'}"
                     f" to {', '.join(sorted(body['approved_model_ids'])) or 'none'}"
+                )
+            if changed_caching:
+                changes.append(
+                    "provider prompt caching " + ("on" if caching else "off")
                 )
             if actor and changes:
                 self.audit.record_in_transaction(
@@ -228,6 +265,7 @@ class DjangoDataClassStore:
         return {
             "id": identifier,
             "name": name,
+            "prompt_caching": caching,
             "approved_model_ids": body["approved_model_ids"],
             "project_count": count,
         }
@@ -261,6 +299,14 @@ class DjangoDataClassStore:
                     + (", ".join(approved_for) or "none"),
                 )
         return {"removed": True}
+
+    def _caching_choice(self, body, current):
+        """The class's prompt caching setting; absent keeps ``current``."""
+        if "prompt_caching" not in body:
+            return current
+        if type(body["prompt_caching"]) is not bool:
+            raise DataClassError(400, "Choose whether to use provider prompt caching")
+        return body["prompt_caching"]
 
     def _validate(self, name, model_ids, current_id=None, effective_model_ids=None):
         if not isinstance(name, str):

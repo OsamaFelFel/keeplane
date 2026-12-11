@@ -56,6 +56,39 @@ Assign a class to a project in [Projects](projects.md); that page also explains
 how the class limits which models get the project's tasks. The
 Docker model preview at port 3000 uses this same protected account session.
 
+## Provider prompt caching
+
+Each data class has a **Provider prompt caching** setting, on by default. It
+governs the cache markers Keeplane adds to a developer's requests so a provider
+such as Anthropic can reuse the unchanged start of a long prompt at a lower
+cost; the provider then keeps that prompt for a short time. Turn it off for a
+class whose prompts must not be kept at all. Edit a class (or add one) to
+change it; the change is recorded in Audit like other class changes.
+
+- A project with no class, and any project while data classes are off, keeps the
+  default: caching on.
+- `keeplane code` asks Keeplane whether the turn's model takes the markers and
+  the project's class allows caching, and adds them only if both are yes. Only
+  models served by the Anthropic provider get markers: other providers would be
+  sent the extra fields unchanged, and a strict OpenAI-compatible server may
+  refuse them. An unknown model gets none.
+- Keeplane's check refuses a request that carries markers for a class with
+  caching off, whatever sent it. The check is deliberately strict: it reads the
+  request text, and refuses any request whose body contains the marker's name
+  (`prompt_cache_breakpoint`) or a JSON escape of a letter or `_` in the range
+  `\u0040` to `\u007f` (for example a source file's escaped letters, such as
+  `\u0041`, sent as part of the conversation). Such a conversation stays
+  refused for a class with caching off for as long as that text is in it. Move
+  the project to a class with caching on, or take that text out of the task.
+- The setting does not control what a provider does by itself. OpenAI caches long
+  prompts automatically, without markers, and Keeplane can't switch that off.
+- It applies in the Docker preview and local install. The Kubernetes chart is
+  unchanged and its requests are not checked for markers.
+
+How it works: [Prompt caching](../architecture/runtime-authorization.md#provider-prompt-caching).
+Cases: [prompt caching](../../tests/integration/prompt-caching-cases.md) and
+[the relay and the CLI](../../tests/unit/prompt-caching-cases.md).
+
 ## Detect personal data in requests
 
 Detection is off until you turn it on, and works only while data classes are

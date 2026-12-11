@@ -55,7 +55,7 @@ test('DC-UI-02: an admin can add a class without silently approving a model', as
   await page.route('**/api/data-classes', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { enabled: true, classes } })
     const body = route.request().postDataJSON()
-    expect(body).toEqual({ name: 'Restricted', approved_model_ids: [] })
+    expect(body).toEqual({ name: 'Restricted', approved_model_ids: [], prompt_caching: true })
     classes.push({ id: 'restricted', name: body.name, approved_model_ids: [], project_count: 0 })
     await route.fulfill({ status: 201, json: classes[1] })
   })

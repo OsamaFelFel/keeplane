@@ -61,6 +61,38 @@ def outage_retry():
     }
 
 
+# D108 (11 December 2026): Keeplane adds explicit cache breakpoints to the
+# request (the CLI's relay, per project data class), and the pinned gateway
+# (agentgateway 1.6.0) turns them into Anthropic cache markers. Its own
+# `promptCaching` policy reaches only Bedrock, so it is not used. The entry
+# check tells the app whether the request may carry a breakpoint, and the app
+# refuses one for a class that turned caching off.
+#
+# CEL at 1.6.0 reads the body as text, and a parsed walk of every message part
+# would fail the whole check (and so deny the request) on any shape it did not
+# expect. So the test is on the text, and it is a superset of the parsed one:
+# the gateway honours the key only when it decodes to exactly its name, and a
+# JSON key spells a letter or "_" either literally or as `\u00XX` with XX from
+# 40 to 7F. The check is true when the body holds the name, or any `\u004`,
+# `\u005`, `\u006` or `\u007` escape. What it gets wrong is only too strict: a
+# body that merely mentions the name, or has such an escape in ordinary text
+# (a code sample with `\u0041`), is also marked, and a project whose class
+# turned caching off is then refused that request. It never misses a marker.
+# Docker preview and local install only: Kubernetes configuration is unchanged.
+# CEL source text: in a CEL string, two backslashes are one.
+PROMPT_CACHE_NEEDLES = (
+    "prompt_cache_breakpoint",
+    r"\\u004",
+    r"\\u005",
+    r"\\u006",
+    r"\\u007",
+)
+PROMPT_CACHE_FIELD = ', "prompt_cache": ' + " || ".join(
+    'string(request.body).contains("' + needle + '")'
+    for needle in PROMPT_CACHE_NEEDLES
+)
+
+
 class RuntimeInstallationUnavailable(ValueError):
     pass
 
@@ -113,6 +145,7 @@ def callback(
     *,
     messages=False,
     gateway_copy=None,
+    prompt_cache=False,
 ):
     fields = (
         '{"project_id": request.headers["x-keeplane-project-id"], "model_id": '
@@ -121,6 +154,8 @@ def callback(
     if fingerprint is not None:
         fields += ', "definition_fingerprint": ' + json.dumps(fingerprint)
     fields += copy_field(gateway_copy)
+    if prompt_cache:
+        fields += PROMPT_CACHE_FIELD
     if messages:
         fields += ", " + MESSAGES
     return {
@@ -235,6 +270,7 @@ def overlay(
     personal_providers=None,
     send_messages=False,
     gateway_copy=None,
+    prompt_cache_check=False,
 ):
     copy_field(gateway_copy)  # refuse a bad copy name before building anything
     if not isinstance(base, dict) or set(models) != set(targets) or not models:
@@ -311,6 +347,7 @@ def overlay(
                                     "json(request.body).model",
                                     messages=send_messages,
                                     gateway_copy=gateway_copy,
+                                    prompt_cache=prompt_cache_check,
                                 ),
                                 **outage_retry(),
                             },

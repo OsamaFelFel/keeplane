@@ -344,7 +344,7 @@ CLI_DESTINATIONS = {
         "guide": "Coding runtime",
     },
     "usage-relay": {
-        "what": "The CLI's own listener on 127.0.0.1 for one turn: the runtime's only provider address, sent on unchanged to the gateway (ADR 029)",
+        "what": "The CLI's own listener on 127.0.0.1 for one turn: the runtime's only provider address, sent on to the gateway unchanged except, when the project's data class allows it, prompt-cache breakpoints added to chat requests (ADR 029, D108)",
         "guide": "Usage relay",
     },
     "gateway": {
@@ -384,7 +384,7 @@ CLI_CALL_SITES = {
     "usage_relay.py": (
         {"http.client", "socket", "socketserver", "ssl"},
         {"usage-relay", "gateway"},
-        "One turn's loopback relay: sends each runtime request on to the gateway (its one-turn token swapped for the turn's grant), reads each answer's usage; no proxy, no redirects",
+        "One turn's loopback relay: sends each runtime request on to the gateway (its one-turn token swapped for the turn's grant), reads each answer's usage; adds provider prompt-cache breakpoints to chat requests only when the server allowed it for the project; no proxy, no redirects",
     ),
     "knowledge_map.py": (
         {"subprocess"},
