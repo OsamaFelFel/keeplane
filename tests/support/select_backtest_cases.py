@@ -1,19 +1,24 @@
-"""Choose the backtest cases by rule (Spec 013 K4, ADR 031 section 4).
+"""Choose the backtest cases by rule (Spec 013 K4, ADR 031 sections 4 and 6).
 
-Not part of the shipped CLI. It reads a Git repo only, with no API: the
-first-parent history of a branch at or before a pinned cutoff, where each
-commit whose subject ends with ``(#N)`` is a squash-merged pull request.
+Not part of the shipped CLI, and it opens no connection: it reads a Git repo
+and the pull request texts the workflow fetched beforehand into a folder.
 
     PYTHONPATH=. python3 -m tests.support.select_backtest_cases \\
-        --repo PATH --cutoff SHA --cases cases.md [--branch dev] [--count 20]
+        --repo PATH --cutoff SHA --pulls DIR --cases cases.md [--branch dev]
 
-A case is a commit by a human author that changes 1 to 12 scored files
-(see ``knowledge_backtest.Rule``). The 20 most recent are taken. Its
-requirement is the subject without the ``(#N)`` suffix and leading ``[...]``
-tags, with paths, file names, backticked text and code identifiers removed;
-a case whose requirement still names one of its scored files is dropped and
-the next one taken. Drops are written to the cases file. The cases file lists
-no scored files.
+A case is a commit on the first-parent history of a branch, at or before a
+pinned cutoff, whose subject ends with ``(#N)`` (a squash-merged pull request),
+by a human author, that changes 1 to 12 scored files (see
+``knowledge_backtest.Rule``). The 20 most recent are taken. Its requirement is
+the pull request's title and description cleaned by rule
+(``knowledge_backtest.clean_requirement``): the text of pull request N is read
+from ``DIR/N.json`` (``{"title": ..., "body": ...}``). When a text is not there
+yet the script stops with status 3 and says which pull request it needs; the
+workflow fetches it (a failed fetch fails the plan) and runs it again. A case
+whose requirement is empty is dropped and the next one taken; drops are written
+to the cases file, which also holds each title and description as fetched (so
+its hash covers them) and the pull request template's lines. It lists no scored
+files.
 """
 
 import argparse
@@ -25,73 +30,49 @@ from pathlib import Path
 from components.cli import knowledge_backtest as kb
 
 CASE_COUNT = kb.CASE_COUNT
-REQUIREMENT_LIMIT = 600
+REQUIREMENT_LIMIT = kb.REQUIREMENT_LIMIT
 BacktestError = kb.BacktestError
 SUFFIX = re.compile(r"\s*\(#(\d+)\)\s*$")
-LEADING_TAGS = re.compile(r"^(?:\s*\[[^\]]*\])+\s*")
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-KNOWN_NAMES = re.compile(
-    r"\b(?:Dockerfile|Makefile|Jenkinsfile|Vagrantfile|Procfile|Gemfile)\b"
+TEMPLATE_NAME = re.compile(
+    r"(?:\.github/|docs/)?pull_request_template(?:\.md|\.txt)?\Z", re.IGNORECASE
 )
+NEEDS_EXIT = 3
+
+
+class NeedPull(Exception):
+    """The text of this pull request has not been fetched yet."""
+
+    def __init__(self, number):
+        super().__init__(f"Needs pull request {number}")
+        self.number = number
 
 
 def git(repo, *args):
     return kb.git(repo, *args)
 
 
-def is_identifier(word):
-    """A code identifier: an inner capital letter, or a #, . or _ inside the word."""
-    word = word.strip("()[]{}<>,;:!?\"'*").rstrip(".")
-    if not word:
-        return False
-    if re.search(r"[#._]", word):
-        return True
-    letters = word.lstrip("@$&%^~=+-/|\\")  # a mark before the word is not part of it
-    return any(c.isupper() for c in letters[1:])
+def read_pull(folder, number):
+    """``(title, body)`` of a fetched pull request; a missing file is NeedPull."""
+    path = Path(folder) / f"{number}.json"
+    if not path.is_file():
+        raise NeedPull(number)
+    try:
+        data = json.loads(path.read_text())
+        title, body = data["title"], data.get("body")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise BacktestError(f"Pull request {number}'s text is not readable.") from None
+    if not isinstance(title, str) or not (body is None or isinstance(body, str)):
+        raise BacktestError(f"Pull request {number}'s text is not readable.")
+    return title, body or ""
 
 
-def strip_answers(text):
-    """Remove what would name the files: paths, file names, backticks, identifiers."""
-    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
-    text = re.sub(r"`[^`]*`", " ", text)
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://\S+", " ", text)
-    text = re.sub(r"\S*/\S*", " ", text)  # anything with a slash is a path
-    text = KNOWN_NAMES.sub(" ", text)
-    text = re.sub(r"(?<!\w)#\d+\b", " ", text)  # pull request references
-    text = re.sub(r"[{}]", "", text)  # never a runtime expansion marker
-    text = CONTROL.sub(" ", text)
-    words = [w for w in text.split() if not is_identifier(w)]
-    text = " ".join(words)
-    text = re.sub(r"\(\s*[,;:]*\s*\)", " ", text)
-    text = re.sub(r"\s+([,.;:!?])", r"\1", text)
-    text = re.sub(r"\s+", " ", text)
-    return text.strip(" ,;:-")
-
-
-def requirement_for(subject):
-    """The subject without ``(#N)`` and leading tags, with answers removed."""
-    text = SUFFIX.sub("", subject or "")
-    text = strip_answers(LEADING_TAGS.sub("", text, count=1))
-    if len(text) > REQUIREMENT_LIMIT:
-        text = text[:REQUIREMENT_LIMIT]
-        if " " in text:
-            text = text.rsplit(" ", 1)[0]
-        text = text.rstrip(" ,;:-")
-    return text
-
-
-def names_a_file(requirement, files):
-    """Whether the requirement still holds the base name of a scored file."""
-    words = {w.lower() for w in re.findall(r"[A-Za-z0-9]+", requirement)}
-    for path in files:
-        stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
-        if stem and (
-            stem in words
-            or re.search(rf"\b{re.escape(stem)}\b", requirement, re.IGNORECASE)
-        ):
-            return True
-    return False
+def read_template(repo, commit):
+    """``(path, lines)`` of the pull request template at ``commit``, or ``(None, [])``."""
+    names = git(repo, "ls-tree", "-r", "--name-only", commit).splitlines()
+    for name in sorted(names):
+        if TEMPLATE_NAME.fullmatch(name):
+            return name, kb.template_lines(git(repo, "show", f"{commit}:{name}"))
+    return None, []
 
 
 def history(repo, cutoff):
@@ -114,13 +95,14 @@ def history(repo, cutoff):
     return rows
 
 
-def select_cases(repo, cutoff, rule=None, count=CASE_COUNT):
+def select_cases(repo, cutoff, pulls, rule=None, count=CASE_COUNT, template=()):
     """The ``count`` most recent qualifying commits at or before ``cutoff``.
 
-    Returns ``(cases, base, cutoff_sha, drops)``; the base commit is the
-    parent of the earliest case. A commit is a case when its subject ends with
-    ``(#N)``, its author is not a bot and it changes ``rule.min_files`` to
-    ``rule.max_files`` scored files.
+    ``pulls(number)`` gives ``(title, body)`` of a pull request. Returns
+    ``(cases, base, cutoff_sha, drops)``; the base commit is the parent of the
+    earliest case. A commit is a case when its subject ends with ``(#N)``, its
+    author is not a bot, it changes ``rule.min_files`` to ``rule.max_files``
+    scored files and its requirement is not empty.
     """
     rule = rule or kb.DOLPHINSCHEDULER
     cutoff_sha = git(repo, "rev-parse", "--verify", cutoff + "^{commit}").strip()
@@ -133,24 +115,18 @@ def select_cases(repo, cutoff, rule=None, count=CASE_COUNT):
         if not rule.min_files <= len(files) <= rule.max_files:
             continue
         number = int(match.group(1))
-        requirement = requirement_for(subject)
+        title, body = pulls(number)
+        requirement = kb.clean_requirement(title, body, template)
         if not requirement:
-            drops.append({"pr": number, "commit": sha, "reason": "empty requirement"})
-            continue
-        if names_a_file(requirement, files):
-            drops.append(
-                {
-                    "pr": number,
-                    "commit": sha,
-                    "reason": "requirement names a scored file",
-                }
-            )
+            drops.append({"pr": number, "commit": sha, "reason": "no text left"})
             continue
         cases.append(
             {
                 "pr": number,
                 "commit": sha,
                 "parent_commit": parent,
+                "title": title,
+                "body": body,
                 "requirement": requirement,
             }
         )
@@ -165,12 +141,17 @@ def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
-def write_cases(path, cases, base, cutoff, rule=None, drops=(), branch=None):
+def write_cases(
+    path, cases, base, cutoff, rule=None, drops=(), branch=None, template=(None, ())
+):
     """The cases file: a table to read and a JSON block the runner reads.
 
-    It holds no expected files: the runner reads those from Git when it scores.
+    It holds each pull request's title and description as fetched (so the
+    cases hash covers them) and no expected files: the runner reads those from
+    Git when it scores.
     """
     rule = rule or kb.DOLPHINSCHEDULER
+    template_path, template_lines = template
     lines = [
         "# Backtest cases",
         "",
@@ -186,11 +167,15 @@ def write_cases(path, cases, base, cutoff, rule=None, drops=(), branch=None):
         f"- Base commit (parent of the earliest case; the knowledge base is built here): `{base}`",
         f"- Cases: {len(cases)}",
         f"- Dropped by rule: {len(drops)}",
+        f"- Pull request template: {('`' + template_path + '`') if template_path else 'none found'}",
         "",
         (
-            "The requirement is the commit subject without its `(#N)` suffix and leading "
-            "tags, with paths, file names, backticked text and code identifiers removed, "
-            f"at most {REQUIREMENT_LIMIT} characters. Check that none gives the answer away."
+            "The requirement is the pull request's title and description as GitHub "
+            "showed them, cleaned by rule: comments, code, images, check-lists, "
+            "headings, link targets and the template's lines dropped, every sentence "
+            "with a file path dropped, at most "
+            f"{REQUIREMENT_LIMIT} characters at a sentence end. The title and "
+            "description as fetched are in the JSON block below."
         ),
         "",
         "| PR | Commit | Parent commit | Requirement |",
@@ -209,6 +194,7 @@ def write_cases(path, cases, base, cutoff, rule=None, drops=(), branch=None):
         "cutoff_commit": cutoff,
         "base_commit": base,
         "rule": rule.to_dict(),
+        "template": {"path": template_path, "lines": list(template_lines)},
         "drops": list(drops),
         "cases": cases,
     }
@@ -234,23 +220,48 @@ def main(argv=None):
     parser.add_argument(
         "--cases", type=Path, required=True, help="The cases file to write"
     )
+    parser.add_argument(
+        "--pulls",
+        type=Path,
+        required=True,
+        help="Folder of fetched pull request texts, N.json each",
+    )
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="The Git repo")
     parser.add_argument("--branch", help="The branch name, recorded in the cases file")
     parser.add_argument("--count", type=int, default=CASE_COUNT)
     options = parser.parse_args(argv)
     try:
+        cutoff_sha = git(
+            options.repo, "rev-parse", "--verify", options.cutoff + "^{commit}"
+        ).strip()
+        template = read_template(options.repo, cutoff_sha)
         cases, base, cutoff, drops = select_cases(
-            options.repo, options.cutoff, count=options.count
+            options.repo,
+            cutoff_sha,
+            lambda number: read_pull(options.pulls, number),
+            count=options.count,
+            template=template[1],
         )
         if len(cases) < options.count:
             raise BacktestError(
                 f"Only {len(cases)} pull requests qualify before the cutoff; "
                 f"{options.count} are needed."
             )
+    except NeedPull as need:
+        print(str(need), file=sys.stderr)
+        return NEEDS_EXIT
     except BacktestError as error:
         print(str(error), file=sys.stderr)
         return 2
-    write_cases(options.cases, cases, base, cutoff, drops=drops, branch=options.branch)
+    write_cases(
+        options.cases,
+        cases,
+        base,
+        cutoff,
+        drops=drops,
+        branch=options.branch,
+        template=template,
+    )
     print(f"Selected {len(cases)} cases; base commit {base}; cutoff {cutoff}.")
     print("PRs: " + ", ".join(str(c["pr"]) for c in cases))
     print(f"Dropped by rule: {len(drops)}")

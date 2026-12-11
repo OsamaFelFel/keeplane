@@ -1,11 +1,13 @@
 """A stand-in `keeplane` for the knowledge base backtest tests.
 
-``usage`` prints the CLI's own usage table from a state file. ``code`` records
+``usage --json`` prints the usage answer (``"kinds_reported": false`` when
+``FAKE_NO_KINDS`` is set, as from an older server) from a state file. ``code`` records
 what it saw (the folder's commit count, whether a knowledge base was passed or
 found, the environment's names) in a log file, adds tokens to the model's total
 and answers with the JSON in ``FAKE_ANSWERS``: ``{"with": [...], "without":
 [...]}``, chosen by whether ``--knowledge`` was passed. ``FAKE_COUNTS`` is
-"input,output" per run. No network, no model.
+"input,output[,cache_write,cache_read]" per run (input is all kinds);
+``FAKE_MISSING_KINDS`` adds that many requests without kinds. No network, no model.
 """
 
 import json
@@ -17,8 +19,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from components.cli import usage
-
 TOOLS = [
     "kb_uses",
     "kb_entry_points",
@@ -28,8 +28,11 @@ TOOLS = [
 ]
 
 
-def period(tokens_in, tokens_out):
-    return {
+def period(counts):
+    """One period of the `keeplane usage --json` answer from a state row
+    ``[input, output, write, read, without_kinds]`` (input is all kinds)."""
+    tokens_in, tokens_out, write, read, missing = counts
+    answer = {
         "input_tokens": tokens_in,
         "output_tokens": tokens_out,
         "requests": 1,
@@ -37,6 +40,12 @@ def period(tokens_in, tokens_out):
         "estimated_cost": None,
         "cost_partial": False,
     }
+    answer.update(
+        cache_write_tokens=write,
+        cache_read_tokens=read,
+        requests_without_kinds=missing,
+    )
+    return answer
 
 
 def show(state):
@@ -44,25 +53,32 @@ def show(state):
         {
             "model": name,
             "cost_status": "local",
-            "today": period(*counts),
-            "this_month": period(*counts),
+            "today": period(counts),
+            "this_month": period(counts),
         }
         for name, counts in sorted(state.items())
     ]
-    data = {
-        "time_zone": "UTC",
-        "today": "2026-12-10",
-        "month": "2026-12",
-        "price_list": None,
-        "models": models,
-    }
-    print(usage.table(data, utc=True))
+    print(
+        json.dumps(
+            {
+                "time_zone": "UTC",
+                "today": "2026-12-10",
+                "month": "2026-12",
+                "kinds_reported": not os.environ.get("FAKE_NO_KINDS"),
+                "price_list": None,
+                "models": models,
+            }
+        )
+    )
 
 
 def main(argv):
     state_file = Path(os.environ["FAKE_STATE"])
     state = json.loads(state_file.read_text()) if state_file.is_file() else {}
     if argv[:1] == ["usage"]:
+        if "--json" not in argv:
+            print("The backtest reads `keeplane usage --json`.", file=sys.stderr)
+            return 2
         show(state)
         return 0
     if argv[:2] == ["knowledge", "serve"]:
@@ -141,8 +157,16 @@ def main(argv):
         log.write(json.dumps(seen) + "\n")
     tokens = [int(v) for v in os.environ.get("FAKE_COUNTS", "1000,200").split(",")]
     if not os.environ.get("FAKE_SILENT"):
-        old = state.get(model, [0, 0])
-        state[model] = [old[0] + tokens[0], old[1] + tokens[1]]
+        tokens = (tokens + [0, 0])[:4]
+        old = state.get(model, [0, 0, 0, 0, 0])
+        missing = int(os.environ.get("FAKE_MISSING_KINDS", "0"))
+        state[model] = [
+            old[0] + tokens[0],
+            old[1] + tokens[1],
+            old[2] + tokens[2],
+            old[3] + tokens[3],
+            old[4] + missing,
+        ]
         state_file.write_text(json.dumps(state))
     if os.environ.get("FAKE_EXIT"):
         return int(os.environ["FAKE_EXIT"])

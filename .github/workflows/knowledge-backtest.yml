@@ -1,6 +1,6 @@
 name: Knowledge base backtest
 
-# Scores a repo's knowledge base (Spec 013 K4, ADR 031 section 4). It takes the 20
+# Scores a repo's knowledge base (Spec 013 K4, ADR 031 sections 4 and 6). It takes the 20
 # most recent squash-merged pull requests on the first-parent history of the
 # target repo (Apache DolphinScheduler, dev) at or before a pinned cutoff, builds
 # the index and the reviewed knowledge at the commit before the earliest one, then
@@ -8,8 +8,10 @@ name: Knowledge base backtest
 # change touched, once with and once without the knowledge base. It spends real
 # provider money, so it only runs when someone starts it by hand, never on pull
 # requests, pushes or a schedule, and it does nothing when the repository has no
-# provider key secret. One spending limit covers the whole run: the build gets a
-# fixed reserve and the jobs that spend split the rest. The run without the
+# provider key secret. The secret-free plan job chooses the cases and fetches each
+# pull request's title and description (a failed fetch fails the plan before
+# anything is paid for). One spending limit covers the whole run (at most 25): the
+# build gets a fixed reserve and the jobs that spend split the rest equally. The run without the
 # knowledge base is kept for 90 days; give its run ID as baseline_run to reuse it.
 
 on:
@@ -21,9 +23,9 @@ on:
         default: claude-haiku-4-5
         type: string
       max_total_usd:
-        description: Spending limit in US dollars for the whole run (at most 15; the build gets 0.50 and the jobs that run the cases split the rest)
+        description: Spending limit in US dollars for the whole run (at most 25; the build gets 0.50 and the jobs that run the cases split the rest equally; a job stops at once when it can no longer finish inside its share)
         required: false
-        default: "15"
+        default: "25"
         type: string
       cutoff:
         description: The full 40-character commit SHA of the target repo the cases are chosen at or before (default is DolphinScheduler dev)
@@ -59,7 +61,7 @@ jobs:
   # for. It never sees a secret.
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -129,14 +131,77 @@ jobs:
           {
             echo "## Knowledge base backtest: spending plan"
             echo
-            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json") (an estimate: about 250,000 input tokens per case at the shipped list price)."
+            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json") (an estimate: the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, priced as new input at the shipped list price with no cache reads)."
             echo "- Spending limit for the whole run: \$$(jq -r .limit "$RUNNER_TEMP/plan.json")."
             echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
-            echo "- The limit is enforced before each case with a 25% margin over the dearest case so far; a case cannot be stopped mid-run; the unused build reserve is the remaining margin under \$15."
+            echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. A case cannot be stopped mid-run."
             if [ -n "$BASELINE_RUN" ]; then
               echo "- The run without the knowledge base is reused from run $BASELINE_RUN, so only the run with it is paid for."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The secret-free job chooses the cases: it reads the target repo's history,
+      # then fetches each candidate pull request's title and description from
+      # api.github.com with this job's own token (read-only, contents: read). A
+      # failed fetch fails the plan, so nothing is paid for. The selection script
+      # opens no connection: it stops with status 3 and names the pull request it
+      # needs, this step fetches it, and the script runs again.
+      - name: Clone the target repo
+        env:
+          CUTOFF: ${{ inputs.cutoff }}
+          TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          set -eu
+          git init -q "$TARGET_DIR"
+          git -C "$TARGET_DIR" remote add origin "$TARGET_URL"
+          git -C "$TARGET_DIR" fetch --no-tags --depth 3000 origin "$CUTOFF"
+          git -C "$TARGET_DIR" update-ref refs/heads/target "$CUTOFF"
+          [ "$(git -C "$TARGET_DIR" rev-parse --verify "$CUTOFF^{commit}")" = "$CUTOFF" ]
+      - name: Choose the cases and fetch each pull request's text
+        env:
+          CUTOFF: ${{ inputs.cutoff }}
+          TARGET_DIR: ${{ runner.temp }}/target
+          PULLS: ${{ runner.temp }}/pulls
+          CASES: ${{ runner.temp }}/cases
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p "$PULLS" "$CASES"
+          fetched=0
+          while :; do
+            status=0
+            PYTHONPATH=. python3 -m tests.support.select_backtest_cases \
+              --repo "$TARGET_DIR" --branch "$TARGET_BRANCH" --cutoff "$CUTOFF" \
+              --pulls "$PULLS" --cases "$CASES/cases.md" > "$CASES/selection.log" 2> "$CASES/selection.err" || status=$?
+            if [ "$status" -eq 0 ]; then break; fi
+            if [ "$status" -ne 3 ]; then
+              cat "$CASES/selection.err"
+              echo "::error::The cases could not be chosen"
+              exit 1
+            fi
+            number=$(sed -n 's/^Needs pull request \([0-9][0-9]*\)$/\1/p' "$CASES/selection.err" | head -n 1)
+            case "$number" in
+              ""|*[!0-9]*) echo "::error::The selection asked for something that is not a pull request number"; exit 1 ;;
+            esac
+            fetched=$((fetched + 1))
+            if [ "$fetched" -gt 120 ]; then
+              echo "::error::Too many pull requests were needed to choose the cases"
+              exit 1
+            fi
+            gh api "repos/apache/dolphinscheduler/pulls/$number" --jq '{title: .title, body: .body}' > "$PULLS/$number.json"
+          done
+          cat "$CASES/selection.log"
+          {
+            echo
+            echo "- Cases chosen from \`$TARGET_BRANCH\` at \`$CUTOFF\`; the title and description of $fetched pull requests were fetched."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backtest-cases-${{ github.run_id }}
+          # The cases file only: no key is in this job.
+          path: ${{ runner.temp }}/cases/cases.md
+          retention-days: 30
+          if-no-files-found: error
 
   # One job per condition, in parallel, each on its own preview. Only the with
   # job builds the index and the knowledge base. When baseline_run is set there
@@ -201,7 +266,7 @@ jobs:
           {
             echo "## Spending: $CONDITION job"
             echo
-            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE (the build is held to \$$RESERVE). The limit is enforced before each case with a 25% margin over the dearest case; a case cannot be stopped mid-run."
+            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE (the build is held to \$$RESERVE). The limit is enforced before each case with a 25% margin over the dearest case and after each case by a projection of the cases left; a case cannot be stopped mid-run."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -z "$LIVE_ANTHROPIC_API_KEY" ]; then
             echo "::notice title=Knowledge base backtest skipped::No LIVE_ANTHROPIC_API_KEY secret is set, so no model was called."
@@ -238,17 +303,22 @@ jobs:
           git -C "$TARGET_DIR" update-ref refs/heads/target "$CUTOFF"
           [ "$(git -C "$TARGET_DIR" rev-parse --verify "$CUTOFF^{commit}")" = "$CUTOFF" ]
           [ "$(git -C "$TARGET_DIR" rev-parse --is-shallow-repository)" = true ]
-      - name: Choose the cases
+      # The plan job chose the cases and fetched each pull request's text; both
+      # jobs use that one file, so the scores compare like with like.
+      - name: Get the cases the plan chose
         if: steps.keys.outputs.run == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           CUTOFF: ${{ inputs.cutoff }}
         run: |
           set -eu
           mkdir -p "$INPUTS" "$RESULTS" "$UPLOAD" "$KEYS"
-          PYTHONPATH=. python3 -m tests.support.select_backtest_cases \
-            --repo "$TARGET_DIR" --branch "$TARGET_BRANCH" --cutoff "$CUTOFF" \
-            --cases "$INPUTS/cases.md" | tee "$RESULTS/selection.log"
-          base=$(PYTHONPATH=. python3 -c 'import sys; from components.cli import knowledge_backtest as kb; print(kb.read_cases(sys.argv[1])["base_commit"])' "$INPUTS/cases.md")
+          gh run download "$GITHUB_RUN_ID" -n "backtest-cases-$GITHUB_RUN_ID" -D "$INPUTS"
+          [ -f "$INPUTS/cases.md" ]
+          PYTHONPATH=. python3 -c 'import sys; from components.cli import knowledge_backtest as kb; d = kb.read_cases(sys.argv[1]); print(d["cutoff_commit"], d["base_commit"])' "$INPUTS/cases.md" > "$RUNNER_TEMP/chosen.txt"
+          read -r chosen base < "$RUNNER_TEMP/chosen.txt"
+          [ "$chosen" = "$CUTOFF" ] || { echo "::error::The plan chose its cases at another commit"; exit 1; }
           case "$base" in
             *[!0-9a-f]*|"") echo "::error::No base commit"; exit 1 ;;
           esac
@@ -496,7 +566,9 @@ jobs:
             echo "::error::The run wrote no results"
             exit 1
           fi
-          cat "$RESULTS/run/report.md"
+          # Every printed line starts with spaces: the report holds text from
+          # outside, and no log line may start with a workflow command.
+          sed 's/^/  /' "$RESULTS/run/report.md"
           mkdir -p "$UPLOAD"
           cp "$RESULTS/run/results.json" "$RESULTS/run/report.md" "$INPUTS/cases.md" "$UPLOAD/"
           cp -R "$RESULTS/run/logs" "$UPLOAD/logs"
@@ -623,7 +695,7 @@ jobs:
           if [ -f "$parts/with/cases.md" ]; then cp "$parts/with/cases.md" "$out/cases.md"; fi
           if [ -d "$parts/with/knowledge" ]; then cp -R "$parts/with/knowledge" "$out/knowledge"; fi
           if [ -d "$parts/with/index" ]; then cp -R "$parts/with/index" "$out/index"; fi
-          cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/  /' "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: knowledge-backtest-${{ github.run_id }}

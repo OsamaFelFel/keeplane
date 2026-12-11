@@ -28,12 +28,15 @@ pages the second version withdrew, so none of them is named here.
 | K2 | Rebuild after the code changes | Not proven yet: the index is task 013-06, which is not merged. |
 | K2 | Languages | Not proven yet: the index is task 013-06, which is not merged. |
 | K3 | A task in a repo with a knowledge base | Not proven yet: `keeplane code` with the index is task 013-07, which is not merged. |
+| K3 | The model asks before it searches | Not proven yet: the fixed text that tells the model to ask the knowledge base first is task 013-11 (KNS-20 in the knowledge serve cases), which is not merged. |
 | K3 | The questions it can ask | Not proven yet: the five question tools are task 013-07, which is not merged. |
 | K3 | Answers stay short | Not proven yet: the five question tools are task 013-07, which is not merged. |
 | K3 | The index is older than the code | Not proven yet: the warning is task 013-07, which is not merged. |
 | K3 | A repo with no knowledge base | Not proven yet: the unchanged start without a knowledge base is task 013-07, which is not merged. |
-| K4 | Backtest on a large public repo | KBT-01, KBT-02, KBT-03, KBT-04, KBT-05, KBT-09, KBT-10, KBT-21 |
-| K4 | The pass mark is tokens at the same score | KBT-11, KBT-23 |
+| K4 | Backtest on a large public repo | KBT-01, KBT-02, KBT-05, KBT-09, KBT-10, KBT-21 |
+| K4 | The requirement is the change's title and description | KBT-03, KBT-04, KBT-22, KBT-26 |
+| K4 | The pass mark is real cost at the same score | KBT-11, KBT-23, KBT-25 |
+| K4 | Input is counted by kind | KBT-24 |
 | K4 | History comes only through the knowledge base | KBT-05, KBT-06, KBT-07, KBT-16, KBT-19, KBT-20 |
 | K4 | The run without the knowledge base is kept | KBT-15, KBT-21, KBT-22 |
 | K4 | Which parts were used | KBT-12 |
