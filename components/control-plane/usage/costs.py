@@ -1,9 +1,14 @@
 """Estimated cost of a developer's usage, worked out when it is read (ADR 029).
 
-Cost is tokens times the shipped list price of the provider's model. It is an
-estimate in US dollars: discounts, negotiated, batch, cache and regional prices
-are never applied, and cached-input and reasoning tokens count as ordinary
-input and output tokens. Each model gets one ``cost_status``:
+Cost is tokens times the shipped list price of the provider's model, by kind
+(ADR 031): new input at the input price, cache write at the row's cache write
+rate, cache read at its cache read rate, and output at the output price. A
+price row without cache rates prices both cache kinds at its input price. It
+is an estimate in US dollars: discounts, negotiated, batch and regional prices
+are never applied, the cache write rate is the provider's 5-minute one, and
+reasoning tokens count as ordinary output tokens. ``input_tokens`` is all
+input, so new input is what is left after the two cache kinds. Each model gets
+one ``cost_status``:
 
 - ``estimate``: a cloud model Keeplane added with a row in the price list;
 - ``local``: a model Keeplane added from a local runner, never priced;
@@ -29,6 +34,9 @@ from .models import UsageTotal
 ESTIMATE = "estimate"
 LOCAL = "local"
 NO_LIST_PRICE = "no_list_price"
+
+# The token counts that are priced: all input, its two cache parts, and output.
+KINDS = ("input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens")
 
 log = logging.getLogger(__name__)
 
@@ -65,14 +73,12 @@ def priced_tokens(user_id, model_id, since, day_start, month_start):
     sums = UsageTotal.objects.filter(
         user_id=user_id, model_id=model_id, hour__gte=max(month_start, since)
     ).aggregate(
-        today_input=Sum("input_tokens", filter=today, default=0),
-        today_output=Sum("output_tokens", filter=today, default=0),
-        month_input=Sum("input_tokens", default=0),
-        month_output=Sum("output_tokens", default=0),
+        **{f"today_{name}": Sum(name, filter=today, default=0) for name in KINDS},
+        **{f"month_{name}": Sum(name, default=0) for name in KINDS},
     )
-    return (
-        (sums["today_input"], sums["today_output"]),
-        (sums["month_input"], sums["month_output"]),
+    return tuple(
+        tuple(sums[f"{period}_{name}"] for name in KINDS)
+        for period in ("today", "month")
     )
 
 
@@ -131,15 +137,13 @@ def add_estimates(user_id, usage, day_start, month_start):
             day_start,
             month_start,
         )
-        for period, (input_tokens, output_tokens) in zip(
-            ("today", "this_month"), priced, strict=True
-        ):
+        for period, tokens in zip(("today", "this_month"), priced, strict=True):
             counts = item[period]
-            counts["estimated_cost"] = str(price.cost(input_tokens, output_tokens))
+            input_tokens, write, read, output_tokens = tokens
+            counts["estimated_cost"] = str(
+                price.cost(input_tokens - write - read, output_tokens, write, read)
+            )
             # Some of this period's tokens predate the recorded origin, so the
             # cost leaves them out.
-            counts["cost_partial"] = (input_tokens, output_tokens) != (
-                counts["input_tokens"],
-                counts["output_tokens"],
-            )
+            counts["cost_partial"] = tokens != tuple(counts[name] for name in KINDS)
     return usage

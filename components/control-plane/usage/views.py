@@ -79,7 +79,11 @@ def read(request):
     try:
         with transaction.atomic():
             totals.delete_old_totals()
-            usage = totals.own_usage(request.user.pk, zone)
+            usage = totals.own_usage(
+                request.user.pk,
+                zone,
+                kinds=request.headers.get(totals.KINDS_HEADER) == "1",
+            )
     except STORAGE:
         return storage_unavailable()
     return Response(usage)

@@ -31,6 +31,8 @@ ROW_FIELDS = {
     "source",
     "checked",
 }
+# A row may also give the provider's cache rates (ADR 031).
+OPTIONAL_ROW_FIELDS = {"cache_write_per_million", "cache_read_per_million"}
 LIST_FIELDS = {"version", "currency", "date", "note", "prices"}
 PRICE = re.compile(r"(0|[1-9][0-9]{0,3})(\.[0-9]{1,4})?")
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")
@@ -47,11 +49,25 @@ class PriceListError(Exception):
 class ListPrice:
     input_per_million: Decimal
     output_per_million: Decimal
+    # None: this row has no cache rate, so that kind is priced at the input price.
+    cache_write_per_million: "Decimal | None" = None
+    cache_read_per_million: "Decimal | None" = None
 
-    def cost(self, input_tokens, output_tokens):
-        """The estimated cost in US dollars, rounded half up to a millionth."""
+    def cost(self, input_tokens, output_tokens, cache_write=0, cache_read=0):
+        """The estimated cost in US dollars, rounded half up to a millionth.
+
+        ``input_tokens`` is new input only; the cache kinds are counted apart.
+        """
+        write_rate = self.cache_write_per_million
+        read_rate = self.cache_read_per_million
+        if write_rate is None:
+            write_rate = self.input_per_million
+        if read_rate is None:
+            read_rate = self.input_per_million
         total = (
             Decimal(input_tokens) * self.input_per_million
+            + Decimal(cache_write) * write_rate
+            + Decimal(cache_read) * read_rate
             + Decimal(output_tokens) * self.output_per_million
         ) / MILLION
         return total.quantize(COST_STEP, rounding=ROUND_HALF_UP)
@@ -106,9 +122,16 @@ def parse(document):
     checked_dates = []
     for number, row in enumerate(rows, 1):
         where = f"row {number}"
-        if not isinstance(row, dict) or set(row) != ROW_FIELDS:
+        if (
+            not isinstance(row, dict)
+            or not ROW_FIELDS <= set(row)
+            or set(row) - ROW_FIELDS - OPTIONAL_ROW_FIELDS
+        ):
             raise PriceListError(
-                f"{where} needs exactly: " + ", ".join(sorted(ROW_FIELDS))
+                f"{where} needs exactly: "
+                + ", ".join(sorted(ROW_FIELDS))
+                + "; it may add: "
+                + ", ".join(sorted(OPTIONAL_ROW_FIELDS))
             )
         provider, model = row["provider"], row["model"]
         if provider not in SOURCE_HOSTS:
@@ -134,6 +157,13 @@ def parse(document):
         prices[(provider, model)] = ListPrice(
             _price(row["input_per_million"], where + " input"),
             _price(row["output_per_million"], where + " output"),
+            *(
+                _price(row[name], where + " " + name) if name in row else None
+                for name in (
+                    "cache_write_per_million",
+                    "cache_read_per_million",
+                )
+            ),
         )
         checked_dates.append(checked)
     if min(checked_dates) != list_date:
