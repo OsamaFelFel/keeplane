@@ -50,7 +50,7 @@ import textwrap
 import time
 from collections import namedtuple
 from datetime import datetime, timezone
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 
 try:
@@ -519,7 +519,7 @@ def parse_answer(output):
 
 
 def tool_of(name):
-    """Which of the five questions a runtime tool name is, or None.
+    """Which of the seven questions a runtime tool name is, or None.
 
     The runtime names an MCP tool after its server, then an underscore, then the
     tool's own name; the match is on the end of the name.
@@ -545,7 +545,7 @@ def answer_size(part):
 
 
 def tool_usage(output):
-    """``{tool: {"calls": n, "chars": c}}`` for the five questions, from the events.
+    """``{tool: {"calls": n, "chars": c}}`` for the seven questions, from the events.
 
     Read by the harness after the case, from the runtime's event stream, never
     by the model. A call is one tool-use id (the runtime may print it twice).
@@ -2161,8 +2161,47 @@ def changed_files(kept_commit, repo=".", head="HEAD"):
     return rows
 
 
+def check_kept_is_ancestor(kept_commit, repo=".", head="HEAD"):
+    """Refuse a kept commit that is not an ancestor of this one."""
+    if not isinstance(kept_commit, str) or not re.fullmatch(
+        r"[0-9a-f]{40}", kept_commit
+    ):
+        raise BacktestError(f"The kept run has no commit to compare with; {RETRY}")
+    try:
+        done = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "merge-base",
+                "--is-ancestor",
+                kept_commit,
+                head,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise BacktestError(
+            f"The change since the kept run could not be read; {RETRY}"
+        ) from None
+    if done.returncode == 1:
+        raise BacktestError(
+            f"The kept run's commit {kept_commit[:12]} is not an ancestor of this "
+            f"commit, so what changed since cannot be trusted; {RETRY}"
+        )
+    if done.returncode != 0:
+        raise BacktestError(
+            f"The kept run's commit {kept_commit[:12]} is not in this checkout, so "
+            f"what changed since cannot be checked; {RETRY}"
+        )
+
+
 def check_harness_diff(kept_commit, repo=".", head="HEAD"):
     """Refuse the reuse unless only harmless files changed since the kept run."""
+    check_kept_is_ancestor(kept_commit, repo, head)
     offending = [
         path
         for path, _, deleted in changed_files(kept_commit, repo, head)
@@ -2227,12 +2266,20 @@ def check_same_comparison(results, cases, prices, folder, rule=None):
             record.get("cache_read_tokens"),
             0,
         )
-        if any(v is None for v in usage):
+        if any(
+            v is None or isinstance(v, bool) or not isinstance(v, int) for v in usage
+        ):
             raise BacktestError(f"The kept case {pr} has no tokens by kind; {RETRY}")
         parts = prices.cost_parts(models[0], usage)
         if parts is None or record.get("cost_usd") is None:
             raise BacktestError(f"The kept case {pr} cannot be priced again; {RETRY}")
-        if sum(parts.values()) != Decimal(record["cost_usd"]):
+        try:
+            stored = Decimal(record["cost_usd"])
+        except (InvalidOperation, TypeError, ValueError):
+            raise BacktestError(
+                f"The kept case {pr} has a cost that is not a number; {RETRY}"
+            ) from None
+        if not stored.is_finite() or sum(parts.values()) != stored:
             raise BacktestError(
                 f"The kept case {pr} costs differently with this price list; {RETRY}"
             )

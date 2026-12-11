@@ -11,7 +11,9 @@ name: Knowledge base backtest
 # provider key secret. The secret-free plan job chooses the cases and fetches each
 # pull request's title and description (a failed fetch fails the plan before
 # anything is paid for). One spending limit covers the whole run (at most 25): the
-# build gets a fixed reserve and the jobs that spend split the rest equally. The run without the
+# build gets a fixed reserve and the rest is split equally between the job with the
+# knowledge base and the job without it; when baseline_run reuses a kept run without
+# it, the job with the knowledge base gets the whole remainder. The run without the
 # knowledge base is kept for 90 days; give its run ID as baseline_run to reuse it.
 
 on:
@@ -23,7 +25,7 @@ on:
         default: claude-haiku-4-5
         type: string
       max_total_usd:
-        description: Spending limit in US dollars for the whole run (at most 25; the build gets 0.50 and the jobs that run the cases split the rest equally; a job stops at once when it can no longer finish inside its share)
+        description: Spending limit in US dollars for the whole run (at most 25; the build gets 0.50 and the rest is split equally between the with and without jobs, or all goes to the with job when baseline_run reuses a kept run; a job stops at once when it can no longer finish inside its share)
         required: false
         default: "25"
         type: string
@@ -336,8 +338,9 @@ jobs:
           echo "BASE=$base" >> "$GITHUB_ENV"
       # Before anything is paid for: the kept run must match this run exactly
       # (model, cases, prompt, runtime, settings, limits) and hold all 20
-      # finished cases. The harness commit may differ, but only by docs, tests,
-      # Markdown and the knowledge files (git diff against the kept commit).
+      # finished cases. The kept commit must be an ancestor of this one, and the
+      # diff from it may change only knowledge_*.py, docs, tests, Markdown, this
+      # workflow and added lines in keeplane.py.
       - name: Fetch the kept run
         if: ${{ steps.keys.outputs.run == 'true' && matrix.condition == 'with' && inputs.baseline_run != '' }}
         env:
@@ -350,13 +353,13 @@ jobs:
           case "$BASELINE_RUN" in
             ""|*[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
           esac
-          # The kept run must be this workflow, started by hand, on this commit
-          # of this repo, or anyone's artifact could stand in for a baseline.
+          # The kept run must be this workflow, started by hand, in this repo,
+          # or anyone's artifact could stand in for a baseline.
           run_json=$(gh api "repos/$GH_REPO/actions/runs/$BASELINE_RUN")
           path=$(printf '%s' "$run_json" | jq -r .path)
           [ "$(printf '%s' "$run_json" | jq -r .event)" = workflow_dispatch ] || { echo "::error::The kept run was not started by hand"; exit 1; }
           # Its commit is not asked to equal this one: the check below diffs the
-          # two and refuses anything but docs, tests and the knowledge files.
+          # two, which must be in a line of ancestry, and refuses other files.
           printf '%s' "$run_json" | jq -r .head_sha | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::The kept run has no commit"; exit 1; }
           [ "$(printf '%s' "$run_json" | jq -r .head_repository.full_name)" = "$GH_REPO" ] || { echo "::error::The kept run is from another repo"; exit 1; }
           case "$path" in

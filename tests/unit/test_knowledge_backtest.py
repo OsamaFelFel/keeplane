@@ -139,6 +139,7 @@ CASES = {
         "BaselineTests.test_an_incomplete_baseline_is_refused",
         "BaselineTests.test_the_kept_run_must_be_the_named_run_and_the_same_work",
         "BaselineTests.test_the_timeout_in_the_key_is_the_one_the_run_used",
+        "BaselineTests.test_a_key_of_the_current_format_is_read_for_its_commit",
         "BaselineTests.test_earlier_paid_runs_on_the_same_cases_are_listed",
         "WorkflowTests.test_the_kept_run_must_be_this_workflow_by_hand_on_this_commit_and_repo",
         "WorkflowTests.test_the_report_job_revalidates_the_baseline_run",
@@ -170,6 +171,25 @@ CASES = {
     "KBT-23": [
         "RunTests.test_failed_runs_give_no_verdict_and_show_their_exit_status",
         "RunTests.test_the_answer_is_read_only_from_the_final_text_not_tool_output",
+    ],
+    "KBT-27": [
+        "BaselineTests.test_a_diff_of_allowed_files_only_is_accepted",
+        "BaselineTests.test_a_changed_file_outside_the_allowed_set_is_refused",
+        "BaselineTests.test_keeplane_py_may_only_gain_lines",
+        "BaselineTests.test_a_rename_is_a_delete_and_an_add",
+        "BaselineTests.test_the_refusal_names_only_the_first_few_paths",
+        "BaselineTests.test_the_kept_commit_comes_from_the_run_and_must_match_the_key",
+        "BaselineTests.test_an_unknown_kept_commit_is_refused",
+    ],
+    "KBT-28": [
+        "BaselineTests.test_a_kept_commit_that_is_not_an_ancestor_is_refused",
+    ],
+    "KBT-29": [
+        "BaselineTests.test_a_case_that_scores_prices_or_parses_differently_is_refused",
+        "BaselineTests.test_a_malformed_stored_cost_or_token_count_is_refused_cleanly",
+    ],
+    "KBT-30": [
+        "BaselineTests.test_the_knowledge_base_finder_finds_nothing_in_a_case_folder",
     ],
 }
 
@@ -2176,6 +2196,37 @@ class BaselineTests(unittest.TestCase):
             kb.check_baseline(self.options())
         log.write_text(saved_log)
         self.assertIn("matches", kb.check_baseline(self.options()))
+
+    def test_a_malformed_stored_cost_or_token_count_is_refused_cleanly(self):
+        self.keep()
+        original = (self.kept / "results.json").read_text()
+        for field, value in (
+            ("cost_usd", "not a number"),
+            ("cost_usd", ["1"]),
+            ("cost_usd", "NaN"),
+            ("input_tokens", "12"),
+            ("output_tokens", 1.5),
+            ("cache_read_tokens", True),
+        ):
+            changed = json.loads(original)
+            changed["runs"][0][field] = value
+            (self.kept / "results.json").write_text(json.dumps(changed))
+            with self.assertRaises(kb.BacktestError, msg=f"{field}={value!r}"):
+                kb.check_baseline(self.options())
+
+    def test_a_kept_commit_that_is_not_an_ancestor_is_refused(self):
+        self.keep()
+        self.git("checkout", "-q", "-b", "side")
+        self.commit_files({"docs/side.md": "a\n"})
+        side = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", self.first)
+        self.commit_files({"docs/main.md": "a\n"})
+        saved = json.loads((self.kept / "baseline-key.json").read_text())
+        saved["key"]["harness_commit"] = side
+        (self.kept / "baseline-key.json").write_text(json.dumps(saved))
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(self.options(kept_commit=side))
+        self.assertIn("not an ancestor", str(caught.exception))
 
     def test_the_knowledge_base_finder_finds_nothing_in_a_case_folder(self):
         from components.cli import knowledge_access

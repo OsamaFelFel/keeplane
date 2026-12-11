@@ -163,8 +163,9 @@ The harness commit does not have to be this one. The kept run's commit comes
 from the run API, and `git diff --no-renames --numstat` between it and this
 commit may change only `components/cli/knowledge_*.py`, anything under `docs/`
 or `tests/`, Markdown files, this workflow file, and `components/cli/keeplane.py`
-with added lines only. Any other path, or a kept commit this checkout does not
-hold (the job fetches the full history), refuses the reuse, and the message
+with added lines only. Any other path, a kept commit this checkout does not
+hold (the job fetches the full history), or one that is not an ancestor of this
+commit, refuses the reuse, and the message
 names the first few paths and says to run without `baseline_run` to pay for a
 new one. The check also scores and prices every kept case again with the
 current code: each answer is parsed again from its kept log, scored against the
@@ -186,7 +187,7 @@ a 0700 folder the model's user cannot enter. The build user gets a Git folder
 holding only the base commit and its ancestors.
 
 The workflow needs the second version's `keeplane knowledge build --index`,
-`keeplane code --index`, `keeplane knowledge serve --index` and the five
+`keeplane code --index`, `keeplane knowledge serve --index` and the seven
 question tools; its plan job checks the three `--help` texts first and no paid
 job starts if one is missing. The plan job also clones DolphinScheduler, chooses
 the cases and fetches each candidate pull request's text (with `contents: read`
