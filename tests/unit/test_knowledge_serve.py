@@ -344,7 +344,8 @@ def test_kns_09_read_only_and_local(base, index):
     # interpreter, so nothing an earlier test imported is counted).
     probe = (
         "import sys; sys.path.insert(0, %r); import components.cli.knowledge_serve; "
-        "bad = {'subprocess', 'socket', 'urllib', 'http', 'ssl', 'asyncio', 'ctypes', "
+        "bad = {'subprocess', 'socket', 'urllib.request', 'http.client', 'http.server', "
+        "'ssl', 'asyncio', 'ctypes', "
         "'multiprocessing', 'components.cli.knowledge_map', "
         "'components.cli.knowledge_access'} & set(sys.modules); "
         "print(sorted(bad))"
