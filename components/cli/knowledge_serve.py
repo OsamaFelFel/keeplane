@@ -243,7 +243,11 @@ def ask(server, name, arguments):
 
 def call(server, params):
     name, arguments = params.get("name"), params.get("arguments", {})
-    if name not in ARGUMENT or not isinstance(arguments, dict):
+    if (
+        not isinstance(name, str)
+        or name not in ARGUMENT
+        or not isinstance(arguments, dict)
+    ):
         raise KeyError(name)
     try:
         text = ask(server, name, arguments)

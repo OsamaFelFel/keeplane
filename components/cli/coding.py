@@ -9,10 +9,12 @@ from urllib.parse import urlsplit
 if __package__:
     from . import (
         knowledge_access,
+        knowledge_map,
         opencode_adapter,
         project_identity,
         provider_keys,
         settings_file,
+        substitution,
         usage,
     )
     from .credential_profile import ProfileError, opened
@@ -31,10 +33,12 @@ if __package__:
     )
 else:
     import knowledge_access
+    import knowledge_map
     import opencode_adapter
     import project_identity
     import provider_keys
     import settings_file
+    import substitution
     import usage
     from credential_profile import ProfileError, opened
     from project_registration import register
@@ -603,11 +607,20 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     # --knowledge that holds none is refused before anything is sent.
     try:
         base = knowledge_access.find(directory, knowledge)
-        index_path = (None if base is None
-                      else knowledge_access.index_folder(directory, index))
     except ValueError as error:
         raise ConnectionError(str(error)) from None
+    index_path = None
     if base is not None:
+        try:
+            index_path = knowledge_access.index_folder(directory, index)
+        except substitution.Refused as error:
+            raise ConnectionError(str(error)) from None
+        except (ValueError, knowledge_map.MapError):
+            # No Git folder to keep an index in, or no Git: the overview and the
+            # conventions are still given, without the question tools.
+            if notify:
+                notify(knowledge_access.NO_INDEX_FOLDER)
+    if index_path is not None:
         # The index may be missing or built from another commit: say how to
         # build it, and carry on (K3).
         advice = knowledge_access.freshness(directory, index_path, index is not None)

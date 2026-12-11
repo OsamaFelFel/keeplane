@@ -1075,3 +1075,15 @@ def test_kb_real_index_builder(repo, tmp_path, monkeypatch):
     manifest = json.loads((tmp_path / "ix/manifest.json").read_text())
     assert manifest["commit"] == git(repo, "rev-parse", "HEAD") == result.commit
     assert (folder / "components.md").read_text().count("## ") == 5
+
+
+def test_kb_10_an_unusable_answer_keeps_a_good_readme(repo, tmp_path):
+    folder = tmp_path / "kb"
+    build(repo, folder, FakeModel())
+    good = (folder / "README.md").read_text()
+    write_file(repo, "billing/pay.py", "x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "billing")
+    result = build(repo, folder, lambda s, u, n=None: "nonsense")
+    assert result.readme == "not usable" and (folder / "README.md").read_text() == good
+    assert build(repo, folder, FakeModel()).readme == "written"  # tried again

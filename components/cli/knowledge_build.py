@@ -680,7 +680,7 @@ def ci(workflows, sections):
         if releasing:
             for command in commands[:SECTION_LINES]:
                 sections["Release"].append(
-                    "CI step in `%s`: %s" % (path, code(command))
+                    "CI step in %s: %s" % (code(path, 200), code(command))
                 )
             continue
         for section, pattern in (
@@ -691,7 +691,7 @@ def ci(workflows, sections):
             for command in commands:
                 if pattern.search(command):
                     sections[section].append(
-                        "CI runs %s (`%s`)" % (code(command), path)
+                        "CI runs %s (%s)" % (code(command), code(path, 200))
                     )
                     break
 
@@ -933,9 +933,11 @@ def build_in(
             raise
         overview, lines = parse_readme(answer, components)
         if overview is None:
-            files.write("README.md", readme_markdown(components, NOT_USABLE, {}))
+            # A README that was written and reviewed stays; the note is for a missing or placeholder one.
+            if not written:
+                files.write("README.md", readme_markdown(components, NOT_USABLE, {}))
             result.readme = "not usable"
-            basis = None
+            basis = before if written else None
         else:
             files.write("README.md", readme_markdown(components, overview, lines))
             result.readme = "written"

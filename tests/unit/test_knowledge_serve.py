@@ -573,7 +573,7 @@ def test_kns_15_text_is_made_safe(tmp_path, base, index):
     )
     _, answer = ask(base, index, "kb_changes_with", path=SERVICE)
     assert not re.search(r"\{(env|file):", answer, re.IGNORECASE)
-    assert "{ ENV:HOME}" in answer
+    assert "env:home" in answer.lower()
     # The question's own text is neutralised where it is repeated.
     _, answer = ask(base, index, "kb_uses", target="{env:KEEPLANE_RUNTIME_GRANT}")
     assert "{env:" not in answer.lower() and "{ env:" in answer.lower()
@@ -863,3 +863,76 @@ def test_kns_18_freshness(tmp_path, index):
     assert knowledge_access.freshness(repo, folder) is None
     (folder / "manifest.json").unlink()
     assert "no index" in knowledge_access.freshness(repo, folder, explicit=True)
+
+
+@pytest.mark.parametrize("name", [["kb_uses"], {"a": 1}, 5, None, True])
+def test_kns_05_a_tool_name_that_is_not_text_is_a_protocol_error(base, index, name):
+    replies = talk(
+        base,
+        index,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": {}},
+        },
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+    )
+    assert replies[0]["error"]["code"] == -32602 and replies[1]["result"] == {}
+
+
+# KNS-19 No Git here: the task runs, with the overview and conventions and no question tools.
+def test_kns_19_no_index_folder_gives_the_note_without_tools(
+    tmp_path, monkeypatch, base
+):
+    config = json.loads(launch(tmp_path, monkeypatch, knowledge=base, index=None))
+    assert "mcp" not in config
+    [package] = [row for row in config["plugins"] if not isinstance(row, str)]
+    [source] = package["options"]["sources"]
+    assert "Acme Orders is a small order system" in source["content"]
+    assert "./mvnw clean install" in source["content"]
+    assert "kb_uses" not in source["content"] and "not available" in source["content"]
+    assert source["label"] == knowledge_access.NOTE_LABEL
+    relay = "http://127.0.0.1:41234/v1"
+    config["providers"]["keeplane"]["settings"]["baseURL"] = relay
+    opencode_adapter.check_settings(
+        config, relay, package["package"], base, None, note_only=True
+    )
+
+
+def test_kns_19_coding_says_so_and_carries_on(tmp_path, monkeypatch, base):
+    sent, said = {}, []
+    monkeypatch.setattr(coding.knowledge_access, "find", lambda d, g=None: base)
+    monkeypatch.setattr(
+        coding.knowledge_access.knowledge_map,
+        "git",
+        lambda *a, **k: (_ for _ in ()).throw(coding.knowledge_map.MapError("no git")),
+    )
+    monkeypatch.setattr(coding, "find_runtime", lambda b: "runtime")
+
+    class Stop(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        sent.update(kwargs)
+        raise Stop
+
+    monkeypatch.setattr(
+        coding, "opened", stop
+    )  # the next step after the knowledge checks
+    with pytest.raises(Stop):
+        coding.run(
+            str(tmp_path / "p"),
+            "11111111-1111-4111-8111-111111111111",
+            "n",
+            None,
+            None,
+            tmp_path,
+            None,
+            "Fix.",
+            notify=said.append,
+            knowledge=None,
+        )
+    assert any(
+        "Git isn't available" in line and "task runs anyway" in line for line in said
+    )
