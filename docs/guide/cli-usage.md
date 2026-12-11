@@ -82,7 +82,7 @@ token counts in it. So every model call is counted, including the turn's last
 answer and calls made by subagents. See
 [Developers' computers](outbound-connections.md#developers-computers).
 
-The relay only sends on requests that carry this turn's own Keeplane grant.
+The relay only sends on requests that carry this turn's own one-turn token (the runtime never holds your Keeplane grant).
 Other users and programs on the same computer can reach its port while a turn
 runs, but they can't use it: any other request is refused (403), never sent to
 the gateway and never counted. The relay stops when the turn ends.

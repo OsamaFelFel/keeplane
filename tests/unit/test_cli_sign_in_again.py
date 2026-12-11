@@ -173,7 +173,8 @@ def test_exp_02_yes_signs_in_with_the_saved_server_then_asks_before_starting(
     assert output.out == "Coding finished.\n"
     assert sign_ins == [("browser", connected.issuer, str(connected.path), 120)]
     assert len(runtime[1]) == 1  # The task starts only after the second yes.
-    assert runtime[1][0][1]["env"]["KEEPLANE_RUNTIME_GRANT"] == NEW_ACCESS
+    # The runtime holds a one-turn relay token, never the account credential.
+    assert runtime[1][0][1]["env"]["KEEPLANE_RUNTIME_GRANT"] != NEW_ACCESS
     with opened(connected.path) as profile:
         assert profile.load().access_token == NEW_ACCESS
 
@@ -423,7 +424,7 @@ def test_exp_13_a_gateway_401_the_server_still_accepts_ends_that_sign_in_first(
     revoked = [row for row in connected.calls if row[0] == "DELETE"]
     assert len(revoked) == 1 and revoked[0][2]["Authorization"] == "Bearer " + old
     assert len(sign_ins) == 1 and len(runs) == 2
-    assert runs[1][1]["env"]["KEEPLANE_RUNTIME_GRANT"] == NEW_ACCESS
+    assert runs[1][1]["env"]["KEEPLANE_RUNTIME_GRANT"] != NEW_ACCESS
 
 
 def test_exp_14_cancelling_the_new_sign_in_leaves_you_signed_out(

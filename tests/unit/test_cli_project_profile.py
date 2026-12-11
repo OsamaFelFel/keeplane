@@ -64,10 +64,17 @@ def connected(tmp_path, monkeypatch):
                 switch = parse_qs(query).get("model_id", [None])[0]
                 value = {
                     "project_id": route.split("/")[-2],
-                    "requested_model_id": switch, "persona": None, "level": None,
+                    "requested_model_id": switch,
+                    "persona": None,
+                    "level": None,
                     "model_id": switch or state.task_model,
-                    "chosen_by": ("developer" if switch else
-                                  "first_allowed" if state.task_model else None),
+                    "chosen_by": (
+                        "developer"
+                        if switch
+                        else "first_allowed"
+                        if state.task_model
+                        else None
+                    ),
                     "reason": None,
                     **(state.task_model_reply or {}),
                 }
@@ -234,10 +241,23 @@ def runtime(tmp_path, monkeypatch):
 
 def code(monkeypatch, connected, runtime, project, directory, *extra):
     return command(
-        monkeypatch, connected, "code", "--project", project, "--name", "Requested",
-        "--model", "coder", "--runtime", str(runtime[0]),
-        "--gateway", "https://gateway.test/v1", "--directory", str(directory),
-        *extra, "Fix the addition function.",
+        monkeypatch,
+        connected,
+        "code",
+        "--project",
+        project,
+        "--name",
+        "Requested",
+        "--model",
+        "coder",
+        "--runtime",
+        str(runtime[0]),
+        "--gateway",
+        "https://gateway.test/v1",
+        "--directory",
+        str(directory),
+        *extra,
+        "Fix the addition function.",
     )
 
 
@@ -248,20 +268,37 @@ def test_signed_in_coding_registers_checks_catalog_and_passes_project_context(
     state = tmp_path / "history"
     directory = tmp_path / "repository"
     directory.mkdir()
-    assert code(monkeypatch, connected, runtime, project, directory,
-                "--state-dir", str(state)) == 0
+    assert (
+        code(
+            monkeypatch,
+            connected,
+            runtime,
+            project,
+            directory,
+            "--state-dir",
+            str(state),
+        )
+        == 0
+    )
     assert capsys.readouterr().out == "Coding finished.\n"
     assert [(row[0], row[1]) for row in connected.calls] == [
-        ("GET", "/api/runtime/session"), ("POST", "/api/runtime/projects"),
+        ("GET", "/api/runtime/session"),
+        ("POST", "/api/runtime/projects"),
         ("GET", f"/api/runtime/projects/{project}/models"),
         ("GET", f"/api/runtime/projects/{project}/model-choice?model_id=coder"),
     ]
     native_command, options = runtime[1][0]
     environment = options["env"]
     config = json.loads(environment["OPENCODE_CONFIG_CONTENT"])
-    assert config["providers"]["keeplane"]["headers"] == {"X-Keeplane-Project-ID": project}
-    assert opencode_adapter.relay_address(config["providers"]["keeplane"]["settings"]["baseURL"])
-    assert environment["KEEPLANE_RUNTIME_GRANT"] == connected.access
+    assert config["providers"]["keeplane"]["headers"] == {
+        "X-Keeplane-Project-ID": project
+    }
+    assert opencode_adapter.relay_address(
+        config["providers"]["keeplane"]["settings"]["baseURL"]
+    )
+    # The runtime holds a one-turn relay token, never the account credential.
+    assert environment["KEEPLANE_RUNTIME_GRANT"] != connected.access
+    assert connected.access not in json.dumps(environment)
     assert connected.access not in json.dumps(native_command) + json.dumps(config)
     assert options["input"] == "Fix the addition function."
     binding = json.loads((state / "binding.json").read_text())["binding"]
@@ -296,19 +333,73 @@ def test_history_allows_fresh_credentials_but_refuses_another_account_or_project
     directory = tmp_path / "repository"
     directory.mkdir()
     state, project = tmp_path / "history", str(uuid.uuid4())
-    assert code(monkeypatch, connected, runtime, project, directory, "--state-dir", str(state)) == 0
+    assert (
+        code(
+            monkeypatch,
+            connected,
+            runtime,
+            project,
+            directory,
+            "--state-dir",
+            str(state),
+        )
+        == 0
+    )
     connected.access = "kpc_" + "b" * 43
     with opened(connected.path) as profile:
-        profile.save(Credential(connected.issuer, connected.actor, connected.access, connected.refresh))
-    assert code(monkeypatch, connected, runtime, project, directory, "--state-dir", str(state)) == 0
-    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), directory,
-                "--state-dir", str(state)) == 1
+        profile.save(
+            Credential(
+                connected.issuer, connected.actor, connected.access, connected.refresh
+            )
+        )
+    assert (
+        code(
+            monkeypatch,
+            connected,
+            runtime,
+            project,
+            directory,
+            "--state-dir",
+            str(state),
+        )
+        == 0
+    )
+    assert (
+        code(
+            monkeypatch,
+            connected,
+            runtime,
+            str(uuid.uuid4()),
+            directory,
+            "--state-dir",
+            str(state),
+        )
+        == 1
+    )
     connected.actor = str(uuid.uuid4())
     with opened(connected.path) as profile:
-        profile.save(Credential(connected.issuer, connected.actor, connected.access, connected.refresh))
-    assert code(monkeypatch, connected, runtime, project, directory, "--state-dir", str(state)) == 1
+        profile.save(
+            Credential(
+                connected.issuer, connected.actor, connected.access, connected.refresh
+            )
+        )
+    assert (
+        code(
+            monkeypatch,
+            connected,
+            runtime,
+            project,
+            directory,
+            "--state-dir",
+            str(state),
+        )
+        == 1
+    )
     assert len(runtime[1]) == 2
-    assert connected.actor != json.loads((state / "binding.json").read_text())["binding"]["actor_id"]
+    assert (
+        connected.actor
+        != json.loads((state / "binding.json").read_text())["binding"]["actor_id"]
+    )
     output = capsys.readouterr()
     assert connected.access not in output.out + output.err
 
@@ -318,22 +409,55 @@ def test_signed_in_coding_refuses_legacy_history_without_an_account_binding(
 ):
     directory, state = tmp_path / "repository", tmp_path / "history"
     directory.mkdir()
-    with managed(state, {"directory": str(directory), "gateway": "https://gateway.test/v1",
-                         "model": "coder", "version": "2.0.27"}, None):
+    with managed(
+        state,
+        {
+            "directory": str(directory),
+            "gateway": "https://gateway.test/v1",
+            "model": "coder",
+            "version": "2.0.27",
+        },
+        None,
+    ):
         pass
     before = (state / "binding.json").read_bytes()
-    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), directory,
-                "--state-dir", str(state)) == 1
+    assert (
+        code(
+            monkeypatch,
+            connected,
+            runtime,
+            str(uuid.uuid4()),
+            directory,
+            "--state-dir",
+            str(state),
+        )
+        == 1
+    )
     assert not runtime[1] and (state / "binding.json").read_bytes() == before
     assert "securely" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("gateway", ["http://remote.test/v1", "https://user:key@remote.test/v1",
-                                    "https://gateway.test/v1?key=secret", "https://gateway.test/raw"])
+@pytest.mark.parametrize(
+    "gateway",
+    [
+        "http://remote.test/v1",
+        "https://user:key@remote.test/v1",
+        "https://gateway.test/v1?key=secret",
+        "https://gateway.test/raw",
+    ],
+)
 def test_invalid_coding_destination_stops_before_profile_or_network(gateway, tmp_path):
     with pytest.raises((ValueError, coding.ConnectionError)):
-        coding.run(tmp_path / "missing", str(uuid.uuid4()), "Project", "coder",
-                   tmp_path / "runtime", tmp_path, gateway, "Fix.")
+        coding.run(
+            tmp_path / "missing",
+            str(uuid.uuid4()),
+            "Project",
+            "coder",
+            tmp_path / "runtime",
+            tmp_path,
+            gateway,
+            "Fix.",
+        )
 
 
 @pytest.mark.parametrize("kind", ["timeout", "terminated", "cancelled"])
@@ -346,10 +470,16 @@ def test_coding_exit_status_does_not_print_exception_credentials(
         if kind == "terminated":
             raise opencode_adapter.Cancelled(connected.access)
         raise KeyboardInterrupt(connected.refresh)
+
     monkeypatch.setattr(opencode_adapter, "coding_turn", turn)
-    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == {
-        "timeout": 124, "terminated": 143, "cancelled": 130,
-    }[kind]
+    assert (
+        code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path)
+        == {
+            "timeout": 124,
+            "terminated": 143,
+            "cancelled": 130,
+        }[kind]
+    )
     output = capsys.readouterr()
     assert connected.access not in output.out + output.err
     assert connected.refresh not in output.out + output.err
@@ -363,9 +493,18 @@ def native_model(runtime):
 @pytest.mark.parametrize(
     "reason,text",
     [
-        ("missing", "No provider key is added for coder; using general instead. Add one"),
-        ("refused", "The provider refused your key for coder; using general instead. Replace it"),
-        ("outdated", "saved for an earlier model setup; using general instead. Replace it"),
+        (
+            "missing",
+            "No provider key is added for coder; using general instead. Add one",
+        ),
+        (
+            "refused",
+            "The provider refused your key for coder; using general instead. Replace it",
+        ),
+        (
+            "outdated",
+            "saved for an earlier model setup; using general instead. Replace it",
+        ),
     ],
 )
 def test_mc_13_unusable_own_key_moves_the_task_to_another_allowed_model_and_says_why(
@@ -397,8 +536,13 @@ def test_no_other_allowed_model_fails_with_the_missing_key_message(
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
     assert not runtime[1]
     error = capsys.readouterr().err
-    assert error.startswith("Add or replace your provider key: No provider key is added for coder")
-    assert "no other allowed model" in error and "`keeplane keys set --model coder`" in error
+    assert error.startswith(
+        "Add or replace your provider key: No provider key is added for coder"
+    )
+    assert (
+        "no other allowed model" in error
+        and "`keeplane keys set --model coder`" in error
+    )
 
 
 def test_an_approved_model_that_is_not_up_stops_with_a_clear_message(
@@ -424,9 +568,15 @@ def test_repository_settings_cannot_change_the_model_or_destination(
     # settings and environment point elsewhere, but are never loaded.
     hostile = {
         "model": "direct/unapproved",
-        "providers": {"direct": {"settings": {"baseURL": "https://provider.invalid/v1",
-                                              "apiKey": "repo-key"},
-                                 "models": {"unapproved": {}}}},
+        "providers": {
+            "direct": {
+                "settings": {
+                    "baseURL": "https://provider.invalid/v1",
+                    "apiKey": "repo-key",
+                },
+                "models": {"unapproved": {}},
+            }
+        },
     }
     (tmp_path / "opencode.json").write_text(json.dumps(hostile))
     (tmp_path / ".opencode").mkdir()
@@ -441,8 +591,12 @@ def test_repository_settings_cannot_change_the_model_or_destination(
     assert environment["OPENCODE_CONFIG_PROJECT_DISABLE"] == "1"
     assert "OPENCODE_CONFIG" not in environment and "OPENCODE_MODEL" not in environment
     config = json.loads(environment["OPENCODE_CONFIG_CONTENT"])
-    assert config["model"] == "keeplane/coder" and set(config["providers"]) == {"keeplane"}
-    assert opencode_adapter.relay_address(config["providers"]["keeplane"]["settings"]["baseURL"])
+    assert config["model"] == "keeplane/coder" and set(config["providers"]) == {
+        "keeplane"
+    }
+    assert opencode_adapter.relay_address(
+        config["providers"]["keeplane"]["settings"]["baseURL"]
+    )
     assert "unapproved" not in json.dumps([native_command, config])
     assert "repo-key" not in json.dumps([native_command, config])
 
@@ -491,7 +645,8 @@ def test_code_01_no_models_yet_says_so_and_sends_nothing(
     assert code(monkeypatch, connected, runtime, project, tmp_path) == 1
     assert not runtime[1]
     assert [(row[0], row[1]) for row in connected.calls][-1] == (
-        "GET", f"/api/runtime/projects/{project}/models"
+        "GET",
+        f"/api/runtime/projects/{project}/models",
     )
     assert all("/model-choice" not in row[1] for row in connected.calls)
     output = capsys.readouterr()
@@ -525,13 +680,23 @@ def test_code_02_keeplane_sets_no_request_settings_of_its_own(
     assert opencode_adapter.relay_address(provider["settings"]["baseURL"])
     # The only model entry besides its name asks for usage on streamed answers
     # (ADR 029); it sets no temperature, top-p, token limit or effort.
-    assert provider["models"] == {"coder": {
-        "name": "coder", "compatibility": {"supportsUsageInStreaming": True}}}
+    assert provider["models"] == {
+        "coder": {"name": "coder", "compatibility": {"supportsUsageInStreaming": True}}
+    }
     # "websearch" and "plugins" only turn the runtime's web tools and provider
     # sign-ins off (EGR-17); "experimental" holds only the gateway-only
     # provider policy (KEY-01).
-    assert set(config) == {"providers", "model", "share", "snapshots", "websearch",
-                           "plugins", "experimental"}
+    assert set(config) == {
+        "providers",
+        "model",
+        "share",
+        "snapshots",
+        "websearch",
+        "plugins",
+        "experimental",
+    }
     assert set(config["experimental"]) == {"policies"}
     assert config["websearch"] is False
-    assert all(isinstance(row, str) and row.startswith("-") for row in config["plugins"])
+    assert all(
+        isinstance(row, str) and row.startswith("-") for row in config["plugins"]
+    )

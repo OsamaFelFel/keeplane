@@ -13,6 +13,9 @@ class Handler(BaseHTTPRequestHandler):
     instruction_checks = 0
     instruction_children = 0
     forbidden_instruction = None
+    # Text that must reach the model as written, and text that must never reach it.
+    literal_instruction = None
+    forbidden_text = ()
     turn_scoped = False
     call_prefix = "call_"
     stream_options: ClassVar[list] = []
@@ -47,6 +50,10 @@ class Handler(BaseHTTPRequestHandler):
             assert f"SHA-256 {digest})\\n{rule}" in system
             assert "NESTED_INSTRUCTION_MUST_NOT_APPLY" not in json.dumps(body)
             assert not self.forbidden_instruction or self.forbidden_instruction not in json.dumps(body)
+            if self.literal_instruction:
+                assert self.literal_instruction in system
+            serialized = json.dumps(body)
+            assert not any(text in serialized for text in self.forbidden_text)
             type(self).instruction_checks += 1
             type(self).instruction_children += int(child)
         messages = body["messages"]
@@ -110,6 +117,8 @@ def start(target, required_instruction=None, *, handler=Handler, turn_scoped=Fal
     Handler.instruction_checks = 0
     Handler.instruction_children = 0
     Handler.forbidden_instruction = None
+    Handler.literal_instruction = None
+    Handler.forbidden_text = ()
     Handler.turn_scoped = turn_scoped
     Handler.call_prefix = "call_"
     Handler.stream_options = []
