@@ -259,6 +259,19 @@ class Visitor(ast.NodeVisitor):
             )
 
     @staticmethod
+    def segment_ends(values, position):
+        """Whether the hole at ``position`` is a whole path segment: what follows it
+        is the end, a slash, or a query."""
+        if position + 1 == len(values):
+            return True
+        after = values[position + 1]
+        return (
+            isinstance(after, ast.Constant)
+            and isinstance(after.value, str)
+            and after.value[:1] in ("/", "?", "#")
+        )
+
+    @staticmethod
     def literal(node, template=False):
         """The text of a string literal, or None when the value is anything else. With
         ``template``, an f-string that starts with text is read too, each variable
@@ -267,10 +280,20 @@ class Visitor(ast.NodeVisitor):
             return node.value
         if template and isinstance(node, ast.JoinedStr):
             text = ""
-            for part in node.values:
+            for position, part in enumerate(node.values):
                 if isinstance(part, ast.Constant) and isinstance(part.value, str):
                     text += part.value
-                elif isinstance(part, ast.FormattedValue) and text:
+                elif (
+                    isinstance(part, ast.FormattedValue)
+                    and (
+                        "?" in text
+                        or (
+                            text.endswith("/")
+                            and Visitor.segment_ends(node.values, position)
+                        )
+                    )
+                    and part.format_spec is None
+                ):
                     text += "{}"
                 else:
                     return None
@@ -287,6 +310,7 @@ class Visitor(ast.NodeVisitor):
         match = re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://([^/]*)(/.*)?$", text)
         if match:
             host, text = match.group(1), match.group(2) or "/"
+            host = host.rpartition("@")[2].split(":")[0]
             if not host or "{" in host:
                 return None, ""
         elif not text.startswith("/"):

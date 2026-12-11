@@ -959,3 +959,413 @@ def test_replacement_objects_are_not_used(repo, tmp_path):
     out = tmp_path / "out"
     ki.build_index(repo, "HEAD", out)
     assert ("http", "POST /sync") in entries(out)
+
+
+# --- KI-19 to KI-22 what a system offers and calls ---------------------------------
+
+JAVA_API = """package com.acme.api;
+
+/** Takes and sends orders. */
+@RestController
+@RequestMapping("/api")
+public class OrderApi {
+    static final String CREATED = "orders.created";
+
+    /** Gets one order. */
+    @GetMapping("/orders/{id:[0-9]+}")
+    public Order get() {
+        restTemplate.getForObject("http://customers.local/customers/{id}", Customer.class);
+        restTemplate.put("/audit/{}", body);
+        restTemplate.exchange("/stock", HttpMethod.POST, entity, Stock.class);
+        restTemplate.getForObject(base + "/x", X.class);
+        webClient.get().uri("/prices").retrieve();
+        webClient.method(HttpMethod.PUT).uri("/prices/{sku}", sku).retrieve();
+        kafkaTemplate.send("orders.cancelled", event);
+        kafkaTemplate.send(OrderApi.CREATED, event);
+        kafkaTemplate.send(topic, event);
+        kafkaTemplate.send(new ProducerRecord<>("orders.shipped", event));
+        jmsTemplate.send("billing.queue", creator);
+    }
+
+    @KafkaListener(topics = {"orders.paid", "orders.refunded"})
+    void paid() {}
+
+    @JmsListener(destination = "${queue.name}")
+    void configured() {}
+}
+
+@FeignClient(name = "stock-client", url = "${stock.url}", path = "/v2")
+interface StockClient {
+    @GetMapping("/stock/{sku}")
+    Stock one();
+}
+"""
+JAVA_TEST_CLIENT = """package com.acme.api;
+
+class OrderApiTest {
+    void t() { restTemplate.getForObject("/orders/1", Order.class); }
+}
+"""
+PYTHON_API = '''import httpx
+import requests
+from fastapi import FastAPI
+from flask import Flask
+
+app = Flask(__name__)
+api = FastAPI()
+
+
+@app.route("/orders/<int:order_id>", methods=["GET", "DELETE"])
+def order(order_id):
+    """Gets or deletes one order.
+
+    More words."""
+    requests.get(f"http://customers.local:8080/customers/{order_id}?full=1")
+    httpx.post("/audit")
+    requests.get(URL)
+    requests.get(f"{BASE}/x")
+    session.get("user")
+    producer.send("orders.cancelled", b"")
+    producer.send(name, b"")
+    consumer.subscribe(["orders.paid"])
+    KafkaConsumer("orders.refunded", bootstrap_servers="x")
+
+
+@api.get("/items/{item_id}")
+async def item(item_id):
+    return {}
+
+
+@api.post(PATH)
+def dynamic():
+    pass
+'''
+MAPPER = """<mapper namespace="x"><select id="a">select * from stock where id = 1</select>
+<insert id="b">insert into audit (a) values (1)</insert></mapper>"""
+API_FILES = {
+    "api/src/main/java/com/acme/api/OrderApi.java": JAVA_API,
+    "api/src/test/java/com/acme/api/OrderApiTest.java": JAVA_TEST_CLIENT,
+    "svc/app.py": PYTHON_API,
+    "svc/test_app.py": "import requests\n\ndef test_a():\n    requests.get('/x')\n",
+    "api/src/main/resources/OrderMapper.xml": MAPPER,
+}
+
+
+def interface_rows(out, role=None):
+    return [r for r in records(out, "interfaces") if role in (None, r["role"])]
+
+
+def names(out, role, kind, suffix=""):
+    return sorted(
+        r["name"]
+        for r in interface_rows(out, role)
+        if r["kind"] == kind and r["file"].endswith(suffix)
+    )
+
+
+@pytest.fixture
+def api(tmp_path):
+    root = tmp_path / "api-repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    commit(root, API_FILES, "first", 0)
+    out = tmp_path / "api-out"
+    manifest = ki.build_index(root, "HEAD", out)
+    return root, out, manifest
+
+
+def test_the_format_is_raised_and_validates(api):
+    """KI-19"""
+    _, out, manifest = api
+    assert manifest["format"] == ki.FORMAT == 2
+    assert ki.validate_index(out) == []
+    assert manifest["counts"]["interfaces"] == len(records(out, "interfaces"))
+
+
+def test_java_offers_and_calls(api):
+    """KI-20"""
+    _, out, _ = api
+    assert names(out, "offer", "http", ".java") == ["GET /api/orders/{}"]
+    assert names(out, "call", "http", ".java") == [
+        "GET /customers/{}",
+        "GET /prices",
+        "GET /v2/stock/{}",
+        "POST /stock",
+        "PUT /audit/{}",
+        "PUT /prices/{}",
+    ]
+    assert names(out, "offer", "message", ".java") == ["orders.paid", "orders.refunded"]
+    assert names(out, "call", "message", ".java") == [
+        "billing.queue",
+        "orders.cancelled",
+        "orders.created",
+        "orders.shipped",
+    ]
+    targets = {
+        r["name"]: r["target"]
+        for r in interface_rows(out, "call")
+        if r["target"] and r["file"].endswith(".java")
+    }
+    assert targets == {
+        "GET /customers/{}": "customers.local",
+        "GET /v2/stock/{}": "stock.url",
+    }
+    # a Feign client's mappings are calls, not entry points
+    assert not any("stock" in name for _, name in entries(out, "http"))
+    assert ("http", "GET /api/orders/{id:[0-9]+}") in entries(out)
+
+
+def test_python_offers_and_calls(api):
+    """KI-20"""
+    _, out, _ = api
+    assert names(out, "offer", "http") == [
+        "DELETE /orders/{}",
+        "GET /api/orders/{}",
+        "GET /items/{}",
+        "GET /orders/{}",
+    ]
+    python_calls = [r for r in interface_rows(out, "call") if r["file"] == "svc/app.py"]
+    assert sorted((r["kind"], r["name"], r["target"]) for r in python_calls) == [
+        ("http", "GET /customers/{}", "customers.local"),
+        ("http", "POST /audit", ""),
+        ("message", "orders.cancelled", ""),
+    ]
+    python_offers = [
+        r
+        for r in interface_rows(out, "offer")
+        if r["file"] == "svc/app.py" and r["kind"] == "message"
+    ]
+    assert sorted(r["name"] for r in python_offers) == [
+        "orders.paid",
+        "orders.refunded",
+    ]
+
+
+def test_tables_are_offers_and_calls(api):
+    """KI-20"""
+    _, out, _ = api
+    assert sorted(
+        (r["name"], r["access"]) for r in interface_rows(out) if r["kind"] == "table"
+    ) == [("audit", "write"), ("stock", "read")]
+    assert names(out, "offer", "table") == ["audit"]
+    assert names(out, "call", "table") == ["stock"]
+
+
+def test_names_that_are_not_literal_are_left_out_and_counted(api):
+    """KI-21"""
+    _, out, manifest = api
+    everything = " ".join(r["name"] for r in interface_rows(out))
+    for word in ("base", "topic", "queue.name", "URL", "BASE", "name", "PATH"):
+        assert word not in everything
+    # Java: base + "/x", send(topic), ${queue.name}; Python: requests.get(URL),
+    # f"{BASE}/x", producer.send(name), @api.post(PATH)
+    assert manifest["interfaces"] == {"not_literal": 7}
+
+
+def test_tests_do_not_count_as_interfaces(api):
+    """KI-21"""
+    _, out, _ = api
+    assert not any("test" in r["file"].lower() for r in interface_rows(out))
+
+
+def test_first_comment_line_of_each_named_part(api):
+    """KI-22"""
+    _, out, _ = api
+    found = {
+        (r["file"].rsplit("/", 1)[-1], r["part"]): r["text"]
+        for r in records(out, "comments")
+    }
+    assert found[("OrderApi.java", "OrderApi")] == "Takes and sends orders."
+    assert found[("OrderApi.java", "OrderApi.get")] == "Gets one order."
+    assert found[("app.py", "order")] == "Gets or deletes one order."
+    assert ("app.py", "item") not in found
+
+
+def test_two_builds_of_one_commit_give_one_interface_index(api, tmp_path):
+    """KI-22"""
+    root, out, _ = api
+    again = tmp_path / "again"
+    ki.build_index(root, "HEAD", again)
+    ki.build_index(root, "HEAD", out)  # warm
+    assert digest(out) == digest(again)
+    assert records(out, "interfaces") == records(again, "interfaces")
+
+
+def test_queries_answer_from_interfaces(api):
+    """KI-20"""
+    _, out, _ = api
+    index = ki.Index(out)
+    calls = index.entry_points("customers")
+    assert any(m.note.startswith("calls http GET /customers/{}") for m in calls.matches)
+    found = index.touches("/api/orders/{id}")
+    assert any("offers http GET /api/orders/{}" in m.note for m in found.matches)
+    found = index.touches("orders.cancelled")
+    assert {m.note.split()[0] for m in found.matches} == {"calls"}
+    assert found.total == 2  # one in Java, one in Python
+    found = index.touches("orders.paid")
+    assert {m.note.split()[0] for m in found.matches} == {"offers"}
+    paid = index.entry_points("orders.paid")
+    assert any(m.note.startswith("offers message") for m in paid.matches)
+
+
+def test_http_names_are_normalised():
+    """KI-20"""
+    name = ki.interface_name
+    assert (
+        name("http", "get /orders/{id}/items/{n:\\d{2}}") == "GET /orders/{}/items/{}"
+    )
+    assert name("http", "GET /orders/<int:order_id>?x=1") == "GET /orders/{}"
+    assert name("http", "/a//b") == "ANY /a/b"
+    assert name("message", " topic ") == "topic"
+    assert name("message", "  ") is None
+
+
+# --- KI-24 to KI-26 constants, methods, XML and more frameworks --------------------
+
+MORE_JAVA = """package com.acme.more;
+
+public class Consts {
+    static final String ORDERS = "http://orders.local/api/orders";
+    static final String HOLE = "t.${env}";
+    static final String TOPIC = "audit.topic";
+}
+"""
+MORE_CLIENT = """package com.acme.more;
+
+public class Client {
+    void go() {
+        restTemplate.getForObject(Consts.ORDERS, Order.class);
+        kafkaTemplate.send(Consts.HOLE, event);
+        kafkaTemplate.send(Consts.TOPIC, event);
+        restTemplate.exchange("/v", HttpMethod.valueOf(m), entity, X.class);
+        restTemplate.exchange("/w", HttpMethod.DELETE, entity, X.class);
+        restClient.get().uri("/rc/{id}", id).retrieve();
+    }
+}
+
+@FeignClient(name = "lit", url = "http://lit.host:8080/base")
+interface Lit {
+    @GetMapping("/q")
+    X q();
+}
+
+@Path("/jx")
+class Jx {
+    @GET
+    @Path("/items/{id}")
+    public X one() { return null; }
+}
+
+class Listeners {
+    @RabbitListener(queues = "rabbit.q")
+    void a() {}
+
+    @JmsListener(destination = "jms.q")
+    void b() {}
+}
+"""
+MORE_XML = """<beans xmlns:jms="j" xmlns:rabbit="r">
+  <jms:listener-container>
+    <jms:listener destination="xml.jms" ref="handler" method="on"/>
+    <jms:listener destination="${jms.dest}" ref="handler" method="off"/>
+  </jms:listener-container>
+  <rabbit:listener-container>
+    <rabbit:listener queue-names="xml.a, xml.b" ref="handler"/>
+  </rabbit:listener-container>
+  <bean id="box" class="org.springframework.kafka.listener.KafkaMessageListenerContainer">
+    <property name="topics" value="xml.kafka"/>
+  </bean>
+  <bean class="x.Other"><property name="topics" value="not.a.container"/></bean>
+</beans>
+"""
+MORE_PY = """import requests
+
+
+def go(s, i):
+    requests.get(f"/a/{i}")
+    requests.get(f"/b{s}")
+    requests.get(f"/c/{i}/d?x={s}")
+"""
+
+
+@pytest.fixture
+def more(tmp_path):
+    root = tmp_path / "more-repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    commit(
+        root,
+        {
+            "m/Consts.java": MORE_JAVA,
+            "m/Client.java": MORE_CLIENT,
+            "m/listeners.xml": MORE_XML,
+            "m/app.py": MORE_PY,
+        },
+        "first",
+        0,
+    )
+    out = tmp_path / "more-out"
+    manifest = ki.build_index(root, "HEAD", out)
+    return out, manifest
+
+
+def test_constants_are_checked_after_they_are_followed(more):
+    """KI-24"""
+    out, manifest = more
+    rows = {
+        (r["kind"], r["name"]): r["target"]
+        for r in interface_rows(out, "call")
+        if r["file"] == "m/Client.java"
+    }
+    assert rows[("http", "GET /api/orders")] == "orders.local"
+    assert ("message", "audit.topic") in rows
+    assert not any("${" in name or "env" in name for _, name in rows)
+
+
+def test_exchange_needs_a_written_verb(more):
+    """KI-24"""
+    out, _ = more
+    calls = names(out, "call", "http", "Client.java")
+    assert "DELETE /w" in calls
+    assert not any("/v" == name.split(" ")[1] for name in calls)
+    assert not any(name.startswith("VALUEOF") for name in calls)
+
+
+def test_a_feign_url_path_is_a_prefix_and_restclient_is_read(more):
+    """KI-25"""
+    out, _ = more
+    rows = {
+        r["name"]: r["target"]
+        for r in interface_rows(out, "call")
+        if r["file"] == "m/Client.java"
+    }
+    assert rows["GET /base/q"] == "lit.host"
+    assert "GET /rc/{}" in rows
+
+
+def test_jaxrs_rabbit_and_jms_annotations(more):
+    """KI-25"""
+    out, _ = more
+    assert names(out, "offer", "http", "Client.java") == ["GET /jx/items/{}"]
+    assert names(out, "offer", "message", "Client.java") == ["jms.q", "rabbit.q"]
+
+
+def test_spring_xml_listeners_are_offers(more):
+    """KI-25"""
+    out, manifest = more
+    xml = sorted(
+        r["name"]
+        for r in interface_rows(out, "offer")
+        if r["file"] == "m/listeners.xml"
+    )
+    assert xml == ["xml.a", "xml.b", "xml.jms", "xml.kafka"]
+    assert ki.validate_index(out) == []
+
+
+def test_python_holes_must_be_whole_segments(more):
+    """KI-26"""
+    out, manifest = more
+    calls = names(out, "call", "http", "app.py")
+    assert calls == ["GET /a/{}", "GET /c/{}/d"]
+    # not literal: Consts.HOLE, exchange(valueOf), jms ${dest}, and /b{s}
+    assert manifest["interfaces"]["not_literal"] == 4
