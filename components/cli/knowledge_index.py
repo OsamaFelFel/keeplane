@@ -127,12 +127,29 @@ class IndexMissing(Exception):
 
 
 def neutralise(text, limit=MAX_VALUE):
-    """Text from the repo made safe for the runtime's settings text, and short."""
-    text = EXPANSION.sub(lambda found: "(" + found.group(1) + ":", str(text))
-    text = "".join(c if c >= " " and c != "\x7f" else " " for c in text)
+    """Text from the repo made safe for the runtime's settings text, and short.
+
+    Control characters go first, so one inside the sequence can't hide it."""
+    text = "".join(c if c >= " " and c != "\x7f" else " " for c in str(text))
+    for _ in range(4):
+        cleaned = EXPANSION.sub(lambda found: "(" + found.group(1) + ":", text)
+        if cleaned == text:
+            break
+        text = cleaned
     if len(text) > limit:
         text = text[: limit - 1] + "…"
     return text
+
+
+def neutralise_all(value):
+    """``neutralise`` for every string inside a value made of dicts and lists."""
+    if isinstance(value, str):
+        return neutralise(value, PATH_VALUE)
+    if isinstance(value, dict):
+        return {neutralise(k): neutralise_all(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [neutralise_all(v) for v in value]
+    return value
 
 
 def has_expansion(text):
@@ -397,7 +414,7 @@ class Index:
             Match(neutralise(m.file), m.line, neutralise(m.note))
             for m, _ in ordered[: clamp(limit)]
         ]
-        return Result(found, len(ordered), extra or {})
+        return Result(found, len(ordered), neutralise_all(extra or {}))
 
     @staticmethod
     def _split(target):
@@ -519,7 +536,7 @@ class Index:
                 where = " in " + row["part"] if row["part"] else ""
                 scored.append(
                     (
-                        (0, order[row["access"]]),
+                        (0, is_test_path(row["file"]), order[row["access"]]),
                         Match(
                             row["file"],
                             row["line"],
@@ -538,7 +555,11 @@ class Index:
             where = " in " + row["part"] if row["part"] else ""
             scored.append(
                 (
-                    (0 if exact else 1, 4 + (row["role"] != "read")),
+                    (
+                        0 if exact else 1,
+                        is_test_path(row["file"]),
+                        4 + (row["role"] != "read"),
+                    ),
                     Match(row["file"], row["line"], "%s %s%s" % (verb, what, where)),
                 )
             )
