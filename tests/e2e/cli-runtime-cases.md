@@ -21,7 +21,12 @@
   parent/child model request during a real native read/edit/delegate turn. A second
   turn uses revised text without the old revision. Unselected nested guidance and
   project provider overrides are excluded. Profiles contain no gateway credential;
-  invalid credentials still fail without tool calls. Unit cases reject unsafe
+  invalid credentials still fail without tool calls. A hostile instruction file
+  (`{env:KEEPLANE_RUNTIME_GRANT}`, `{ENV:HOME}`, `{file:...}` of a real local file
+  and of `/etc/passwd`) reaches the runtime's model request literally, broken up
+  as `{ env:...}`: no variable value or file content is in any request, and the hostile line is
+  there as written, which is what shows nothing was expanded (the
+  fixture gateway reads the request; no model is called). Unit cases reject unsafe
   paths, invalid UTF-8 and per-file/total/source-count overflows.
 - **CLI-05:** Two fresh CLI processes use one private database and the same native
   session ID. The second receives the first turn's complete read/edit tool-call

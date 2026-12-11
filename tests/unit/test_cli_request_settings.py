@@ -71,6 +71,8 @@ def turn(tmp_path, monkeypatch, gateway_url="https://gateway.test/v1", send=None
 
     def native(command, **options):
         seen["config"] = json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"])
+        # What the runtime sends the relay as its bearer (a one-turn token).
+        turn.token = options["env"]["KEEPLANE_RUNTIME_GRANT"]
         if send:
             send(seen["config"])
         return subprocess.CompletedProcess(command, 0, "", "")
@@ -150,7 +152,9 @@ def test_req_02_settings_reach_the_gateway_unchanged(tmp_path, monkeypatch, gate
         }
         sent.append(json.dumps(body).encode())
         status, _ = call(
-            config["providers"]["keeplane"]["settings"]["baseURL"], body=sent[-1]
+            config["providers"]["keeplane"]["settings"]["baseURL"],
+            body=sent[-1],
+            grant=turn.token,
         )
         assert status == 200
 

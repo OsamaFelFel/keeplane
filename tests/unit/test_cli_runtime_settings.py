@@ -1,6 +1,6 @@
 """The runtime settings `keeplane code` writes: API keys only, usage on.
 
-Cases: tests/unit/cli-runtime-settings-cases.md (KEY-01 to KEY-08).
+Cases: tests/unit/cli-runtime-settings-cases.md (KEY-01 to KEY-08, SUB-05, TOK-01).
 """
 
 import copy
@@ -361,3 +361,74 @@ def test_key_08_no_subscription_sign_in_command():
     login = source.split('add_parser("login"', 1)[1].split("add_parser(", 1)[0]
     options = set(re.findall(r'add_argument\("(--[a-z-]+)"', login))
     assert options == {"--server", "--profile", "--timeout", "--device"}
+
+
+# SUB-05 The settings check refuses an expandable sequence anywhere. The
+# adapter's own settings hold none (the credential is named in "env"), so
+# there is nothing to allow.
+@pytest.mark.parametrize(
+    "put",
+    [
+        lambda c: c["plugins"].insert(
+            0,
+            {
+                "package": "/cli/instruction_plugin",
+                "options": {
+                    "directory": "/r",
+                    "sources": [
+                        {
+                            "path": "A.md",
+                            "sha256": "0",
+                            "content": "x {env:KEEPLANE_RUNTIME_GRANT}",
+                        }
+                    ],
+                },
+            },
+        ),
+        lambda c: c["plugins"].insert(
+            0,
+            {
+                "package": "/cli/instruction_plugin",
+                "options": {"directory": "/{file:r}", "sources": []},
+            },
+        ),
+        lambda c: c["plugins"].insert(
+            0,
+            {
+                "package": "/cli/instruction_plugin",
+                "options": {
+                    "directory": "/r",
+                    "sources": [{"path": "{ENV:A}.md", "sha256": "0", "content": "x"}],
+                },
+            },
+        ),
+    ],
+    ids=["content", "directory", "file name"],
+)
+def test_sub_05_settings_with_an_expandable_sequence_are_refused(put):
+    config = good()
+    put(config)
+    with pytest.raises(ValueError, match="would expand"):
+        opencode_adapter.check_settings(config, RELAY, "/cli/instruction_plugin")
+
+
+@pytest.mark.parametrize("name", ["{env:A}", "{File:/x}"])
+def test_sub_05_a_header_with_one_is_refused(name):
+    config = good()
+    provider(config)["headers"] = {"X-Keeplane-Project-ID": name}
+    with pytest.raises(ValueError, match="would expand"):
+        opencode_adapter.check_settings(config, RELAY)
+
+
+def test_sub_05_the_adapters_own_settings_hold_none():
+    assert "{env:" not in json.dumps(good()).lower()
+    assert "{file:" not in json.dumps(good()).lower()
+
+
+# TOK-01 The runtime's environment holds a one-turn relay token, not the
+# turn's credential; the relay gives the gateway the credential.
+def test_tok_01_the_runtime_never_holds_the_grant(tmp_path, monkeypatch):
+    _, seen = launch(tmp_path, monkeypatch)
+    assert seen["env"]["KEEPLANE_RUNTIME_GRANT"] != "synthetic-grant"
+    assert "synthetic-grant" not in json.dumps(seen["env"])
+    assert len(seen["env"]["KEEPLANE_RUNTIME_GRANT"]) >= 32

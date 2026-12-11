@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -14,13 +15,20 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import knowledge_access, request_settings, settings_file, usage_relay
+    from . import (
+        knowledge_access,
+        request_settings,
+        settings_file,
+        substitution,
+        usage_relay,
+    )
     from .instructions import snapshot
     from .session_state import account_binding, managed
 else:
     import knowledge_access
     import request_settings
     import settings_file
+    import substitution
     import usage_relay
     from instructions import snapshot
     from session_state import account_binding, managed
@@ -59,7 +67,7 @@ SETTINGS_KEYS = frozenset({"providers", "model", "share", "snapshots", "websearc
                            "plugins", "experimental"})
 # Words that name a sign-in, a stored credential or a key anywhere in the
 # settings. The gateway credential reaches the runtime only through
-# KEEPLANE_RUNTIME_GRANT, named in "env".
+# KEEPLANE_RUNTIME_GRANT (a one-turn relay token), named in "env".
 SIGN_IN_WORDS = ("auth", "login", "apikey", "accesstoken", "refreshtoken", "bearer",
                  "credential", "subscription", "accountid", "secret", "password")
 
@@ -167,7 +175,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None):
     Exactly these keys, each with its reviewed value: one provider, `keeplane`,
     through the built-in OpenAI-compatible package, with only the address of
     Keeplane's loopback usage relay (which sends everything on to the gateway
-    and nowhere else), the grant from KEEPLANE_RUNTIME_GRANT and at most the project
+    and nowhere else), the relay token from KEEPLANE_RUNTIME_GRANT and at most the project
     header; one model entry that is exactly its name and the streamed-usage
     flag, plus at most the developer's reviewed request settings as its body
     (Spec 004 ST26) and, only with their max_tokens, the flag that makes the
@@ -256,6 +264,9 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None):
                     knowledge and source.get("path") == knowledge_access.NOTE_NAME
                     and source["label"] == knowledge_access.NOTE_LABEL):
                 raise ValueError("Only the knowledge base note may carry a label.")
+    # Last, over everything: the runtime expands {env:NAME} and {file:PATH}
+    # anywhere in the settings, and the adapter's own settings hold neither.
+    substitution.check_settings_text(config)
 
 
 def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None):
@@ -283,6 +294,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         raise ValueError("Use HTTPS for a gateway outside this machine.")
     if not model or any(character.isspace() for character in model) or "#" in model:
         raise ValueError("Provide a gateway model ID without whitespace or a variant suffix.")
+    substitution.refuse(model, "The model ID")
     if not isinstance(grant, str) or re.fullmatch(r"[A-Za-z0-9._~-]{1,4096}", grant) is None:
         raise ValueError("Gateway credentials must use only letters, digits, dot, underscore, tilde or hyphen.")
     if timeout <= 0 or not prompt.strip():
@@ -301,6 +313,11 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     if url.port and url.port != {"https": 443, "http": 80}[url.scheme]:
         host += ":" + str(url.port)
     gateway = url._replace(netloc=host, path=url.path.rstrip("/")).geturl()
+    # The runtime holds only this one-turn token, good for the turn's relay on
+    # 127.0.0.1; the relay sends the grant to the gateway. A model or an
+    # instruction that gets the runtime's environment to the provider then
+    # leaks nothing the gateway accepts.
+    token = secrets.token_urlsafe(32)
     binding = {"directory": directory, "gateway": gateway, "model": model, "version": VERSION}
     if account_context is not None:
         binding.update(account_binding(account_context))
@@ -308,7 +325,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     # which counts the usage in every answer, subagents' included.
     with managed(state_dir, binding, session) as state, \
             tempfile.TemporaryDirectory(prefix="keeplane-cli-") as temporary, \
-            usage_relay.Relay(gateway, timeout, grant=grant) as relay:
+            usage_relay.Relay(gateway, timeout, grant=grant, token=token) as relay:
         profile = Path(temporary)
         environment = {
             name: value
@@ -367,11 +384,11 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         configuration = json.dumps(config, ensure_ascii=False)
         if len(configuration.encode("utf-8")) > 120 * 1024:
             raise ValueError("Serialized runtime configuration exceeds 120 KiB; choose smaller instruction files.")
-        # The credential is absent from configuration, process arguments and disk files.
+        # The grant is absent from the runtime, its configuration, arguments and files.
         # ADR 009: the runtime downloads no model catalogue and runs no update
         # check of its own (the update policy file below says the same).
         environment.update({
-            "KEEPLANE_RUNTIME_GRANT": grant,
+            "KEEPLANE_RUNTIME_GRANT": token,
             "OPENCODE_CONFIG_CONTENT": configuration,
             "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
@@ -405,8 +422,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         relay.close()
         result.usage = relay.usage()
         result.gateway_unreachable = relay.unreachable
-        result.stdout = result.stdout.replace(grant, "[redacted]")
-        result.stderr = result.stderr.replace(grant, "[redacted]")
+        for secret in (grant, token):
+            result.stdout = result.stdout.replace(secret, "[redacted]")
+            result.stderr = result.stderr.replace(secret, "[redacted]")
         # Some native failures are JSON error events despite an exit status of zero.
         for line in result.stdout.splitlines():
             try:
