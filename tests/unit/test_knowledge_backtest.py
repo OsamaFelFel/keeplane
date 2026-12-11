@@ -1834,8 +1834,11 @@ class BudgetTests(unittest.TestCase):
             for bad in ("25.01", "100", "0", "-3", "1", "0.5", "abc", "NaN"):
                 with self.assertRaises(kb.BacktestError, msg=bad):
                     kb.plan_budget(bad, False, prices, "claude-test")
-            with self.assertRaises(kb.BacktestError):  # one condition can't finish
+            with self.assertRaises(kb.BacktestError) as caught:  # can't finish
                 kb.plan_budget("10", False, self.prices(tmp, "1"), "claude-test")
+            self.assertIn("without job", str(caught.exception))
+            self.assertIn("$6.4480", str(caught.exception))
+            self.assertIn("$4.75", str(caught.exception))
             with self.assertRaises(kb.BacktestError):
                 kb.plan_budget("25", False, prices, "claude-unknown")
 

@@ -130,10 +130,11 @@ reused the with job keeps its half. The plan prices the expected cost from the
 last measured run: about $0.85 a case with the knowledge base and $1.24 without,
 with prompt caching assumed: 85% of the input read again, 10% stored for reuse
 and 5% new, each at its own list rate (the constants `EXPECTED_COST_WITH` and
-`EXPECTED_COST_WITHOUT`, scaled by the model's input price; the shares are an
-assumption from ADR 031 section 7). A model whose price row lacks a cache rate
-is refused. The projection stop after each case uses the real cost. A plan whose expected cost for a condition passes its
-share is refused before anything is paid for. Two rules stop a job early:
+`EXPECTED_COST_WITHOUT`, priced with the model's three rates: new input, cache
+write and cache read; the shares are an assumption from ADR 031 section 7). A
+model whose price row lacks a cache rate is refused. The projection stop after
+each case uses the real cost. A plan whose expected cost for a condition passes
+its share is refused before anything is paid for. Two rules stop a job early:
 
 - before each case, when what it has spent plus 1.25 times the dearest case so
   far (at least $0.50, which the first case is assumed to cost) would pass its
@@ -237,6 +238,7 @@ machine it runs as you, so the model could read the cases file.
   at a time and nobody else should use the account meanwhile.
 - A job's spending limit can't stop a case that is already running; the 300
   second limit per case bounds it, and the 25% margin covers the usual spread.
-- At the last measured cost per case, with $0.85 and $1.24 at $1 a million, a
-  whole run is expected to cost more than a half of $25 for each job, so the
-  plan refuses it until the limit, the rates or the case count change.
+- With prompt caching assumed, a $25 run of 20 cases per condition on
+  `claude-haiku-4-5` is expected to cost about $4.42 with the knowledge base and
+  $6.45 without, $11.37 with the $0.50 build reserve, so the plan accepts it. A
+  limit too small for one condition's expected cost is still refused.

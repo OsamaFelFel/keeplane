@@ -85,7 +85,8 @@ MARGIN = Decimal("1.25")  # a case may cost this much more than the dearest so f
 CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
 # What a case is expected to use, for the cost shown before the run: the
 # last measured run's cost per case (ADR 031 section 6), turned into tokens at
-# the basis model's new-input price. They scale with the model's input price.
+# the basis model's new-input price. They are priced with the model's three
+# rates (new input, cache write, cache read).
 EXPECTED_COST_WITH = Decimal("0.85")  # US dollars per case at claude-haiku-4-5
 EXPECTED_COST_WITHOUT = Decimal("1.24")
 EXPECTED_BASIS_PRICE = Decimal(1)  # that model's input price per million tokens
