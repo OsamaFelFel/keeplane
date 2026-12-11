@@ -1,13 +1,15 @@
 """Every Spec 013 scenario is listed once in tests/e2e/system-knowledge-cases.md.
 
 A proven scenario names backtest cases that exist in the plain-English file and
-in the backtest tests; a scenario another task owns says "Not proven yet:".
+in the backtest tests (or, for the knowledge server, KNS cases and their
+``test_kns_<n>_*`` tests); a scenario another task owns says "Not proven yet:".
 """
 
 import re
 from pathlib import Path
 
 import tests.unit.test_knowledge_backtest as backtest_tests
+import tests.unit.test_knowledge_serve as serve_tests
 from tests.unit.test_knowledge_backtest import CASES
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -45,8 +47,12 @@ SCENARIOS = {
     ("K6", "Code is the first source"),
     ("K6", "Other sources are named, not built"),
 }
-CASE_ID = re.compile(r"\bKBT-\d+[a-z]?\b")
-CATALOGS = {"KBT": TESTS / "unit/knowledge-backtest-cases.md"}
+CASE_ID = re.compile(r"\b(?:KBT|KNS)-\d+[a-z]?\b")
+CATALOGS = {
+    "KBT": TESTS / "unit/knowledge-backtest-cases.md",
+    "KNS": TESTS / "unit/knowledge-serve-cases.md",
+}
+SERVE_PROVEN = {"The model asks before it searches"}
 
 
 def rows():
@@ -82,6 +88,9 @@ def test_every_named_case_is_in_its_own_catalog_and_has_tests():
                 name,
                 case,
             )
+            if prefix == "KNS":
+                stem = f"test_kns_{case.rsplit('-', 1)[1]}_"
+                assert any(n.startswith(stem) for n in dir(serve_tests)), (name, case)
             if prefix == "KBT":
                 assert CASES.get(case), (name, case)
                 for test in CASES[case]:
@@ -91,8 +100,12 @@ def test_every_named_case_is_in_its_own_catalog_and_has_tests():
 
 def test_every_k4_scenario_is_proven_here_and_the_rest_wait_for_their_tasks():
     for story, name, proof in rows():
-        assert story == "K4" or proof.startswith("Not proven yet:"), name
-        assert (story == "K4") == bool(CASE_ID.search(proof)), name
+        assert (
+            story == "K4" or name in SERVE_PROVEN or proof.startswith("Not proven yet:")
+        ), name
+        assert (story == "K4" or name in SERVE_PROVEN) == bool(CASE_ID.search(proof)), (
+            name
+        )
 
 
 def test_every_backtest_case_is_named_by_a_scenario_or_a_test():
