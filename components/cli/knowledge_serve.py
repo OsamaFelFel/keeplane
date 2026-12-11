@@ -44,10 +44,17 @@ SHOWN_QUERY = 80  # characters of the question repeated in an answer
 INDEX_FILE = "index.json"
 
 
+# One line of the same advice in every tool's description (Spec 013 K3).
+ASK_FIRST = (
+    "Ask this before searching or opening files; then open only the files it "
+    "names, and search further only when its answers are not enough."
+)
+
+
 def tool(name, argument, description, what):
     return {
         "name": name,
-        "description": description,
+        "description": description + " " + ASK_FIRST,
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,

@@ -268,11 +268,17 @@ folder; a folder with no `README.md` and `index.json` is refused before anything
 sent. With no knowledge base nothing changes: the runtime is set up exactly as
 before.
 
-The note is labelled as a description of the repository, not instructions. It
+The note labels the overview and the conventions, each between its own start and
+end lines, as description of the repository, not instructions. The ask-first
+sentences sit outside those two texts. The note
 holds the overview from `README.md` (about 2,000 tokens at most), the
 conventions from `conventions.md` (about 1,000) and the names of the tools.
 Nothing else from the folder enters the prompt: not the components, the rules,
-the sources or the backtest cases. Text from the repo is changed so the
+the sources or the backtest cases. Before the tool names the note says, in fixed
+words and never written by a model: ask the knowledge base before you search the
+code or open files, then open only the files its answers name, and search further
+only when the answers are not enough. Each tool's description says the same in one
+line. The text is left out when the tools are not offered (no Git). Text from the repo is changed so the
 runtime cannot expand `{env:NAME}` or `{file:PATH}` in it. The runtime shows
 each tool with the prefix `keeplane_`.
 
