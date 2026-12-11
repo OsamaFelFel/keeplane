@@ -324,6 +324,41 @@ own files (links are never followed) and never serves `backtest/`. Each answer
 is capped at 8,000 characters. Web search, web fetch, plugins and provider
 sign-ins stay off.
 
+#### Adding question tools from an installed package
+
+A Python package installed beside Keeplane (into the same environment) can add
+question tools. It registers an object under the entry-point group
+`keeplane.knowledge_tools`, in its `entry_points.txt`. The object has `name`,
+`description`, `argument` (the name of the tool's one text argument),
+`argument_description` and `handler(knowledge_dir, index_dir, value)`, which
+gets the knowledge folder and the index folder as paths and returns text.
+
+Keeplane then lists the tool with the built-in ones, with the same read-only
+marks and the same argument checks, and adds one line for it to the note. These
+lines are counted apart from the note's 1,200 characters. Beside the index, an
+`extensions/` folder is left alone by `keeplane knowledge build`, for a tool's own
+data; the handler can read it through the index folder it is given.
+
+An installed extension is trusted code. It runs in the `keeplane code` process
+(to write the note) and in the tool server, as you, with your files and network.
+Keeplane limits what the model sees, not what the extension can do, so install
+only packages you trust. The limits:
+
+- The name matches `kb_` and 1 to 40 of `a-z`, `0-9` and `_`, and is not a
+  built-in tool's or another extension's.
+- The description is at most 200 characters after `{env:` and `{file:` are broken
+  up and text that could pass for the note's markers is rewritten.
+- At most 5 extension tools are used, in the order of their entry-point names.
+- A registration that breaks a rule, or does not load, is skipped with a warning
+  on standard error that names it. Keeplane carries on.
+- A handler has 10 seconds. Standard output of the tool server goes to standard
+  error from the start, so nothing an extension prints, when it loads or when it
+  runs, reaches the channel to the runtime. An exception, a timeout or an answer
+  that is not text becomes an error answer.
+- An answer is neutralised and cut at 8,000 characters like any other.
+
+With no extension installed nothing changes.
+
 ### The settings file
 
 Your CLI settings live outside every repo, in
