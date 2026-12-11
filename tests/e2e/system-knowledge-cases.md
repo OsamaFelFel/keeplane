@@ -30,7 +30,7 @@ pages the second version withdrew, so none of them is named here.
 | K3 | A task in a repo with a knowledge base | Not proven yet: `keeplane code` with the index is task 013-07, which is not merged. |
 | K3 | The model asks before it searches | KNS-12 and KNS-20 in tests/unit/knowledge-serve-cases.md, run by the `test_kns_12_*` and `test_kns_20_*` tests in tests/unit/test_knowledge_serve.py |
 | K3 | The questions it can ask | KNS-02, KNS-21, KNS-22, KNS-23 and KNS-24 in tests/unit/knowledge-serve-cases.md, run by the `test_kns_*` tests in tests/unit/test_knowledge_serve.py and tests/unit/test_knowledge_terms.py |
-| K3 | Answers stay short | Not proven yet: the five question tools are task 013-07, which is not merged. |
+| K3 | Answers stay short | KNS-03 and KNS-08 in tests/unit/knowledge-serve-cases.md, run by the `test_kns_03_*` and `test_kns_08_*` tests in tests/unit/test_knowledge_serve.py |
 | K3 | The index is older than the code | Not proven yet: the warning is task 013-07, which is not merged. |
 | K3 | A repo with no knowledge base | Not proven yet: the unchanged start without a knowledge base is task 013-07, which is not merged. |
 | K4 | Backtest on a large public repo | KBT-01, KBT-02, KBT-05, KBT-09, KBT-10, KBT-21 |
