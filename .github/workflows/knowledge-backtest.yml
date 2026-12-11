@@ -21,7 +21,7 @@ on:
         default: claude-haiku-4-5
         type: string
       max_total_usd:
-        description: Spending limit in US dollars for the whole run (at most 15; the build gets 1 and the jobs that run the cases split the rest)
+        description: Spending limit in US dollars for the whole run (at most 15; the build gets 0.50 and the jobs that run the cases split the rest)
         required: false
         default: "15"
         type: string
@@ -394,8 +394,8 @@ jobs:
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
               chown -R 65534:65534 "$DEVELOPER_HOME"
               mkdir -p /work/repo /out/knowledge /out/index
-              # Git's own upload-pack refuses a repo another user owns unless the
-              # global setting allows it; -c on the command does not reach it.
+              # The Git upload-pack process refuses a repo another user owns unless the
+              # global setting allows it; the -c option does not reach it.
               git config --global --add safe.directory "*"
               git -c safe.directory="*" -C /work/repo init -q
               git -c safe.directory="*" -C /work/repo fetch -q --no-tags --update-shallow /root/target "$BASE"
