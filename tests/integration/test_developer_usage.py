@@ -98,19 +98,33 @@ def post(usage, body, token=None, project=None):
     )
 
 
-def get(usage, query="?tz=UTC", token=None):
+def get(usage, query="?tz=UTC", token=None, kinds=False):
+    """Read usage; ``kinds`` sends the header a current CLI sends (ADR 031)."""
+    extra = {"HTTP_KEEPLANE_USAGE_KINDS": "1"} if kinds else {}
     return usage.client.get(
-        PATH + query, HTTP_AUTHORIZATION="Bearer " + (token or usage.developer.token)
+        PATH + query,
+        HTTP_AUTHORIZATION="Bearer " + (token or usage.developer.token),
+        **extra,
     )
 
 
-def counts(input_tokens, output_tokens, requests, without=0):
-    return {
+def counts(input_tokens, output_tokens, requests, without=0, kinds=None):
+    """A period as an older CLI reads it; ``kinds`` adds the three kind counts."""
+    period = {
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "requests": requests,
         "requests_without_usage": without,
     }
+    if kinds is not None:
+        period.update(
+            zip(
+                ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds"),
+                kinds,
+                strict=True,
+            )
+        )
+    return period
 
 
 NO_COST = {"estimated_cost": None, "cost_partial": False}
@@ -329,9 +343,12 @@ def test_du_08_no_prompt_answer_or_path_is_stored(usage):
         "model_id",
         "hour",
         "input_tokens",
+        "cache_write_tokens",
+        "cache_read_tokens",
         "output_tokens",
         "requests",
         "requests_without_usage",
+        "requests_without_kinds",
     }
     assert secret not in json.dumps(row, default=str)
     assert row["hour"] == NOW.replace(minute=0)
@@ -547,3 +564,59 @@ def test_du_15_a_cli_oauth_sign_in_records_and_reads_its_own_usage(usage):
         assert post(usage, report(), token=raw).status_code == 204
         assert get(usage, token=raw).json()["models"][0]["today"]["requests"] == 3
         assert get(usage, token=usage.other.token).json()["models"] == []
+
+
+# DU-22 A report with the cache counts is stored and read back with them, and
+# an older CLI's report (no cache counts) is stored as all new input; both add
+# up in the same hour. The kinds are in the answer only for a request with the
+# header: an older CLI (no header) gets the answer it knows.
+def test_du_22_reports_with_and_without_cache_counts(usage):
+    assert post(usage, report()).status_code == 204  # an older CLI
+    new = report(
+        cache_write_tokens=100, cache_read_tokens=700, requests_without_kinds=1
+    )
+    assert post(usage, new).status_code == 204
+    row = UsageTotal.objects.get()
+    assert (row.input_tokens, row.cache_write_tokens, row.cache_read_tokens) == (
+        2400,
+        100,
+        700,
+    )
+    assert row.requests_without_kinds == 1
+    models = get(usage, kinds=True).json()["models"]
+    assert models[0]["today"] == {
+        **counts(2400, 600, 6, 0, kinds=(100, 700, 1)),
+        **NO_COST,
+    }
+    # An older CLI sends no header and gets only the fields it knows.
+    assert get(usage).json()["models"][0]["today"] == {
+        **counts(2400, 600, 6, 0),
+        **NO_COST,
+    }
+    assert get(usage, kinds=True).status_code == 200
+
+
+# DU-23 A report whose cache write and read together exceed its input, or with a
+# count that isn't a whole number, is refused; large counts are capped like input.
+def test_du_23_cache_counts_are_checked_and_capped(usage):
+    for bad in (
+        {"cache_read_tokens": -1},
+        {"cache_write_tokens": "7"},
+        {"requests_without_kinds": 1.5},
+        {"cache_write_tokens": 700, "cache_read_tokens": 501},
+        {"cache_read_tokens": 1201},
+    ):
+        assert post(usage, report(input_tokens=1200, **bad)).status_code == 400
+    assert UsageTotal.objects.count() == 0
+    big = report(
+        input_tokens=10**18,
+        cache_write_tokens=10**18,
+        requests=2,
+        requests_without_kinds=50,
+    )
+    assert post(usage, big).status_code == 204
+    row = UsageTotal.objects.get()
+    assert (
+        row.cache_write_tokens == row.input_tokens == 2 * totals.MAX_TOKENS_PER_REQUEST
+    )
+    assert row.requests_without_kinds == 2

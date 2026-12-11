@@ -46,8 +46,17 @@ usage can undercount and is never billing evidence.
 
 ```json
 {"project_id": "…", "model": "coder", "input_tokens": 1200,
- "output_tokens": 300, "requests": 3, "requests_without_usage": 0}
+ "cache_write_tokens": 100, "cache_read_tokens": 700,
+ "output_tokens": 300, "requests": 3, "requests_without_usage": 0,
+ "requests_without_kinds": 1}
 ```
+
+`input_tokens` is all input; the two cache counts are parts of it, and the rest
+is new input (ADR 031). `requests_without_kinds` counts the calls whose answer's
+parts were larger than the whole, so all their input was counted as new. The
+three may be left out, as an older CLI does: the report is then stored as all new
+input. A report whose cache write and read together exceed `input_tokens` is
+refused (400), and each count is capped like `input_tokens`.
 
 The server:
 
@@ -80,7 +89,7 @@ A request whose answer reported no tokens counts as a request and in
 `requests_without_usage`; its tokens are never guessed. The CLI can then say a
 model's totals may be low.
 
-A total holds only the account, the model ID, the hour and four counts. It keeps
+A total holds only the account, the model ID, the hour and seven counts. It keeps
 no prompts, answers, project, repository path or time of a single request.
 Removing an account removes its totals.
 
@@ -96,13 +105,22 @@ these totals (D191).
 {"time_zone": "Europe/Berlin", "today": "2026-11-09", "month": "2026-11",
  "price_list": {"date": "2026-11-09", "currency": "USD"},
  "models": [{"model": "coder", "cost_status": "estimate",
-   "today": {"input_tokens": 2000, "output_tokens": 500, "requests": 7,
+   "today": {"input_tokens": 2000, "cache_write_tokens": 300,
+             "cache_read_tokens": 1200, "output_tokens": 500, "requests": 7,
              "requests_without_usage": 1, "estimated_cost": "0.003500",
              "cost_partial": false},
-   "this_month": {"input_tokens": 9000, "output_tokens": 2100, "requests": 31,
+   "this_month": {"input_tokens": 9000, "cache_write_tokens": 0,
+                  "cache_read_tokens": 0, "output_tokens": 2100, "requests": 31,
                   "requests_without_usage": 1, "estimated_cost": "0.015300",
                   "cost_partial": false}}]}
 ```
+
+The three kind fields (`cache_write_tokens`, `cache_read_tokens` and
+`requests_without_kinds`) are in each period only when the request carries the
+header `Keeplane-Usage-Kinds: 1`, which the current CLI always sends. An older CLI
+refuses an answer with fields it doesn't know, so without the header the server
+answers exactly as before. An older server ignores the header, and the current
+CLI reads its answer as all new input.
 
 Models are listed by ID and only if used this month. Each model's cost is
 described under [estimated cost](#estimated-cost).
@@ -130,8 +148,12 @@ can change this, and there is no "last month" view.
 
 Cost is worked out when usage is read, never stored: tokens times the list price
 of the provider's model, in US dollars. It is an estimate. Discounts, negotiated
-prices and batch, cached-input, regional or fast-mode prices are never applied;
-cached-input and reasoning tokens count as ordinary input and output tokens.
+prices and batch, regional or fast-mode prices are never applied; reasoning
+tokens count as ordinary output tokens. Input is priced by kind (ADR 031):
+new input at the input price, cache write at the row's cache write rate, cache
+read at its cache read rate, and output at the output price. A row without cache
+rates prices both cache kinds at its input price. `input_tokens` holds all
+input, so new input is `input_tokens` less the two cache counts.
 Requests that reported no tokens add nothing.
 
 **Which models are priced.** When an admin adds a model, Keeplane records where
@@ -220,7 +242,11 @@ dataset is copied. Maintainers update it by hand:
    decimals).
 
 Each row holds `provider`, `model`, `input_per_million`, `output_per_million`,
-`source` (the pricing page) and `checked`. Adding another provider also needs
+`source` (the pricing page) and `checked`. A row may also hold
+`cache_write_per_million` and `cache_read_per_million`: copy the provider's
+5-minute cache write and cache read prices exactly as published (they are not
+always 1.25 and 0.1 times the input price). A row without them prices cached
+input at its input price. Adding another provider also needs
 Keeplane's cloud add flow to support it.
 
 The [developer usage cases](../../tests/integration/developer-usage-cases.md)

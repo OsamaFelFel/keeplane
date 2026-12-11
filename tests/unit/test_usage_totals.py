@@ -25,8 +25,12 @@ def report(**changes):
 
 
 def test_du_u1_a_valid_report_keeps_its_counts():
+    # An older CLI's report has no cache counts: all its input is new input.
     assert totals.capped(report(prompt="ignored")) == {
         "input_tokens": 100,
+        "cache_write_tokens": 0,
+        "cache_read_tokens": 0,
+        "requests_without_kinds": 0,
         "output_tokens": 20,
         "requests": 2,
         "requests_without_usage": 0,
@@ -175,3 +179,28 @@ def test_du_u6_only_known_zone_names_are_accepted(name):
     assert totals.time_zone("America/Argentina/Buenos_Aires").key.endswith("Aires")
     with pytest.raises(totals.UsageError):
         totals.time_zone(name)
+
+
+def test_du_u7_cache_counts_are_parts_of_the_input():
+    kept = totals.capped(
+        report(cache_write_tokens=30, cache_read_tokens=50, requests_without_kinds=1)
+    )
+    assert (kept["input_tokens"], kept["cache_write_tokens"]) == (100, 30)
+    assert (kept["cache_read_tokens"], kept["requests_without_kinds"]) == (50, 1)
+    # Parts larger than the whole are refused.
+    for changes in (
+        {"cache_write_tokens": 90, "cache_read_tokens": 11},
+        {"cache_read_tokens": 101},
+    ):
+        with pytest.raises(totals.UsageError):
+            totals.capped(report(**changes))
+    for bad in (-1, 1.5, "7", None, True):
+        with pytest.raises(totals.UsageError):
+            totals.capped(report(cache_read_tokens=bad))
+        with pytest.raises(totals.UsageError):
+            totals.capped(report(requests_without_kinds=bad))
+    # Capped like input: no more than the requests that reported tokens.
+    capped = totals.capped(
+        report(requests=2, requests_without_usage=1, requests_without_kinds=9)
+    )
+    assert capped["requests_without_kinds"] == 1

@@ -89,7 +89,7 @@ def origin(server):
     return url.scheme + "://" + host + suffix
 
 
-def request(server, path, credential, *, method="GET", expected=200, payload=None, query=None):
+def request(server, path, credential, *, method="GET", expected=200, payload=None, query=None, headers=None):
     server = origin(server)
     if not isinstance(credential, str) or re.fullmatch(r"[A-Za-z0-9._~-]{1,4096}", credential) is None:
         raise ConnectionError("Supply an opaque Keeplane session credential.")
@@ -107,6 +107,8 @@ def request(server, path, credential, *, method="GET", expected=200, payload=Non
     )
     if payload is not None:
         outgoing.add_header("Content-Type", "application/json")
+    for name, value in (headers or {}).items():
+        outgoing.add_header(name, value)
     # No ambient proxy, cookies, browser password store or redirect can carry the credential elsewhere.
     opener = build_opener(ProxyHandler({}), NoRedirects())
     try:

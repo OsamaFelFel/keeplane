@@ -21,8 +21,18 @@ import pytest
 
 from components.cli import keeplane, opencode_adapter, usage, usage_relay
 from components.cli.credential_profile import Credential, opened
+from components.cli.server_connection import ConnectionError as ServerConnectionError
 
 GRANT = "kpc_" + "g" * 43
+NO_COUNTS = {
+    "input_tokens": 0,
+    "cache_write_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "requests": 0,
+    "requests_without_usage": 0,
+    "requests_without_kinds": 0,
+}
 USAGE = {
     "prompt_tokens": 10,
     "completion_tokens": 5,
@@ -169,8 +179,8 @@ def call(
 @pytest.mark.parametrize(
     "mode,expected",
     [
-        ("stream", {"input_tokens": 10, "output_tokens": 5}),
-        ("whole", {"input_tokens": 10, "output_tokens": 5}),
+        ("stream", {"input_tokens": 10, "cache_read_tokens": 4, "output_tokens": 5}),
+        ("whole", {"input_tokens": 10, "cache_read_tokens": 4, "output_tokens": 5}),
         ("stream-running", {"input_tokens": 10, "output_tokens": 5}),
     ],
 )
@@ -186,7 +196,7 @@ def test_use_01_relay_counts_each_answer(gateway, mode, expected):
         status, _ = call(relay.url, "large")
         relay.close()
         counts = relay.usage()
-    one = {**expected, "requests": 1, "requests_without_usage": 0}
+    one = {**NO_COUNTS, **expected, "requests": 1}
     assert counts == {"coder": one, "large": one}
     # The request reached the gateway as it was sent, with the runtime's own
     # grant and headers, and no other credential.
@@ -215,12 +225,7 @@ def test_use_02_requests_without_usage_and_refusals(gateway):
         assert call(relay.url, body=b"not json")[0] == 200
         relay.close()
         assert relay.usage() == {
-            "coder": {
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "requests": 3,
-                "requests_without_usage": 3,
-            }
+            "coder": {**NO_COUNTS, "requests": 3, "requests_without_usage": 3}
         }
     with socket.socket() as spare:
         spare.bind(("127.0.0.1", 0))
@@ -252,12 +257,7 @@ def test_use_02_a_stalled_answer_does_not_hold_the_turn(gateway):
         relay.close(wait=0.2)
         assert time.monotonic() - started < 3
         assert relay.usage() == {
-            "coder": {
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "requests": 1,
-                "requests_without_usage": 1,
-            }
+            "coder": {**NO_COUNTS, "requests": 1, "requests_without_usage": 1}
         }
 
 
@@ -327,10 +327,11 @@ def test_use_05_turn_goes_through_the_relay(gateway, tmp_path, monkeypatch):
     assert opencode_adapter.relay_address(seen["base"])
     assert result.usage == {
         "coder": {
+            **NO_COUNTS,
             "input_tokens": 30,
+            "cache_read_tokens": 12,
             "output_tokens": 15,
             "requests": 3,
-            "requests_without_usage": 0,
         }
     }
     # The relay is gone once the turn ends.
@@ -349,6 +350,7 @@ class Server(BaseHTTPRequestHandler):
     def do_GET(self):
         state = type(self).state
         state.calls.append(("GET", self.path, None))
+        state.headers.append(self.headers.get("Keeplane-Usage-Kinds"))
         url = urlsplit(self.path)
         if url.path == "/api/runtime/session":
             self.respond(
@@ -383,13 +385,23 @@ class Server(BaseHTTPRequestHandler):
 
 
 def period(
-    input_tokens=0, output_tokens=0, requests=0, without=0, cost=None, partial=False
+    input_tokens=0,
+    output_tokens=0,
+    requests=0,
+    without=0,
+    cost=None,
+    partial=False,
+    write=0,
+    read=0,
 ):
     return {
         "input_tokens": input_tokens,
+        "cache_write_tokens": write,
+        "cache_read_tokens": read,
         "output_tokens": output_tokens,
         "requests": requests,
         "requests_without_usage": without,
+        "requests_without_kinds": 0,
         "estimated_cost": cost,
         "cost_partial": partial,
     }
@@ -404,8 +416,10 @@ ANSWER = {
         {
             "model": "cloud",
             "cost_status": "estimate",
-            "today": period(2000, 500, 7, 1, "0.003500"),
-            "this_month": period(1_250_000, 210_000, 31, 3, "4.567890"),
+            "today": period(2000, 500, 7, 1, "0.003500", write=300, read=1200),
+            "this_month": period(
+                1_250_000, 210_000, 31, 3, "4.567890", write=50_000, read=900_000
+            ),
         },
         {
             "model": "local",
@@ -428,6 +442,7 @@ def server(tmp_path):
     state = SimpleNamespace(
         actor=str(uuid.uuid4()),
         calls=[],
+        headers=[],
         status=200,
         report_status=204,
         answer=json.loads(json.dumps(ANSWER)),
@@ -460,13 +475,13 @@ def keeplane_usage(monkeypatch, server, *extra):
 TABLE = """\
 Your usage for today, 9 November 2026, and this month, November 2026.
 
-Model     Period      Input tokens  Output tokens  Estimated cost
-cloud     Today              2,000            500  $0.0035
-          This month     1,250,000        210,000  $4.57
-local     Today              1,200            300  —
-          This month         1,200            300  —
-unpriced  Today                  0              0  no list price
-          This month            40             10  no list price
+Model     Period      Input tokens  Output tokens  New input  Cache write  Cache read  Estimated cost
+cloud     Today              2,000            500        500          300       1,200  $0.0035
+          This month     1,250,000        210,000    300,000       50,000     900,000  $4.57
+local     Today              1,200            300      1,200            0           0  —
+          This month         1,200            300      1,200            0           0  —
+unpriced  Today                  0              0          0            0           0  no list price
+          This month            40             10         40            0           0  no list price
 
 Costs are estimates from each provider's list price (price list of 3 November 2026), in US dollars.
 cloud: 3 requests didn't report tokens, so its totals may be low.
@@ -637,16 +652,14 @@ def test_use_11_report_after_a_turn(server):
     counts = {
         "coder": {
             "input_tokens": 30,
+            "cache_write_tokens": 5,
+            "cache_read_tokens": 12,
             "output_tokens": 15,
             "requests": 3,
             "requests_without_usage": 1,
+            "requests_without_kinds": 2,
         },
-        "large": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "requests": 0,
-            "requests_without_usage": 0,
-        },
+        "large": dict(NO_COUNTS),
     }
     assert usage.report_turn(server.issuer, project, server.access, counts) == ""
     assert server.calls == [
@@ -657,9 +670,12 @@ def test_use_11_report_after_a_turn(server):
                 "project_id": project,
                 "model": "coder",
                 "input_tokens": 30,
+                "cache_write_tokens": 5,
+                "cache_read_tokens": 12,
                 "output_tokens": 15,
                 "requests": 3,
                 "requests_without_usage": 1,
+                "requests_without_kinds": 2,
             },
         )
     ]
@@ -763,9 +779,12 @@ def test_use_11_keeplane_code_reports_and_keeps_the_turn(server, coding, capsys)
             "project_id": coding.project,
             "model": "coder",
             "input_tokens": 20,
+            "cache_write_tokens": 0,
+            "cache_read_tokens": 8,
             "output_tokens": 10,
             "requests": 2,
             "requests_without_usage": 0,
+            "requests_without_kinds": 0,
         }
     ]
     server.report_status = 503
@@ -903,3 +922,251 @@ def test_use_05_cache_reads_and_writes_count_as_input():
         }
     ) == (130, 5)
     assert usage_relay.tokens({"input_tokens": 10, "output_tokens": 5}) == (10, 5)
+
+
+def kinds(usage):
+    return usage_relay.kinds(usage)
+
+
+# USE-13 The relay splits each answer's input into new, cache write and cache
+# read (ADR 031 section 6): the gateway's OpenAI shape, the top-level names
+# when the details are missing, the Anthropic shape, and missing fields.
+@pytest.mark.parametrize(
+    "usage_object,expected",
+    [
+        # (new, write, read, output, kinds reported)
+        (
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 7,
+                "prompt_tokens_details": {
+                    "cached_tokens": 30,
+                    "cache_write_tokens": 20,
+                },
+                "cache_read_input_tokens": 30,
+                "cache_creation_input_tokens": 20,
+            },
+            (50, 20, 30, 7, True),
+        ),
+        (
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 7,
+                "cache_read_input_tokens": 30,
+                "cache_creation_input_tokens": 20,
+            },
+            (50, 20, 30, 7, True),
+        ),
+        (
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 7,
+                "prompt_tokens_details": {"cached_tokens": 30},
+                "cache_creation_input_tokens": 20,
+            },
+            (50, 20, 30, 7, True),
+        ),
+        ({"prompt_tokens": 100, "completion_tokens": 7}, (100, 0, 0, 7, True)),
+        (
+            {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100},
+            (10, 0, 100, 5, True),
+        ),
+        (
+            {
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "cache_read_input_tokens": 100,
+                "cache_creation_input_tokens": 20,
+            },
+            (10, 20, 100, 5, True),
+        ),
+        # Parts larger than the whole: the kinds were not reported.
+        (
+            {
+                "prompt_tokens": 50,
+                "completion_tokens": 7,
+                "prompt_tokens_details": {
+                    "cached_tokens": 40,
+                    "cache_write_tokens": 20,
+                },
+            },
+            (50, 0, 0, 7, False),
+        ),
+    ],
+)
+def test_use_13_input_by_kind(usage_object, expected):
+    assert kinds(usage_object) == expected
+    assert kinds({"nothing": 1}) is None
+
+
+def stream_answer(events):
+    reader = usage_relay.Reader(True)
+    for event in events:
+        reader.feed(b"data: " + json.dumps(event).encode() + b"\n\n")
+    reader.feed(b"data: [DONE]\n\n")
+    return reader.finish()
+
+
+# USE-13 A streamed answer keeps the last usage; a whole one is read as is; an
+# answer whose parts exceed the whole counts as all new and as "without kinds".
+def test_use_13_streamed_and_whole_answers_by_kind():
+    early = {"usage": {"prompt_tokens": 100, "completion_tokens": 1}}
+    last = {
+        "usage": {
+            "prompt_tokens": 100,
+            "completion_tokens": 9,
+            "prompt_tokens_details": {"cached_tokens": 60, "cache_write_tokens": 10},
+        }
+    }
+    assert stream_answer([early, {"choices": []}, last]) == (30, 10, 60, 9, True)
+    whole = usage_relay.Reader(False)
+    whole.feed(json.dumps(last).encode())
+    assert whole.finish() == (30, 10, 60, 9, True)
+    # Anthropic-shaped events are read too.
+    assert stream_answer(
+        [
+            {
+                "usage": {
+                    "input_tokens": 3,
+                    "output_tokens": 2,
+                    "cache_read_input_tokens": 8,
+                }
+            }
+        ]
+    ) == (3, 0, 8, 2, True)
+
+
+def test_use_13_parts_larger_than_the_whole_are_counted_apart():
+    relay = usage_relay.Relay("http://127.0.0.1:9/v1", grant=GRANT)
+    try:
+        relay.record("coder", (6, 0, 4, 5, True))
+        relay.record("coder", (50, 0, 0, 7, False))
+        relay.record("coder", None)
+    finally:
+        relay.close(wait=0)
+    assert relay.usage() == {
+        "coder": {
+            "input_tokens": 60,
+            "cache_write_tokens": 0,
+            "cache_read_tokens": 4,
+            "output_tokens": 12,
+            "requests": 3,
+            "requests_without_usage": 1,
+            "requests_without_kinds": 1,
+        }
+    }
+    # input_tokens stays the sum of the three kinds.
+
+
+# USE-13 The turn report carries the two cache counts and the count of
+# requests without kinds.
+def test_use_13_report_carries_cache_counts(server):
+    project = str(uuid.uuid4())
+    row = {**NO_COUNTS, "input_tokens": 9, "cache_write_tokens": 2, "requests": 1}
+    row["cache_read_tokens"] = 3
+    row["requests_without_kinds"] = 1
+    assert usage.report_turn(server.issuer, project, server.access, {"m": row}) == ""
+    sent = server.calls[-1][2]
+    assert sent["cache_write_tokens"] == 2 and sent["cache_read_tokens"] == 3
+    assert sent["requests_without_kinds"] == 1
+
+
+KIND_FIELDS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
+
+
+def without_kinds(answer):
+    """What a server from before ADR 031 section 6 answers."""
+    old = json.loads(json.dumps(answer))
+    for row in old["models"]:
+        for name in ("today", "this_month"):
+            for field in KIND_FIELDS:
+                del row[name][field]
+    return old
+
+
+# USE-13 The answer check accepts periods with all three kind fields or none
+# (an older server), and refuses some of them, a cache larger than the input or
+# more requests without kinds than requests; the table then shows all input as
+# new.
+def test_use_13_old_and_new_server_answers():
+    new = json.dumps(ANSWER)
+    assert usage.checked(new)["models"][0]["today"]["cache_read_tokens"] == 1200
+    old = without_kinds(ANSWER)
+    assert usage.checked(json.dumps(old))
+    text = usage.table(old)
+    assert "Cache write" in text
+    assert (
+        "cloud     Today              2,000            500      2,000            0           0"
+        in text
+    )
+    bad = []
+    for field in KIND_FIELDS:  # one field missing
+        answer = json.loads(new)
+        del answer["models"][0]["today"][field]
+        bad.append(answer)
+    big = json.loads(new)
+    big["models"][0]["today"]["cache_read_tokens"] = 5000
+    bad.append(big)
+    many = json.loads(new)
+    many["models"][0]["today"]["requests_without_kinds"] = 99
+    bad.append(many)
+    for answer in bad:
+        with pytest.raises(ServerConnectionError):
+            usage.checked(json.dumps(answer))
+
+
+# USE-14 The CLI always asks for the kinds (the header an older server ignores);
+# an older server's answer, without them, shows all input as new.
+def test_use_14_new_cli_against_an_old_server(server, monkeypatch, capsys):
+    server.answer = without_kinds(ANSWER)
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    assert keeplane_usage(monkeypatch, server) == 0
+    out = capsys.readouterr().out
+    assert "  2,000            500      2,000            0           0" in out
+    assert server.headers == ["1"]
+    assert keeplane_usage(monkeypatch, server, "--json") == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["models"][0]["today"]["cache_read_tokens"] == 0
+    assert shown["models"][0]["today"]["requests_without_kinds"] == 0
+    assert shown["models"][0]["today"]["input_tokens"] == 2000
+
+
+# USE-14 `keeplane usage --json` prints the checked answer, with the three
+# kinds in every period and nothing but the answer on stdout.
+def test_use_14_json_output(server, monkeypatch, capsys):
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    assert keeplane_usage(monkeypatch, server, "--json") == 0
+    out = capsys.readouterr().out
+    assert json.loads(out) == ANSWER
+    assert list(json.loads(out)) == [
+        "time_zone",
+        "today",
+        "month",
+        "price_list",
+        "models",
+    ]
+    assert server.headers == ["1"]
+    # A server that doesn't know the zone: UTC, still with the header.
+    server.unknown_zones = {"Mars/Base"}
+    monkeypatch.setattr(usage, "machine_time_zone", lambda: "Mars/Base")
+    assert keeplane_usage(monkeypatch, server, "--json") == 0
+    assert json.loads(capsys.readouterr().out)["models"]
+    assert server.headers == ["1", "1", "1"]
+    # A signed-in token never reaches the output.
+    assert server.access not in out
+
+
+# USE-13 The first two number columns stay "Input tokens" (all kinds) and
+# "Output tokens": the knowledge backtest reads them from this table.
+def test_use_13_table_keeps_the_backtest_columns():
+    from components.cli import knowledge_backtest
+
+    answer = json.loads(json.dumps(ANSWER))
+    for row in answer["models"]:
+        for name in ("today", "this_month"):
+            row[name]["requests_without_usage"] = 0
+    assert knowledge_backtest.parse_usage(usage.table(answer)) == {
+        "cloud": (1_250_000, 210_000),
+        "local": (1200, 300),
+        "unpriced": (40, 10),
+    }

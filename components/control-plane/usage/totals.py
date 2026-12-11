@@ -21,7 +21,21 @@ from django.utils import timezone
 from . import costs, origin_hour
 from .models import UsageTotal
 
-COUNTS = ("input_tokens", "output_tokens", "requests", "requests_without_usage")
+COUNTS = (
+    "input_tokens",
+    "cache_write_tokens",
+    "cache_read_tokens",
+    "output_tokens",
+    "requests",
+    "requests_without_usage",
+    "requests_without_kinds",
+)
+# An older CLI's report has none of these: all its input is new input.
+OPTIONAL_COUNTS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
+# Added to the usage answer only for a CLI that asks (ADR 031): an older CLI
+# refuses an answer with fields it doesn't know.
+KIND_COUNTS = OPTIONAL_COUNTS
+KINDS_HEADER = "Keeplane-Usage-Kinds"
 # Caps for one report (one turn, one model). Larger numbers are lowered to these.
 MAX_REQUESTS = 10_000
 MAX_TOKENS_PER_REQUEST = 10_000_000
@@ -40,23 +54,46 @@ class UsageError(Exception):
 
 
 def capped(report):
-    """Return the four counts of a valid report, lowered to the caps."""
+    """Return the counts of a valid report, lowered to the caps.
+
+    The cache counts and ``requests_without_kinds`` may be left out (an older
+    CLI); they then count as 0. ``input_tokens`` is all input, so the cache
+    counts are parts of it: a report whose write and read together exceed it is
+    refused. Each count is capped like ``input_tokens``.
+    """
     values = {}
     for name in COUNTS:
         value = report.get(name)
+        if name in OPTIONAL_COUNTS and name not in report:
+            value = 0
         if type(value) is not int or value < 0:
             raise UsageError(f"Send {name} as a whole number, 0 or more")
         values[name] = value
     if values["requests"] < 1:
         raise UsageError("Send a report for at least one request")
+    if (
+        values["cache_write_tokens"] + values["cache_read_tokens"]
+        > (values["input_tokens"])
+    ):
+        raise UsageError(
+            "Send cache write and cache read tokens that fit in input_tokens"
+        )
     requests = min(values["requests"], MAX_REQUESTS)
     without = min(values["requests_without_usage"], requests)
     most_tokens = (requests - without) * MAX_TOKENS_PER_REQUEST
+    input_tokens = min(values["input_tokens"], most_tokens)
+    write = min(values["cache_write_tokens"], input_tokens)
+    read = min(values["cache_read_tokens"], input_tokens - write)
     return {
-        "input_tokens": min(values["input_tokens"], most_tokens),
+        "input_tokens": input_tokens,
+        "cache_write_tokens": write,
+        "cache_read_tokens": read,
         "output_tokens": min(values["output_tokens"], most_tokens),
         "requests": requests,
         "requests_without_usage": without,
+        "requests_without_kinds": min(
+            values["requests_without_kinds"], requests - without
+        ),
     }
 
 
@@ -85,7 +122,9 @@ def delete_old_totals(now=None):
 
 def add(user_id, model_id, counts, now=None):
     """Add one capped report to the developer's total for this hour and model."""
-    increase = {name: Least(F(name) + counts[name], MAX_TOTAL) for name in COUNTS}
+    increase = {
+        name: Least(F(name) + counts.get(name, 0), MAX_TOTAL) for name in COUNTS
+    }
     with transaction.atomic():
         # Ordered against Keeplane recording the model's provider, and the hour
         # read after that, so the report lands either before or after it.
@@ -130,8 +169,12 @@ def periods(zone, now=None):
     return local, nearest_hour(day), nearest_hour(month)
 
 
-def own_usage(user_id, zone, now=None):
-    """The developer's totals and estimated cost per model, today and this month."""
+def own_usage(user_id, zone, now=None, kinds=False):
+    """The developer's totals and estimated cost per model, today and this month.
+
+    The two cache counts and ``requests_without_kinds`` are in each period only
+    when ``kinds`` is true.
+    """
     local, day_start, month_start = periods(zone, now)
     today = Q(hour__gte=day_start)
     sums = {}
@@ -157,4 +200,10 @@ def own_usage(user_id, zone, now=None):
             for row in rows
         ],
     }
-    return costs.add_estimates(user_id, usage, day_start, month_start)
+    usage = costs.add_estimates(user_id, usage, day_start, month_start)
+    if not kinds:
+        for item in usage["models"]:
+            for period in ("today", "this_month"):
+                for name in KIND_COUNTS:
+                    del item[period][name]
+    return usage

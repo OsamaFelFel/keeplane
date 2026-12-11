@@ -92,10 +92,14 @@ After each turn a developer client sends one usage report per model it used:
 POST /api/runtime/usage
 Authorization: Bearer <credential>
 
-{"project_id":"…","model":"coder","input_tokens":1200,"output_tokens":300,"requests":3,"requests_without_usage":0}
+{"project_id":"…","model":"coder","input_tokens":1200,"cache_write_tokens":100,"cache_read_tokens":700,"output_tokens":300,"requests":3,"requests_without_usage":0}
 ```
 
-Success returns 204. The account comes from the credential; any other field,
+`input_tokens` is all input; `cache_write_tokens`, `cache_read_tokens` and
+`requests_without_kinds` may be left out (an older CLI), and then all of it is
+new input. Success returns 204. A report whose cache write and read together
+exceed `input_tokens` returns 400.
+The account comes from the credential; any other field,
 such as an account ID, prompt or path, is ignored and never stored. A model that
 isn't eligible for the project, or a project you can't use, returns 403; counts
 that aren't whole numbers of 0 or more, or zero requests, return 400; an
@@ -111,7 +115,7 @@ Authorization: Bearer <credential>
 ```
 
 The answer lists each model you used this month with `input_tokens`,
-`output_tokens`, `requests`, `requests_without_usage` and `estimated_cost` for
+`cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `requests`, `requests_without_usage` and `estimated_cost` for
 `today` and `this_month`, plus the model's `cost_status`:
 
 - `estimate`: a cloud model with a list price; `estimated_cost` is in US
@@ -126,6 +130,11 @@ before Keeplane recorded the model's provider (including the rest of the hour
 it was added in, when the model's name already had usage in that hour);
 otherwise `false`. A model whose name had no usage yet is priced from the hour
 it was added.
+
+`cache_write_tokens` and `cache_read_tokens` are parts of `input_tokens`. The
+answer holds them and `requests_without_kinds` only when the request carries the
+header `Keeplane-Usage-Kinds: 1`; an older server leaves them out. Costs are
+priced by kind, with cached input at its own rate.
 
 `price_list` gives the shipped price list's `date` and `currency` (`USD`). Costs
 are estimates from each provider's public list price; discounts and negotiated

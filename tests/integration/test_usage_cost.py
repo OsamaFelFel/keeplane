@@ -45,6 +45,8 @@ TEST_LIST = {
             "model": "test-claude",
             "input_per_million": "1",
             "output_per_million": "5",
+            "cache_write_per_million": "1.25",
+            "cache_read_per_million": "0.10",
             "source": "https://platform.claude.com/docs/en/about-claude/pricing",
             "checked": "2026-10-15",
         },
@@ -99,12 +101,24 @@ def add_local(priced, name):
     assert status == 200, body
 
 
-def used(priced, model, input_tokens, output_tokens, requests=1, at=None, by=None):
+def used(
+    priced,
+    model,
+    input_tokens,
+    output_tokens,
+    requests=1,
+    at=None,
+    by=None,
+    write=0,
+    read=0,
+):
     totals.add(
         (by or priced.developer).id,
         model,
         {
             "input_tokens": input_tokens,
+            "cache_write_tokens": write,
+            "cache_read_tokens": read,
             "output_tokens": output_tokens,
             "requests": requests,
             "requests_without_usage": 0,
@@ -113,8 +127,8 @@ def used(priced, model, input_tokens, output_tokens, requests=1, at=None, by=Non
     )
 
 
-def models(priced):
-    response = get(priced)
+def models(priced, kinds=False):
+    response = get(priced, kinds=kinds)
     assert response.status_code == 200
     return response.json(), {item["model"]: item for item in response.json()["models"]}
 
@@ -500,5 +514,98 @@ def test_du_c11_origins_recorded_before_the_upgrade_keep_the_next_hour_rule():
         old_model.objects.create(model_id="older-copy", **origin)
         rows = new_model.objects.values_list("model_id", "origin_hour_priced")
         assert sorted(rows) == [("earlier", False), ("older-copy", False)]
+    finally:
+        MigrationExecutor(connection).migrate(latest)
+
+
+# DU-C12 Cost is by kind: new input, cache write, cache read and output each at
+# their own rate. A row with cache rates and one without are both priced.
+def test_du_c12_cost_is_priced_by_kind(priced):
+    add_cloud(priced, "cloud-claude", "anthropic", UPSTREAM["anthropic"])
+    add_cloud(priced, "cloud-gpt", "openai", UPSTREAM["openai"])
+    for name in ("cloud-claude", "cloud-gpt"):
+        # 1,000,000 input in all: 400,000 new, 100,000 written, 500,000 read.
+        used(
+            priced,
+            name,
+            1_000_000,
+            200_000,
+            at=NOW + timedelta(minutes=5),
+            write=100_000,
+            read=500_000,
+        )
+    priced.clock.now = NOW + timedelta(minutes=30)
+    _, found = models(priced, kinds=True)
+    claude = found["cloud-claude"]["today"]
+    assert claude["cache_write_tokens"] == 100_000
+    assert claude["cache_read_tokens"] == 500_000
+    assert claude["input_tokens"] == 1_000_000
+    # $1 new, $1.25 write, $0.10 read, $5 output per million:
+    # 0.4 + 0.125 + 0.05 + 1.0
+    assert claude["estimated_cost"] == "1.575000"
+    # The OpenAI test row has no cache rates: all input at $3, output $15.
+    assert found["cloud-gpt"]["today"]["estimated_cost"] == "6.000000"
+    assert not claude["cost_partial"]
+
+
+# DU-C12 An old CLI's report has no cache counts: it is stored as all new input
+# and priced as before.
+def test_du_c12_an_old_report_is_priced_as_new_input(priced):
+    add_cloud(priced, "cloud-claude", "anthropic", UPSTREAM["anthropic"])
+    totals.add(
+        priced.developer.id,
+        "cloud-claude",
+        totals.capped(
+            {
+                "input_tokens": 2_000_000,
+                "output_tokens": 10,
+                "requests": 1,
+                "requests_without_usage": 0,
+            }
+        ),
+        now=NOW + timedelta(minutes=5),
+    )
+    priced.clock.now = NOW + timedelta(minutes=30)
+    _, found = models(priced, kinds=True)
+    today = found["cloud-claude"]["today"]
+    assert (today["cache_write_tokens"], today["cache_read_tokens"]) == (0, 0)
+    assert today["estimated_cost"] == "2.000050"
+
+
+# DU-C13 The migration adds the two counts to rows that already exist, as 0, so
+# earlier totals read as all new input; an app copy from before the upgrade can
+# still save a total.
+@pytest.mark.django_db(transaction=True)
+def test_du_c13_existing_totals_read_as_all_new_input_after_the_upgrade(usage):  # noqa: F811
+    before = [("usage", "0001_initial")]
+    after = [("usage", "0002_cache_tokens")]
+    executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate(before)
+        old_model = executor.loader.project_state(before).apps.get_model(
+            "usage", "UsageTotal"
+        )
+        old_model.objects.create(
+            user_id=usage.developer.id,
+            model_id="earlier",
+            hour=NOW.replace(minute=0),
+            input_tokens=900,
+            output_tokens=90,
+            requests=3,
+        )
+        upgraded = MigrationExecutor(connection)
+        upgraded.migrate(after)
+        new_model = upgraded.loader.project_state(after).apps.get_model(
+            "usage", "UsageTotal"
+        )
+        row = new_model.objects.values(
+            "input_tokens", "cache_write_tokens", "cache_read_tokens"
+        ).get()
+        assert row == {
+            "input_tokens": 900,
+            "cache_write_tokens": 0,
+            "cache_read_tokens": 0,
+        }
     finally:
         MigrationExecutor(connection).migrate(latest)

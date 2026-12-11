@@ -335,6 +335,8 @@ def main():
         command.add_argument("--profile", help="Default: ~/.config/keeplane/account")
         if action in {"register-project", "models"}:
             command.add_argument("--project", help="Default: worked out from the repo")
+        if action == "usage":
+            command.add_argument("--json", action="store_true", help="Print the usage as JSON, with input split into new, cache write and cache read")
         if action == "register-project":
             command.add_argument("--name", help="Default: the repo's remote path or folder name")
     use = commands.add_parser(
@@ -413,7 +415,7 @@ def main():
             else:
                 output = use_model(args.profile, project_id, args.model, name)
         elif args.command == "usage":
-            output = usage.show(args.profile)
+            output = usage.show(args.profile, as_json=args.json)
         elif args.command == "knowledge":
             output = knowledge_command(args)
             if type(output) is int:  # an exit status from serve or backtest

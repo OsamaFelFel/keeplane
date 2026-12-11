@@ -221,3 +221,62 @@ def test_lp_u6_without_a_readable_list_no_model_is_priced(monkeypatch):
     cloud = {"origin": "cloud", "provider": "openai", "provider_model": "test-model"}
     assert costs.pricing(cloud, None) == ("no_list_price", None)
     assert costs.pricing({"origin": "local"}, None) == ("local", None)
+
+
+# LP-U7 A row may add the provider's cache rates; the cost is by kind: new input
+# at the input price, cache write and read at their rates, output at its price.
+# A row without them prices both cache kinds at its input price.
+def test_lp_u7_cache_rates_price_input_by_kind():
+    cached = prices.parse(
+        document(row(cache_write_per_million="3.125", cache_read_per_million="0.25"))
+    ).price("openai", "test-model")
+    assert cached.cache_write_per_million == Decimal("3.125")
+    assert cached.cache_read_per_million == Decimal("0.25")
+    # 1M new at 2.50 + 1M write at 3.125 + 1M read at 0.25 + 1M out at 10
+    assert str(cached.cost(1_000_000, 1_000_000, 1_000_000, 1_000_000)) == "15.875000"
+    plain = prices.parse(document()).price("openai", "test-model")
+    assert plain.cache_write_per_million is plain.cache_read_per_million is None
+    # Without cache rates, cached input costs the input price.
+    assert str(plain.cost(1_000_000, 0, 1_000_000, 2_000_000)) == "10.000000"
+    assert plain.cost(10, 5, 0, 0) == plain.cost(10, 5)
+    # Only one rate: the other kind still costs the input price.
+    read_only = prices.parse(document(row(cache_read_per_million="0.25"))).price(
+        "openai", "test-model"
+    )
+    assert str(read_only.cost(0, 0, 1_000_000, 1_000_000)) == "2.750000"
+
+
+@pytest.mark.parametrize(
+    "changed,message",
+    [
+        (row(cache_read_per_million=0.25), "as text"),
+        (row(cache_write_per_million="-1"), "as text"),
+        (row(cache_write_per_million="1.12345"), "as text"),
+        (row(cache_hit_per_million="1"), "needs exactly"),
+    ],
+)
+def test_lp_u7_bad_cache_rates_are_refused(changed, message):
+    with pytest.raises(prices.PriceListError, match=message):
+        prices.parse(document(changed))
+
+
+# LP-U7 Every shipped Anthropic row carries both rates, the provider's 5-minute
+# write rate and read rate, from its own page.
+def test_lp_u7_the_shipped_anthropic_rows_carry_cache_rates():
+    raw = json.loads(prices.LIST_PATH.read_text(encoding="utf-8"))
+    anthropic = [r for r in raw["prices"] if r["provider"] == "anthropic"]
+    assert anthropic
+    for item in anthropic:
+        assert Decimal(item["cache_read_per_million"]) < Decimal(
+            item["input_per_million"]
+        )
+        assert Decimal(item["cache_write_per_million"]) >= Decimal(
+            item["input_per_million"]
+        )
+    listed = prices.shipped()
+    sonnet = listed.price("anthropic", "claude-sonnet-5-5")
+    assert (sonnet.cache_write_per_million, sonnet.cache_read_per_million) == (
+        Decimal("2.50"),
+        Decimal("0.10"),
+    )
+    assert listed.price("openai", "gpt-5").cache_read_per_million is None

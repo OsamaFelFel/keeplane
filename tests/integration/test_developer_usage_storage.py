@@ -172,9 +172,12 @@ def test_du_s5_no_prompt_or_path_is_stored(app):
         "model_id",
         "hour",
         "input_tokens",
+        "cache_write_tokens",
+        "cache_read_tokens",
         "output_tokens",
         "requests",
         "requests_without_usage",
+        "requests_without_kinds",
     }
 
 
