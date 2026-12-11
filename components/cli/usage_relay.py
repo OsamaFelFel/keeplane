@@ -72,7 +72,11 @@ def tokens(usage):
 
     ``prompt_tokens`` already includes cached input and ``completion_tokens``
     includes reasoning, so neither detail is added again. The Responses API
-    names them ``input_tokens`` and ``output_tokens``.
+    names them ``input_tokens`` and ``output_tokens``. An Anthropic-shaped
+    ``usage`` (``input_tokens`` with the top-level ``cache_read_input_tokens``
+    and ``cache_creation_input_tokens``) counts the uncached input only, so
+    both cache counts are added (ADR 031: input tokens include cache reads and
+    writes).
     """
     if not isinstance(usage, dict):
         return None
@@ -86,6 +90,10 @@ def tokens(usage):
 
     used_in = whole("prompt_tokens", "input_tokens")
     used_out = whole("completion_tokens", "output_tokens")
+    if "prompt_tokens" not in usage and used_in is not None:
+        used_in += (whole("cache_read_input_tokens") or 0) + (
+            whole("cache_creation_input_tokens") or 0
+        )
     if used_in is None and used_out is None:
         return None
     return used_in or 0, used_out or 0
@@ -187,9 +195,11 @@ class Server(ThreadingHTTPServer):
 class Relay:
     """One turn's relay to ``gateway``; use it as a context manager.
 
-    Only requests that carry this turn's ``grant`` as their bearer are sent
-    on. Another local user or program can reach the port during the turn, but
-    any other request is refused with 403: not sent on and not counted.
+    Only requests that carry the runtime's one-turn ``token`` as their bearer
+    (the grant itself when no token is given) are sent on, with the grant in
+    its place. Another local user or program can reach the port during the
+    turn, but any other request is refused with 403: not sent on and not
+    counted.
 
     ``url`` is the address for the runtime's provider. ``usage()`` gives the
     counts per model, keyed by the model each request named.

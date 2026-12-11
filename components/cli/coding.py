@@ -586,7 +586,7 @@ def problem_message(problem, model, alternatives):
 
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
-        notify=None, knowledge=None):
+        notify=None, knowledge=None, index=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
     The project comes from the repo, the gateway from the profile, the model
@@ -603,8 +603,16 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     # --knowledge that holds none is refused before anything is sent.
     try:
         base = knowledge_access.find(directory, knowledge)
+        index_path = (None if base is None
+                      else knowledge_access.index_folder(directory, index))
     except ValueError as error:
         raise ConnectionError(str(error)) from None
+    if base is not None:
+        # The index may be missing or built from another commit: say how to
+        # build it, and carry on (K3).
+        advice = knowledge_access.freshness(directory, index_path, index is not None)
+        if advice and notify:
+            notify(advice)
     project = project_identity.resolve(directory, project_id, name)
     project_id = project.id
     binary = find_runtime(binary)
@@ -663,7 +671,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 state_dir=state_dir, session=session,
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},
-                **({} if base is None else {"knowledge": base}),
+                **({} if base is None else {"knowledge": base, "index": index_path}),
             )
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None

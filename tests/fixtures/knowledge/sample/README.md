@@ -1,16 +1,12 @@
-# Shoplane knowledge base
+# System knowledge
 
-Shoplane is a small online shop. Customers browse a catalog, put items in a cart and
-pay; orders are then packed and shipped. This knowledge base is a hand-written sample
-for tests; it describes no real system.
+Acme Orders is a small order system: a Java order service that takes and stores
+orders, and a few Python tools that sync and report on them. This knowledge base
+is a hand-written sample for tests; it describes no real system.
 
 ## Components
 
-| Name | Path | What it does |
-| --- | --- | --- |
-| catalog | `src/catalog/` | Products, prices and stock levels |
-| orders | `src/orders/` | Carts, checkout and order status |
+- `order-service` (`order-service`): Java service that creates and reads orders over HTTP.
+- `tools` (`tools`): Python scripts that sync and report on orders.
 
-## Flows
-
-- checkout: from a full cart to a paid order
+More: [components](components.md), [conventions](conventions.md), [rules](rules.md), [sources](sources.md).

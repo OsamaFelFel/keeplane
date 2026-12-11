@@ -1,0 +1,8 @@
+{
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "format": 1,
+  "index": {
+    "format": 1,
+    "parser": "fixture-1"
+  }
+}

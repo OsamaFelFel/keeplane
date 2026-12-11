@@ -1,121 +1,124 @@
-"""A read-only Model Context Protocol server for one repo's knowledge base.
+"""A read-only Model Context Protocol server for one repo's knowledge base and index.
 
-Spec 013 K3, ADR 031 section 4. It speaks JSON-RPC 2.0 over standard input and
+Spec 013 K3, ADR 031 section 3. It speaks JSON-RPC 2.0 over standard input and
 output, one message per line, which is how the coding runtime (OpenCode 2.0.27)
 talks to a local MCP server: `initialize`, `notifications/initialized`,
-`tools/list`, `tools/call`. Standard library only, no sockets, no processes,
-nothing written anywhere. Every file is opened below the knowledge base's own
-folder, one name at a time, never through a symbolic link, so nothing outside
-the knowledge base can be read; every answer has a size cap.
+`tools/list`, `tools/call`. No sockets, no processes, nothing written anywhere.
 
-Layout it reads (ADR 031 section 2): README.md, sources.md, map.md, rules.md,
-components/<name>.md, flows/<name>.md. backtest/ and state.json are never
-read; state.json only has to exist (a knowledge base has README.md and state.json).
+Five questions, answered from the index (``knowledge_index.Index``): ``kb_uses``,
+``kb_entry_points``, ``kb_tests_for``, ``kb_touches`` and ``kb_changes_with``.
+Each answer names files and lines, gives at most MAX_MATCHES matches and says how
+many more there are. The tools take one short piece of text and never form a path
+out of it: the only files read are the index's own (a fixed set of names in the
+index folder, never through a link) and the check at start that the knowledge
+folder is a real folder with README.md and index.json. Text that came out of the
+repo goes through ``substitution.neutralise``, because the runtime expands
+`{env:NAME}` and `{file:PATH}` anywhere in the text it holds.
+
+The server starts without an index: each answer then says how to build one, and
+the first answer after a build uses it.
 """
 
 import json
 import os
-import re
 import stat
 import sys
 from pathlib import Path
 
+if __package__:
+    from . import substitution
+else:
+    import substitution
+
 SERVER_NAME = "keeplane-knowledge"
-SERVER_VERSION = "1"
+SERVER_VERSION = "2"
 # The newest protocol the runtime sends comes first; a client that asks for
 # another listed version gets it back, any other gets the newest.
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
-NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_LINE = 1024 * 1024  # one incoming message
-MAX_FILE = 512 * 1024  # one knowledge file read
-MAX_OUTPUT = 20000  # characters in one tool answer (about 5k tokens)
-MAX_QUERY = 200
-MAX_MATCHES = 20
-MAX_MATCH_LINE = 200
-MAX_FILES = 500  # files a search looks at
-MAX_NAMES = 50  # names listed in a "no such name" answer
-TOP_FILES = ("README.md", "sources.md", "map.md", "rules.md")
-# backtest/ and state.json are never served, by any tool (ADR 031 amendment).
-FOLDERS = ("components", "flows")
+MAX_QUERY = 200  # characters of one argument
+MAX_MATCHES = 10  # matches in one answer (ADR 031 section 3)
+MAX_OUTPUT = 8000  # characters in one tool answer (about 2k tokens)
+SHOWN_QUERY = 80  # characters of the question repeated in an answer
+INDEX_FILE = "index.json"
+
+
+def tool(name, argument, description, what):
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [argument],
+            "properties": {argument: {"type": "string", "description": what}},
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    }
+
 
 TOOLS = (
-    {
-        "name": "knowledge_overview",
-        "description": "The overview of this repo's knowledge base: what the system is, "
-        "its components and its flows. Start here.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "knowledge_component",
-        "description": "The written summary of one component, with that component's "
-        "section of the code map (its files and what they define).",
-        "inputSchema": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["name"],
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "A component name from the overview",
-                }
-            },
-        },
-    },
-    {
-        "name": "knowledge_flow",
-        "description": "One main flow through the system, step by step.",
-        "inputSchema": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["name"],
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "A flow name from the overview",
-                }
-            },
-        },
-    },
-    {
-        "name": "knowledge_search",
-        "description": "Plain case-insensitive text search over the knowledge base's "
-        "Markdown files. Returns at most %d matching lines." % MAX_MATCHES,
-        "inputSchema": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["text"],
-            "properties": {
-                "text": {
-                    "type": "string",
-                    "description": "Text to look for (not a pattern)",
-                }
-            },
-        },
-    },
+    tool(
+        "kb_uses",
+        "target",
+        "What uses a file or a named part (class, function, method): the code that "
+        "refers to it, with file and line. At most %d matches." % MAX_MATCHES,
+        "A file path, `path:Part`, a class, or `Class.method`",
+    ),
+    tool(
+        "kb_entry_points",
+        "query",
+        "Where something starts (HTTP routes, main, scheduled and message handlers, "
+        "console scripts) and the code that handles it. At most %d matches."
+        % MAX_MATCHES,
+        "Words from the route, name or handler, for example `POST /orders`",
+    ),
+    tool(
+        "kb_tests_for",
+        "path",
+        "Which tests cover a file, with how each was matched. At most %d matches."
+        % MAX_MATCHES,
+        "A file path, or a class name",
+    ),
+    tool(
+        "kb_touches",
+        "name",
+        "What reads or writes a database table, or reads a setting. At most %d matches."
+        % MAX_MATCHES,
+        "A table name or a setting key",
+    ),
+    tool(
+        "kb_changes_with",
+        "path",
+        "What changes together with a file in the Git history, and the last change to "
+        "it. At most %d matches." % MAX_MATCHES,
+        "A file path",
+    ),
 )
-for _tool in TOOLS:
-    _tool["annotations"] = {
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False,
-    }
+ARGUMENT = {row["name"]: next(iter(row["inputSchema"]["required"])) for row in TOOLS}
+
+NO_INDEX = (
+    "There is no index to answer from yet. Ask the developer to run "
+    "`keeplane knowledge build --dry-run` (no model is called) in this repo, "
+    "then ask again. Until then, search the code directly."
+)
 
 
 class Refused(Exception):
     """A tool answer that is an error the model can read and act on."""
 
 
-class Base:
-    """The knowledge base folder, opened only through directory descriptors."""
+class Knowledge:
+    """The knowledge base folder, opened once, and the index folder it is paired with."""
 
-    def __init__(self, path):
-        # The folder is opened once, here; everything later is read below this
+    def __init__(self, path, index):
+        # The folder is opened once, here; everything later is below this
         # descriptor, so swapping the folder for a link afterwards changes nothing.
         resolved = Path(path).expanduser().resolve(strict=True)
         try:
@@ -124,7 +127,7 @@ class Base:
             )
         except OSError:
             raise ValueError("The knowledge base must be a folder.") from None
-        for name in ("README.md", "state.json"):
+        for name in ("README.md", INDEX_FILE):
             try:
                 regular = stat.S_ISREG(
                     os.stat(name, dir_fd=self.fd, follow_symlinks=False).st_mode
@@ -134,68 +137,25 @@ class Base:
             if not regular:
                 os.close(self.fd)
                 raise ValueError("This folder is not a knowledge base (no %s)." % name)
+        # Resolved once, so a link swapped in afterwards is not followed.
+        self.index_path = Path(index).expanduser().resolve()
+        self.index = None
 
     def close(self):
         os.close(self.fd)
 
-    def _open(self, parts, directory):
-        """A descriptor for the entry below the base; no link is ever followed."""
-        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
-        current = os.dup(self.fd)
-        try:
-            for index, part in enumerate(parts):
-                last = index == len(parts) - 1
-                if part in ("", ".", "..") or "/" in part or "\0" in part:
-                    raise OSError("outside the knowledge base")
-                kind = (
-                    os.O_DIRECTORY | os.O_NONBLOCK
-                    if not last or directory
-                    else os.O_NONBLOCK
-                )
-                following = os.open(part, flags | kind, dir_fd=current)
-                os.close(current)
-                current = following
-            descriptor, current = current, None
-            return descriptor
-        finally:
-            if current is not None:
-                os.close(current)
-
-    def read(self, *parts):
-        """The text of one regular file below the base, at most MAX_FILE bytes."""
-        try:
-            descriptor = self._open(parts, False)
-        except OSError:
-            return None
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                return None
-            raw = stream.read(MAX_FILE + 1)
-        text = raw[:MAX_FILE].decode("utf-8", errors="replace")
-        return text + "\n[file cut here]" if len(raw) > MAX_FILE else text
-
-    def names(self, folder):
-        """The names of the Markdown files directly in one of the folders."""
-        try:
-            descriptor = self._open((folder,), True)
-        except OSError:
-            return []
-        try:
-            found = []
-            with os.scandir(descriptor) as entries:
-                for entry in entries:
-                    if (
-                        entry.name.endswith(".md")
-                        and not entry.is_symlink()
-                        and entry.is_file(follow_symlinks=False)
-                        and NAME.fullmatch(entry.name[:-3])
-                    ):
-                        found.append(entry.name[:-3])
-            return sorted(found)
-        except OSError:
-            return []
-        finally:
-            os.close(descriptor)
+    def reader(self):
+        """The index reader, loaded on the first question and kept once it works."""
+        if self.index is None:
+            if __package__:
+                from . import knowledge_index
+            else:
+                import knowledge_index
+            try:
+                self.index = knowledge_index.Index(self.index_path)
+            except knowledge_index.IndexMissing:
+                raise Refused(NO_INDEX) from None
+        return self.index
 
 
 def cut(text, limit=MAX_OUTPUT):
@@ -204,111 +164,100 @@ def cut(text, limit=MAX_OUTPUT):
     return text[:limit].rstrip() + "\n[answer cut at %d characters]" % limit
 
 
-def heading_section(text, name):
-    """The part of a Markdown file under the heading that is exactly `name`."""
-    lines, start, level = text.splitlines(), None, 0
-    for index, line in enumerate(lines):
-        match = re.match(r"(#{1,6})\s+(.*?)\s*#*\s*$", line)
-        if not match:
-            continue
-        if start is not None and len(match.group(1)) <= level:
-            return "\n".join(lines[start:index]).strip()
-        if start is None and match.group(2).strip("` ").lower() == name:
-            start, level = index, len(match.group(1))
-    return None if start is None else "\n".join(lines[start:]).strip()
+def location(match):
+    return "%s:%d" % (match["file"], match["line"]) if match["line"] else match["file"]
 
 
-def known(base, folder, name):
-    """A file's text, or a refusal that lists the names that do exist."""
-    if not isinstance(name, str) or not NAME.fullmatch(name):
-        raise Refused(
-            "A name is lower-case letters, digits and hyphens, for example "
-            "one listed in the overview."
+def render(call, result, index, none_found):
+    """One answer: a header, one line per match, then how many more there are."""
+    answer = result.as_dict()
+    shown = answer["matches"]
+    commit = (index.commit or "unknown")[:10]
+    if not shown:
+        lines = [
+            "%s: no match in the index (built from commit %s). %s"
+            % (call, commit, none_found)
+        ]
+    else:
+        lines = [
+            "%s: %d match%s (index built from commit %s)"
+            % (call, answer["total"], "" if answer["total"] == 1 else "es", commit)
+        ]
+        lines += ["%s: %s" % (location(match), match["note"]) for match in shown]
+        if answer["more"]:
+            lines.append(
+                "%d more match%s not shown; ask a narrower question to see them."
+                % (answer["more"], "" if answer["more"] == 1 else "es")
+            )
+    last = answer.get("last_change")
+    if isinstance(last, dict):
+        lines.append(
+            "Last change to this file: %s %s (commit %s)"
+            % (
+                str(last.get("date", ""))[:10],
+                last.get("subject", ""),
+                str(last.get("commit", ""))[:10],
+            )
         )
-    text = base.read(folder, name + ".md")
-    if text is None:
-        available = base.names(folder)
-        listed = ", ".join(available[:MAX_NAMES]) or "none"
-        raise Refused("No %s named %s. Available: %s." % (folder[:-1], name, listed))
-    return text
+    return "\n".join(lines)
 
 
-def overview(base, _):
-    text = base.read("README.md")
-    if text is None:
-        raise Refused("This knowledge base has no README.md.")
-    return cut(text)
+def ask(server, name, arguments):
+    """The text answer to one question."""
+    key = ARGUMENT[name]
+    value = arguments.get(key)
+    if (
+        set(arguments) != {key}
+        or not isinstance(value, str)
+        or not value.strip()
+        or len(value) > MAX_QUERY
+        or "\0" in value
+    ):
+        raise Refused(
+            "%s needs one piece of text, `%s`, of at most %d characters."
+            % (name, key, MAX_QUERY)
+        )
+    index = server.reader()
+    value = value.strip()
+    call = "%s(%s)" % (name, " ".join(value[:SHOWN_QUERY].split()))
+    if name == "kb_uses":
+        result = index.uses(value, MAX_MATCHES)
+        none = (
+            "Try the file path, or the class or method name on its own; "
+            "a name nothing refers to has no answer."
+        )
+    elif name == "kb_entry_points":
+        result = index.entry_points(value, MAX_MATCHES)
+        none = "Try fewer words, or a part of the route or handler name."
+    elif name == "kb_tests_for":
+        result = index.tests_for(value, MAX_MATCHES)
+        none = "No test was found by its name or by what it uses."
+    elif name == "kb_touches":
+        result = index.touches(value, MAX_MATCHES)
+        none = "Give a table name, or a setting key such as `server.port`."
+    else:
+        result = index.changes_with(value, MAX_MATCHES)
+        none = "No other file was changed in the same commits as this one."
+    return render(call, result, index, none)
 
 
-def component(base, arguments):
-    name = arguments.get("name")
-    text = known(base, "components", name)
-    answer = text.strip()
-    code_map = base.read("map.md")
-    section = None if code_map is None else heading_section(code_map, name)
-    answer += "\n\n## Code map\n\n" + (
-        section if section else "map.md has no section for this component."
-    )
-    return cut(answer)
-
-
-def flow(base, arguments):
-    return cut(known(base, "flows", arguments.get("name")))
-
-
-def search(base, arguments):
-    text = arguments.get("text")
-    if not isinstance(text, str) or not text.strip() or len(text) > MAX_QUERY:
-        raise Refused("Give some text to look for, at most %d characters." % MAX_QUERY)
-    wanted = text.strip().lower()
-    files = list(TOP_FILES)
-    for folder in FOLDERS:
-        files += [folder + "/" + name + ".md" for name in base.names(folder)]
-    rows, scanned = [], 0
-    for path in files[:MAX_FILES]:
-        content = base.read(*path.split("/"))
-        if content is None:
-            continue
-        scanned += 1
-        for number, line in enumerate(content.splitlines(), 1):
-            if wanted in line.lower():
-                shown = line.strip()
-                if len(shown) > MAX_MATCH_LINE:
-                    shown = shown[:MAX_MATCH_LINE] + "..."
-                rows.append("%s:%d: %s" % (path, number, shown))
-                if len(rows) >= MAX_MATCHES:
-                    return cut(
-                        "\n".join(rows) + "\n[stopped at %d matches]" % MAX_MATCHES
-                    )
-    return (
-        cut("\n".join(rows))
-        if rows
-        else "No match for %r in %d files." % (wanted, scanned)
-    )
-
-
-HANDLERS = {
-    "knowledge_overview": overview,
-    "knowledge_component": component,
-    "knowledge_flow": flow,
-    "knowledge_search": search,
-}
-
-
-def call(base, params):
+def call(server, params):
     name, arguments = params.get("name"), params.get("arguments", {})
-    if name not in HANDLERS or not isinstance(arguments, dict):
+    if name not in ARGUMENT or not isinstance(arguments, dict):
         raise KeyError(name)
     try:
-        return {
-            "content": [{"type": "text", "text": HANDLERS[name](base, arguments)}],
-            "isError": False,
-        }
+        text = ask(server, name, arguments)
+        error = False
     except Refused as refusal:
-        return {"content": [{"type": "text", "text": str(refusal)}], "isError": True}
+        text, error = str(refusal), True
+    except (OSError, ValueError, RecursionError, MemoryError):
+        text, error = "The index could not be read. Search the code directly.", True
+    # The text came from the repo: the runtime would expand `{env:` and `{file:`.
+    text = cut(substitution.neutralise(text))
+    return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
-def answer(base, request):
+def answer(server, request):
     """The response to one request, or None when it was a notification."""
     if (
         not isinstance(request, dict)
@@ -347,7 +296,7 @@ def answer(base, request):
         result = {"tools": list(TOOLS)}
     elif method == "tools/call":
         try:
-            result = call(base, params)
+            result = call(server, params)
         except KeyError:
             return {
                 "jsonrpc": "2.0",
@@ -377,18 +326,18 @@ def lines(stream):
         yield raw
 
 
-def serve(knowledge, source=None, sink=None):
+def serve(knowledge, index, source=None, sink=None):
     """Answer requests until the input ends. Returns 0."""
-    base = Base(knowledge)
+    server = Knowledge(knowledge, index)
     source = source if source is not None else sys.stdin.buffer
     sink = sink if sink is not None else sys.stdout.buffer
     try:
-        return talk_on(base, source, sink)
+        return talk_on(server, source, sink)
     finally:
-        base.close()
+        server.close()
 
 
-def talk_on(base, source, sink):
+def talk_on(server, source, sink):
     for raw in lines(source):
         if raw is None:
             response = {
@@ -400,7 +349,7 @@ def talk_on(base, source, sink):
             continue
         else:
             try:
-                response = answer(base, json.loads(raw.decode("utf-8")))
+                response = answer(server, json.loads(raw.decode("utf-8")))
             except (ValueError, RecursionError):
                 response = {
                     "jsonrpc": "2.0",
@@ -414,13 +363,13 @@ def talk_on(base, source, sink):
 
 
 def run(args):
-    """The `keeplane knowledge serve` command: `args.knowledge` is the folder."""
-    return main(args.knowledge)
+    """The `keeplane knowledge serve` command: the knowledge folder and the index folder."""
+    return main(args.knowledge, args.index)
 
 
-def main(knowledge):
+def main(knowledge, index):
     try:
-        return serve(knowledge)
+        return serve(knowledge, index)
     except BrokenPipeError:
         return 0
     except (OSError, ValueError) as error:

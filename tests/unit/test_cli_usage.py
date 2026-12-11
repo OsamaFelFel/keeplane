@@ -879,3 +879,17 @@ def test_tok_02_runtime_token_stands_in_for_the_grant(gateway):
     assert len(Gateway.seen) == 1
     assert Gateway.seen[0]["headers"]["Authorization"] == "Bearer " + GRANT
     assert "one-turn-token" not in json.dumps(Gateway.seen[0]["headers"])
+
+
+def test_use_05_cache_reads_and_writes_count_as_input():
+    from components.cli import usage_relay
+
+    # OpenAI-shaped: prompt_tokens already includes the cached part.
+    assert usage_relay.tokens({"prompt_tokens": 10, "completion_tokens": 5,
+                               "prompt_tokens_details": {"cached_tokens": 4},
+                               "cache_read_input_tokens": 4}) == (10, 5)
+    # Anthropic-shaped: input_tokens is the uncached part only.
+    assert usage_relay.tokens({"input_tokens": 10, "output_tokens": 5,
+                               "cache_read_input_tokens": 100,
+                               "cache_creation_input_tokens": 20}) == (130, 5)
+    assert usage_relay.tokens({"input_tokens": 10, "output_tokens": 5}) == (10, 5)

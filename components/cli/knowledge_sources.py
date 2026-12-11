@@ -1,7 +1,7 @@
-"""Where a system's knowledge comes from (Spec 013 K5, ADR 031 section 3).
+"""Where a system's knowledge comes from (Spec 013 K6, ADR 031 section 1).
 
-A source has a name, a status and a short description. Only the code source is
-built; the others are listed so a team can see what is not covered yet.
+A source has a name, a status and a short description. The code, its history and the repo's documents are built; the others are
+listed so a team can see what is not covered yet.
 """
 
 from dataclasses import dataclass
@@ -21,14 +21,23 @@ SOURCES = (
     Source(
         "code",
         BUILT,
-        "The files Git tracks in this repo: a code map, a summary "
-        "of each component and the main flows",
+        "The files Git tracks at one commit: classes, functions, wiring, entry "
+        "points, tests, tables and settings (Java and Python)",
+    ),
+    Source(
+        "history",
+        BUILT,
+        "Git history reachable from that commit: which files change together "
+        "and the last change to each",
+    ),
+    Source(
+        "documents",
+        BUILT,
+        "Markdown, reStructuredText and AsciiDoc files in the repo, matched to "
+        "components without a model",
     ),
     Source(
         "database configuration", NOT_BUILT, "How the system's databases are set up"
-    ),
-    Source(
-        "documents", NOT_BUILT, "Design notes and other documents kept outside the repo"
     ),
     Source("vendor exports", NOT_BUILT, "Exports from tools the system depends on"),
 )
