@@ -16,11 +16,11 @@
 {"field":"names","file":"order-service/src/main/java/com/acme/order/OrderMapper.xml","line":0,"part":"","words":"order service acme mapper xml"}
 {"field":"history","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":0,"part":"","words":"day env expire handling home one order orders pending service"}
 {"field":"names","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":0,"part":"","words":"order service acme"}
-{"field":"comments","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":7,"part":"OrderService","words":"order rules create expire cancel orders"}
-{"field":"names","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":7,"part":"OrderService","words":"order service"}
-{"field":"names","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":22,"part":"OrderService.create","words":"order service create"}
-{"field":"comments","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":40,"part":"OrderService.expireOrder","words":"expires pending order deadline"}
-{"field":"names","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":40,"part":"OrderService.expireOrder","words":"order service expire"}
+{"field":"comments","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":12,"part":"OrderService","words":"places expires orders"}
+{"field":"names","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":12,"part":"OrderService","words":"order service"}
+{"field":"names","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":27,"part":"OrderService.create","words":"order service create"}
+{"field":"comments","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":44,"part":"OrderService.expire","words":"cancels orders never paid"}
+{"field":"names","file":"order-service/src/main/java/com/acme/order/OrderService.java","line":44,"part":"OrderService.expire","words":"order service expire"}
 {"field":"history","file":"tools/client.py","line":0,"part":"","words":"environment read token"}
 {"field":"names","file":"tools/client.py","line":0,"part":"","words":"tools client"}
 {"field":"names","file":"tools/client.py","line":8,"part":"Client","words":"client"}

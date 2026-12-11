@@ -139,8 +139,8 @@ def test_kns_23_the_index_reader_answers_and_neutralises(tmp_path):
     shutil.copytree(INDEX, folder)
     result = ki.Index(folder).locate("expire orders", 3)
     assert result.total == 9 and len(result.matches) == 3 and result.more == 6
-    assert result.matches[0].note.startswith("OrderService.expireOrder matched names")
-    assert result.matches[0].line == 40
+    assert result.matches[0].note.startswith("OrderService.expire matched names")
+    assert result.matches[0].line == 44
     assert ki.Index(folder).locate("expire orders", 3).as_dict() == result.as_dict()
     manifest = json.loads((folder / "manifest.json").read_text())
     del manifest["counts"]["terms"]
@@ -165,7 +165,6 @@ FACTS = {
     "tools/client.py": {
         "status": "ok",
         "defs": {"fetch_token": 3, "Client": 8},
-        "comments": {"fetch_token": "Read the token from the environment"},
     },
     "docs/svc.md": {"status": "ok", "tokens": []},
     "svc/secret.pem": {"skip": "secret"},
@@ -179,10 +178,27 @@ FILES = {
 }
 
 
+COMMENTS = [
+    {
+        "file": "svc/OrderService.java",
+        "part": "OrderService",
+        "line": 5,
+        "text": "Order rules",
+    },
+    {
+        "file": "tools/client.py",
+        "part": "fetch_token",
+        "line": 3,
+        "text": "Read the token from the environment",
+    },
+]
+
+
 def made():
     return build.term_table(
         FILES,
         FACTS,
+        COMMENTS,
         {"svc/OrderService.java": ["Cancel orders after a day", "Fix cancelling"]},
         [
             {

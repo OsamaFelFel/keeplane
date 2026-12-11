@@ -1005,7 +1005,7 @@ def test_kns_21_locate_answers_from_the_term_table(base, index):
     assert first.startswith("kb_locate(expire the orders): 9 matches")
     assert len(rest) == 9
     assert re.match(
-        r"order-service/\S+OrderService\.java:40: OrderService\.expireOrder matched names",
+        r"order-service/\S+OrderService\.java:44: OrderService\.expire matched names",
         rest[0],
     )
     assert re.search(r"names, (history|comments)", rest[0])
@@ -1033,7 +1033,7 @@ def test_kns_21_locate_neutralises_what_the_repo_wrote(base, index):
         json.loads(line) for line in (index / "terms.jsonl").read_text().splitlines()
     ]
     for row in rows:
-        if row["part"] == "OrderService.expireOrder" and row["field"] == "names":
+        if row["part"] == "OrderService.expire" and row["field"] == "names":
             row["part"] = "{env:HOME}.expire"
     (index / "terms.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     error, text = ask(base, index, "kb_locate", query="expire")
