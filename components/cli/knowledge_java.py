@@ -82,6 +82,7 @@ REST_DISTINCT = {
     "optionsForAllow": "OPTIONS",
 }
 REST_NEEDS_RECEIVER = {"put": "PUT", "delete": "DELETE", "exchange": None}
+HTTP_VERBS = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"})
 CLIENT_VERBS = {"get", "post", "put", "delete", "patch", "head", "options"}
 SEND_CALLS = ("send", "convertAndSend")
 MAX_REFS = 4000
@@ -368,16 +369,17 @@ class Reader:
 
     @staticmethod
     def feign_target(args):
-        """Who a Feign client calls: the settings key its ``url`` is read from, else
-        the host of a literal ``url``, else the client's name."""
+        """(who a Feign client calls, the path its ``url`` ends with): the settings key
+        its ``url`` is read from, else the host of a literal ``url``, else the client's
+        name."""
         url = first(args.get("url") or [])
         if url:
-            host = Reader.split_url(url + "/x")[1]
+            path, host = Reader.split_url(url)
             if host:
-                return host
+                return host, ("" if path in (None, "/") else path)
         name = first(args.get("name") or args.get("value") or [])
         key = re.match(r"^\$\{([^}:#]+)", name)
-        return key.group(1).strip() if key else name
+        return (key.group(1).strip() if key else name), ""
 
     def literal_at(self, k):
         """The literal that is the whole argument starting at toks[k], and None for
@@ -422,9 +424,12 @@ class Reader:
         elif not (text.startswith("/") or text.startswith("<ref:")):
             return None, ""
         key = re.match(r"^\$\{([^}:#]+)", host)
-        host = (
-            key.group(1).strip() if key else ("" if re.search(r"[{$<]", host) else host)
-        )
+        if key:
+            host = key.group(1).strip()
+        elif re.search(r"[{$<]", host):
+            host = ""
+        else:
+            host = host.rpartition("@")[2].split(":")[0]
         return re.split(r"[?#]", text, maxsplit=1)[0], host
 
     def client_call(self, verb, k, line):
@@ -437,6 +442,21 @@ class Reader:
             self.interface(
                 "call", "http", "%s %s" % (verb, path), line, self.part(), host
             )
+
+    def http_method_at(self, k):
+        """The verb of ``HttpMethod.GET`` at toks[k], or None for anything else (a
+        call such as ``HttpMethod.valueOf(m)`` names no verb)."""
+        toks = self.toks
+        if (
+            k + 3 < len(toks)
+            and toks[k][1] == "HttpMethod"
+            and toks[k + 1][1] == "."
+            and toks[k + 2][0] == "i"
+            and toks[k + 2][1].upper() in HTTP_VERBS
+            and toks[k + 3][1] in (",", ")")
+        ):
+            return toks[k + 2][1].upper()
+        return None
 
     def call_site(self, i):
         """toks[i] is an identifier: read a client call that starts here."""
@@ -475,8 +495,8 @@ class Reader:
             if verb is None:  # exchange(url, HttpMethod.X, ...)
                 end = self.pair.get(i + 1, i + 1)
                 for k in range(i + 2, end):
-                    if toks[k][1] == "HttpMethod" and toks[k + 1 : k + 3]:
-                        verb = toks[k + 2][1].upper()
+                    verb = self.http_method_at(k)
+                    if verb:
                         break
             if verb is None:
                 self.facts["dynamic"] += 1
@@ -492,11 +512,8 @@ class Reader:
             verb = None
             if head in CLIENT_VERBS and opened + 1 == close:
                 verb = head.upper()
-            elif head == "method" and toks[opened + 1 : close]:
-                last = toks[close - 1]
-                verb = last[1].upper() if last[0] == "i" else None
-                if toks[close - 2][1] != "." or toks[close - 3][1] != "HttpMethod":
-                    verb = None
+            elif head == "method":
+                verb = self.http_method_at(opened + 1)
             if verb:
                 self.client_call(verb, i + 2, line)
         elif name in SEND_CALLS and ("kafka" in receiver or "jms" in receiver):
@@ -623,7 +640,7 @@ class Reader:
         self.refs_in(header, part=name)
         notes, self.pending = self.pending, []
         prefixes = []
-        feign, feign_path, feign_target = False, "", ""
+        feign, feign_path, feign_target, feign_url = False, "", "", ""
         for note in notes:
             n, a = note["name"], note["args"]
             if n in ("RequestMapping", "Path"):
@@ -649,7 +666,7 @@ class Reader:
             elif n == "FeignClient":
                 feign = True
                 feign_path = first(a.get("path") or [])
-                feign_target = self.feign_target(a)
+                feign_target, feign_url = self.feign_target(a)
             elif n in LISTENERS and short:
                 if n not in NOT_INTERFACES:
                     self.listener_interfaces(note, line, name)
@@ -670,6 +687,7 @@ class Reader:
             "feign": feign,
             "feign_path": feign_path,
             "feign_target": feign_target,
+            "feign_url": feign_url,
             "depth": None,
             "enum": toks[i][1] == "enum",
         }
@@ -765,7 +783,12 @@ class Reader:
             for verb in verbs:
                 for prefix in prefixes[:4]:
                     for path in (paths or [""])[:4]:
-                        base = (scope.get("feign_path", ""), prefix, path)
+                        base = (
+                            scope.get("feign_url", ""),
+                            scope.get("feign_path", ""),
+                            prefix,
+                            path,
+                        )
                         full = "/" + "/".join(
                             p.strip("/") for p in base if p.strip("/")
                         )

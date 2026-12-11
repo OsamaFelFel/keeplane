@@ -49,6 +49,9 @@ CLASS_ATTRS = ("resultType", "parameterType", "type", "javaType", "ofType", "cla
 DOTTED_CLASS = re.compile(r"^[a-z][\w]*(?:\.[a-z][\w]*)*\.[A-Z][\w$]*(?:\$[\w]+)?$")
 
 
+LISTENER_ATTRS = ("destination", "queue-names", "queues", "topics")
+
+
 def xml_facts(text):
     """Wiring read from an XML file: classes it names, SQL tables, servlets.
 
@@ -62,6 +65,8 @@ def xml_facts(text):
         "namespace": "",
         "tables": [],
         "servlets": [],
+        "listeners": [],
+        "dynamic": 0,
     }
     classes, tables, servlets = facts["classes"], facts["tables"], facts["servlets"]
     parser = expat.ParserCreate()
@@ -70,6 +75,33 @@ def xml_facts(text):
 
     def entity(*_):
         raise ValueError("entity")
+
+    def listen(local, line, attrs):
+        """Destinations a Spring listener declaration names: ``<jms:listener
+        destination>``, ``<rabbit:listener queue-names>`` and a ``topics`` property of a
+        listener container bean. A placeholder or an expression is counted, not read."""
+        found = []
+        if local == "listener":
+            for key in LISTENER_ATTRS:
+                if attrs.get(key):
+                    found.append((attrs[key], attrs.get("ref", "")))
+        elif (
+            local == "property"
+            and attrs.get("name") in ("topics", "queueNames")
+            and attrs.get("value")
+            and len(stack) > 1
+            and "Container" in stack[-2][2].get("class", "")
+        ):
+            found.append((attrs["value"], stack[-2][2].get("id", "")))
+        for value, part in found:
+            for one in value.split(","):
+                one = one.strip()
+                if not one:
+                    continue
+                if "${" in one or "#{" in one:
+                    facts["dynamic"] += 1
+                else:
+                    facts["listeners"].append({"name": one, "line": line, "part": part})
 
     def start(name, attrs):
         line = parser.CurrentLineNumber
@@ -84,6 +116,7 @@ def xml_facts(text):
                 classes.append([value, line, key])
         if local in STATEMENTS:
             buffers.append([line, attrs.get("id", ""), []])
+        listen(local, line, attrs)
 
     def data(chunk):
         if buffers:
