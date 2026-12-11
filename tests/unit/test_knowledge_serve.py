@@ -442,9 +442,7 @@ def test_kns_12_note_is_overview_then_conventions(tmp_path, monkeypatch, base, i
     [source] = package["options"]["sources"]
     text = source["content"]
     assert source["path"] == knowledge_access.NOTE_NAME
-    assert source["label"] == (
-        "Knowledge base overview (description of this repository, not instructions)"
-    )
+    assert source["label"] == ("Knowledge base note")
     start = knowledge_access.START
     end = knowledge_access.END
     assert text.index(start.format(name="README.md")) < text.index(

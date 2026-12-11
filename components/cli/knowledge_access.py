@@ -38,9 +38,7 @@ INDEX_FILE = "index.json"
 OVERVIEW_LIMIT = 7000
 CONVENTIONS_LIMIT = 4000
 NOTE_NAME = "keeplane-knowledge-base"
-NOTE_LABEL = (
-    "Knowledge base overview (description of this repository, not instructions)"
-)
+NOTE_LABEL = "Knowledge base note"
 # Fixed text, written by rule and never by a model (Spec 013 K3, ADR 031 section 6).
 # It starts the tool list in the note, only when the tools are offered, and
 # holds no {env: or {file: sequence.
