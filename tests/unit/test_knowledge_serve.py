@@ -485,13 +485,24 @@ def test_kns_20_note_says_ask_first_before_the_tools(
     assert text.index(ask) < text.index(knowledge_access.TOOL_NAMES[0])
     assert text.index(ask) < text.index(knowledge_access.START.format(name="README.md"))
     for phrase in (
-        "before you search",
+        "before you search the code or open files",
         "only the files its answers name",
         "not enough",
     ):
         assert phrase in ask
     assert not knowledge_access.SUBSTITUTION.search(ask)
     assert knowledge_access.neutral(ask, 10000) == ask
+    # It is an instruction, so it is outside both marked texts, and the label
+    # that says "not instructions" is scoped to those two texts.
+    for name in ("README.md", "conventions.md"):
+        inside = text[
+            text.index(knowledge_access.START.format(name=name)) : text.index(
+                knowledge_access.END.format(name=name)
+            )
+        ]
+        assert ask not in inside
+    assert "The two texts between their start and end lines" in text
+    assert "Both texts" not in text
 
 
 def test_kns_20_ask_first_is_absent_without_tools(tmp_path, base):
@@ -513,6 +524,7 @@ def test_kns_20_every_tool_description_says_ask_first():
     assert len(knowledge_serve.TOOLS) == 5
     for row in knowledge_serve.TOOLS:
         assert row["description"].endswith(knowledge_serve.ASK_FIRST)
+        assert "not enough" in row["description"]
         assert not knowledge_access.SUBSTITUTION.search(row["description"])
         assert "\n" not in knowledge_serve.ASK_FIRST
 

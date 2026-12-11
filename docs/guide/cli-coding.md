@@ -268,7 +268,9 @@ folder; a folder with no `README.md` and `index.json` is refused before anything
 sent. With no knowledge base nothing changes: the runtime is set up exactly as
 before.
 
-The note is labelled as a description of the repository, not instructions. It
+The note labels the overview and the conventions, each between its own start and
+end lines, as description of the repository, not instructions. The ask-first
+sentences sit outside those two texts. The note
 holds the overview from `README.md` (about 2,000 tokens at most), the
 conventions from `conventions.md` (about 1,000) and the names of the tools.
 Nothing else from the folder enters the prompt: not the components, the rules,

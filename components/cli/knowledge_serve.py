@@ -46,7 +46,8 @@ INDEX_FILE = "index.json"
 
 # One line of the same advice in every tool's description (Spec 013 K3).
 ASK_FIRST = (
-    "Ask this before searching or opening files; then open only the files it names."
+    "Ask this before searching or opening files; then open only the files it "
+    "names, and search further only when its answers are not enough."
 )
 
 
