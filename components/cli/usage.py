@@ -354,6 +354,14 @@ def with_kinds(data):
     """The answer with the three kind counts in every period (none from an older
     server: all its input is new input)."""
     data = json.loads(json.dumps(data))
+    # Every period of a newer server's answer has the fields; with no models
+    # there is nothing to tell, so it counts as not reported.
+    data["kinds_reported"] = bool(data["models"]) and all(
+        count in row[name]
+        for row in data["models"]
+        for name in ("today", "this_month")
+        for count in KIND_COUNTS
+    )
     for row in data["models"]:
         for name in ("today", "this_month"):
             for count in KIND_COUNTS:
@@ -366,7 +374,9 @@ def show(profile_path, zone=None, as_json=False):
 
     With ``as_json`` the checked answer as JSON instead (``--json``), every
     period holding ``cache_write_tokens``, ``cache_read_tokens`` and
-    ``requests_without_kinds``; ``input_tokens`` is all input.
+    ``requests_without_kinds``; ``input_tokens`` is all input. The top-level
+    ``kinds_reported`` is false when the server was older and the kind counts
+    are 0 only because it doesn't give them.
     """
     zone = machine_time_zone() if zone is None else zone
     with opened(profile_path) as profile:

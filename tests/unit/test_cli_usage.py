@@ -1126,6 +1126,7 @@ def test_use_14_new_cli_against_an_old_server(server, monkeypatch, capsys):
     assert server.headers == ["1"]
     assert keeplane_usage(monkeypatch, server, "--json") == 0
     shown = json.loads(capsys.readouterr().out)
+    assert shown["kinds_reported"] is False
     assert shown["models"][0]["today"]["cache_read_tokens"] == 0
     assert shown["models"][0]["today"]["requests_without_kinds"] == 0
     assert shown["models"][0]["today"]["input_tokens"] == 2000
@@ -1137,13 +1138,14 @@ def test_use_14_json_output(server, monkeypatch, capsys):
     monkeypatch.setenv("TZ", "Europe/Berlin")
     assert keeplane_usage(monkeypatch, server, "--json") == 0
     out = capsys.readouterr().out
-    assert json.loads(out) == ANSWER
+    assert json.loads(out) == {**ANSWER, "kinds_reported": True}
     assert list(json.loads(out)) == [
         "time_zone",
         "today",
         "month",
         "price_list",
         "models",
+        "kinds_reported",
     ]
     assert server.headers == ["1"]
     # A server that doesn't know the zone: UTC, still with the header.

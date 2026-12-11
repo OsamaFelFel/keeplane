@@ -36,7 +36,8 @@ the table. Every period holds `input_tokens` (all input), `cache_write_tokens`,
 `cache_read_tokens`, `output_tokens`, `requests`, `requests_without_usage`,
 `requests_without_kinds`, `estimated_cost` and `cost_partial`; new input is
 `input_tokens` less the two cache counts. A server that is older than this gives
-0 for the three kind fields.
+0 for the three kind fields, and the top-level `kinds_reported` is then `false`
+(it is `true` when the server gave them, and `false` when you have no models).
 
 ```sh
 keeplane usage --json
