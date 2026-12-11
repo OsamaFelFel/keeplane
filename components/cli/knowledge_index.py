@@ -519,7 +519,7 @@ class Index:
                 where = " in " + row["part"] if row["part"] else ""
                 scored.append(
                     (
-                        (0, order[row["access"]]),
+                        (0, is_test_path(row["file"]), order[row["access"]]),
                         Match(
                             row["file"],
                             row["line"],
@@ -538,7 +538,11 @@ class Index:
             where = " in " + row["part"] if row["part"] else ""
             scored.append(
                 (
-                    (0 if exact else 1, 4 + (row["role"] != "read")),
+                    (
+                        0 if exact else 1,
+                        is_test_path(row["file"]),
+                        4 + (row["role"] != "read"),
+                    ),
                     Match(row["file"], row["line"], "%s %s%s" % (verb, what, where)),
                 )
             )

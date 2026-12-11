@@ -1,0 +1,688 @@
+"""Building the fact index from Git (Spec 013 K2, K6; task 013-06).
+
+Cases: tests/unit/knowledge-index-cases.md (KI-06 to KI-16). Small synthetic repos,
+no network and no model.
+"""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from components.cli import knowledge_history, knowledge_index as ki, knowledge_map
+from components.cli import knowledge_index_build as build
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE = 1_700_000_000
+ENV = {
+    "GIT_AUTHOR_NAME": "T",
+    "GIT_AUTHOR_EMAIL": "t@example.test",
+    "GIT_COMMITTER_NAME": "T",
+    "GIT_COMMITTER_EMAIL": "t@example.test",
+}
+DAY = 86400
+
+CONTROLLER = """package com.acme.order;
+
+import com.acme.svc.OrderService;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/orders")
+public class OrderController {
+    static final String PREFIX = "/by-id";
+    @Value("${orders.expire.days:7}")
+    private int days;
+    private final OrderService service;   // a comment: OrderGhost is not a type use
+
+    @GetMapping(PREFIX + "/{id}")
+    public Order get(@PathVariable("id") long id) {
+        char quote = '"';
+        return service.find(id);
+    }
+
+    @PostMapping({"", "/bulk"})
+    public void create() {
+        String sql = "insert into orders (id) values (1)";
+        OrderService.touch();
+    }
+
+    @RequestMapping(value = "/old", method = {RequestMethod.PUT, RequestMethod.PATCH})
+    void legacy() {}
+
+    @Scheduled(fixedRate = 60000)
+    void tick() {}
+
+    @KafkaListener(topics = "order-events")
+    void onEvent(String message) {}
+
+    public static void main(String[] args) {}
+}
+"""
+SERVICE = """package com.acme.svc;
+
+import com.acme.order.*;
+import java.util.List;
+
+@TableName("t_orders")
+public class OrderService {
+    /* block comment with "quotes */
+    public static void touch() {}
+    public Order find(long id) { return new Order(); }
+    String text = \"\"\"
+        select * from customers c join t_orders o on o.c = c.id
+        \"\"\";
+    @Value("${spring.datasource.url}") String url;
+}
+"""
+ORDER = """package com.acme.order;
+
+import javax.persistence.*;
+
+@Entity
+@Table(name = "orders")
+public class Order {}
+"""
+PROPS = """package com.acme.config;
+
+@ConfigurationProperties(prefix = "orders")
+public class OrderProperties {}
+"""
+MAPPER = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.acme.order.OrderMapper">
+  <select id="find" resultType="com.acme.order.Order">
+    select * from orders o left join customers c on o.c = c.id
+    <if test="id &lt; 5">where 1</if>
+  </select>
+  <update id="touch">update orders set a = 1</update>
+  <delete id="drop">delete from archive where 1 = 1</delete>
+</mapper>
+"""
+WEB = """<web-app>
+  <servlet><servlet-name>old</servlet-name><servlet-class>com.acme.order.OrderController</servlet-class></servlet>
+  <servlet-mapping><servlet-name>old</servlet-name><url-pattern>/legacy/*</url-pattern></servlet-mapping>
+</web-app>
+"""
+SPRING = """<beans><bean id="s" class="com.acme.svc.OrderService"/></beans>
+"""
+TEST = """package com.acme.order;
+
+import com.acme.svc.OrderService;
+
+public class OrderControllerTest {
+    OrderService service;
+}
+"""
+CLIENT = """import os
+
+
+def fetch():
+    return os.environ["ORDERS_TOKEN"], os.getenv("ORDERS_URL", "x")
+
+
+class Client:
+    def get(self):
+        return "select a from items where 1"
+"""
+SYNC = """from tools.client import fetch, Client
+from tools import client as c
+import sys
+from flask import Flask
+
+app = Flask(__name__)
+
+
+@app.route("/sync", methods=["POST"])
+def sync():
+    return fetch(), c.fetch(), Client().get()
+
+
+def main():
+    sync()
+
+
+if __name__ == "__main__":
+    main()
+"""
+TEST_SYNC = """from tools.sync import sync
+
+
+def test_sync():
+    sync()
+"""
+FILES = {
+    "svc/src/main/java/com/acme/order/OrderController.java": CONTROLLER,
+    "svc/src/main/java/com/acme/svc/OrderService.java": SERVICE,
+    "svc/src/main/java/com/acme/order/Order.java": ORDER,
+    "svc/src/main/java/com/acme/config/OrderProperties.java": PROPS,
+    "svc/src/main/resources/mapper/OrderMapper.xml": MAPPER,
+    "svc/src/main/webapp/WEB-INF/web.xml": WEB,
+    "svc/src/main/resources/spring.xml": SPRING,
+    "svc/src/test/java/com/acme/order/OrderControllerTest.java": TEST,
+    "svc/src/main/resources/application.yml": "orders:\n  expire:\n    days: 5\nspring:\n  datasource:\n    url: x\n",
+    "svc/src/main/resources/app.properties": "# c\nserver.port=8080\n",
+    "tools/client.py": CLIENT,
+    "tools/sync.py": SYNC,
+    "tools/test_sync.py": TEST_SYNC,
+    "tools/__init__.py": "",
+    "pyproject.toml": '[project.scripts]\norders-sync = "tools.sync:main"\n',
+    "docs/svc.md": "The `svc/src/main/java` code and com.acme.order.\n",
+    "docs/tools.md": "The tools folder: `tools/sync.py`.\n",
+    "docs/none.md": "Nothing to see.\n",
+}
+
+
+def git(repo, *arguments, when=None, check=True):
+    env = dict(os.environ, **ENV)
+    if when is not None:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = "%d +0000" % when
+    return subprocess.run(
+        ["git", "-C", str(repo), *arguments],
+        check=check,
+        capture_output=True,
+        env=env,
+    )
+
+
+def write(repo, files):
+    for path, text in files.items():
+        target = Path(repo) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+
+def commit(repo, files, subject, day):
+    write(repo, files)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", subject, when=BASE + day * DAY)
+    return git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    commit(root, FILES, "first", 0)
+    return root
+
+
+def records(out, kind):
+    return [
+        json.loads(line)
+        for line in (Path(out) / (kind + ".jsonl")).read_text().splitlines()
+    ]
+
+
+def digest(out):
+    result = {}
+    for path in sorted(Path(out).iterdir()):
+        if path.is_file():
+            result[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def entries(out, kind=None):
+    return {
+        (r["kind"], r["name"]): r
+        for r in records(out, "entry_points")
+        if kind in (None, r["kind"])
+    }
+
+
+# --- KI-06 the format and every kind of fact --------------------------------------
+
+
+def test_build_writes_the_format(repo, tmp_path):
+    """KI-06"""
+    out = tmp_path / "out"
+    manifest = ki.build_index(repo, "HEAD", out)
+    assert ki.validate_index(out) == []
+    head = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    assert manifest["commit"] == head
+    assert (
+        manifest["tree"]
+        == git(repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+    )
+    assert manifest["parser"] == build.PARSER_VERSION
+    assert manifest["counts"]["uses"] == len(records(out, "uses"))
+    assert manifest["coverage"]["java"] == {
+        "files": 5,
+        "parsed": 5,
+        "partial": 0,
+        "not_read": 0,
+    }
+    assert manifest["languages"]["built"] == ["java", "python"]
+    assert "timestamp" not in json.dumps(manifest).lower()
+
+
+def test_java_entry_points(repo, tmp_path):
+    """KI-07"""
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    found = entries(out)
+    controller = "svc/src/main/java/com/acme/order/OrderController.java"
+    assert found[("http", "GET /orders/by-id/{id}")]["file"] == controller
+    assert found[("http", "GET /orders/by-id/{id}")]["handler"] == "OrderController.get"
+    assert found[("http", "POST /orders")]["handler"] == "OrderController.create"
+    assert ("http", "POST /orders/bulk") in found
+    assert ("http", "PUT /orders/old") in found and (
+        "http",
+        "PATCH /orders/old",
+    ) in found
+    assert found[("scheduled", "fixedRate=60000")]["handler"] == "OrderController.tick"
+    assert found[("message", "order-events")]["handler"] == "OrderController.onEvent"
+    assert found[("main", "OrderController")]["handler"] == "OrderController.main"
+    line = found[("http", "GET /orders/by-id/{id}")]["line"]
+    assert CONTROLLER.splitlines()[line - 1].lstrip().startswith("public Order get")
+    servlet = found[("servlet", "/legacy/*")]
+    assert servlet["file"] == controller
+    assert servlet["declared_in"] == "svc/src/main/webapp/WEB-INF/web.xml"
+
+
+def test_uses_between_files_and_parts(repo, tmp_path):
+    """KI-08"""
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    controller = "svc/src/main/java/com/acme/order/OrderController.java"
+    service = "svc/src/main/java/com/acme/svc/OrderService.java"
+    uses = {
+        (r["file"], r["part"], r["to_file"], r["to_part"]) for r in records(out, "uses")
+    }
+    assert (controller, "OrderController", service, "OrderService") in uses
+    assert (controller, "OrderController.create", service, "OrderService.touch") in uses
+    # a wildcard import and the same package resolve too
+    assert (
+        service,
+        "OrderService.find",
+        "svc/src/main/java/com/acme/order/Order.java",
+        "Order",
+    ) in uses
+    # a name inside a comment is not a use
+    assert not [u for u in uses if "Ghost" in u[3]]
+    # XML wiring: Spring beans and the MyBatis namespace
+    assert ("svc/src/main/resources/spring.xml", "", service, "OrderService") in uses
+    mapper = "svc/src/main/resources/mapper/OrderMapper.xml"
+    assert (mapper, "", "svc/src/main/java/com/acme/order/Order.java", "Order") in uses
+    index = ki.Index(out)
+    answer = index.uses("OrderService")
+    assert {m.file for m in answer.matches} >= {
+        controller,
+        "svc/src/main/resources/spring.xml",
+    }
+
+
+def test_tables_settings_and_wiring_outside_the_code(repo, tmp_path):
+    """KI-09"""
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    tables = {
+        (r["table"], r["access"], r["file"].split("/")[-1], r["part"])
+        for r in records(out, "tables")
+    }
+    assert (
+        "orders",
+        "write",
+        "OrderController.java",
+        "OrderController.create",
+    ) in tables
+    assert ("orders", "read", "OrderMapper.xml", "find") in tables
+    assert ("customers", "read", "OrderMapper.xml", "find") in tables
+    assert ("orders", "write", "OrderMapper.xml", "touch") in tables
+    assert ("archive", "write", "OrderMapper.xml", "drop") in tables
+    assert ("orders", "map", "Order.java", "Order") in tables
+    assert ("t_orders", "map", "OrderService.java", "OrderService") in tables
+    assert ("customers", "read", "OrderService.java", "OrderService") in tables
+    settings = {
+        (r["key"], r["role"], r["file"].split("/")[-1], r["prefix"])
+        for r in records(out, "settings")
+    }
+    assert ("orders.expire.days", "read", "OrderController.java", False) in settings
+    assert ("orders.expire.days", "defined", "application.yml", False) in settings
+    assert ("orders", "read", "OrderProperties.java", True) in settings
+    assert ("spring.datasource.url", "read", "OrderService.java", False) in settings
+    assert ("server.port", "defined", "app.properties", False) in settings
+    assert ("ORDERS_TOKEN", "read", "client.py", False) in settings
+    assert ("ORDERS_URL", "read", "client.py", False) in settings
+    answer = ki.Index(out).touches("orders.expire.days")
+    assert {m.note.split(" ")[0] for m in answer.matches} == {"reads", "defines"}
+
+
+def test_python_facts(repo, tmp_path):
+    """KI-10"""
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    found = entries(out)
+    assert found[("http", "POST /sync")]["handler"] == "sync"
+    assert found[("main", "tools/sync.py")]["handler"] == "main"
+    script = found[("console_script", "orders-sync")]
+    assert (script["file"], script["handler"], script["declared_in"]) == (
+        "tools/sync.py",
+        "main",
+        "pyproject.toml",
+    )
+    assert SYNC.splitlines()[script["line"] - 1] == "def main():"
+    uses = {
+        (r["file"], r["part"], r["to_file"], r["to_part"]) for r in records(out, "uses")
+    }
+    assert ("tools/sync.py", "sync", "tools/client.py", "fetch") in uses
+    assert ("tools/sync.py", "sync", "tools/client.py", "Client") in uses
+    assert ("tools/test_sync.py", "", "tools/sync.py", "sync") in uses
+    tables = {
+        (r["table"], r["access"])
+        for r in records(out, "tables")
+        if r["file"] == "tools/client.py"
+    }
+    assert tables == {("items", "read")}
+
+
+def test_tests_map(repo, tmp_path):
+    """KI-11"""
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    rows = {
+        (r["test"].split("/")[-1], r["covers"].split("/")[-1], r["why"])
+        for r in records(out, "tests")
+    }
+    assert ("OrderControllerTest.java", "OrderController.java", "name") in rows
+    assert ("OrderControllerTest.java", "OrderService.java", "uses") in rows
+    assert ("test_sync.py", "sync.py", "name") in rows
+    assert not [r for r in rows if r[0] == "OrderController.java"]
+    index = ki.Index(out)
+    answer = index.tests_for("svc/src/main/java/com/acme/order/OrderController.java")
+    assert answer.matches[0].note == "test named after it"
+
+
+def test_documents_and_staleness(repo, tmp_path):
+    """KI-12"""
+    commit(
+        repo,
+        {"svc/src/main/java/com/acme/order/Order.java": ORDER + "// more\n"},
+        "touch svc",
+        10,
+    )
+    commit(repo, {"tools/sync.py": SYNC + "# tidy\n"}, "touch tools early", 3)
+    commit(
+        repo,
+        {"docs/tools.md": "The tools folder: `tools/sync.py`. Updated.\n"},
+        "doc tools",
+        20,
+    )
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    docs = {(r["doc"], r["component"]): r for r in records(out, "docs")}
+    # the svc document names the folder and a package; its component changed after it
+    assert docs[("docs/svc.md", "svc")]["possibly_out_of_date"] is True
+    assert docs[("docs/svc.md", "svc")]["via"] == "mention"
+    assert docs[("docs/tools.md", "tools")]["possibly_out_of_date"] is False
+    assert not [k for k in docs if k[0] == "docs/none.md"]
+    # a README inside a component covers it
+    commit(repo, {"tools/README.md": "Run it.\n"}, "readme", 30)
+    ki.build_index(repo, "HEAD", out)
+    inside = [r for r in records(out, "docs") if r["doc"] == "tools/README.md"]
+    assert [(r["component"], r["via"]) for r in inside] == [("tools", "inside")]
+
+
+# --- KI-13 history ----------------------------------------------------------------
+
+
+def test_history_only_from_the_commit(repo, tmp_path):
+    """KI-13"""
+    second = commit(
+        repo,
+        {"tools/client.py": CLIENT + "\n# two\n", "tools/sync.py": SYNC + "\n#\n"},
+        "two {ENV:HOME} {file:x}",
+        5,
+    )
+    third = commit(
+        repo,
+        {"tools/client.py": CLIENT + "\n# three\n", "tools/sync.py": SYNC + "\n#3\n"},
+        "three",
+        6,
+    )
+    old, new = tmp_path / "old", tmp_path / "new"
+    ki.build_index(repo, second, old)
+    ki.build_index(repo, third, new)
+    last_old = {r["file"]: r for r in records(old, "last_change")}
+    last_new = {r["file"]: r for r in records(new, "last_change")}
+    assert last_old["tools/client.py"]["commit"] == second
+    assert last_new["tools/client.py"]["commit"] == third
+    assert last_old["tools/client.py"]["subject"] == "two (ENV:HOME} (file:x}"
+    assert last_old["tools/client.py"]["date"] == "2023-11-19T22:13:20Z"
+    pair = ("tools/client.py", "tools/sync.py")
+    count = {(r["a"], r["b"]): r["count"] for r in records(old, "cochange")}
+    assert count[pair] == 2  # the first commit and the second
+    assert {(r["a"], r["b"]): r["count"] for r in records(new, "cochange")}[pair] == 3
+    assert (
+        ki.Index(new).changes_with("tools/client.py").matches[0].file == "tools/sync.py"
+    )
+
+
+def test_large_commits_and_depth_are_ignored(repo, tmp_path, monkeypatch):
+    """KI-13"""
+    many = {
+        "bulk/f%d.txt" % n: "x%d" % n for n in range(knowledge_history.MAX_FILES + 1)
+    }
+    commit(repo, many, "huge", 2)
+    commit(repo, {"bulk/f0.txt": "y", "bulk/f1.txt": "y"}, "pair", 3)
+    commit(repo, {"bulk/f0.txt": "z", "bulk/f1.txt": "z"}, "pair", 4)
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    pairs = {(r["a"], r["b"]): r["count"] for r in records(out, "cochange")}
+    assert pairs[("bulk/f0.txt", "bulk/f1.txt")] == 2
+    assert ("bulk/f2.txt", "bulk/f3.txt") not in pairs
+    # every file keeps its last change however old
+    assert "bulk/f9.txt" in {r["file"] for r in records(out, "last_change")}
+    monkeypatch.setattr(knowledge_history, "DEPTH", 1)
+    out2 = tmp_path / "out2"
+    ki.build_index(repo, "HEAD", out2)
+    assert records(out2, "cochange") == []
+    assert "bulk/f9.txt" in {r["file"] for r in records(out2, "last_change")}
+
+
+def test_rename_with_edits_in_history(repo, tmp_path):
+    """KI-13"""
+    git(repo, "mv", "tools/client.py", "tools/client2.py")
+    write(repo, {"tools/client2.py": CLIENT + "# edited\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "rename", when=BASE + 9 * DAY)
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    assert {r["file"] for r in records(out, "last_change")} >= {"tools/client2.py"}
+    assert "tools/client.py" not in {r["file"] for r in records(out, "last_change")}
+
+
+# --- KI-14 determinism and rebuild ------------------------------------------------
+
+
+def test_two_builds_are_identical_cold_or_warm(repo, tmp_path):
+    """KI-14"""
+    one, two = tmp_path / "one", tmp_path / "two"
+    ki.build_index(repo, "HEAD", one)
+    ki.build_index(repo, "HEAD", two)  # cold, separate folder
+    assert digest(one) == digest(two)
+    ki.build_index(repo, "HEAD", one)  # warm: every blob cached
+    assert digest(one) == digest(two)
+    script = (
+        "import sys; sys.path.insert(0, %r);"
+        "from components.cli import knowledge_index as k;"
+        "k.build_index(sys.argv[1], 'HEAD', sys.argv[2])" % str(ROOT)
+    )
+    outs = []
+    for seed in ("1", "2"):
+        out = tmp_path / ("seed" + seed)
+        subprocess.run(
+            [sys.executable, "-c", script, str(repo), str(out)],
+            check=True,
+            env=dict(os.environ, PYTHONHASHSEED=seed),
+        )
+        outs.append(digest(out))
+    assert outs[0] == outs[1] == digest(one)
+
+
+def test_rebuild_parses_only_changed_files(repo, tmp_path):
+    """KI-14"""
+    out = tmp_path / "out"
+    first = []
+    build.build(repo, "HEAD", out, first)
+    assert len(first) == len([p for p in FILES if build.language(p)])
+    again = []
+    build.build(repo, "HEAD", out, again)
+    assert again == []
+    commit(
+        repo,
+        {"tools/client.py": CLIENT + "\n# edit\n", "tools/new.py": "x = 1\n"},
+        "edit",
+        40,
+    )
+    changed = []
+    manifest = build.build(repo, "HEAD", out, changed)
+    assert sorted(changed) == ["tools/client.py", "tools/new.py"]
+    assert manifest["commit"] == git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    # a new parser version starts from nothing
+    cache = list((out / "blobs").iterdir())
+    assert [p.name for p in cache] == [build.PARSER_VERSION]
+
+
+def test_default_folder_is_the_git_folder_and_never_in_status(repo):
+    """KI-15"""
+    manifest = ki.build_index(repo)
+    folder = Path(os.path.realpath(repo / ".git")) / "keeplane" / "index"
+    assert (folder / "manifest.json").is_file()
+    assert ki.Index(folder).commit == manifest["commit"]
+    assert git(repo, "status", "--porcelain").stdout == b""
+
+
+# --- KI-16 odd files and no network -------------------------------------------------
+
+
+def test_odd_secret_and_link_files_are_skipped(tmp_path):
+    """KI-16"""
+    root = tmp_path / "odd"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    key = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n"
+    files = {
+        "a/Real.java": "package a;\npublic class Real {}\n",
+        "a/Secret.java": 'package a;\npublic class Secret { String k = "%s"; }\n'
+        % key.replace("\n", "\\n"),
+        "a/Keyed.java": "// "
+        + key.replace("\n", "\n// ")
+        + "\npackage a;\npublic class Keyed {}\n",
+        ".env": "TOKEN=1\n",
+        "conf/app.pem": key,
+        "a/Bad{env:HOME}.java": "package a;\npublic class Bad {}\n",
+        "a/Tick`.java": "package a;\npublic class Tick {}\n",
+        "a/Big.java": "package a;\npublic class Big {}\n" + "// pad\n" * 40000,
+        "a/Bin.java": "package a;\x00\n",
+    }
+    write(root, files)
+    os.symlink("/etc/passwd", root / "a/Link.java")
+    os.symlink("Real.java", root / "a/Alias.java")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "odd", when=BASE)
+    out = tmp_path / "out"
+    manifest = ki.build_index(root, "HEAD", out)
+    java = manifest["coverage"]["java"]
+    assert java["parsed"] == 1 and java["not_read"] == 4  # Secret, Keyed, Big, Bin
+    assert manifest["skipped_paths"] >= 2
+    seen = {r["file"] for r in records(out, "last_change")}
+    assert "a/Real.java" in seen
+    text = " ".join(p.read_text() for p in out.glob("*.jsonl"))
+    for name in ("Link.java", "Alias.java", "Bad", ".env", "app.pem", "Tick"):
+        assert name not in text
+    assert ki.validate_index(out) == []
+
+
+def test_no_expansion_sequence_anywhere_in_the_index(tmp_path):
+    """KI-17"""
+    root = tmp_path / "x"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    files = {
+        "a/C.java": 'package a;\n@RestController\npublic class C {\n  @GetMapping("/{env:HOME}/{FILE:x}")\n  void m() {}\n  @Value("${ {env:TOKEN} }") int v;\n  String s = "select * from {file:t}";\n}\n',
+        "conf/{ file :x}.yml": "a: 1\n",
+        "conf/ok.yml": "'{env:A}': 1\nb:\n  '{File:z}': 2\n",
+    }
+    write(root, {k: v for k, v in files.items() if "{" not in k.split("/")[-1]})
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "{env:SECRET} {FILE:/etc/passwd}", when=BASE)
+    out = tmp_path / "out"
+    ki.build_index(root, "HEAD", out)
+    for path in list(out.glob("*.jsonl")) + [out / "manifest.json"]:
+        assert not ki.has_expansion(path.read_text()), path.name
+    assert (
+        records(out, "last_change")[0]["subject"] == "(env:SECRET} (FILE:/etc/passwd}"
+    )
+    assert ki.validate_index(out) == []
+
+
+def make_partial(tmp_path, repo):
+    git(repo, "config", "uploadpack.allowFilter", "true")
+    git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    clone = tmp_path / "partial"
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=blob:none",
+            "file://%s" % repo,
+            str(clone),
+        ],
+        check=True,
+        capture_output=True,
+        env=dict(os.environ, **ENV),
+    )
+    return clone
+
+
+def test_partial_clone_never_downloads(repo, tmp_path):
+    """KI-18"""
+    clone = make_partial(tmp_path, repo)
+    before = git(clone, "rev-list", "--objects", "--missing=print", "HEAD").stdout
+    assert b"?" in before  # the file contents really are missing
+    out = tmp_path / "out"
+    manifest = ki.build_index(clone, "HEAD", out)
+    after = git(clone, "rev-list", "--objects", "--missing=print", "HEAD").stdout
+    assert after == before  # nothing was fetched
+    assert manifest["coverage"]["java"]["parsed"] == 0
+    assert manifest["coverage"]["java"]["not_read"] == 5
+    assert manifest["counts"]["uses"] == 0
+    # history needs no file contents: it still works
+    assert manifest["counts"]["last_change"] == len(FILES)
+    assert ki.validate_index(out) == []
+
+
+def test_shallow_clone_boundary_is_not_a_change(repo, tmp_path):
+    """KI-18"""
+    commit(repo, {"tools/client.py": CLIENT + "# two\n"}, "two", 5)
+    clone = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", "file://%s" % repo, str(clone)],
+        check=True,
+        capture_output=True,
+        env=dict(os.environ, **ENV),
+    )
+    out = tmp_path / "out"
+    manifest = ki.build_index(clone, "HEAD", out)
+    changed = {r["file"] for r in records(out, "last_change")}
+    assert changed == set()  # the only commit is the boundary: it says nothing
+    assert manifest["counts"]["cochange"] == 0
+    assert manifest["counts"]["uses"] > 0  # the files themselves are all there
+    assert all(not r["possibly_out_of_date"] for r in records(out, "docs"))
+
+
+def test_not_a_commit_is_refused(repo, tmp_path):
+    """KI-18"""
+    with pytest.raises(knowledge_map.MapError):
+        ki.build_index(repo, "--output=/tmp/x", tmp_path / "o")
+    with pytest.raises(knowledge_map.MapError):
+        ki.build_index(repo, "nosuchref", tmp_path / "o")
+    assert not (tmp_path / "o").exists() or not list((tmp_path / "o").glob("*.jsonl"))
