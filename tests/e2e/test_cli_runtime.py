@@ -92,7 +92,7 @@ def native_turn(binary, instructions=False):
             assert any(row["child"] for row in Handler.served) == instructions
             assert result.usage == {"fixture-coder": {
                 "input_tokens": 10 * served, "output_tokens": 5 * served,
-                "cache_write_tokens": 0, "cache_read_tokens": 0,
+                "cache_write_tokens": 0, "cache_read_tokens": 4 * served,
                 "requests": served, "requests_without_usage": 0,
                 "requests_without_kinds": 0}}
             if instructions:
@@ -304,7 +304,7 @@ def native_api_keys_only(binary):
             served = len(Handler.served)
             assert result.usage == {"fixture-coder": {
                 "input_tokens": 10 * served, "output_tokens": 5 * served,
-                "cache_write_tokens": 0, "cache_read_tokens": 0,
+                "cache_write_tokens": 0, "cache_read_tokens": 4 * served,
                 "requests": served, "requests_without_usage": 0,
                 "requests_without_kinds": 0,
             }}
