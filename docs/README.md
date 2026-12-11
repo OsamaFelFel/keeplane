@@ -27,7 +27,7 @@
 | Check the MVP journey end to end on the preview | Admin half: [demo cases](../tests/e2e/integrated-demo-cases.md); developer half, DEV-01 to DEV-05: [developer journey cases](../tests/e2e/developer-journey-cases.md), [try it by hand](guide/local-preview.md#try-the-developer-half-by-hand) |
 | Read the experimental allowed-model catalog | [Runtime catalog](guide/runtime-catalog.md) |
 | Measure real models on small coding tasks (tests passed, tokens, cost, time) | [Real task set](guide/real-task-set.md) |
-| Score a repo's knowledge base against 20 past changes, with and without it | [Knowledge base backtest](guide/knowledge-backtest.md) |
+| Score a repo's knowledge base against 20 past DolphinScheduler changes, with and without it | [Knowledge base backtest](guide/knowledge-backtest.md) |
 | Build a knowledge base for your repo: map, component summaries and flows as Markdown in Git | [Knowledge base](guide/knowledge-base.md) |
 | See your own tokens and estimated cost per model | [`keeplane usage`](guide/cli-usage.md) |
 | Report and read a developer's own token usage per model | [Usage API](guide/runtime-catalog.md#report-and-read-your-own-usage), [how usage is kept](architecture/developer-usage.md) |

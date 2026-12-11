@@ -8,8 +8,8 @@ Two modes of ``keeplane knowledge backtest``:
 
 The cases are chosen by rule by a script outside the shipped CLI
 (``tests/support/select_backtest_cases.py``). The cases file holds only the
-pull request number, merge commit, parent commit and requirement; the scored
-files are read from Git (the merge commit against its first parent) when a
+pull request number, commit, parent commit and requirement, and the rule; the
+scored files are read from Git (the commit against its first parent) when a
 case is scored.
 
 Each case runs in a fresh folder holding only the files of the change's parent
@@ -21,10 +21,17 @@ requirement only; the cases file is read by this process alone.
 Tokens per case are the change in ``keeplane usage`` ("This month") across one
 case, so cases run one at a time and nobody else should use the account
 meanwhile. Cost is tokens times the shipped list price (ADR 029): an estimate.
+
+Other modes: ``--plan`` (the spending limit split between the jobs and the
+expected cost), ``--write-key`` and ``--check-baseline`` (the kept run without
+the knowledge base) and ``--build-usage BEFORE AFTER --reserve USD`` (the
+knowledge base build stayed in its reserve).
 """
 
 import argparse
 import contextlib
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -36,10 +43,9 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 
-EXCLUDED_PREFIXES = ("tests/", "docs/", ".github/")
 ANSWER_LIMIT = 15
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 # A new, harmless remote so every case folder is one Keeplane project.
@@ -50,13 +56,22 @@ UNPRIVILEGED = 65534
 GRACE = 30
 LOG_LIMIT = 200_000
 CONDITIONS = ("with", "without")
-VERDICT_NO = "The knowledge base did not improve the score."
-VERDICT_YES = "The knowledge base improved the mean F1 from {without} to {with_}."
-VERDICT_NOISE = (
-    "The knowledge base improved the mean F1 from {without} to {with_}, a gain "
-    "within the noise of {n} cases from one run."
+KNOWLEDGE_TOOLS = (
+    "kb_uses",
+    "kb_entry_points",
+    "kb_tests_for",
+    "kb_touches",
+    "kb_changes_with",
 )
-NOISE = 0.05
+MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
+NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
+BUILD_RESERVE = Decimal(1)  # dollars set aside for building the knowledge base
+# What a case is expected to use, for the cost shown before the run: the
+# input measured on the last run, and an assumed answer length.
+EXPECTED_INPUT_TOKENS = 250_000
+EXPECTED_OUTPUT_TOKENS = 3_000
+CASE_COUNT = 20
+MAX_TOTAL = Decimal(15)  # the owner's limit; raising it is the owner's call
 PRICE_LIST = (
     Path(__file__).resolve().parents[1]
     / "control-plane/model_registry/prices/list-prices.json"
@@ -85,19 +100,104 @@ def git(repo, *args, check=True, binary=False):
     return done.stdout if binary else done.stdout.decode("utf-8", "replace")
 
 
-def is_scored(path):
-    """Scored files: not under tests/, docs/ or .github/, and not Markdown."""
-    return not path.startswith(EXCLUDED_PREFIXES) and not path.lower().endswith(".md")
+class Rule:
+    """Which files a case scores and which pull requests can be cases.
 
+    One object feeds the selection, the truth, the filter on the model's
+    answer and the wording of the prompt, so they cannot drift apart. It is
+    written into the cases file, so the cases hash covers it.
+    """
 
-def scored_files(repo, parent, merge):
-    """Files the change modified or added (never deleted), minus the excluded ones."""
-    raw = git(repo, "diff", "--name-status", "--no-renames", "-z", parent, merge).split(
-        "\0"
+    FIELDS = (
+        "extensions",
+        "excluded_prefixes",
+        "excluded_segments",
+        "excluded_names",
+        "bot_markers",
+        "min_files",
+        "max_files",
     )
+
+    def __init__(
+        self,
+        extensions,
+        excluded_prefixes,
+        excluded_segments,
+        excluded_names,
+        bot_markers,
+        min_files=1,
+        max_files=12,
+    ):
+        self.extensions = tuple(extensions)
+        self.excluded_prefixes = tuple(excluded_prefixes)
+        self.excluded_segments = tuple(excluded_segments)
+        self.excluded_names = tuple(excluded_names)
+        self.bot_markers = tuple(m.lower() for m in bot_markers)
+        self.min_files, self.max_files = int(min_files), int(max_files)
+
+    def to_dict(self):
+        return {name: getattr(self, name) for name in self.FIELDS}
+
+    @classmethod
+    def from_dict(cls, data):
+        if data is None:
+            return DOLPHINSCHEDULER
+        try:
+            return cls(**{name: data[name] for name in cls.FIELDS})
+        except (KeyError, TypeError, ValueError):
+            raise BacktestError("The cases file's rule is not readable.") from None
+
+    def is_scored(self, path):
+        """Scored: a wanted extension, outside test folders, docs and the like."""
+        if not path.endswith(self.extensions):
+            return False
+        if path.startswith(self.excluded_prefixes):
+            return False
+        wrapped = "/" + path  # so a test folder at the root is caught too
+        if any(segment in wrapped for segment in self.excluded_segments):
+            return False
+        return not any(
+            fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
+            for pattern in self.excluded_names
+        )
+
+    def is_bot(self, name, email):
+        text = f"{name} {email}".lower()
+        return any(marker in text for marker in self.bot_markers)
+
+    def describe(self):
+        """The sentence the prompt gives the model about what does not count."""
+        return (
+            "Only source and settings files count: "
+            + ", ".join(self.extensions)
+            + " files. Tests, and anything under "
+            + ", ".join(self.excluded_prefixes)
+            + " do not count, so leave them out."
+        )
+
+
+# Apache DolphinScheduler: Java wired by Spring, MyBatis and YAML settings.
+DOLPHINSCHEDULER = Rule(
+    extensions=(".java", ".py", ".xml", ".yaml", ".yml", ".properties", ".sql"),
+    excluded_prefixes=("docs/", ".github/", "dolphinscheduler-ui/"),
+    excluded_segments=("/src/test/", "/test/", "/tests/"),
+    excluded_names=("*Test.java", "*Tests.java", "*IT.java", "test_*.py"),
+    bot_markers=("[bot]", "dependabot", "renovate"),
+)
+
+
+def is_scored(path, rule=None):
+    return (rule or DOLPHINSCHEDULER).is_scored(path)
+
+
+def scored_files(repo, parent, commit, rule=None):
+    """Files the change modified or added (never deleted) that the rule scores."""
+    raw = git(
+        repo, "diff", "--name-status", "--no-renames", "-z", parent, commit
+    ).split("\0")
     found = []
     for status, path in zip(raw[0::2], raw[1::2]):
-        if status in ("M", "A") and is_scored(path):
+        if status in ("M", "A") and is_scored(path, rule):
             found.append(path)
     return sorted(set(found))
 
@@ -109,7 +209,7 @@ def read_cases(path):
         blocks = re.findall(r"```json\n(.*?)\n```", text, flags=re.DOTALL)
         document = json.loads(blocks[-1])
         for case in document["cases"]:
-            case["pr"], case["parent_commit"], case["requirement"]
+            case["pr"], case["parent_commit"], case["commit"], case["requirement"]
     except (OSError, ValueError, IndexError, KeyError, TypeError):
         raise BacktestError("The cases file has no readable JSON block.") from None
     return document
@@ -173,27 +273,63 @@ def parse_answer(output):
     return paths, True
 
 
-KNOWLEDGE_TOOL = "keeplane_knowledge_"
+def tool_of(name):
+    """Which of the five questions a runtime tool name is, or None.
+
+    The runtime names an MCP tool after its server, then an underscore, then the
+    tool's own name; the match is on the end of the name.
+    """
+    if isinstance(name, str):
+        for tool in KNOWLEDGE_TOOLS:
+            if name == tool or name.endswith("_" + tool):
+                return tool
+    return None
+
+
+def answer_size(part):
+    """Characters of what a tool answered: its output, or its error text."""
+    state = part.get("state")
+    if not isinstance(state, dict):
+        return 0
+    value = state.get("output")
+    if value is None:
+        value = state.get("error")
+    if value is None:
+        return 0
+    return len(value) if isinstance(value, str) else len(json.dumps(value))
+
+
+def tool_usage(output):
+    """``{tool: {"calls": n, "chars": c}}`` for the five questions, from the events.
+
+    Read by the harness after the case, from the runtime's event stream, never
+    by the model. A call is one tool-use id (the runtime may print it twice).
+    """
+    calls = {}
+    anonymous = 0
+    for event in runtime_events(output):
+        part = event.get("part")
+        if event.get("type") != "tool_use" or not isinstance(part, dict):
+            continue
+        tool = tool_of(part.get("tool"))
+        if tool is None:
+            continue
+        key = part.get("callID") or part.get("id")
+        if key is None:
+            anonymous += 1
+            key = ("anonymous", anonymous)
+        calls[(tool, str(key) if not isinstance(key, tuple) else key)] = answer_size(
+            part
+        )
+    usage = {tool: {"calls": 0, "chars": 0} for tool in KNOWLEDGE_TOOLS}
+    for (tool, _), chars in calls.items():
+        usage[tool]["calls"] += 1
+        usage[tool]["chars"] += chars
+    return usage
 
 
 def count_knowledge_calls(output):
-    """How many different knowledge tool calls the runtime's events show."""
-    calls, anonymous = set(), 0
-    stack = runtime_events(output)
-    while stack:
-        value = stack.pop()
-        if isinstance(value, dict):
-            name = value.get("tool") or value.get("name")
-            if isinstance(name, str) and name.startswith(KNOWLEDGE_TOOL):
-                key = value.get("callID") or value.get("id")
-                if key is None:
-                    anonymous += 1
-                else:
-                    calls.add(str(key))
-            stack.extend(value.values())
-        elif isinstance(value, list):
-            stack.extend(value)
-    return len(calls) + anonymous
+    return sum(v["calls"] for v in tool_usage(output).values())
 
 
 def last_files_object(texts):
@@ -489,39 +625,55 @@ def stage_knowledge(source, destination):
     return destination
 
 
-def check_knowledge_commit(knowledge, base_commit):
-    """Refuse a knowledge base that wasn't built from the cases' base commit."""
+def stage_index(source, destination):
+    """A read-only copy of the index folder: regular files only, no links.
+
+    It is built at the base commit, so it holds no history after it.
+    """
+    source = Path(source)
+    if not (source / "manifest.json").is_file():
+        raise BacktestError("--index must be an index (it has no manifest.json).")
+    destination = Path(destination)
+    for path in sorted(source.rglob("*")):
+        if path.is_symlink():
+            continue
+        target = destination / path.relative_to(source)
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif path.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+    for root, dirs, files in os.walk(destination):
+        os.chmod(root, 0o755)
+        for name in files:
+            os.chmod(Path(root) / name, 0o644)
+    return destination
+
+
+def check_index_commit(index, base_commit):
+    """Refuse an index that wasn't built from exactly the cases' base commit."""
     try:
-        state = json.loads((Path(knowledge) / "state.json").read_text())
-        commit = state["commit"]
+        commit = json.loads((Path(index) / "manifest.json").read_text())["commit"]
     except (OSError, ValueError, KeyError, TypeError):
+        raise BacktestError("The index has no readable manifest commit.") from None
+    if not (isinstance(commit, str) and commit and commit == base_commit):
         raise BacktestError(
-            "The knowledge base has no readable state.json commit."
-        ) from None
-    if not (
-        isinstance(commit, str)
-        and len(commit) >= 7
-        and isinstance(base_commit, str)
-        and base_commit.startswith(commit)
-    ):
-        raise BacktestError(
-            "The knowledge base was built from a different commit than the "
-            "cases' base commit; build it again at the base commit."
+            "The index was built from a different commit than the cases' base "
+            "commit; build it again at the base commit."
         )
 
 
-def prompt_for(requirement):
+def prompt_for(requirement, rule=None):
     """The one prompt both conditions get. The knowledge condition adds only the
     knowledge note and the server's tools, which ``keeplane code`` supplies."""
     return (
         "Look at this repository without changing it: do not create, edit or "
         "delete any file, and run nothing that modifies anything. Work out which "
         "files in the repository would have to change to carry out the "
-        "requirement below. Tests, files under docs/ and .github/ and Markdown "
-        "files do not count, so leave them out. End your reply with one JSON "
-        'object and nothing after it, in the form {"files": ["path/one", '
-        '"path/two"]}, with at most 15 paths relative to the repository root, '
-        "the most likely first.\n\nRequirement: " + requirement
+        "requirement below. " + (rule or DOLPHINSCHEDULER).describe() + " End "
+        "your reply with one JSON object and nothing after it, in the form "
+        '{"files": ["path/one", "path/two"]}, with at most 15 paths relative to '
+        "the repository root, the most likely first.\n\nRequirement: " + requirement
     )
 
 
@@ -572,9 +724,16 @@ def serve_check(command, env, drop, timeout=30):
             if isinstance(reply, dict) and "id" in reply:
                 replies[reply["id"]] = reply
     tools = (replies.get(2, {}).get("result") or {}).get("tools")
-    if "result" not in replies.get(1, {}) or not isinstance(tools, list) or not tools:
+    if "result" not in replies.get(1, {}) or not isinstance(tools, list):
         raise BacktestError(
             "The knowledge server did not answer initialize and tools/list."
+        )
+    names = sorted(t.get("name") for t in tools if isinstance(t, dict))
+    if names != sorted(KNOWLEDGE_TOOLS):
+        raise BacktestError(
+            "The knowledge server lists the wrong tools; it must list exactly "
+            + ", ".join(KNOWLEDGE_TOOLS)
+            + "."
         )
 
 
@@ -583,10 +742,12 @@ def dollars(value):
 
 
 class Runner:
-    def __init__(self, options, prices, knowledge):
+    def __init__(self, options, prices, knowledge, index, rule=None):
         self.options = options
         self.prices = prices
         self.knowledge = knowledge  # the staged copy, or None
+        self.index = index  # the staged index, or None
+        self.rule = rule or DOLPHINSCHEDULER
         self.drop = (
             os.geteuid() == 0 and options.sandbox_users and not options.keep_privileges
         )
@@ -609,10 +770,10 @@ class Runner:
             60,
             self.drop,
         )
-        if timed_out or code != 0 or "--knowledge" not in out:
+        if timed_out or code != 0 or "--knowledge" not in out or "--index" not in out:
             raise BacktestError(
-                "`keeplane code` does not offer --knowledge, so the with "
-                "condition can't use a knowledge base."
+                "`keeplane code` does not offer --knowledge and --index, so the "
+                "with condition can't use a knowledge base."
             )
         serve_check(
             [
@@ -621,6 +782,8 @@ class Runner:
                 "serve",
                 "--knowledge",
                 str(self.knowledge),
+                "--index",
+                str(self.index),
             ],
             self.env,
             self.drop,
@@ -643,6 +806,8 @@ class Runner:
             "seconds": None,
             "exit_status": None,
             "knowledge_calls": 0,
+            "questions": {},
+            "models": [],
         }
         with scratch_folder("keeplane-backtest-") as scratch:
             scratch = Path(scratch)
@@ -665,7 +830,8 @@ class Runner:
             ]
             if condition == "with":
                 command += ["--knowledge", str(self.knowledge)]
-            command.append(prompt_for(case["requirement"]))
+                command += ["--index", str(self.index)]
+            command.append(prompt_for(case["requirement"], self.rule))
             started = time.monotonic()
             code, out, timed_out = run_process(
                 command, work, self.env, options.timeout + GRACE, self.drop
@@ -678,11 +844,16 @@ class Runner:
                 after = None
             if self.drop:
                 kill_user()
-        self.add_tokens(record, usage_delta(before, after))
-        record["knowledge_calls"] = count_knowledge_calls(out)
+        delta = usage_delta(before, after)
+        self.add_tokens(record, delta)
+        record["models"] = sorted(delta) if delta else []
+        record["questions"] = tool_usage(out)
+        record["knowledge_calls"] = sum(
+            v["calls"] for v in record["questions"].values()
+        )
         files, parsed = parse_answer(out)
-        # The same rule as the truth: tests, docs, workflows and Markdown don't count.
-        files = [f for f in files if is_scored(f)]
+        # The same rule as the truth: tests, docs and the like don't count.
+        files = [f for f in files if is_scored(f, self.rule)]
         record["files"], record["parsed"] = files, parsed
         record["f1"], record["recall"], record["precision"] = score(
             files, case["scored_files"]
@@ -714,6 +885,17 @@ def spent(records):
     return sum((Decimal(r["cost_usd"]) for r in records if r["cost_usd"]), Decimal(0))
 
 
+def dearest(records):
+    """The most one case has cost so far: its runs' costs added up."""
+    per_case = {}
+    for record in records:
+        if record["cost_usd"]:
+            per_case[record["pr"]] = per_case.get(record["pr"], Decimal(0)) + Decimal(
+                record["cost_usd"]
+            )
+    return max(per_case.values(), default=Decimal(0))
+
+
 def write_results(out, document):
     out = Path(out)
     (out / "results.json").write_text(json.dumps(document, indent=2) + "\n")
@@ -724,6 +906,10 @@ def outside_repo(path, repo):
     resolved = Path(path).resolve()
     repo = Path(repo).resolve()
     return resolved != repo and repo not in resolved.parents
+
+
+def file_sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def run_backtest(options):
@@ -745,14 +931,19 @@ def run_backtest(options):
             "everything as root for a rehearsal."
         )
     conditions = CONDITIONS if options.condition == "both" else (options.condition,)
-    if "with" in conditions and not options.knowledge:
-        raise BacktestError("--knowledge is required for the with condition.")
-    if options.max_cost is not None and options.max_cost <= 0:
-        raise BacktestError("--max-cost must be more than zero.")
+    if "with" in conditions and not (options.knowledge and options.index):
+        raise BacktestError(
+            "--knowledge and --index are required for the with condition."
+        )
+    if options.max_cost is None or options.max_cost <= 0:
+        raise BacktestError("--max-cost is required and must be more than zero.")
+    if options.max_cost > MAX_TOTAL:
+        raise BacktestError(f"--max-cost is at most {dollars(MAX_TOTAL)}.")
     document = read_cases(options.cases)
+    rule = Rule.from_dict(document.get("rule"))
     for case in document["cases"]:
         case["scored_files"] = scored_files(
-            options.repo, case["parent_commit"], case["merge_commit"]
+            options.repo, case["parent_commit"], case["commit"], rule
         )
     prices = Prices(options.price_list)
     if options.model not in prices.rows:
@@ -764,15 +955,26 @@ def run_backtest(options):
         if options.keeplane
         else default_keeplane_command()
     )
+    expected = expected_cost(prices, options.model, len(document["cases"])) * len(
+        conditions
+    )
+    print(
+        f"Expected cost about {dollars(expected)}; this run stops at "
+        f"{dollars(options.max_cost)}.",
+        flush=True,
+    )
     results = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "price_list_date": prices.date,
         "model": options.model,
         "base_commit": document.get("base_commit"),
         "cutoff_commit": document.get("cutoff_commit"),
+        "cases_sha256": file_sha256(options.cases),
         "case_count": len(document["cases"]),
         "conditions": list(conditions),
-        "max_cost": None if options.max_cost is None else str(options.max_cost),
+        "max_cost": str(options.max_cost),
+        "expected_cost": str(expected),
+        "timeout": options.timeout,
         "stopped": None,
         "runs": [],
         "cases": [
@@ -785,24 +987,26 @@ def run_backtest(options):
         ],
     }
     with contextlib.ExitStack() as stack:
-        knowledge = None
+        knowledge = index = None
         if "with" in conditions:
             staging = stack.enter_context(scratch_folder("keeplane-knowledge-"))
-            check_knowledge_commit(options.knowledge, document.get("base_commit"))
-            knowledge = stage_knowledge(options.knowledge, staging)
-        runner = Runner(options, prices, knowledge)
+            check_index_commit(options.index, document.get("base_commit"))
+            knowledge = stage_knowledge(options.knowledge, Path(staging) / "knowledge")
+            index = stage_index(options.index, Path(staging) / "index")
+            os.chmod(staging, 0o755)
+        runner = Runner(options, prices, knowledge, index, rule)
         if knowledge is not None:
             runner.preflight()
         if runner.drop and options.developer_home:
             hand_over(options.developer_home)
+        limit = Decimal(str(options.max_cost))
         for case in document["cases"]:
-            if options.max_cost is not None and spent(results["runs"]) >= Decimal(
-                str(options.max_cost)
-            ):
+            total, worst = spent(results["runs"]), dearest(results["runs"])
+            if total >= limit or total + worst > limit:
                 results["stopped"] = (
                     f"Stopped before PR #{case['pr']}: the estimated cost "
-                    f"{dollars(spent(results['runs']))} reached --max-cost "
-                    f"{dollars(options.max_cost)}."
+                    f"{dollars(total)} plus the dearest case so far {dollars(worst)} "
+                    f"would pass the spending limit {dollars(limit)}."
                 )
                 print(results["stopped"], flush=True)
                 break
@@ -816,12 +1020,12 @@ def run_backtest(options):
                     f"exit {record['exit_status']}",
                     flush=True,
                 )
-                if options.max_cost is not None and record["cost_usd"] is None:
+                if record["cost_usd"] is None:
                     # Fails closed: without an estimate the limit can't be kept.
                     results["stopped"] = (
                         f"Stopped after PR #{case['pr']} ({condition}): the cost "
-                        f"could not be estimated ({record['cost_note']}), so "
-                        "--max-cost can't be kept."
+                        f"could not be estimated ({record['cost_note']}), so the "
+                        "spending limit can't be kept."
                     )
                     print(results["stopped"], flush=True)
                     break
@@ -844,15 +1048,71 @@ def mean(values):
     return sum(values) / len(values) if values else 0.0
 
 
-def verdict(f1_with, f1_without, n=20):
-    """The sentence the report ends on. Compared as printed, to three places."""
-    with_, without = round(f1_with, 3), round(f1_without, 3)
-    if with_ <= without:
-        return VERDICT_NO
-    numbers = {"without": f"{without:.3f}", "with_": f"{with_:.3f}", "n": n}
-    if round(with_ - without, 3) < NOISE:
-        return VERDICT_NOISE.format(**numbers)
-    return VERDICT_YES.format(**numbers)
+def percent(part, whole):
+    return f"{abs(part - whole) / whole * 100:.1f}%"
+
+
+def pass_mark(with_runs, without_runs, case_count):
+    """``(passed, sentence)`` for the fixed pass mark, or ``(None, reason)`` for none.
+
+    Passes when total input tokens with the knowledge base are lower than
+    without it AND the mean F1 with it is at least the mean without it (both
+    to three decimals). No verdict when a run failed, timed out or has no
+    token count, when fewer cases ran than were chosen, when the spending
+    limit stopped the run (the caller checks that), or when both mean F1
+    values are below 0.10.
+    """
+    runs = [*with_runs, *without_runs]
+    failed = [r for r in runs if r.get("exit_status") != 0]
+    if failed:
+        word = "run" if len(failed) == 1 else "runs"
+        return (
+            None,
+            f"{len(failed)} {word} failed or timed out, so there is no verdict.",
+        )
+    if any(r.get("input_tokens") is None for r in runs):
+        return None, "Some runs have no token count, so there is no verdict."
+    if len(with_runs) != case_count or len(without_runs) != case_count:
+        return None, (
+            f"Only {min(len(with_runs), len(without_runs))} of {case_count} cases ran "
+            "under both conditions, so there is no verdict."
+        )
+    f1_with = round(mean(r["f1"] for r in with_runs), 3)
+    f1_without = round(mean(r["f1"] for r in without_runs), 3)
+    if Decimal(str(f1_with)) < MIN_MEAN_F1 and Decimal(str(f1_without)) < MIN_MEAN_F1:
+        return None, (
+            f"No verdict: both mean F1 scores are below {MIN_MEAN_F1} "
+            f"({f1_with:.3f} with, {f1_without:.3f} without), so the comparison says nothing."
+        )
+    tokens_with = sum(r["input_tokens"] for r in with_runs)
+    tokens_without = sum(r["input_tokens"] for r in without_runs)
+    fewer = tokens_with < tokens_without
+    no_worse = f1_with >= f1_without
+    scores = f"mean F1 {f1_with:.3f} with, {f1_without:.3f} without"
+    proof = NOT_PROOF.format(n=case_count)
+    if fewer and no_worse:
+        return True, (
+            f"Pass: the knowledge base used {percent(tokens_with, tokens_without)} "
+            f"fewer input tokens at a score that is no worse ({scores}). {proof}"
+        )
+    if fewer:
+        text = (
+            f"the score was worse ({scores}), although it used "
+            f"{percent(tokens_with, tokens_without)} fewer input tokens"
+        )
+    elif no_worse and tokens_with == tokens_without:
+        text = f"it did not use fewer input tokens (the same number; {scores})"
+    elif no_worse:
+        text = (
+            f"it used {percent(tokens_with, tokens_without)} more input tokens "
+            f"(the score was no worse: {scores})"
+        )
+    else:
+        text = (
+            f"it used {'the same number of' if tokens_with == tokens_without else percent(tokens_with, tokens_without) + ' more'} "
+            f"input tokens and the score was worse ({scores})"
+        )
+    return False, f"Fail: {text}. {proof}"
 
 
 def merge_documents(documents):
@@ -868,6 +1128,10 @@ def merge_documents(documents):
             raise BacktestError("The results files are for different models.")
         if document.get("base_commit") != first.get("base_commit"):
             raise BacktestError("The results files are for different cases.")
+        if document.get("cases_sha256") != first.get("cases_sha256"):
+            raise BacktestError("The results files are for different cases.")
+        if document.get("timeout") != first.get("timeout"):
+            raise BacktestError("The results files used different per-case limits.")
         merged["runs"] += document.get("runs", [])
         for condition in document.get("conditions", []):
             if condition not in merged["conditions"]:
@@ -889,7 +1153,40 @@ def cost_text(record_or_total, partial=False):
     return dollars(record_or_total) + ("+" if partial else "")
 
 
-def build_report(documents):
+def questions_table(runs):
+    """Per tool: calls, answer characters and the tokens they are estimated to take."""
+    total = {tool: {"calls": 0, "chars": 0} for tool in KNOWLEDGE_TOOLS}
+    for record in runs:
+        for tool, numbers in (record.get("questions") or {}).items():
+            if tool in total:
+                total[tool]["calls"] += numbers.get("calls", 0)
+                total[tool]["chars"] += numbers.get("chars", 0)
+    lines = [
+        "## Questions used",
+        "",
+        (
+            "From the runtime's event stream in the cases with the knowledge base. "
+            "Tokens are an estimate: answer characters divided by 4."
+        ),
+        "",
+        "| Tool | Calls | Answer characters | Estimated tokens |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for tool in KNOWLEDGE_TOOLS:
+        n = total[tool]
+        lines.append(
+            f"| {tool} | {n['calls']} | {format(n['chars'], ',')} "
+            f"| {format(n['chars'] // 4, ',')} |"
+        )
+    calls = sum(n["calls"] for n in total.values())
+    chars = sum(n["chars"] for n in total.values())
+    lines.append(
+        f"| All | {calls} | {format(chars, ',')} | {format(chars // 4, ',')} |"
+    )
+    return lines
+
+
+def build_report(documents, baseline_run=None, earlier_runs=()):
     """The Markdown report from one or more results documents."""
     document = merge_documents(documents)
     runs = document["runs"]
@@ -910,6 +1207,7 @@ def build_report(documents):
         if paired is not None
         else max((len(scored[c]) for c in present), default=0)
     )
+    case_count = document.get("case_count") or len(document.get("cases", []))
     lines = [
         "# Knowledge base backtest",
         "",
@@ -921,21 +1219,38 @@ def build_report(documents):
         f"n = {n}, single run. A difference of a few points is noise at this size.",
         "",
     ]
-    failed = [r for r in runs if r.get("exit_status") != 0]
-    if failed:
+    if baseline_run:
         lines += [
-            f"{len(failed)} run{'s' if len(failed) != 1 else ''} failed, so there is no verdict.",
+            f"The run without the knowledge base is the kept result of workflow run {baseline_run}.",
             "",
         ]
-    elif paired is not None:
+    if earlier_runs:
         lines += [
-            verdict(
-                mean(r["f1"] for r in scored["with"]),
-                mean(r["f1"] for r in scored["without"]),
-                n,
-            ),
+            "Earlier paid runs on these same cases (repeated runs tune towards them): "
+            + ", ".join(str(r) for r in earlier_runs)
+            + ".",
             "",
         ]
+    lines += [
+        (
+            "The target repo's own AGENTS.md and CLAUDE.md, if it has them, are loaded "
+            "by the runtime in both conditions alike."
+        ),
+        "",
+    ]
+    models = {
+        c: {m for r in by_condition[c] for m in r.get("models", [])} for c in present
+    }
+    if len(present) == 2 and models["with"] != models["without"]:
+        lines += [
+            "The two conditions ran on different model IDs, so there is no verdict.",
+            "",
+        ]
+    elif len(present) == 2 and document.get("stopped"):
+        lines += ["No verdict: the spending limit stopped the run.", ""]
+    elif len(present) == 2:
+        _, sentence = pass_mark(scored["with"], scored["without"], case_count)
+        lines += [sentence, ""]
     else:
         lines += ["Only one condition was run, so there is nothing to compare.", ""]
     if document.get("stopped"):
@@ -973,6 +1288,15 @@ def build_report(documents):
             f"| {tokens_text(sum(known_out) if known_out else None)} "
             f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} |"
         )
+    lines += [
+        "",
+        (
+            "Input tokens are the usage totals `keeplane usage` reports for each case, "
+            "including cache reads and writes."
+        ),
+    ]
+    if by_condition["with"]:
+        lines += [""] + questions_table(by_condition["with"])
     build = document.get("build")
     if build:
         lines += [
@@ -980,10 +1304,10 @@ def build_report(documents):
             "## Knowledge base build",
             "",
             (
-                f"The model's tokens to write the knowledge base once: "
+                f"The model's tokens to write the overview once: "
                 f"{tokens_text(build.get('input_tokens'))} input, "
                 f"{tokens_text(build.get('output_tokens'))} output, estimated cost "
-                f"{cost_text(build.get('cost_usd'))}. It is not part of the per-case totals above."
+                f"{cost_text(build.get('cost_usd'))}. It is not part of the totals or the pass mark."
             ),
         ]
     lines += ["", "## Per case", ""]
@@ -1011,16 +1335,24 @@ def build_report(documents):
             f"| {cost} | {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
             f"| {answer} |"
         )
+    lines += ["", "## Requirements", ""]
+    lines += [
+        (
+            "The text the model got for each case, after stripping, so you can judge "
+            "whether it is too thin or gives the answer away."
+        ),
+        "",
+    ]
+    for case in sorted(document.get("cases", []), key=lambda c: -c["pr"]):
+        lines.append(f"- #{case['pr']}: {case.get('requirement', '')}")
     lines += [
         "",
         (
             "Scores compare the files the model named (at most 15) with the files the "
-            "change modified or added (not tests, docs, workflows or Markdown). A case "
+            "change modified or added that the rule scores. A case "
             "with no readable answer scores 0. Costs are estimates from the list price "
             f"of {document.get('price_list_date')} (tokens times list price, never a "
-            "bill); a trailing + means some runs had no cost. Tokens come from "
-            "`keeplane usage`, so they are the model's own and may include "
-            "retries."
+            "bill); a trailing + means some runs had no cost."
         ),
         "",
     ]
@@ -1072,6 +1404,189 @@ def build_usage(before, after, prices):
     }
 
 
+def expected_cost(prices, model, cases):
+    """Dollars one condition's cases are expected to cost: an estimate."""
+    cost = prices.cost(
+        model, EXPECTED_INPUT_TOKENS * cases, EXPECTED_OUTPUT_TOKENS * cases
+    )
+    if cost is None:
+        raise BacktestError(f"No list price for {model}.")
+    return cost
+
+
+def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
+    """Split one spending limit over the jobs that spend, and state the expected cost.
+
+    The knowledge base build gets a fixed reserve; the with job and, when the
+    baseline is not reused, the without job split the rest equally (rounded
+    down to the cent, so the shares never add up to more than the limit).
+    """
+    try:
+        total = Decimal(str(total))
+    except ArithmeticError:
+        raise BacktestError("The spending limit is a number of US dollars.") from None
+    if not total.is_finite() or total <= 0:
+        raise BacktestError("The spending limit must be more than zero.")
+    if total > MAX_TOTAL:
+        raise BacktestError(
+            f"The spending limit is at most {dollars(MAX_TOTAL)}; raising it is the owner's call."
+        )
+    if total <= BUILD_RESERVE:
+        raise BacktestError(
+            f"The spending limit must be more than the {dollars(BUILD_RESERVE)} "
+            "kept for building the knowledge base."
+        )
+    conditions = ["with"] if reuse_baseline else ["with", "without"]
+    share = ((total - BUILD_RESERVE) / len(conditions)).quantize(
+        Decimal("0.01"), rounding=ROUND_DOWN
+    )
+    per_condition = expected_cost(prices, model, cases)
+    if per_condition > share:
+        raise BacktestError(
+            f"One condition is expected to cost about {dollars(per_condition)} but "
+            f"its share of the limit is {dollars(share)}; the run could not finish."
+        )
+    expected = per_condition * len(conditions) + BUILD_RESERVE
+    return {
+        "limit": str(total),
+        "build_reserve": str(BUILD_RESERVE),
+        "job_share": str(share),
+        "conditions": conditions,
+        "expected_cost": str(expected.quantize(Decimal("0.01"))),
+        "expected_per_condition": str(per_condition.quantize(Decimal("0.01"))),
+    }
+
+
+def run_plan(options):
+    if options.max_total_usd is None or not options.model:
+        raise BacktestError("--plan needs --max-total-usd and --model.")
+    plan = plan_budget(
+        options.max_total_usd,
+        options.reuse_baseline,
+        Prices(options.price_list),
+        options.model,
+        options.case_count,
+    )
+    return json.dumps(plan)
+
+
+# The kept run without the knowledge base.
+
+SETTINGS_FILES = ("opencode_adapter.py", "instructions.py", "coding.py")
+
+
+def settings_hash(cli_dir=None):
+    """A hash of the code that writes the runtime's settings and prompt text."""
+    cli_dir = Path(cli_dir or Path(__file__).resolve().parent)
+    digest = hashlib.sha256()
+    for name in SETTINGS_FILES:
+        try:
+            digest.update(name.encode() + b"\0" + (cli_dir / name).read_bytes())
+        except OSError:
+            raise BacktestError(
+                f"Could not read {name} for the settings hash."
+            ) from None
+    return digest.hexdigest()
+
+
+def prompt_hash(rule=None):
+    return hashlib.sha256(prompt_for("{requirement}", rule).encode()).hexdigest()
+
+
+def baseline_key(options, models):
+    """What must be equal for an earlier run without the knowledge base to be reused."""
+    document = read_cases(options.cases)
+    return {
+        "format": 1,
+        "model": options.model,
+        "resolved_models": sorted(models),
+        "cases_sha256": file_sha256(options.cases),
+        "prompt_sha256": prompt_hash(Rule.from_dict(document.get("rule"))),
+        "runtime_version": options.runtime_version,
+        "runtime_sha256": options.runtime_sha256,
+        "runtime_settings_sha256": settings_hash(),
+        "per_case_timeout": options.timeout,
+        "answer_limit": ANSWER_LIMIT,
+        "harness_commit": options.harness_commit,
+        "cutoff": document.get("cutoff_commit"),
+    }
+
+
+def complete_baseline(results, cases):
+    """The kept run must hold every case, all finished, none stopped."""
+    runs = results.get("runs", [])
+    if results.get("conditions") != ["without"] or results.get("stopped"):
+        raise BacktestError(
+            "The kept run is not a finished run without the knowledge base."
+        )
+    wanted = {c["pr"] for c in cases}
+    if {r.get("pr") for r in runs} != wanted or len(runs) != len(wanted):
+        raise BacktestError("The kept run does not hold every case once.")
+    if any(r.get("exit_status") != 0 or r.get("input_tokens") is None for r in runs):
+        raise BacktestError("The kept run has a failed or timed-out case.")
+    if results.get("case_count") != len(wanted):
+        raise BacktestError("The kept run is for a different number of cases.")
+
+
+def write_key(options):
+    """Write the key beside the results of the run without the knowledge base."""
+    results = json.loads((Path(options.out) / "results.json").read_text())
+    models = {m for r in results["runs"] for m in r.get("models", [])}
+    key = baseline_key(options, models)
+    path = Path(options.write_key)
+    path.write_text(json.dumps({"key": key, "run_id": options.run_id}, indent=2) + "\n")
+    return f"Wrote the baseline key to {path}."
+
+
+def check_baseline(options):
+    """Refuse a kept run whose key differs in any field, or that is incomplete."""
+    folder = Path(options.check_baseline)
+    try:
+        kept = json.loads((folder / "baseline-key.json").read_text())["key"]
+        results = json.loads((folder / "results.json").read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        raise BacktestError("The kept run has no readable key and results.") from None
+    expected = baseline_key(options, kept.get("resolved_models") or [])
+    differing = sorted(k for k in expected if kept.get(k) != expected[k])
+    if differing or not kept.get("resolved_models"):
+        raise BacktestError(
+            "The kept run does not match this run ("
+            + ", ".join(differing or ["resolved_models"])
+            + "); run without baseline_run to pay for a new one."
+        )
+    complete_baseline(results, read_cases(options.cases)["cases"])
+    return f"The kept run from workflow run {options.baseline_run or '?'} matches."
+
+
+def check_build_cost(options):
+    """The build's cost must be known and inside its reserve."""
+    build = build_usage(*options.build_usage, Prices(options.price_list))
+    reserve = Decimal(str(options.reserve))
+    if build["cost_usd"] is None:
+        raise BacktestError("The knowledge base build's cost could not be estimated.")
+    cost = Decimal(build["cost_usd"])
+    if cost > reserve:
+        raise BacktestError(
+            f"The knowledge base build cost {dollars(cost)}, over its reserve of {dollars(reserve)}."
+        )
+    return f"The build cost {dollars(cost)} of its {dollars(reserve)} reserve."
+
+
+def earlier_runs(files, cases_sha256, this_run):
+    """Run IDs of earlier key files for the same cases, oldest first."""
+    found = set()
+    for path in files:
+        try:
+            data = json.loads(Path(path).read_text())
+            if data["key"]["cases_sha256"] == cases_sha256 and str(
+                data["run_id"]
+            ) != str(this_run):
+                found.add(str(data["run_id"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return sorted(found, key=int)
+
+
 def run_report(options):
     if not options.report or not options.out:
         raise BacktestError("--report needs results files and --out.")
@@ -1086,10 +1601,13 @@ def run_report(options):
             *options.build_usage, Prices(options.price_list)
         )
     merged = merge_documents(documents)
+    earlier = earlier_runs(
+        options.earlier_keys, merged.get("cases_sha256"), options.run_id
+    )
     out = Path(options.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(merged, indent=2) + "\n")
-    text = build_report(documents)
+    text = build_report(documents, options.baseline_run, earlier)
     (out / "report.md").write_text(text)
     return text
 
@@ -1133,12 +1651,51 @@ def add_arguments(parser):
         help="The knowledge base for the with condition (built at the base commit)",
     )
     parser.add_argument(
+        "--index",
+        type=Path,
+        help="The index for the with condition (built at the base commit)",
+    )
+    parser.add_argument(
         "--condition", choices=("with", "without", "both"), default="both"
     )
     parser.add_argument(
         "--max-cost",
         type=Decimal,
-        help="Stop before the next case once the estimated cost in US dollars reaches this",
+        help="This job's share of the spending limit in US dollars (at most 15); "
+        "it stops before a case that could pass it",
+    )
+    parser.add_argument("--plan", action="store_true", help="Print the budget as JSON")
+    parser.add_argument(
+        "--max-total-usd", type=Decimal, help="--plan: the whole run's limit"
+    )
+    parser.add_argument(
+        "--reuse-baseline", action="store_true", help="--plan: no without job"
+    )
+    parser.add_argument("--case-count", type=int, default=CASE_COUNT)
+    parser.add_argument(
+        "--write-key",
+        type=Path,
+        metavar="FILE",
+        help="Write the baseline key (after the without run)",
+    )
+    parser.add_argument(
+        "--check-baseline",
+        type=Path,
+        metavar="DIR",
+        help="Check a downloaded kept run against this run's key",
+    )
+    parser.add_argument("--runtime-version")
+    parser.add_argument("--runtime-sha256")
+    parser.add_argument("--harness-commit")
+    parser.add_argument("--run-id", help="This workflow run's ID")
+    parser.add_argument(
+        "--baseline-run", help="The run whose without results are reused"
+    )
+    parser.add_argument("--earlier-keys", nargs="*", default=[], metavar="FILE")
+    parser.add_argument(
+        "--reserve",
+        type=Decimal,
+        help="--build-usage: the build's reserve in US dollars",
     )
     parser.add_argument(
         "--repo",
@@ -1174,6 +1731,20 @@ DEFAULTS = {
     "model": None,
     "out": None,
     "knowledge": None,
+    "index": None,
+    "plan": False,
+    "max_total_usd": None,
+    "reuse_baseline": False,
+    "case_count": CASE_COUNT,
+    "write_key": None,
+    "check_baseline": None,
+    "runtime_version": None,
+    "runtime_sha256": None,
+    "harness_commit": None,
+    "run_id": None,
+    "baseline_run": None,
+    "earlier_keys": [],
+    "reserve": None,
     "condition": "both",
     "max_cost": None,
     "repo": None,
@@ -1197,8 +1768,9 @@ def with_defaults(args):
     values.update({k: v for k, v in vars(args).items() if k in DEFAULTS})
     if values["repo"] is None:
         values["repo"] = Path.cwd()
-    if values["max_cost"] is not None:
-        values["max_cost"] = Decimal(str(values["max_cost"]))
+    for name in ("max_cost", "max_total_usd", "reserve"):
+        if values[name] is not None:
+            values[name] = Decimal(str(values[name]))
     return argparse.Namespace(**values)
 
 
@@ -1219,6 +1791,14 @@ def run(args):
     try:
         if options.usage_snapshot:
             return run_snapshot(options)
+        if options.plan:
+            return run_plan(options)
+        if options.write_key:
+            return write_key(options)
+        if options.check_baseline:
+            return check_baseline(options)
+        if options.build_usage and options.reserve is not None and not options.report:
+            return check_build_cost(options)
         if options.report:
             return run_report(options)
         return run_backtest(options)

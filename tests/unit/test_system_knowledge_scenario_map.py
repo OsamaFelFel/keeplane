@@ -14,26 +14,36 @@ TESTS = Path(__file__).resolve().parents[1]
 MAP = TESTS / "e2e/system-knowledge-cases.md"
 CASE_FILE = TESTS / "unit/knowledge-backtest-cases.md"
 SCENARIOS = {
-    ("K1", "Build the knowledge base for a repo"),
+    ("K1", "Build the reviewed knowledge"),
+    ("K1", "Conventions come from the repo's own files"),
+    ("K1", "Rules are written by people"),
     ("K1", "The team reviews it like any change"),
-    ("K1", "Rebuild after the code changes"),
-    ("K1", "Summaries are written only by an allowed model"),
-    ("K2", "The standard layout"),
+    ("K1", "The overview is written only by an allowed model"),
+    ("K1", "No long summaries and no guessed flows"),
+    ("K2", "Build the index from a commit"),
+    ("K2", "What the index holds"),
+    ("K2", "Wiring outside the code is read"),
+    ("K2", "A document older than its code"),
+    ("K2", "The index is not committed"),
+    ("K2", "Rebuild after the code changes"),
+    ("K2", "Languages"),
     ("K3", "A task in a repo with a knowledge base"),
-    ("K3", "Detail is loaded only when asked for"),
+    ("K3", "The questions it can ask"),
+    ("K3", "Answers stay short"),
+    ("K3", "The index is older than the code"),
     ("K3", "A repo with no knowledge base"),
-    ("K4", "Backtest against past changes"),
-    ("K4", "With and without the knowledge base"),
-    ("K4", "The knowledge base does not help"),
-    ("K5", "Code is the first source"),
-    ("K5", "Other sources are named, not built"),
+    ("K4", "Backtest on a large public repo"),
+    ("K4", "The pass mark is tokens at the same score"),
+    ("K4", "History comes only through the knowledge base"),
+    ("K4", "The run without the knowledge base is kept"),
+    ("K4", "Which parts were used"),
+    ("K4", "The cost is known before it is spent"),
+    ("K5", "The standard layout"),
+    ("K6", "Code is the first source"),
+    ("K6", "Other sources are named, not built"),
 }
-CASE_ID = re.compile(r"\b(?:KBT|KB|KNS)-\d+[a-z]?\b")
-CATALOGS = {
-    "KBT": TESTS / "unit/knowledge-backtest-cases.md",
-    "KB": TESTS / "unit/knowledge-build-cases.md",
-    "KNS": TESTS / "unit/knowledge-serve-cases.md",
-}
+CASE_ID = re.compile(r"\bKBT-\d+[a-z]?\b")
+CATALOGS = {"KBT": TESTS / "unit/knowledge-backtest-cases.md"}
 
 
 def rows():
@@ -76,8 +86,13 @@ def test_every_named_case_is_in_its_own_catalog_and_has_tests():
                     assert hasattr(getattr(backtest_tests, owner), method), test
 
 
-def test_k4_is_proven_here():
-    proven = {
-        name for story, name, proof in rows() if story == "K4" and CASE_ID.search(proof)
-    }
-    assert len(proven) == 3
+def test_every_k4_scenario_is_proven_here_and_the_rest_wait_for_their_tasks():
+    for story, name, proof in rows():
+        assert story == "K4" or proof.startswith("Not proven yet:"), name
+        assert (story == "K4") == bool(CASE_ID.search(proof)), name
+
+
+def test_every_backtest_case_is_named_by_a_scenario_or_a_test():
+    catalog = CASE_FILE.read_text()
+    ids = set(re.findall(r"^\| (KBT-\d+) ", catalog, re.MULTILINE))
+    assert ids == set(CASES)

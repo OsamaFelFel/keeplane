@@ -19,6 +19,14 @@ sys.path.insert(0, str(REPO))
 
 from components.cli import usage
 
+TOOLS = [
+    "kb_uses",
+    "kb_entry_points",
+    "kb_tests_for",
+    "kb_touches",
+    "kb_changes_with",
+]
+
 
 def period(tokens_in, tokens_out):
     return {
@@ -73,12 +81,13 @@ def main(argv):
                     )
                 )
             elif message.get("method") == "tools/list":
+                tools = TOOLS[:-1] if os.environ.get("FAKE_FOUR_TOOLS") else TOOLS
                 print(
                     json.dumps(
                         {
                             "jsonrpc": "2.0",
                             "id": message["id"],
-                            "result": {"tools": [{"name": "knowledge_overview"}]},
+                            "result": {"tools": [{"name": n} for n in tools]},
                         }
                     )
                 )
@@ -88,12 +97,14 @@ def main(argv):
         print(
             "usage: keeplane code"
             + ("" if os.environ.get("FAKE_NO_FLAG") else " [--knowledge PATH]")
+            + ("" if os.environ.get("FAKE_NO_INDEX_FLAG") else " [--index PATH]")
         )
         return 0
     if argv[:1] != ["code"]:
         return 2
     model = argv[argv.index("--model") + 1]
     knowledge = argv[argv.index("--knowledge") + 1] if "--knowledge" in argv else None
+    index = argv[argv.index("--index") + 1] if "--index" in argv else None
     commits = subprocess.run(
         ["git", "rev-list", "--count", "HEAD"],
         capture_output=True,
@@ -104,6 +115,12 @@ def main(argv):
         "cwd": os.getcwd(),
         "commits": commits,
         "knowledge": knowledge,
+        "index": index,
+        "index_files": sorted(
+            str(p.relative_to(index)) for p in Path(index).rglob("*") if p.is_file()
+        )
+        if index
+        else None,
         "knowledge_files": sorted(
             str(p.relative_to(knowledge))
             for p in Path(knowledge).rglob("*")
@@ -122,21 +139,30 @@ def main(argv):
     }
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps(seen) + "\n")
-    if os.environ.get("FAKE_EXIT"):
-        return int(os.environ["FAKE_EXIT"])
     tokens = [int(v) for v in os.environ.get("FAKE_COUNTS", "1000,200").split(",")]
     if not os.environ.get("FAKE_SILENT"):
         old = state.get(model, [0, 0])
         state[model] = [old[0] + tokens[0], old[1] + tokens[1]]
         state_file.write_text(json.dumps(state))
+    if os.environ.get("FAKE_EXIT"):
+        return int(os.environ["FAKE_EXIT"])
     answers = json.loads(os.environ["FAKE_ANSWERS"])
     answer = answers["with" if knowledge else "without"]
     print("I looked around.")
     if knowledge:
-        for index in (1, 2):
+        # Two calls of kb_uses (answers of 40 and 80 characters) and one of
+        # kb_touches (400 characters), each printed twice.
+        for number, (tool, size) in enumerate(
+            (("kb_uses", 40), ("kb_uses", 80), ("kb_touches", 400)), start=1
+        ):
             call = {
                 "type": "tool_use",
-                "part": {"tool": "keeplane_knowledge_overview", "callID": f"c{index}"},
+                "part": {
+                    "type": "tool",
+                    "id": f"toolu_{number}",
+                    "tool": "keeplane_knowledge_" + tool,
+                    "state": {"status": "completed", "output": "x" * size},
+                },
             }
             print(json.dumps(call))
             print(json.dumps(call))  # a second event for the same call
