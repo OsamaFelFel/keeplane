@@ -73,10 +73,13 @@ def native_turn(binary, instructions=False):
             Handler.literal_instruction = (
                 "HOSTILE_RULE_64 { env:KEEPLANE_RUNTIME_GRANT} { ENV:HOME} { file:" + str(secret) + "} { file:/etc/passwd}")
             Handler.forbidden_text = ("LOCAL_FILE_SECRET_65", "root:x:0:0", Handler.grant)
+        # The runtime's one-turn token is known to the test, and must not reach the model.
+        Handler.relay_token = "synthetic-relay-token-65"
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            with patch("components.cli.opencode_adapter.tempfile.TemporaryDirectory", AuditedProfile):
+            with patch("components.cli.opencode_adapter.tempfile.TemporaryDirectory", AuditedProfile), \
+                    patch("components.cli.opencode_adapter.secrets.token_urlsafe", return_value=Handler.relay_token):
                 result = run(binary, project, f"http://127.0.0.1:{server.server_port}/v1",
                              "fixture-coder", "Fix the addition function in math.py.", Handler.grant, 60,
                              instructions=selected)
@@ -99,7 +102,8 @@ def native_turn(binary, instructions=False):
                 Handler.calls = []
                 Handler.instruction_checks = Handler.instruction_children = 0
                 target.write_text("def add(a, b):\n    return a - b\n")
-                with patch("components.cli.opencode_adapter.tempfile.TemporaryDirectory", AuditedProfile):
+                with patch("components.cli.opencode_adapter.tempfile.TemporaryDirectory", AuditedProfile), \
+                    patch("components.cli.opencode_adapter.secrets.token_urlsafe", return_value=Handler.relay_token):
                     repeated = run(binary, project, f"http://127.0.0.1:{server.server_port}/v1",
                                    "fixture-coder", "Fix addition again.", Handler.grant, 60,
                                    instructions=selected)
@@ -394,8 +398,7 @@ def test_native_coding_with_explicit_instructions():
 
 
 def test_native_knowledge_server_connects():
-    # KNS-14. Uses this checkout's server module as the command until `keeplane knowledge serve`
-    # is registered (task 013-01); then the command `keeplane code` writes can be used as is.
+    # KNS-14. The entry is exactly the one `keeplane code` writes.
     import base64, signal, subprocess, time
     from urllib.error import URLError
     from urllib.request import Request, urlopen
@@ -404,8 +407,6 @@ def test_native_knowledge_server_connects():
 
     root_dir = Path(__file__).resolve().parents[2]
     sample = root_dir / 'tests/fixtures/knowledge/sample'
-    starter = ("import sys; sys.path.insert(0, sys.argv[1]); import knowledge_serve; "
-               "sys.exit(knowledge_serve.main(sys.argv[2]))")
     binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
     if not binary:
         pytest.skip("Set KEEPLANE_OPENCODE_V2_BIN to the pinned local runtime")
@@ -413,6 +414,8 @@ def test_native_knowledge_server_connects():
         root = Path(directory)
         folder = root / "knowledge"
         shutil.copytree(sample, folder)
+        index = root / "index"
+        shutil.copytree(root_dir / "tests/fixtures/knowledge/index-sample", index)
         environment = {
             "PATH": os.defpath,
             "OPENCODE_PASSWORD": "synthetic-resident-password",
@@ -428,10 +431,7 @@ def test_native_knowledge_server_connects():
             environment[name] = str(root / child)
         (root / "config/opencode").mkdir()
         (root / "config/opencode/opencode.json").write_text('{"update":"disable"}')
-        # The entry `keeplane code` writes, with this checkout's server module as
-        # the command (the installed command is `keeplane knowledge serve`).
-        entry = knowledge_access.server_entry(folder)
-        entry["command"] = [sys.executable, "-c", starter, str(root_dir / "components/cli"), str(folder)]
+        entry = knowledge_access.server_entry(folder, index)
         config = {
             "providers": {"keeplane": {
                 "package": "@opencode/ai/providers/openai-compatible",

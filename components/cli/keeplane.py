@@ -2,7 +2,6 @@
 
 import argparse
 import importlib
-import inspect
 import json
 import subprocess
 import sys
@@ -24,6 +23,7 @@ if __package__:
         provider_keys,
         settings_file,
         sign_in_again,
+        substitution,
         usage,
     )
     from .credential_profile import ProfileError, default_path, opened, saved_server
@@ -44,6 +44,7 @@ else:
     import provider_keys
     import settings_file
     import sign_in_again
+    import substitution
     import usage
     from credential_profile import ProfileError, default_path, opened, saved_server
     from project_registration import register
@@ -144,10 +145,8 @@ def profile_path(given, *, create=False):
 
 
 def coding_knowledge(args):
-    """``knowledge=`` for coding.run once it accepts it (task 013-02); nothing before."""
-    if "knowledge" in inspect.signature(coding.run).parameters:
-        return {"knowledge": args.knowledge}
-    return {}
+    """``knowledge=`` and ``index=`` for coding.run (Spec 013 K3)."""
+    return {"knowledge": args.knowledge, "index": args.index}
 
 
 def knowledge_signed_in(args):
@@ -165,10 +164,6 @@ def knowledge_command(args):
         return knowledge_sources.listing()
     if args.knowledge_action == "build":
         return knowledge_build_command(args)
-    if args.knowledge_action == "backtest" and args.condition != "without" \
-            and args.knowledge is None:
-        print("--knowledge is needed with --condition with or both.", file=sys.stderr)
-        raise SystemExit(2)
     if args.knowledge_action in ("serve", "backtest"):
         return lazy_knowledge(args)
     raise ValueError("Choose a knowledge command")
@@ -198,17 +193,20 @@ def knowledge_build_command(args):
     directory = args.directory.expanduser().resolve()
     folder = (args.knowledge.expanduser() if args.knowledge
               else Path(knowledge_map.repo_root(directory)) / "docs" / "knowledge")
+    index = args.index.expanduser() if args.index else None
     notify = lambda message: print(message, file=sys.stderr)  # noqa: E731
     if args.dry_run:
         result = knowledge_build.build(directory, folder, dry_run=True,
-                                       rules_pointer=args.rules_pointer, ref=args.commit)
+                                       rules_pointer=args.rules_pointer, ref=args.commit,
+                                       index_dir=index)
     else:
         with knowledge_model.connected(args.profile, args.project, args.name, args.model,
                                        args.gateway, directory, notify) as (client, report):
             try:
                 result = knowledge_build.build(directory, folder, client.complete,
                                                client.model, False, notify,
-                                               rules_pointer=args.rules_pointer, ref=args.commit)
+                                               rules_pointer=args.rules_pointer, ref=args.commit,
+                                               index_dir=index)
             finally:
                 # ADR 029: usage counted so far is reported, even if the build stopped.
                 print(report(), end="", file=sys.stderr)
@@ -259,24 +257,29 @@ def main():
     code.add_argument("--instructions", action="append", default=[], type=Path)
     code.add_argument("--knowledge", type=Path, metavar="PATH",
                       help="Default: docs/knowledge in the repo, when it has one")
+    code.add_argument("--index", type=Path, metavar="PATH",
+                      help="Default: keeplane/index in the clone's Git folder")
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("prompt")
     knowledge = commands.add_parser(
         "knowledge", help="Build and keep a knowledge base for this repo",
-        description="Write what Keeplane knows about this system as Markdown in Git.")
+        description="Reviewed knowledge in Git, and an index of facts the model can ask.")
     knowledge_commands = knowledge.add_subparsers(dest="knowledge_action", required=True)
     knowledge_build_parser = knowledge_commands.add_parser(
-        "build", help="Write or update the knowledge base",
-        description="Map the repo's tracked files, then have a model summarise each "
-                    "component that changed and write the main flows. Review the "
-                    "result as an ordinary Git change.")
+        "build", help="Build the index and write the reviewed knowledge",
+        description="Build the index of facts from one commit (no model), then write "
+                    "the reviewed knowledge folder: the components and the conventions "
+                    "from the repo's files, and one model call for the overview. "
+                    "Review the result as an ordinary Git change.")
     knowledge_build_parser.add_argument("--knowledge", type=Path, metavar="PATH",
                                         help="Default: docs/knowledge in the repo")
+    knowledge_build_parser.add_argument("--index", type=Path, metavar="PATH",
+                                        help="Default: keeplane/index in the clone's Git folder")
     knowledge_build_parser.add_argument("--model", help="Default: your `keeplane use` "
                                         "choice, then the model Keeplane picks for this project")
     knowledge_build_parser.add_argument("--dry-run", action="store_true", help=(
-        "Write the map and layout only; call no model and need no sign-in"))
+        "Build the index and the files that need no model; call no model and need no sign-in"))
     knowledge_build_parser.add_argument("--commit", default="HEAD", metavar="REF", help=(
         "Build from the files at this commit, read from Git, not the working folder"))
     knowledge_build_parser.add_argument("--rules-pointer", action="store_true", help=(
@@ -289,24 +292,25 @@ def main():
     knowledge_build_parser.add_argument("--directory", type=Path, default=Path.cwd())
     knowledge_commands.add_parser("sources", help="List where knowledge can come from")
     serve = knowledge_commands.add_parser(
-        "serve", help="Serve the knowledge base to a coding runtime (read-only)")
+        "serve", help="Answer the model's five questions from the index (read-only)")
     serve.add_argument("--knowledge", type=Path, metavar="PATH", required=True,
-                       help="The knowledge base folder to serve")
+                       help="The reviewed knowledge folder")
+    serve.add_argument("--index", type=Path, metavar="PATH", required=True,
+                       help="The index folder")
     backtest = knowledge_commands.add_parser(
-        "backtest", help="Score the knowledge base against past changes")
-    backtest.add_argument("--cases", type=Path, metavar="FILE", required=True,
-                          help="The cases file")
-    backtest.add_argument("--model", required=True, help="The gateway model to score")
-    backtest.add_argument("--out", type=Path, metavar="DIR", required=True,
-                          help="Where to write the report")
-    backtest.add_argument("--knowledge", type=Path, metavar="PATH",
-                          help="The knowledge base folder; required with "
-                               "--condition with or both")
-    backtest.add_argument("--condition", choices=("with", "without", "both"),
-                          default="both")
-    backtest.add_argument("--max-cost", type=float, metavar="USD",
-                          help="Stop before the next case once the estimated cost reaches this")
-    backtest.add_argument("--profile", help="Default: ~/.config/keeplane/account")
+        "backtest", help="Score the knowledge base against past changes",
+        description="Run the backtest. Its options are the backtest module's own.")
+    # The module owns its options, so the two cannot drift; it is loaded only
+    # when this command is the one asked for (`keeplane knowledge backtest ...`).
+    if getattr(sys, "argv", [])[1:3] == ["knowledge", "backtest"]:
+        try:
+            module = importlib.import_module(
+                ".knowledge_backtest" if __package__ else "knowledge_backtest",
+                __package__ or None)
+            module.add_arguments(backtest)
+        except (ImportError, AttributeError):
+            print("This command isn't available yet.", file=sys.stderr)
+            raise SystemExit(2) from None
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")
     key_commands = keys.add_subparsers(dest="key_action", required=True)
     key_list = key_commands.add_parser("list", help="List allowed models and your saved key status")
@@ -470,6 +474,10 @@ def main():
     except KeyboardInterrupt:
         print("Cancelled.", file=sys.stderr)
         return 130
+    except substitution.Refused as error:
+        # The runtime would expand `{env:` or `{file:` in this text: say which.
+        print(str(error), file=sys.stderr)
+        return 1
     except (ValueError, TypeError, OSError):
         print("Cannot complete this Keeplane command securely.", file=sys.stderr)
         return 1

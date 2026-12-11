@@ -28,7 +28,7 @@
 | Read the experimental allowed-model catalog | [Runtime catalog](guide/runtime-catalog.md) |
 | Measure real models on small coding tasks (tests passed, tokens, cost, time) | [Real task set](guide/real-task-set.md) |
 | Score a repo's knowledge base against 20 past DolphinScheduler changes, with and without it | [Knowledge base backtest](guide/knowledge-backtest.md) |
-| Build a knowledge base for your repo: map, component summaries and flows as Markdown in Git | [Knowledge base](guide/knowledge-base.md) |
+| Build a knowledge base for your repo: a short reviewed overview in Git and an index the model can ask | [Knowledge base](guide/knowledge-base.md) |
 | See your own tokens and estimated cost per model | [`keeplane usage`](guide/cli-usage.md) |
 | Report and read a developer's own token usage per model | [Usage API](guide/runtime-catalog.md#report-and-read-your-own-usage), [how usage is kept](architecture/developer-usage.md) |
 | Test internal gateway policy decisions | [Runtime authorization](architecture/runtime-authorization.md) |

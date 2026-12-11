@@ -19,6 +19,10 @@ REFUSED = (
 )
 
 
+class Refused(ValueError):
+    """Text the runtime would expand was refused; the message is for the developer."""
+
+
 def contains(text):
     return isinstance(text, str) and SUBSTITUTION.search(text) is not None
 
@@ -35,7 +39,7 @@ def neutralise(text):
 def refuse(value, what):
     """Return `value`, or refuse it when it holds a sequence the runtime expands."""
     if contains(str(value)):
-        raise ValueError(REFUSED.format(what=what))
+        raise Refused(REFUSED.format(what=what))
     return value
 
 
@@ -62,7 +66,7 @@ def check_settings_text(config):
     if any(contains(text) for text in strings(config)) or contains(
         json.dumps(config, ensure_ascii=False)
     ):
-        raise ValueError(
+        raise Refused(
             "Runtime settings hold {env: or {file:, which the coding runtime "
             "would expand, so nothing was sent."
         )

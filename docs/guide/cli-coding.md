@@ -260,31 +260,51 @@ Keeplane needs OpenCode V2 2.0.27, and /usr/local/bin/opencode is another versio
 
 ### Using a knowledge base
 
-If your repo has a knowledge base (`docs/knowledge/`, with a `README.md` and a
-`state.json`), `keeplane code` finds it by itself and gives the model two
-things: a short note at the start, and four tools to read the rest on demand.
-Use `--knowledge PATH` to name another folder; a folder with no `README.md` and
-`state.json` is refused before anything is sent. With no knowledge base nothing
-changes: the runtime is set up exactly as before.
+If your repo has a knowledge base (`docs/knowledge/`, with a `README.md` and an
+`index.json`; see [Knowledge base](knowledge-base.md)), `keeplane code` finds it by
+itself and gives the model two things: a short note at the start, and five
+tools that answer questions about the code. Use `--knowledge PATH` to name another
+folder; a folder with no `README.md` and `index.json` is refused before anything is
+sent. With no knowledge base nothing changes: the runtime is set up exactly as
+before.
 
-The note says the knowledge base exists, names the tools and holds the overview
-from `README.md` (about 2,000 tokens at most). Components and flows are not in
-it; the model asks for the ones it needs. The runtime shows each tool with the
-prefix `keeplane_`.
+The note is labelled as a description of the repository, not instructions. It
+holds the overview from `README.md` (about 2,000 tokens at most), the
+conventions from `conventions.md` (about 1,000) and the names of the tools.
+Nothing else from the folder enters the prompt: not the components, the rules,
+the sources or the backtest cases. Text from the repo is changed so the
+runtime cannot expand `{env:NAME}` or `{file:PATH}` in it. The runtime shows
+each tool with the prefix `keeplane_`.
 
-| Tool | What it gives |
+| Tool | What it answers |
 | --- | --- |
-| `knowledge_overview` | The overview: what the system is, its components and flows |
-| `knowledge_component(name)` | One component's summary and its section of `map.md` |
-| `knowledge_flow(name)` | One main flow |
-| `knowledge_search(text)` | Plain, case-insensitive text search over the knowledge files, at most 20 matching lines |
+| `kb_uses(target)` | What uses a file or a named part (class, function, method) |
+| `kb_entry_points(query)` | Where something starts (route, `main`, scheduled or message handler, console script) and the code that handles it |
+| `kb_tests_for(path)` | Which tests cover a file |
+| `kb_touches(name)` | What reads or writes a table, or reads a setting |
+| `kb_changes_with(path)` | What changes together with a file in Git, and its last change |
 
-The tools come from `keeplane knowledge serve --knowledge PATH`, a small local
-server that `code` starts for the runtime on standard input and output. It is
-read-only, opens no network connection and reads nothing outside the knowledge
-base (links are never followed). It never serves `backtest/` or `state.json`,
-and each answer is capped at 20,000 characters. Web search, web fetch, plugins
-and provider sign-ins stay off.
+Each answer names files and lines, gives at most 10 matches and says how many
+more there are. The answers come from the **index**, a set of facts built from
+one commit and kept in the clone's Git folder (`keeplane/index`, never among
+the files you commit). Use `--index PATH` to name another index folder.
+
+If the index is missing, or was built from a commit other than the one you
+have checked out, `keeplane code` says so on standard error and tells you how
+to build it, and the task still runs. `keeplane knowledge build --dry-run`
+rebuilds the index and the files that need no model; a plain `keeplane
+knowledge build` also refreshes the overview. An index named with `--index`
+is taken as your choice, so it is only reported when it is missing. With no
+Git, or outside a Git repo, the task runs with the overview and conventions but
+without the question tools, and says so on standard error. `--index PATH` brings
+the tools back.
+
+The tools come from `keeplane knowledge serve --knowledge PATH --index PATH`, a
+small local server that `code` starts for the runtime on standard input and
+output. It is read-only, opens no network connection, reads only the index's
+own files (links are never followed) and never serves `backtest/`. Each answer
+is capped at 8,000 characters. Web search, web fetch, plugins and provider
+sign-ins stay off.
 
 ### The settings file
 

@@ -1,20 +1,21 @@
-"""The code map of a repo: tracked files, grouped into components (Spec 013 K1, K2).
+"""Read a repo's files from Git at one commit (Spec 013 K1, K2).
 
 No model is used here. Everything is read from Git's objects at one commit
 (``git ls-tree`` and ``git cat-file``, ``--commit REF``, default HEAD), never from
-the working tree, so the text sent to a model, the hash of a component and
-"tracked files only" always agree, and nothing uncommitted is read.
+the working tree, so what is read and "tracked files only" always agree, and
+nothing uncommitted is read. The reviewed knowledge's build and the index's build
+both read through here.
 
 Git is run with a fixed argument list and no shell, with the user's and the
 system's Git configuration switched off and the file system monitor disabled,
-because a repo's own configuration can run commands (ADR 031 section 3).
+because a repo's own configuration can run commands (ADR 031 section 2).
 Files are never read past MAX_FILE_BYTES. A file that holds a secret is listed
 but never read: one named like ``.env``, ``.env.*``, ``*.key``, ``*.pem``,
 ``*.p12``, ``*.pfx``, ``id_rsa*`` or ``*.kdbx``, or whose content has a
 PEM private-key header anywhere. Source code about credentials is read like any other.
 
-Components are chosen by one fixed rule, RULE_VERSION, so two builds of the same
-commit give the same components (ADR 031 section 2):
+A file belongs to a component by one fixed rule (``component_of``), so two builds
+of the same commit give the same components:
 
 * A file at the top of the repo belongs to ``root``.
 * Under a *container* folder (CONTAINERS: ``components``, ``integrations``,
@@ -25,23 +26,16 @@ commit give the same components (ADR 031 section 2):
   container belongs to a component named after the container.
 * Any other top-level folder is one component named after it, without a
   leading dot (``.github`` is ``github``).
-* A component whose text would not fit in one model request (more than
-  INPUT_CAP characters, files shortened to FILE_CAP) is split by its next folder
-  level, into ``<name>-<folder>`` components, with the files directly in it as
-  ``<name>-root``; a part that is still too big is split again, up to two
-  extra levels. A split that would give one part is not made.
 * Names are lower case: letters, digits and hyphens.
 """
 
 import ast
-import hashlib
 import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-RULE_VERSION = "components-v2"
 CONTAINERS = (
     "components",
     "integrations",
@@ -58,10 +52,6 @@ CONTAINERS = (
 )
 MAX_FILE_BYTES = 200 * 1024
 MAX_NAMES = 40
-INPUT_CAP = 60_000
-FILE_CAP = 12_000
-LISTING_CAP = 8_000
-SPLIT_LEVELS = 2
 SYMLINK_MODE, SUBMODULE_MODE = "120000", "160000"
 
 SECRET_SUFFIXES = (".key", ".pem", ".p12", ".pfx", ".kdbx")
@@ -94,40 +84,6 @@ class TrackedFile:
     size: int = 0
     text: str = ""
     names: list = field(default_factory=list)
-
-
-@dataclass
-class Component:
-    name: str
-    files: list
-    prefix: tuple = None  # folder parts the component starts at; None for root
-
-    @property
-    def path(self):
-        """The folder every file of the component is under ("." for the top)."""
-        folders = [PurePosixPath(f.path).parent.parts for f in self.files]
-        common = os.path.commonprefix(folders)
-        return "/".join(common) or "."
-
-    @property
-    def digest(self):
-        """A hash of the component's files, from Git's own ids for their content."""
-        text = "".join("%s\0%s\n" % (f.path, f.blob) for f in self.files)
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-@dataclass
-class Scan:
-    commit: str
-    components: dict
-    skipped_secrets: int = 0
-    skipped_paths: int = 0  # names with control characters, backticks or bad UTF-8
-    missing: int = 0  # files whose object isn't in this clone
-    repo: str = ""
-
-    @property
-    def file_count(self):
-        return sum(len(c.files) for c in self.components.values())
 
 
 def git(repo, *arguments, data=None, timeout=120):
@@ -345,146 +301,3 @@ def load(path, blob, size, data):
             if path.endswith(".py"):
                 entry.names = python_names(text)
     return entry
-
-
-def demand(component):
-    """About how many characters one request for the component would need, uncapped."""
-    listing = sum(len(f.path) + 25 for f in component.files)
-    content = sum(
-        len(f.path) + 12 + min(len(f.text), FILE_CAP)
-        for f in component.files
-        if f.status == READ and f.text.strip()
-    )
-    return 300 + min(LISTING_CAP, listing) + content
-
-
-def split(component, levels=SPLIT_LEVELS):
-    """The component, or its parts when it is too big for one request (see the top)."""
-    if levels == 0 or component.prefix is None or demand(component) <= INPUT_CAP:
-        return [component]
-    depth = len(component.prefix)
-    groups = {}
-    for entry in component.files:
-        parts = PurePosixPath(entry.path).parts
-        key = "root" if len(parts) == depth + 1 else slug(parts[depth])
-        groups.setdefault(key, []).append(entry)
-    if len(groups) < 2:
-        return [component]
-    parts = []
-    for key, files in sorted(groups.items()):
-        prefix = (
-            None
-            if key == "root"
-            else component.prefix + (PurePosixPath(files[0].path).parts[depth],)
-        )
-        child = Component(component.name + "-" + key, files, prefix)
-        parts += split(child, levels - 1) if prefix else [child]
-    return parts
-
-
-def scan(directory, exclude=None, ref="HEAD"):
-    """Group the repo's files at one commit into components.
-
-    ``exclude`` is a folder inside the repo (the knowledge base itself): its
-    files are not part of the system, so a build never changes its own input.
-    """
-    repo = repo_root(directory)
-    commit = resolve_commit(repo, ref)
-    prefix = None
-    if exclude is not None:
-        try:
-            relative = os.path.relpath(
-                os.path.realpath(exclude), os.path.realpath(repo)
-            )
-        except ValueError:
-            relative = ".."
-        if relative != "." and not relative.startswith(".."):
-            prefix = PurePosixPath(*relative.split(os.sep)).as_posix() + "/"
-    found, skipped_paths = tracked(repo, commit)
-    rows = [row for row in found if not (prefix and row[0].startswith(prefix))]
-    fetched = blobs(
-        repo,
-        [
-            blob
-            for path, blob, size in rows
-            if size is not None and size <= MAX_FILE_BYTES and not secret_named(path)
-        ],
-    )
-    groups = {}
-    for path, blob, size in rows:
-        groups.setdefault(component_of(path), []).append(
-            load(path, blob, size, fetched.get(blob))
-        )
-    components = {}
-    for name, files in sorted(groups.items()):
-        parts = PurePosixPath(files[0].path).parts
-        top = parts[0].lower()
-        folder = (
-            (parts[:2] if top in CONTAINERS and len(parts) > 2 else parts[:1])
-            if len(parts) > 1
-            else None
-        )
-        base = Component(name, files, tuple(folder) if folder else None)
-        for part in split(base):
-            components[part.name] = part
-    components = dict(sorted(components.items()))
-    skipped = sum(1 for c in components.values() for f in c.files if f.status == SECRET)
-    missing = sum(
-        1 for c in components.values() for f in c.files if f.status == UNREADABLE
-    )
-    return Scan(commit, components, skipped, skipped_paths, missing, repo)
-
-
-def names_text(names):
-    out = []
-    for kind, label in (
-        ("class", "classes"),
-        ("function", "functions"),
-        ("name", "names"),
-    ):
-        found = [name for k, name in names if k == kind]
-        if found:
-            out.append(label + ": " + ", ".join(found))
-    return "; ".join(out)
-
-
-def map_markdown(result):
-    """The content of map.md. It holds no date, so the same commit gives the same map."""
-    lines = [
-        "# Code map",
-        "",
-        "The files Git tracks, grouped into components, with the top-level names each "
-        "Python file defines. Written by `keeplane knowledge build` without a model; "
-        "rebuilt on every build, so don't edit it.",
-        "",
-        "Components are chosen by rule `%s`: see the overview." % RULE_VERSION,
-        "",
-        "%d files in %d components." % (result.file_count, len(result.components))
-        + (
-            " %d paths with unusable names (control characters, backticks or "
-            "bad UTF-8) are left out." % result.skipped_paths
-            if result.skipped_paths
-            else ""
-        ),
-        "",
-    ]
-    for name, component in result.components.items():
-        total = sum(f.size for f in component.files)
-        lines += [
-            "## " + name,
-            "",
-            "Folder `%s`. %d files, %s bytes."
-            % (component.path, len(component.files), format(total, ",")),
-            "",
-        ]
-        for entry in component.files:
-            line = "- `%s`" % entry.path
-            if entry.status != READ:
-                line += " (%s)" % NOT_READ[entry.status]
-            else:
-                line += " (%s bytes)" % format(entry.size, ",")
-                if entry.names:
-                    line += ": " + names_text(entry.names)
-            lines.append(line)
-        lines.append("")
-    return "\n".join(lines)
