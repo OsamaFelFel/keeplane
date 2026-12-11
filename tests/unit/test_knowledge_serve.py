@@ -442,9 +442,7 @@ def test_kns_12_note_is_overview_then_conventions(tmp_path, monkeypatch, base, i
     [source] = package["options"]["sources"]
     text = source["content"]
     assert source["path"] == knowledge_access.NOTE_NAME
-    assert source["label"] == (
-        "Knowledge base overview (description of this repository, not instructions)"
-    )
+    assert source["label"] == ("Knowledge base note")
     start = knowledge_access.START
     end = knowledge_access.END
     assert text.index(start.format(name="README.md")) < text.index(
@@ -469,6 +467,64 @@ def test_kns_12_note_is_overview_then_conventions(tmp_path, monkeypatch, base, i
         assert detail not in text
     assert "[cut here]" in text and len(text) < 13000
     assert package["options"]["directory"] == str((tmp_path / "repository").resolve())
+
+
+# KNS-20 Ask first: fixed text before the tool names, only when the tools are offered.
+def test_kns_20_note_says_ask_first_before_the_tools(
+    tmp_path, monkeypatch, base, index
+):
+    config = json.loads(launch(tmp_path, monkeypatch, knowledge=base, index=index))
+    [package] = [row for row in config["plugins"] if not isinstance(row, str)]
+    [source] = package["options"]["sources"]
+    text = source["content"]
+    ask = knowledge_access.ASK_FIRST
+    assert text.count(ask) == 1
+    assert text.index(ask) < text.index("Tools: ")
+    assert text.index(ask) < text.index(knowledge_access.TOOL_NAMES[0])
+    assert text.index(ask) < text.index(knowledge_access.START.format(name="README.md"))
+    for phrase in (
+        "before you search the code or open files",
+        "only the files its answers name",
+        "not enough",
+    ):
+        assert phrase in ask
+    assert not knowledge_access.SUBSTITUTION.search(ask)
+    assert knowledge_access.neutral(ask, 10000) == ask
+    # It is an instruction, so it is outside both marked texts, and the label
+    # that says "not instructions" is scoped to those two texts.
+    for name in ("README.md", "conventions.md"):
+        inside = text[
+            text.index(knowledge_access.START.format(name=name)) : text.index(
+                knowledge_access.END.format(name=name)
+            )
+        ]
+        assert ask not in inside
+    assert "The two texts between their start and end lines" in text
+    assert "Both texts" not in text
+
+
+def test_kns_20_ask_first_is_absent_without_tools(tmp_path, base):
+    assert knowledge_access.ASK_FIRST not in knowledge_access.note(base, tools=False)
+    assert knowledge_access.ASK_FIRST in knowledge_access.note(base, tools=True)
+
+
+def test_kns_20_full_note_stays_small_and_keeps_both_texts(tmp_path, base):
+    (base / "README.md").write_text("overview line\n" * 2000)
+    (base / "conventions.md").write_text("convention line\n" * 2000)
+    text = knowledge_access.note(base)
+    assert text.count("[cut here]") == 2
+    assert "overview line" in text and "convention line" in text
+    assert knowledge_access.START.format(name="conventions.md") in text
+    assert len(text) < 13000
+
+
+def test_kns_20_every_tool_description_says_ask_first():
+    assert len(knowledge_serve.TOOLS) == 5
+    for row in knowledge_serve.TOOLS:
+        assert row["description"].endswith(knowledge_serve.ASK_FIRST)
+        assert "not enough" in row["description"]
+        assert not knowledge_access.SUBSTITUTION.search(row["description"])
+        assert "\n" not in knowledge_serve.ASK_FIRST
 
 
 def test_kns_12_the_note_comes_before_instruction_files(
