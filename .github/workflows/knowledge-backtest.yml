@@ -188,7 +188,16 @@ jobs:
               echo "::error::Too many pull requests were needed to choose the cases"
               exit 1
             fi
-            gh api "repos/apache/dolphinscheduler/pulls/$number" --jq '{title: .title, body: .body}' > "$PULLS/$number.json"
+            if gh api "repos/apache/dolphinscheduler/pulls/$number" --jq '{title: ((.title // "") | .[0:300]), body: ((.body // "") | .[0:20000])}' > "$PULLS/$number.json" 2> "$CASES/fetch.err"; then
+              :
+            elif grep -q 'HTTP 404' "$CASES/fetch.err"; then
+              # The number is an issue, not a pull request: the selection drops that case.
+              echo '{"not_a_pull_request": true}' > "$PULLS/$number.json"
+            else
+              cat "$CASES/fetch.err"
+              echo "::error::The pull request text could not be fetched"
+              exit 1
+            fi
           done
           cat "$CASES/selection.log"
           {

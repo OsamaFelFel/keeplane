@@ -15,7 +15,8 @@ the pull request's title and description cleaned by rule
 from ``DIR/N.json`` (``{"title": ..., "body": ...}``). When a text is not there
 yet the script stops with status 3 and says which pull request it needs; the
 workflow fetches it (a failed fetch fails the plan) and runs it again. A case
-whose requirement is empty is dropped and the next one taken; drops are written
+whose requirement is empty, or whose number is not a pull request (GitHub
+answered 404), is dropped and the next one taken; any other failed fetch fails the plan; drops are written
 to the cases file, which also holds each title and description as fetched (so
 its hash covers them) and the pull request template's lines. It lists no scored
 files.
@@ -37,6 +38,16 @@ TEMPLATE_NAME = re.compile(
     r"(?:\.github/|docs/)?pull_request_template(?:\.md|\.txt)?\Z", re.IGNORECASE
 )
 NEEDS_EXIT = 3
+TITLE_LIMIT = kb.TITLE_LIMIT
+BODY_LIMIT = kb.BODY_LIMIT
+
+
+class NotAPull(Exception):
+    """The number in the commit subject is not a pull request (GitHub said 404)."""
+
+    def __init__(self, number):
+        super().__init__(f"{number} is not a pull request")
+        self.number = number
 
 
 class NeedPull(Exception):
@@ -52,18 +63,26 @@ def git(repo, *args):
 
 
 def read_pull(folder, number):
-    """``(title, body)`` of a fetched pull request; a missing file is NeedPull."""
+    """``(title, body)`` of a fetched pull request, cut at 300 and 20,000
+    characters before anything is cleaned or stored; a missing file is
+    NeedPull and a file marked ``not_a_pull_request`` is NotAPull."""
     path = Path(folder) / f"{number}.json"
     if not path.is_file():
         raise NeedPull(number)
     try:
         data = json.loads(path.read_text())
-        title, body = data["title"], data.get("body")
+        if data.get("not_a_pull_request") is True:
+            missing = True
+        else:
+            missing = False
+            title, body = data["title"], data.get("body")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise BacktestError(f"Pull request {number}'s text is not readable.") from None
+    if missing:
+        raise NotAPull(number)
     if not isinstance(title, str) or not (body is None or isinstance(body, str)):
         raise BacktestError(f"Pull request {number}'s text is not readable.")
-    return title, body or ""
+    return title[:TITLE_LIMIT], (body or "")[:BODY_LIMIT]
 
 
 def read_template(repo, commit):
@@ -115,7 +134,11 @@ def select_cases(repo, cutoff, pulls, rule=None, count=CASE_COUNT, template=()):
         if not rule.min_files <= len(files) <= rule.max_files:
             continue
         number = int(match.group(1))
-        title, body = pulls(number)
+        try:
+            title, body = pulls(number)
+        except NotAPull:
+            drops.append({"pr": number, "commit": sha, "reason": "not a pull request"})
+            continue
         requirement = kb.clean_requirement(title, body, template)
         if not requirement:
             drops.append({"pr": number, "commit": sha, "reason": "no text left"})

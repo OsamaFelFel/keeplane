@@ -28,21 +28,26 @@ limit you give it (at most $25).
 - **The requirement** is the pull request's title, then its description, as
   GitHub shows them for the case's PR number. The secret-free plan job fetches
   them from `api.github.com` with the workflow's own token (a failed fetch fails
-  the plan before anything is paid for); the model never reaches the network.
+  the plan before anything is paid for, except a number that is not a pull
+  request, which GitHub answers with 404: that case is dropped, the next one is
+  taken and the drop is recorded). A title is cut at 300 characters and a
+  description at 20,000 when read, before they are cleaned or stored; the model never reaches the network.
   The text is untrusted, so it is cleaned by rule, with no hand step:
-  - HTML comments, fenced code, images, check-list lines, headings, link targets
+  - HTML comments, fenced code (also when the fence is indented), images, check-list lines, headings (also underlined ones), link targets
     and the lines of DolphinScheduler's pull request template (read from the
     repo at the cutoff) are dropped; a link's text stays unless it is a path;
   - the rest is split into sentences (a wrapped line stays whole, each list item
     is its own) and every sentence that holds a file path is dropped: a word
-    with `/` between name characters, or ending in a scored extension or in
-    `.md`, `.json`, `.ts`, `.tsx`, `.js`, `.sh`, `.txt`, `.gradle` or `.kts`;
+    with `/` between name characters (so `and/or` counts), or holding a scored
+    extension or `.md`, `.json`, `.ts`, `.tsx`, `.js`, `.sh`, `.txt`, `.gradle`
+    or `.kts` followed by anything but a name character or the end of the word
+    (`Foo.java:120`, `"a.yaml"`, `Foo.java's`);
     bare web addresses are link targets and are dropped without the sentence;
   - `{env:` and `{file:` are neutralised, because the coding runtime would
     expand them;
   - the text is cut at a sentence end within 2,000 characters.
 
-  Class and method names stay. A title that loses every sentence leaves only
+  A title's trailing `(#N)` and leading `[...]` tags are dropped. Class and method names stay. A title that loses every sentence leaves only
   the description. The cases file holds each title and description as fetched,
   so its hash covers them, and the report prints every requirement in full,
   inert: in an indented code block, with HTML escaped and a zero-width space
@@ -119,8 +124,8 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 **Cost.** The plan job prints the expected cost and the limit before anything
 is paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one
 call of at most 800 tokens) and is stopped if it costs more. The jobs that run
-the cases split the rest equally, rounded down to 50 cents: with the default
-limit the with job and the without job each have $12.00; when the baseline is
+the cases split the rest equally, rounded down to the cent: with the default
+limit the with job and the without job each have $12.25; when the baseline is
 reused the with job keeps its half. The plan prices the expected cost from the
 last measured run: about $0.85 a case with the knowledge base and $1.24 without,
 as new input at list price with no cache reads (the constants

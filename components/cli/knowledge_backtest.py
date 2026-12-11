@@ -78,7 +78,9 @@ KNOWLEDGE_TOOLS = (
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
 NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
 BUILD_RESERVE = Decimal("0.50")  # the build is one call of at most 800 tokens
-SHARE_STEP = Decimal("0.50")  # a job's share is rounded down to this
+SHARE_STEP = Decimal("0.01")  # a job's share is rounded down to this (a cent)
+TITLE_LIMIT = 300  # characters of a fetched pull request title that are kept
+BODY_LIMIT = 20000  # characters of a fetched pull request description that are kept
 MARGIN = Decimal("1.25")  # a case may cost this much more than the dearest so far
 CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
 # What a case is expected to use, for the cost shown before the run: the
@@ -247,24 +249,33 @@ PATH_EXTENSIONS = (
     "kts",
 )
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-IMAGE = re.compile(r"!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])|<img\b[^>]*>?", re.IGNORECASE)
-FENCE = re.compile(r"^\s{0,3}(```+|~~~+)")
+# Every pattern that scans on from an opener is bounded, so a text of nothing
+# but openers is read in linear time.
+IMAGE = re.compile(
+    r"!\[[^\[\]]{0,300}\](?:\([^)]{0,500}\)|\[[^\[\]]{0,300}\])|<img\b[^>]{0,1000}>?",
+    re.IGNORECASE,
+)
+FENCE = re.compile(r"^\s*(```+|~~~+)")
+SETEXT = re.compile(r"^\s{0,3}(?:=+|-+)\s*$")
+TITLE_NUMBER = re.compile(r"\s*\(#\d+\)\s*\Z")
+TITLE_TAGS = re.compile(r"\A(?:\s*\[[^\[\]]{0,100}\])+\s*")
 CHECK_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*\[[ xX]?\]")
 HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
 LINK_DEFINITION = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*\S+")
-LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-REFERENCE_LINK = re.compile(r"\[([^\]]+)\]\[([^\]]*)\]")
-AUTOLINK = re.compile(r"<(?:[A-Za-z][A-Za-z0-9+.-]*:|www\.)[^>\s]*>")
-URL = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)\S+")
+LINK = re.compile(r"\[([^\[\]]{0,300})\]\([^)]{0,500}\)")
+REFERENCE_LINK = re.compile(r"\[([^\[\]]{1,300})\]\[([^\[\]]{0,300})\]")
+AUTOLINK = re.compile(r"<(?:[A-Za-z][A-Za-z0-9+.-]{0,20}:|www\.)[^>\s]{0,500}>")
+URL = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]{0,20}://|www\.)\S+")
 BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
 ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
-PATH_WORD = re.compile(r"[\w.-]+(?:/[\w.-]+)+")
+# A word is a path when it holds a ``/`` between name characters, or a listed
+# extension after a name character and before a non-name character or its end.
+PATH_WORD = re.compile(r"[\w.~-]/[\w.~-]")
 EXTENSION_WORD = re.compile(
-    r"[\w.-]*\.(?:" + "|".join(PATH_EXTENSIONS) + r")\Z", re.IGNORECASE
+    r"\w\.(?:" + "|".join(PATH_EXTENSIONS) + r")(?![\w-])", re.IGNORECASE
 )
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-WORD_EDGES = "()[]{}<>,;:!?\"'`*"
 
 
 def drop_comments_and_code(text):
@@ -330,10 +341,7 @@ def template_lines(template_text):
 
 
 def is_path_word(word):
-    word = word.strip(WORD_EDGES).rstrip(".,")
-    if not word:
-        return False
-    return bool(PATH_WORD.fullmatch(word) or EXTENSION_WORD.fullmatch(word))
+    return bool(PATH_WORD.search(word) or EXTENSION_WORD.search(word))
 
 
 def holds_path(sentence):
@@ -385,7 +393,10 @@ def clean_requirement(title, body, template=(), limit=REQUIREMENT_LIMIT):
     be empty.
     """
     template = {line_key(line) for line in template}
-    title_text = CONTROL.sub(" ", plain_line(title or ""))
+    title = TITLE_NUMBER.sub("", (title or "")[:TITLE_LIMIT])
+    title = TITLE_TAGS.sub("", title)
+    body = (body or "")[:BODY_LIMIT]
+    title_text = CONTROL.sub(" ", plain_line(title))
     kept = sentences(" ".join(title_text.split()))
     lines = []
     body_lines = drop_comments_and_code(body).split("\n")
@@ -394,6 +405,11 @@ def clean_requirement(title, body, template=(), limit=REQUIREMENT_LIMIT):
     }
     for line in body_lines:
         if CHECK_ITEM.match(line) or HEADING.match(line) or LINK_DEFINITION.match(line):
+            continue
+        if SETEXT.match(line):
+            # A heading's underline takes its text with it; alone it is a rule.
+            while lines and lines[-1].strip() and not BULLET.match(lines[-1]):
+                lines.pop()
             continue
         line = CONTROL.sub(" ", plain_line(line, labels))
         if line_key(line) in template:
@@ -1920,7 +1936,7 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
     """Split one spending limit over the jobs that spend, and state the expected cost.
 
     The knowledge base build gets a fixed reserve; the with job and the
-    without job split the rest equally (each half rounded down to 50 cents, so
+    without job split the rest equally (each half rounded down to the cent, so
     the shares never add up to more than the limit). When the baseline is
     reused the with job keeps its half.
     """

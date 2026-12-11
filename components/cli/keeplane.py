@@ -185,6 +185,10 @@ def lazy_knowledge(args):
     status = module.run(args)
     # `serve` talks on standard output itself: nothing of ours may be printed there.
     if isinstance(status, str) and args.knowledge_action != "serve":
+        # A report holds text from outside: every printed line starts with
+        # spaces, so no line of a job log can start with `::`.
+        if args.knowledge_action == "backtest" and status.startswith("# "):
+            status = module.indented(status)
         return status  # a report to print
     return status if type(status) is int else 0
 

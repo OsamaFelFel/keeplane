@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -49,10 +50,17 @@ CASES = {
         "RequirementTests.test_the_runtime_expansion_sequences_are_neutralised",
         "RequirementTests.test_the_text_is_cut_at_a_sentence_end_at_2000_characters",
         "RequirementTests.test_control_characters_go_and_the_prompt_neutralises_again",
+        "RequirementTests.test_every_way_a_file_path_can_appear_drops_its_sentence",
+        "RequirementTests.test_ordinary_words_and_version_numbers_are_not_paths",
+        "RequirementTests.test_indented_fences_and_setext_headings_go",
+        "RequirementTests.test_the_title_loses_its_pull_request_number_and_leading_tags",
+        "RequirementTests.test_a_text_of_nothing_but_openers_is_cleaned_in_linear_time",
+        "SelectionTests.test_the_fetched_text_is_cut_before_it_is_cleaned_or_stored",
     ],
     "KBT-04": [
         "SelectionTests.test_a_case_left_with_no_text_is_dropped_and_the_next_one_taken",
         "SelectionTests.test_a_fetch_that_has_not_happened_is_asked_for_and_a_bad_one_fails",
+        "SelectionTests.test_a_number_that_is_not_a_pull_request_is_dropped_and_the_next_taken",
         "SelectionTests.test_the_template_is_read_from_the_repo_at_the_cutoff",
         "RequirementTests.test_a_body_with_a_json_fence_and_bars_round_trips_through_the_cases_file",
         "WorkflowTests.test_the_plan_job_fetches_each_pull_requests_text_with_its_own_token",
@@ -123,6 +131,7 @@ CASES = {
         "ReportTests.test_every_printed_line_of_a_report_starts_with_spaces",
         "ReportTests.test_the_report_command_prints_the_report_indented",
         "WorkflowTests.test_the_report_is_printed_with_every_line_indented",
+        "ReportTests.test_keeplane_knowledge_backtest_prints_the_report_indented",
     ],
     "KBT-15": [
         "BaselineTests.test_a_matching_complete_baseline_is_accepted",
@@ -584,6 +593,29 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(done.returncode, sel.NEEDS_EXIT)
         self.assertEqual(done.stderr.strip(), "Needs pull request 10")
 
+    def test_the_fetched_text_is_cut_before_it_is_cleaned_or_stored(self):
+        (self.pulls / "95.json").write_text(
+            json.dumps({"title": "t" * 400, "body": "b" * 25000})
+        )
+        title, body = sel.read_pull(self.pulls, 95)
+        self.assertEqual((len(title), len(body)), (300, 20000))
+
+    def test_a_number_that_is_not_a_pull_request_is_dropped_and_the_next_taken(self):
+        def pulls(number):
+            if number == 7:
+                raise sel.NotAPull(number)
+            return PULLS[number]
+
+        cases, _, _, drops = select(self.repo, self.cutoff, pulls=pulls)
+        self.assertNotIn(7, [c["pr"] for c in cases])
+        self.assertIn(
+            {"pr": 7, "reason": "not a pull request"},
+            [{"pr": d["pr"], "reason": d["reason"]} for d in drops],
+        )
+        (self.pulls / "94.json").write_text('{"not_a_pull_request": true}')
+        with self.assertRaises(sel.NotAPull):
+            sel.read_pull(self.pulls, 94)
+
     def test_the_template_is_read_from_the_repo_at_the_cutoff(self):
         path, lines = sel.read_template(self.repo, self.cutoff)
         self.assertEqual(path, ".github/PULL_REQUEST_TEMPLATE.md")
@@ -662,7 +694,7 @@ class RequirementTests(unittest.TestCase):
         text = self.clean("[Fix-6][Core] Handle half a dozen cases", FILLED)
         self.assertEqual(
             text,
-            "[Fix-6][Core] Handle half a dozen cases close #12345. The master server "
+            "Handle half a dozen cases close #12345. The master server "
             "picks a worker group by name, so a typo leaves the task waiting for ever. "
             "This change makes `WorkerGroupUtils.checkExists` fail fast instead. "
             "Return the new `Status.WORKER_GROUP_NOT_EXIST` code to the caller. "
@@ -739,6 +771,70 @@ class RequirementTests(unittest.TestCase):
             self.assertTrue(kb.is_path_word(word), word)
         for word in ("Foo.getBar()", "e.g.", "3.2.1", "Status.OK", "plain", "(see)"):
             self.assertFalse(kb.is_path_word(word), word)
+
+    def test_every_way_a_file_path_can_appear_drops_its_sentence(self):
+        sentences = [
+            "See dolphinscheduler-api/src/main/java/Foo.java:120 for the bug.",
+            "Fix the leak (see WorkflowServiceImpl.java).",
+            'Edit "application.yaml".',
+            "Edit **Foo.java**.",
+            "Open the file `Foo.java`.",
+            "Change in api/src/Foo.java#L10 today.",
+            "Touch a/b/C.java,d/e/F.java now.",
+            "Set config=conf/application.yaml please.",
+            "Foo.java's parser is wrong.",
+            "Look in ~/conf/common.properties now.",
+        ]
+        for sentence in sentences:
+            self.assertEqual(self.clean("", sentence + " Kept here."), "Kept here.")
+            self.assertEqual(self.clean("", sentence), "", sentence)
+
+    def test_ordinary_words_and_version_numbers_are_not_paths(self):
+        for word in ("e.g.", "i.e.", "3.2.1", "v1.2", "etc.", "Foo.getBar()", "node"):
+            self.assertFalse(kb.is_path_word(word), word)
+        # "and/or" holds a slash between name characters, which counts.
+        self.assertTrue(kb.is_path_word("and/or"))
+        self.assertEqual(
+            self.clean("", "Use 3.2.1, i.e. the new one, e.g. today."),
+            "Use 3.2.1, i.e. the new one, e.g. today.",
+        )
+
+    def test_indented_fences_and_setext_headings_go(self):
+        body = (
+            "Kept one.\n\n- an item\n\n    ```\n    code with words\n    ```\n\n"
+            "Heading text\n============\n\nKept two.\n\nOther heading\n---\n\n"
+            "Kept three."
+        )
+        self.assertEqual(
+            self.clean("", body), "Kept one. an item Kept two. Kept three."
+        )
+
+    def test_the_title_loses_its_pull_request_number_and_leading_tags(self):
+        self.assertEqual(
+            self.clean("[Fix-6][Core] Handle the cases (#6)", ""), "Handle the cases"
+        )
+        self.assertEqual(
+            self.clean("Keep [this] tag (#6) here", ""), "Keep [this] tag (#6) here"
+        )
+
+    def test_a_text_of_nothing_but_openers_is_cleaned_in_linear_time(self):
+        for opener in (
+            "[",
+            "![",
+            "(",
+            "*",
+            "[a](",
+            "![a](",
+            "[a][",
+            "<a:",
+            "<img ",
+            "a",
+        ):
+            body = (opener * 20000)[:20000]
+            started = time.monotonic()
+            self.clean("", body)
+            self.clean(body, "")
+            self.assertLess(time.monotonic() - started, 1.0, opener)
 
     def test_the_extensions_are_the_scored_ones_and_the_fixed_extra_ones(self):
         scored = {e.lstrip(".") for e in kb.DOLPHINSCHEDULER.extensions}
@@ -1683,7 +1779,7 @@ class BudgetTests(unittest.TestCase):
             # $0.40 a million: 20 cases cost $6.80 with and $9.92 without.
             prices = self.prices(tmp, "0.4")
             plan = kb.plan_budget("25", False, prices, "claude-test")
-            self.assertEqual(plan["job_share"], "12.00")  # (25 - 0.50) / 2, to 50 cents
+            self.assertEqual(plan["job_share"], "12.25")  # (25 - 0.50) / 2, to the cent
             self.assertEqual(plan["conditions"], ["with", "without"])
             self.assertEqual(plan["build_reserve"], "0.50")
             self.assertEqual(
@@ -1692,12 +1788,14 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(plan["expected_cost"], "17.22")
             reused = kb.plan_budget("25", True, prices, "claude-test")
             self.assertEqual(
-                reused["job_share"], "12.00"
+                reused["job_share"], "12.25"
             )  # the with job keeps its half
             self.assertEqual(reused["conditions"], ["with"])
             self.assertEqual(reused["expected_cost"], "7.30")
             odd = kb.plan_budget("17.35", True, prices, "claude-test")
-            self.assertEqual(odd["job_share"], "8.00")  # rounded down to 50 cents
+            self.assertEqual(
+                odd["job_share"], "8.42"
+            )  # (17.35 - 0.50) / 2, down to the cent
 
     def test_the_expected_cost_is_the_last_measured_cost_priced_as_new_input(self):
         self.assertEqual(kb.EXPECTED_COST_WITH, Decimal("0.85"))
@@ -1714,7 +1812,7 @@ class BudgetTests(unittest.TestCase):
             with self.assertRaises(kb.BacktestError) as caught:
                 kb.plan_budget("25", False, prices, "claude-test")
             self.assertIn("$17.0000", str(caught.exception))
-            self.assertIn("$12.00", str(caught.exception))
+            self.assertIn("$12.25", str(caught.exception))
 
     def test_a_limit_over_25_or_not_above_the_reserve_is_refused(self):
         with TemporaryDirectory() as tmp:
@@ -1759,7 +1857,7 @@ class BudgetTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertEqual(json.loads(done.stdout)["job_share"], "12.00")
+            self.assertEqual(json.loads(done.stdout)["job_share"], "12.25")
             done = subprocess.run(
                 [
                     sys.executable,
@@ -2200,6 +2298,34 @@ class ReportTests(unittest.TestCase):
                 [
                     sys.executable,
                     str(ROOT / "components/cli/knowledge_backtest.py"),
+                    "--report",
+                    f"{tmp}/a.json",
+                    "--out",
+                    f"{tmp}/out",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            lines = [line for line in done.stdout.splitlines() if line]
+            self.assertTrue(lines)
+            self.assertTrue(all(line.startswith("  ") for line in lines))
+            self.assertFalse(
+                any(line.startswith("::") for line in done.stdout.splitlines())
+            )
+
+    def test_keeplane_knowledge_backtest_prints_the_report_indented(self):
+        with TemporaryDirectory() as tmp:
+            document = self.document("with", [0.5])
+            document["cases"][0]["requirement"] = "::warning::x"
+            (Path(tmp) / "a.json").write_text(json.dumps(document))
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "components/cli/keeplane.py"),
+                    "knowledge",
+                    "backtest",
                     "--report",
                     f"{tmp}/a.json",
                     "--out",
