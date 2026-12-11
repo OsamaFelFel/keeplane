@@ -1,0 +1,100 @@
+# The fact index of your repo
+
+`keeplane knowledge build` keeps two things for a repo: the short reviewed knowledge
+that your team reviews like code (see [the knowledge base](knowledge-base.md)), and
+this **index**: facts read out of the code and its history, with no model and no
+network, that the coding assistant can ask about instead of reading file after file.
+The index is not committed. It can be thrown away and rebuilt at any time.
+
+## What it holds
+
+One sorted JSON Lines file for each kind of fact, and `manifest.json`:
+
+| File | Each line says |
+| --- | --- |
+| `uses.jsonl` | a file (and the class, method or function in it) uses another file (and a named part of it), at a line |
+| `entry_points.jsonl` | where something starts (`http`, `main`, `scheduled`, `message`, `servlet`, `console_script`), its route or name, and the code that handles it |
+| `tests.jsonl` | a test covers a file, because it is named after it (`name`) or uses it (`uses`) |
+| `tables.jsonl` | a table, and the code that reads it, writes it, or declares its entity (`read`, `write`, `map`) |
+| `settings.jsonl` | a setting key, where it is read, and where a settings file defines it |
+| `cochange.jsonl` | two files that changed together, and how many times |
+| `last_change.jsonl` | the last commit that changed a file: commit, date, short subject |
+| `docs.jsonl` | a document covers a component, and whether it is possibly out of date |
+
+`manifest.json` has the format version, the commit and tree the index was built from,
+the parser version, the number of lines of each kind, how many files of each language
+were read, and what history was used. It has no date, so two builds of one commit give
+the same files, byte for byte. `keeplane code` compares the manifest's commit with your
+checkout to tell you when the index is old.
+
+Answers to the assistant's questions come from these files only; each names files and
+lines, gives at most ten matches, most direct first, and says how many more there are.
+
+## Where it lives and how it is rebuilt
+
+By default in `keeplane/index/` inside the clone's Git folder (`git rev-parse
+--git-common-dir`; linked worktrees share it), so it never shows in `git status` and
+needs no ignore rule. `--index PATH` chooses another folder.
+
+The build reads Git's objects at one commit, never your working folder, so edits that
+are not committed are not in it. Git runs with every network transport off, without
+your Git configuration and without lazy fetching: in a partial clone, files whose
+contents are missing stay missing and are counted as not read, and nothing is
+downloaded. Links, submodules, files named like secrets (`.env`, `*.pem`, `*.key`,
+`id_rsa*`), files with a private-key header, files over 200 KB, binary files and paths
+with odd characters are left out.
+
+Each file's own facts are cached by Git blob id and parser version in `blobs/` of the
+index folder. A rebuild parses only files whose content is new to it; the links, the
+tests, the documents and the history are put together again from those facts every
+time. Delete the folder to start over. Old cache entries of other commits are kept so
+that switching branches stays quick.
+
+History comes only from commits reachable from the build commit, so an index built at
+an old commit holds nothing newer. "Changes together" looks at the last 2,000 commits
+and ignores commits that touch more than 50 files; each file keeps its strongest
+partners. "Last change" looks further back (up to 30,000 commits). In a shallow clone
+the oldest commit looks as if it added every file, so it is ignored.
+
+Text taken from the repo (routes, keys, table names, commit subjects) is shortened and
+any `{env:` or `{file:` sequence (in any case) is replaced, because the coding runtime
+expands those anywhere in its settings.
+
+## Languages and how far the reader sees
+
+Java and Python are built. JavaScript, TypeScript, Go, Kotlin, Scala, C#, Ruby, PHP,
+Rust and C++ are not built yet; their files are in the history facts and nothing else.
+
+Java is read by a small lexer in the CLI, not a compiler. It takes comments and
+strings out, then reads package, imports, classes, interfaces, enums, records and
+methods (with lines), annotations with their arguments, and the type names the code
+mentions. It reads Spring request mappings (with a class-level prefix), `@Scheduled`,
+message listeners (`@KafkaListener` and similar), `@Value`, `@ConfigurationProperties`,
+JPA `@Table`, MyBatis-Plus `@TableName`, `public static void main`, servlets declared
+in `web.xml` or `@WebServlet`, Spring `bean` classes, MyBatis mappers (namespace,
+result types and the tables in their SQL), and SQL written in strings. Python uses the
+standard library's `ast`: imports, definitions, names used from imports, `__main__`,
+Flask and FastAPI route decorators, `os.environ` reads, console scripts in
+`pyproject.toml` and `setup.cfg`, SQL strings and `__tablename__`.
+
+What it misses, on purpose or because a lexer cannot know:
+
+- A call such as `service.create()` is linked to the type of `service` only where the
+  type's name is written (a field type, a `new`, a static call). Inheritance, generics
+  and `var` are not followed.
+- A route built from a constant is followed only for a string constant of another
+  class when that class name is written in the annotation; otherwise it shows as
+  `<NAME>`. A router prefix set in code (`APIRouter(prefix=...)`) is not added.
+- Names are linked by import, same package and wildcard imports. Two classes with one
+  name in one package of different modules link to the first.
+- SQL is found in strings and mapper files that start like a statement; SQL built from
+  pieces, SQL files and migrations are not read. Table names written as `${prefix}x`
+  are skipped.
+- Settings files are read for their keys: `.properties`, and YAML mappings (a list of
+  mappings is `key[0].sub`; scalar lists are not entered). Helm templates are skipped.
+- A document covers a component when it is inside the component's folder, or names its
+  folder, its module name or its package. A document is possibly out of date when its
+  last change is older than the last change of the component's code.
+
+The manifest counts, for each language, the files, how many were read completely, how
+many only partly and how many were not read, so you can see how far to trust it.
