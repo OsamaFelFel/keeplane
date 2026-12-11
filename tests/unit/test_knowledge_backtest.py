@@ -70,6 +70,7 @@ CASES = {
         "BudgetTests.test_a_limit_over_15_or_not_above_the_reserve_is_refused",
         "BudgetTests.test_the_build_must_stay_in_its_reserve",
         "WorkflowTests.test_the_plan_summary_states_how_the_limit_works",
+        "WorkflowTests.test_the_input_text_gives_the_current_build_reserve",
         "UsageTests.test_cache_parts_are_priced_when_given_and_all_input_at_list_otherwise",
     ],
     "KBT-14": [
@@ -98,6 +99,8 @@ CASES = {
     "KBT-18": ["WorkflowTests.test_it_starts_only_by_hand_with_the_inputs"],
     "KBT-19": [
         "WorkflowTests.test_the_secret_is_named_once_in_the_first_step_and_masked",
+        "WorkflowTests.test_a_single_quoted_container_script_has_no_apostrophe_inside",
+        "WorkflowTests.test_every_run_script_is_valid_shell",
         "WorkflowTests.test_the_run_gets_no_key_and_no_artifact_holds_one",
     ],
     "KBT-20": ["WorkflowTests.test_the_models_outside_network_is_cut_and_proven_cut"],
@@ -1692,6 +1695,48 @@ class WorkflowTests(unittest.TestCase):
         report = self.job("report")
         self.assertIn("baseline_run is a run ID: digits only", report)
         self.assertLess(report.index("digits only"), report.index("gh run download"))
+
+    def test_a_single_quoted_container_script_has_no_apostrophe_inside(self):
+        import re
+
+        bodies = re.findall(r"sh -euc '(.*?)\n\s*'\n", self.TEXT, re.DOTALL)
+        self.assertEqual(len(bodies), 2)  # the build and the cases
+        for body in bodies:
+            self.assertNotIn("'", body)
+        # The closing quote is the last line of each docker run command.
+        for step in ("Build the knowledge base", "Run the cases"):
+            run = self.TEXT.split(f"- name: {step}")[1].split("      - name:")[0]
+            self.assertRegex(
+                run, r"\n            '\n(?:\s*#.*\n)*\s*$|\n            '\n$"
+            )
+
+    def test_every_run_script_is_valid_shell(self):
+        import re
+        import tempfile
+
+        text = "\n".join(
+            ln for ln in self.TEXT.splitlines() if not ln.lstrip().startswith("#")
+        )
+        scripts = re.findall(
+            r"\n        run: \|\n((?:          .*\n|\n)+)", text + "\n"
+        )
+        self.assertGreater(len(scripts), 10)
+        for script in scripts:
+            body = re.sub(r"\$\{\{.*?\}\}", "X", script)
+            with tempfile.NamedTemporaryFile("w", suffix=".sh") as handle:
+                handle.write(body)
+                handle.flush()
+                done = subprocess.run(
+                    ["bash", "-n", handle.name],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            self.assertEqual(done.returncode, 0, done.stderr + "\n" + body[:200])
+
+    def test_the_input_text_gives_the_current_build_reserve(self):
+        self.assertIn("the build gets 0.50", self.TEXT)
+        self.assertNotIn("the build gets 1 ", self.TEXT)
 
     def test_the_plan_summary_states_how_the_limit_works(self):
         plan = self.job("plan")
