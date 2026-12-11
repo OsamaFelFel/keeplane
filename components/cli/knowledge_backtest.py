@@ -8,9 +8,10 @@ Two modes of ``keeplane knowledge backtest``:
 
 The cases are chosen by rule by a script outside the shipped CLI
 (``tests/support/select_backtest_cases.py``). The cases file holds only the
-pull request number, commit, parent commit and requirement, and the rule; the
-scored files are read from Git (the commit against its first parent) when a
-case is scored.
+pull request number, commit, parent commit, the pull request's title and
+description as fetched, the requirement made from them (``clean_requirement``)
+and the rule; the scored files are read from Git (the commit against its first
+parent) when a case is scored.
 
 Each case runs in a fresh folder holding only the files of the change's parent
 commit (``git archive``), committed once with no history, so the model cannot
@@ -20,7 +21,10 @@ requirement only; the cases file is read by this process alone.
 
 Tokens per case are the change in ``keeplane usage`` ("This month") across one
 case, so cases run one at a time and nobody else should use the account
-meanwhile. Cost is tokens times the shipped list price (ADR 029): an estimate.
+meanwhile. They are kept by kind (new input, cache write, cache read, output)
+and each kind is priced at its own rate from the shipped list (ADR 031
+section 6). A case whose usage lacks the kinds has no cost and the run has no
+verdict; list price is never used as a fallback.
 
 Other modes: ``--plan`` (the spending limit split between the jobs and the
 expected cost), ``--write-key`` and ``--check-baseline`` (the kept run without
@@ -32,6 +36,7 @@ import argparse
 import contextlib
 import fnmatch
 import hashlib
+import html
 import json
 import os
 import re
@@ -41,10 +46,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
+from collections import namedtuple
 from datetime import datetime, timezone
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
+
+try:
+    from . import substitution
+except ImportError:  # run as a script, or copied next to its neighbours
+    import substitution
 
 ANSWER_LIMIT = 15
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
@@ -66,16 +78,30 @@ KNOWLEDGE_TOOLS = (
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
 NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
 BUILD_RESERVE = Decimal("0.50")  # the build is one call of at most 800 tokens
-SHARE_STEP = Decimal("0.50")  # a job's share is rounded down to this
+SHARE_STEP = Decimal("0.01")  # a job's share is rounded down to this (a cent)
+TITLE_LIMIT = 300  # characters of a fetched pull request title that are kept
+BODY_LIMIT = 20000  # characters of a fetched pull request description that are kept
 MARGIN = Decimal("1.25")  # a case may cost this much more than the dearest so far
 CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
-CACHE_WRITE, CACHE_READ = Decimal("1.25"), Decimal("0.1")  # times the input price
 # What a case is expected to use, for the cost shown before the run: the
-# input measured on the last run, and an assumed answer length.
-EXPECTED_INPUT_TOKENS = 250_000
-EXPECTED_OUTPUT_TOKENS = 3_000
+# last measured run's cost per case (ADR 031 section 6), turned into tokens at
+# the basis model's new-input price. They are priced with the model's three
+# rates (new input, cache write, cache read).
+EXPECTED_COST_WITH = Decimal("0.85")  # US dollars per case at claude-haiku-4-5
+EXPECTED_COST_WITHOUT = Decimal("1.24")
+EXPECTED_BASIS_PRICE = Decimal(1)  # that model's input price per million tokens
+EXPECTED_INPUT_TOKENS = {
+    "with": int(EXPECTED_COST_WITH / EXPECTED_BASIS_PRICE * 1_000_000),
+    "without": int(EXPECTED_COST_WITHOUT / EXPECTED_BASIS_PRICE * 1_000_000),
+}
+# An assumption from ADR 031 section 7, not a measurement: how those tokens
+# are priced when prompt caching is on. The shares must add up to 1.
+CACHE_READ_SHARE = Decimal("0.85")  # read again, at the row's cache read rate
+CACHE_WRITE_SHARE = Decimal("0.10")  # stored for reuse, at the cache write rate
+NEW_INPUT_SHARE = Decimal("0.05")  # new input, at the new input rate
 CASE_COUNT = 20
-MAX_TOTAL = Decimal(15)  # the owner's limit; raising it is the owner's call
+MAX_TOTAL = Decimal(25)  # the owner's limit; raising it is the owner's call
+REQUIREMENT_LIMIT = 2_000  # characters, cut at a sentence end
 PRICE_LIST = (
     Path(__file__).resolve().parents[1]
     / "control-plane/model_registry/prices/list-prices.json"
@@ -206,6 +232,213 @@ def scored_files(repo, parent, commit, rule=None):
     return sorted(set(found))
 
 
+# ------------------------------------------------------------- requirement
+
+# A word that ends with one of these is a file name (ADR 031 section 6): every
+# scored extension plus the other kinds a change usually names.
+PATH_EXTENSIONS = (
+    "java",
+    "py",
+    "xml",
+    "yaml",
+    "yml",
+    "properties",
+    "sql",
+    "md",
+    "json",
+    "ts",
+    "tsx",
+    "js",
+    "sh",
+    "txt",
+    "gradle",
+    "kts",
+)
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+# Every pattern that scans on from an opener is bounded, so a text of nothing
+# but openers is read in linear time.
+IMAGE = re.compile(
+    r"!\[[^\[\]]{0,300}\](?:\([^)]{0,500}\)|\[[^\[\]]{0,300}\])|<img\b[^>]{0,1000}>?",
+    re.IGNORECASE,
+)
+FENCE = re.compile(r"^\s*(```+|~~~+)")
+SETEXT = re.compile(r"^\s{0,3}(?:=+|-+)\s*$")
+TITLE_NUMBER = re.compile(r"\s*\(#\d+\)\s*\Z")
+TITLE_TAGS = re.compile(r"\A(?:\s*\[[^\[\]]{0,100}\])+\s*")
+CHECK_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*\[[ xX]?\]")
+HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+LINK_DEFINITION = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*\S+")
+LINK = re.compile(r"\[([^\[\]]{0,300})\]\([^)]{0,500}\)")
+REFERENCE_LINK = re.compile(r"\[([^\[\]]{1,300})\]\[([^\[\]]{0,300})\]")
+AUTOLINK = re.compile(r"<(?:[A-Za-z][A-Za-z0-9+.-]{0,20}:|www\.)[^>\s]{0,500}>")
+URL = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]{0,20}://|www\.)\S+")
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
+ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
+# A word is a path when it holds a ``/`` between name characters, or a listed
+# extension after a name character and before a non-name character or its end.
+PATH_WORD = re.compile(r"[\w.~-]/[\w.~-]")
+EXTENSION_WORD = re.compile(
+    r"\w\.(?:" + "|".join(PATH_EXTENSIONS) + r")(?![\w-])", re.IGNORECASE
+)
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def drop_comments_and_code(text):
+    """The text without HTML comments (also an unterminated one) and fenced code
+    (also a fence never closed), with lines ended by ``\\n``."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = HTML_COMMENT.sub("\n", text)
+    kept, fence = [], None
+    for line in text.split("\n"):
+        mark = FENCE.match(line)
+        if fence is None and mark:
+            fence = mark.group(1)[0] * 3
+        elif fence is not None and mark and mark.group(1).startswith(fence):
+            fence = None
+        elif fence is None:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def link_text(match):
+    """A link's text, unless it is a path."""
+    return " " if is_path_word(match.group(1).strip()) else match.group(1)
+
+
+def plain_line(line, labels=()):
+    """A line without images or link targets. ``labels`` are the reference
+    labels the description defines (``[label]: target``); only those make
+    ``[text][label]`` a link, so a title's ``[Fix-6][Core]`` tags stay."""
+    line = IMAGE.sub(" ", line)
+    line = LINK.sub(link_text, line)
+    line = REFERENCE_LINK.sub(
+        lambda m: (
+            link_text(m)
+            if (m.group(2) or m.group(1)).strip().lower() in labels
+            else m.group(0)
+        ),
+        line,
+    )
+    line = AUTOLINK.sub(" ", line)
+    return URL.sub(" ", line)
+
+
+def line_key(line):
+    """A line as the pull request template is compared with: no bullet, emphasis
+    or case, one space between words."""
+    line = BULLET.sub("", line.strip()).replace("*", "").replace("_", " ")
+    return " ".join(line.lower().split())
+
+
+def template_lines(template_text):
+    """The comparable lines of DolphinScheduler's pull request template: its
+    text, comment markers aside, without code, images, headings and check-lists."""
+    lines = set()
+    # The template's own comments hold the lines contributors keep or fill in.
+    template_text = re.sub(r"<!--|-->", "\n", template_text or "")
+    for line in drop_comments_and_code(template_text).split("\n"):
+        if CHECK_ITEM.match(line) or HEADING.match(line):
+            continue
+        key = line_key(plain_line(line))
+        if key:
+            lines.add(key)
+    return sorted(lines)
+
+
+def is_path_word(word):
+    return bool(PATH_WORD.search(word) or EXTENSION_WORD.search(word))
+
+
+def holds_path(sentence):
+    return any(is_path_word(word) for word in sentence.split())
+
+
+def sentences(text):
+    """Whole sentences of one line or paragraph."""
+    for abbreviation in ABBREVIATIONS:
+        text = text.replace(abbreviation, abbreviation.replace(".", "\x00"))
+    return [
+        part.replace("\x00", ".").strip()
+        for part in SENTENCE_END.split(text)
+        if part.strip()
+    ]
+
+
+def units(lines):
+    """Paragraphs and list items of a description, each one string: a line
+    that continues the one above is joined to it, so a hard-wrapped sentence is
+    whole."""
+    found, current = [], []
+    for line in lines:
+        if not line.strip():
+            if current:
+                found.append(" ".join(current))
+            current = []
+        elif BULLET.match(line):
+            if current:
+                found.append(" ".join(current))
+            current = [BULLET.sub("", line.strip())]
+        else:
+            current.append(line.strip())
+    if current:
+        found.append(" ".join(current))
+    return found
+
+
+def clean_requirement(title, body, template=(), limit=REQUIREMENT_LIMIT):
+    """The requirement made from a pull request's title and description.
+
+    The text is untrusted, so by rule (ADR 031 section 6): HTML comments, fenced
+    code, images, check-list lines, headings, link targets and the lines of the
+    pull request template are dropped (a link's text stays unless it is a path);
+    the rest is split into sentences and every sentence that holds a file path
+    is dropped; ``{env:`` and ``{file:`` are neutralised; the text is cut at a
+    sentence end, at most ``limit`` characters. Class and method names stay. A
+    title that loses every sentence leaves only the description. The result may
+    be empty.
+    """
+    template = {line_key(line) for line in template}
+    title = TITLE_NUMBER.sub("", (title or "")[:TITLE_LIMIT])
+    title = TITLE_TAGS.sub("", title)
+    body = (body or "")[:BODY_LIMIT]
+    title_text = CONTROL.sub(" ", plain_line(title))
+    kept = sentences(" ".join(title_text.split()))
+    lines = []
+    body_lines = drop_comments_and_code(body).split("\n")
+    labels = {
+        m.group(1).strip().lower() for m in map(LINK_DEFINITION.match, body_lines) if m
+    }
+    for line in body_lines:
+        if CHECK_ITEM.match(line) or HEADING.match(line) or LINK_DEFINITION.match(line):
+            continue
+        if SETEXT.match(line):
+            # A heading's underline takes its text with it; alone it is a rule.
+            while lines and lines[-1].strip() and not BULLET.match(lines[-1]):
+                lines.pop()
+            continue
+        line = CONTROL.sub(" ", plain_line(line, labels))
+        if line_key(line) in template:
+            continue
+        lines.append(line)
+    for unit in units(lines):
+        kept.extend(sentences(" ".join(unit.split())))
+    result = []
+    for sentence in kept:
+        sentence = substitution.neutralise(sentence)
+        if not holds_path(sentence):
+            result.append(sentence)
+    text = ""
+    for sentence in result:
+        joined = f"{text} {sentence}".strip()
+        if len(joined) > limit:
+            break
+        text = joined
+    if substitution.contains(text):
+        raise BacktestError("A requirement still holds {env: or {file:.")
+    return text
+
+
 def read_cases(path):
     """The cases document from the JSON block of a cases file."""
     try:
@@ -214,6 +447,8 @@ def read_cases(path):
         document = json.loads(blocks[-1])
         for case in document["cases"]:
             case["pr"], case["parent_commit"], case["commit"], case["requirement"]
+            if not isinstance(case["requirement"], str):
+                raise TypeError
     except (OSError, ValueError, IndexError, KeyError, TypeError):
         raise BacktestError("The cases file has no readable JSON block.") from None
     return document
@@ -369,68 +604,147 @@ def score(predicted, truth):
 
 # ---------------------------------------------------------- usage and prices
 
-USAGE_TODAY = re.compile(r"^(\S+)\s+Today\s+[\d,]+\s+[\d,]+(?:\s|$)")
-USAGE_MONTH = re.compile(r"^\s*(?:(\S+)\s+)?This month\s+([\d,]+)\s+([\d,]+)(?:\s|$)")
-
 
 class UsageUnavailable(Exception):
-    """`keeplane usage` didn't give a table this runner can read."""
+    """`keeplane usage --json` didn't give an answer this runner can read."""
+
+
+# One month's tokens of one model. ``new``, ``write`` and ``read`` are None when
+# the answer has no kinds (an older CLI); ``missing`` is the count of requests
+# whose step lacked the kinds (None when not reported).
+Usage = namedtuple("Usage", "input output new write read missing")
+KIND_FIELDS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
+
+
+def count_of(value):
+    """A non-negative whole number from JSON, or None (a bool is not a number)."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def month_usage(period, kinds_reported=True):
+    """``Usage`` from one period of the usage answer."""
+    tokens_in, tokens_out = (
+        count_of(period.get("input_tokens")),
+        count_of(period.get("output_tokens")),
+    )
+    if tokens_in is None or tokens_out is None:
+        raise UsageUnavailable("no token counts")
+    write, read, missing = (count_of(period.get(name)) for name in KIND_FIELDS)
+    if not kinds_reported or write is None or read is None or missing is None:
+        return Usage(tokens_in, tokens_out, None, None, None, None)
+    if write + read > tokens_in:
+        return Usage(tokens_in, tokens_out, None, None, None, missing)
+    return Usage(tokens_in, tokens_out, tokens_in - write - read, write, read, missing)
 
 
 def parse_usage(text):
-    """``{model: (input_tokens, output_tokens)}`` for this month, from the table."""
-    lines = text.splitlines()
-    if not any(line.startswith("Your usage for today") for line in lines):
-        raise UsageUnavailable("no usage heading")
-    if any("haven't used any models" in line for line in lines):
-        return {}
-    if any("didn't report tokens" in line for line in lines):
-        # Totals that may be low can't be compared: no verdict.
-        raise UsageUnavailable("requests without tokens")
-    totals, current = {}, None
-    for line in lines:
-        today = USAGE_TODAY.match(line)
-        if today:
-            current = today.group(1)
-            continue
-        month = USAGE_MONTH.match(line)
-        if month and current:
-            totals[current] = (
-                int(month.group(2).replace(",", "")),
-                int(month.group(3).replace(",", "")),
-            )
-    if not totals:
-        raise UsageUnavailable("no usage rows")
+    """``{model: Usage}`` for this month, from ``keeplane usage --json``.
+
+    The answer is ``{"models": [{"model": ..., "this_month": {"input_tokens"
+    (all kinds), "output_tokens", "cache_write_tokens", "cache_read_tokens",
+    "requests_without_usage", "requests_without_kinds", ...}}]}`` and a top-level
+    ``"kinds_reported"``. When that is false (an older server), or the three
+    kind fields are missing (an older CLI), the kinds are None, which gives no
+    verdict.
+    """
+    try:
+        data = json.loads(text)
+        models = data["models"]
+        if not isinstance(models, list):
+            raise TypeError
+    except (ValueError, KeyError, TypeError):
+        raise UsageUnavailable("no usage answer") from None
+    totals = {}
+    for row in models:
+        try:
+            name, period = row["model"], row["this_month"]
+            missing_usage = count_of(period.get("requests_without_usage"))
+        except (KeyError, TypeError, AttributeError):
+            raise UsageUnavailable("unreadable usage row") from None
+        if not isinstance(name, str) or missing_usage is None:
+            raise UsageUnavailable("unreadable usage row")
+        if missing_usage:
+            # Totals that may be low can't be compared: no verdict.
+            raise UsageUnavailable("requests without tokens")
+        totals[name] = month_usage(period, data.get("kinds_reported") is not False)
     return totals
 
 
 def usage_delta(before, after):
-    """``{model: (input, output)}`` used between two readings; None if unreadable."""
+    """``{model: Usage}`` used between two readings; None if unreadable.
+
+    The kinds are None for a model when either reading lacks them, when any
+    request in between lacked them, or when they do not add up.
+    """
     if before is None or after is None:
         return None
+    empty = Usage(0, 0, 0, 0, 0, 0)
     delta = {}
-    for model, (tokens_in, tokens_out) in after.items():
-        old_in, old_out = before.get(model, (0, 0))
-        change = (tokens_in - old_in, tokens_out - old_out)
-        if min(change) < 0:  # The month rolled over mid-run.
+    for model, now in after.items():
+        old = before.get(model, empty)
+        tokens_in, tokens_out = now.input - old.input, now.output - old.output
+        if min(tokens_in, tokens_out) < 0:  # The month rolled over mid-run.
             return None
-        if any(change):
+        kinds = None
+        if None not in (now.write, now.read, now.missing) and None not in (
+            old.write,
+            old.read,
+            old.missing,
+        ):
+            write, read = now.write - old.write, now.read - old.read
+            missing = now.missing - old.missing
+            if min(write, read, missing) < 0:
+                return None
+            if not missing and write + read <= tokens_in:
+                kinds = (tokens_in - write - read, write, read)
+            change = Usage(tokens_in, tokens_out, *(kinds or (None,) * 3), missing)
+        else:
+            change = Usage(tokens_in, tokens_out, None, None, None, None)
+        if tokens_in or tokens_out or change.missing:
             delta[model] = change
     return delta
 
 
+def sum_kinds(delta):
+    """``(input, output, new, write, read)`` over models; the kinds None if any lacks."""
+    totals = [sum(v[i] for v in delta.values()) for i in (0, 1)]
+    if delta and all(v.new is not None for v in delta.values()):
+        kinds = [
+            sum(getattr(v, k) for v in delta.values()) for k in ("new", "write", "read")
+        ]
+    else:
+        kinds = [None, None, None]
+    return (*totals, *kinds)
+
+
+PER_MILLION = Decimal(1_000_000)
+
+
 class Prices:
-    """Per-million list prices by model name, from the shipped price list."""
+    """Per-million list prices by model name, from the shipped price list.
+
+    Each kind of input has its own rate: new input, cache write and cache
+    read. The backtest refuses a model whose row lacks either cache rate
+    (``require_cache_rates``); it never prices a kind at another kind's rate.
+    """
 
     def __init__(self, path=PRICE_LIST):
         try:
             data = json.loads(Path(path).read_text())
             self.date = data.get("date")
             self.rows = {
-                row["model"]: (
-                    Decimal(row["input_per_million"]),
-                    Decimal(row["output_per_million"]),
-                )
+                row["model"]: {
+                    "new": Decimal(row["input_per_million"]),
+                    "write": Decimal(row["cache_write_per_million"])
+                    if row.get("cache_write_per_million") is not None
+                    else None,
+                    "read": Decimal(row["cache_read_per_million"])
+                    if row.get("cache_read_per_million") is not None
+                    else None,
+                    "output": Decimal(row["output_per_million"]),
+                }
                 for row in data["prices"]
             }
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
@@ -438,22 +752,41 @@ class Prices:
                 "Could not read the price list; pass --price-list."
             ) from None
 
-    def cost(self, model, tokens_in, tokens_out, cache_write=0, cache_read=0):
-        """Estimated US dollars, or None when the model has no list price.
+    def rates(self, model):
+        """The rates the model is priced at (strings, per million), or None."""
+        row = self.rows.get(model)
+        if row is None:
+            return None
+        return {kind: None if rate is None else str(rate) for kind, rate in row.items()}
 
-        ``tokens_in`` includes cached input (the gateway counts cache reads and
-        writes in prompt tokens). When the usage gives the cache parts
-        separately, writes are priced at 1.25 times and reads at 0.1 times the
-        input price; otherwise all input is priced at the list price.
-        """
-        price = self.rows.get(model)
-        if price is None:
+    def require_cache_rates(self, model):
+        row = self.rows.get(model)
+        if row is None:
+            raise BacktestError(f"No list price for {model} (no case was started).")
+        if row["write"] is None or row["read"] is None:
+            raise BacktestError(
+                f"The price list has no cache write and cache read rates for {model}, "
+                "so its cost by kind can't be worked out (no case was started)."
+            )
+
+    def cost_parts(self, model, usage):
+        """``{kind: Decimal}`` in US dollars for new, write, read and output, or
+        None when the model has no complete price or the usage lacks the kinds."""
+        row = self.rows.get(model)
+        if row is None or row["write"] is None or row["read"] is None:
             return None
-        plain = tokens_in - cache_write - cache_read
-        if plain < 0:
+        if usage.new is None:
             return None
-        weighted = plain + CACHE_WRITE * cache_write + CACHE_READ * cache_read
-        return (price[0] * weighted + price[1] * tokens_out) / Decimal(1_000_000)
+        return {
+            "new": row["new"] * usage.new / PER_MILLION,
+            "write": row["write"] * usage.write / PER_MILLION,
+            "read": row["read"] * usage.read / PER_MILLION,
+            "output": row["output"] * usage.output / PER_MILLION,
+        }
+
+    def cost(self, model, usage):
+        parts = self.cost_parts(model, usage)
+        return None if parts is None else sum(parts.values())
 
 
 # ------------------------------------------------------------ process helpers
@@ -690,7 +1023,8 @@ def prompt_for(requirement, rule=None):
         "requirement below. " + (rule or DOLPHINSCHEDULER).describe() + " End "
         "your reply with one JSON object and nothing after it, in the form "
         '{"files": ["path/one", "path/two"]}, with at most 15 paths relative to '
-        "the repository root, the most likely first.\n\nRequirement: " + requirement
+        "the repository root, the most likely first.\n\nRequirement: "
+        + substitution.neutralise(requirement)
     )
 
 
@@ -772,7 +1106,7 @@ class Runner:
         self.profile = ["--profile", options.profile] if options.profile else []
 
     def read_usage(self, cwd):
-        command = [*self.options.keeplane, "usage", *self.profile]
+        command = [*self.options.keeplane, "usage", "--json", *self.profile]
         code, out, timed_out = run_process(command, cwd, self.env, 60, self.drop)
         if timed_out or code != 0:
             raise UsageUnavailable("`keeplane usage` failed")
@@ -817,8 +1151,12 @@ class Runner:
             "recall": 0.0,
             "precision": 0.0,
             "input_tokens": None,
+            "new_tokens": None,
+            "cache_write_tokens": None,
+            "cache_read_tokens": None,
             "output_tokens": None,
             "cost_usd": None,
+            "cost_parts": None,
             "cost_note": None,
             "seconds": None,
             "exit_status": None,
@@ -885,17 +1223,28 @@ class Runner:
         if delta is None:
             record["cost_note"] = "tokens unavailable"
             return
-        record["input_tokens"] = sum(v[0] for v in delta.values())
-        record["output_tokens"] = sum(v[1] for v in delta.values())
-        costs = [self.prices.cost(m, *v) for m, v in delta.items()]
-        if delta and all(c is not None for c in costs):
-            record["cost_usd"] = str(sum(costs))
-        elif delta:
-            record["cost_note"] = "no list price"
-        else:
+        (
+            record["input_tokens"],
+            record["output_tokens"],
+            record["new_tokens"],
+            record["cache_write_tokens"],
+            record["cache_read_tokens"],
+        ) = sum_kinds(delta)
+        if not delta:
             # Nothing recorded (a failed run): no cost is claimed, which is
             # not the same as costing nothing.
             record["cost_note"] = "no tokens recorded"
+        elif record["new_tokens"] is None:
+            # Never list price: without the kinds there is no real cost.
+            record["cost_note"] = "kinds not reported"
+        else:
+            parts = [self.prices.cost_parts(m, v) for m, v in delta.items()]
+            if all(p is not None for p in parts):
+                total = {k: sum(p[k] for p in parts) for k in parts[0]}
+                record["cost_parts"] = {k: str(v) for k, v in total.items()}
+                record["cost_usd"] = str(sum(total.values()))
+            else:
+                record["cost_note"] = "no list price"
 
 
 def spent(records):
@@ -911,6 +1260,28 @@ def dearest(records):
                 record["cost_usd"]
             )
     return max(per_case.values(), default=Decimal(0))
+
+
+def projection_stop(runs, case, case_count, done, limit):
+    """The stop sentence when the run can't finish inside ``limit``, else None.
+
+    After each case: what has been spent plus the mean cost per case so far
+    times the cases left. The run then has no verdict.
+    """
+    left = case_count - done
+    if left <= 0 or done <= 0:
+        return None
+    total = spent(runs)
+    mean_cost = total / done
+    projected = total + mean_cost * left
+    if projected <= limit:
+        return None
+    return (
+        f"Stopped after PR #{case['pr']}: can't finish inside the limit. "
+        f"{dollars(total)} spent over {done} cases is {dollars(mean_cost)} a case, "
+        f"so the {left} cases left would bring it to {dollars(projected)}, over "
+        f"the spending limit {dollars(limit)}."
+    )
 
 
 def write_results(out, document):
@@ -963,8 +1334,7 @@ def run_backtest(options):
             options.repo, case["parent_commit"], case["commit"], rule
         )
     prices = Prices(options.price_list)
-    if options.model not in prices.rows:
-        raise BacktestError(f"No list price for {options.model} (no case was started).")
+    prices.require_cache_rates(options.model)
     options.out = Path(options.out)
     options.out.mkdir(parents=True, exist_ok=True)
     options.keeplane = (
@@ -972,8 +1342,9 @@ def run_backtest(options):
         if options.keeplane
         else default_keeplane_command()
     )
-    expected = expected_cost(prices, options.model, len(document["cases"])) * len(
-        conditions
+    expected = sum(
+        expected_cost(prices, options.model, len(document["cases"]), condition)
+        for condition in conditions
     )
     print(
         f"Expected cost about {dollars(expected)}; this run stops at "
@@ -983,6 +1354,7 @@ def run_backtest(options):
     results = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "price_list_date": prices.date,
+        "rates": prices.rates(options.model),
         "model": options.model,
         "base_commit": document.get("base_commit"),
         "cutoff_commit": document.get("cutoff_commit"),
@@ -1050,6 +1422,17 @@ def run_backtest(options):
                     break
             if results["stopped"]:
                 break
+            results["stopped"] = projection_stop(
+                results["runs"],
+                case,
+                len(document["cases"]),
+                len({r["pr"] for r in results["runs"]}),
+                limit,
+            )
+            if results["stopped"]:
+                print(results["stopped"], flush=True)
+                write_results(options.out, results)
+                break
     write_results(options.out, results)
     return (options.out / "report.md").read_text()
 
@@ -1067,19 +1450,27 @@ def mean(values):
     return sum(values) / len(values) if values else 0.0
 
 
-def percent(part, whole):
-    return f"{abs(part - whole) / whole * 100:.1f}%"
+def percent(part, other):
+    if not other:
+        return "n/a"
+    return f"{abs(part - other) / other * 100:.1f}%"
+
+
+def run_cost(record):
+    return Decimal(record["cost_usd"])
 
 
 def pass_mark(with_runs, without_runs, case_count):
     """``(passed, sentence)`` for the fixed pass mark, or ``(None, reason)`` for none.
 
-    Passes when total input tokens with the knowledge base are lower than
-    without it AND the mean F1 with it is at least the mean without it (both
-    to three decimals). No verdict when a run failed, timed out or has no
-    token count, when fewer cases ran than were chosen, when the spending
-    limit stopped the run (the caller checks that), or when both mean F1
-    values are below 0.10.
+    ``with_runs`` and ``without_runs`` are the cases that ran in both
+    conditions. Passes when the total real cost (tokens by kind at each kind's
+    own rate) with the knowledge base is lower than without it AND the mean F1
+    with it is at least the mean without it (3 decimals). No verdict when a run
+    failed or timed out, when a run lacks its token kinds or cost (list price is
+    never a fallback), when fewer cases ran in both conditions than were chosen,
+    when the spending limit stopped the run (the caller checks that), or when
+    both mean F1 values are below 0.10.
     """
     runs = [*with_runs, *without_runs]
     failed = [r for r in runs if r.get("exit_status") != 0]
@@ -1091,6 +1482,11 @@ def pass_mark(with_runs, without_runs, case_count):
         )
     if any(r.get("input_tokens") is None for r in runs):
         return None, "Some runs have no token count, so there is no verdict."
+    if any(r.get("new_tokens") is None or r.get("cost_usd") is None for r in runs):
+        return None, (
+            "Some runs have no token kinds (new input, cache write, cache read), "
+            "so their real cost is unknown and there is no verdict."
+        )
     if len(with_runs) != case_count or len(without_runs) != case_count:
         return None, (
             f"Only {min(len(with_runs), len(without_runs))} of {case_count} cases ran "
@@ -1103,33 +1499,37 @@ def pass_mark(with_runs, without_runs, case_count):
             f"No verdict: both mean F1 scores are below {MIN_MEAN_F1} "
             f"({f1_with:.3f} with, {f1_without:.3f} without), so the comparison says nothing."
         )
-    tokens_with = sum(r["input_tokens"] for r in with_runs)
-    tokens_without = sum(r["input_tokens"] for r in without_runs)
-    fewer = tokens_with < tokens_without
+    cost_with = sum((run_cost(r) for r in with_runs), Decimal(0))
+    cost_without = sum((run_cost(r) for r in without_runs), Decimal(0))
+    cheaper = cost_with < cost_without
     no_worse = f1_with >= f1_without
     scores = f"mean F1 {f1_with:.3f} with, {f1_without:.3f} without"
+    costs = f"real cost {dollars(cost_with)} with, {dollars(cost_without)} without"
     proof = NOT_PROOF.format(n=case_count)
-    if fewer and no_worse:
+    if cheaper and no_worse:
         return True, (
-            f"Pass: the knowledge base used {percent(tokens_with, tokens_without)} "
-            f"fewer input tokens at a score that is no worse ({scores}). {proof}"
+            f"Pass: the knowledge base cost {percent(cost_with, cost_without)} "
+            f"less ({costs}) at a score that is no worse ({scores}). {proof}"
         )
-    if fewer:
+    if cheaper:
         text = (
-            f"the score was worse ({scores}), although it used "
-            f"{percent(tokens_with, tokens_without)} fewer input tokens"
+            f"the score was worse ({scores}), although it cost "
+            f"{percent(cost_with, cost_without)} less ({costs})"
         )
-    elif no_worse and tokens_with == tokens_without:
-        text = f"it did not use fewer input tokens (the same number; {scores})"
+    elif cost_with == cost_without:
+        text = (
+            f"it did not cost less (the same real cost, {dollars(cost_with)}; "
+            f"{'the score was no worse' if no_worse else 'the score was worse'}: {scores})"
+        )
     elif no_worse:
         text = (
-            f"it used {percent(tokens_with, tokens_without)} more input tokens "
-            f"(the score was no worse: {scores})"
+            f"it cost {percent(cost_with, cost_without)} more ({costs}; "
+            f"the score was no worse: {scores})"
         )
     else:
         text = (
-            f"it used {'the same number of' if tokens_with == tokens_without else percent(tokens_with, tokens_without) + ' more'} "
-            f"input tokens and the score was worse ({scores})"
+            f"it cost {percent(cost_with, cost_without)} more ({costs}) "
+            f"and the score was worse ({scores})"
         )
     return False, f"Fail: {text}. {proof}"
 
@@ -1205,6 +1605,74 @@ def questions_table(runs):
     return lines
 
 
+INDENT = "  "
+ZERO_WIDTH_SPACE = "\u200b"
+KINDS = (
+    ("new", "New input", "new_tokens"),
+    ("write", "Cache write", "cache_write_tokens"),
+    ("read", "Cache read", "cache_read_tokens"),
+)
+
+
+def inert(text, width=96):
+    """A pull request's text made harmless to print: HTML escaped, each ``@``
+    followed by a zero-width space (no mentions), in an indented code block.
+
+    Every line starts with spaces, so no line of a job log can start with
+    ``::`` (a workflow command).
+    """
+    text = html.escape(" ".join(str(text).split()), quote=False)
+    text = text.replace("@", "@" + ZERO_WIDTH_SPACE)
+    lines = textwrap.wrap(text, width, break_long_words=False, break_on_hyphens=False)
+    return ["    " + line for line in lines or ["(no text)"]]
+
+
+def indented(text):
+    """Report text for a job log: every line starts with spaces."""
+    return "\n".join(INDENT + line for line in text.splitlines())
+
+
+def sum_known(runs, field):
+    values = [r[field] for r in runs if r.get(field) is not None]
+    return (sum(values) if values else None), len(values) < len(runs)
+
+
+def kinds_table(present, scored, rates):
+    """Tokens and dollars by kind per condition, with the rate used for each."""
+    labels = {"with": "With knowledge base", "without": "Without"}
+    head = "| Kind | Rate per million |"
+    rule = "| --- | ---: |"
+    for condition in present:
+        head += f" {labels[condition]}: tokens | {labels[condition]}: cost |"
+        rule += " ---: | ---: |"
+    lines = ["## Cost by kind", "", head, rule]
+    rows = [(*k, rates.get(k[0]) if rates else None) for k in KINDS]
+    rows.append(
+        ("output", "Output", "output_tokens", rates.get("output") if rates else None)
+    )
+    for key, label, field, rate in rows:
+        rate_text = "n/a" if rate is None else "$" + format(Decimal(rate), "f")
+        line = f"| {label} | {rate_text} |"
+        for condition in present:
+            tokens, partial = sum_known(scored[condition], field)
+            costs = [
+                Decimal(r["cost_parts"][key])
+                for r in scored[condition]
+                if r.get("cost_parts")
+            ]
+            line += (
+                f" {tokens_text(tokens)}{'+' if partial and tokens is not None else ''} "
+                f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(scored[condition]))} |"
+            )
+        lines.append(line)
+    total = "| Real cost | |"
+    for condition in present:
+        costs = [Decimal(r["cost_usd"]) for r in scored[condition] if r.get("cost_usd")]
+        total += f" | {cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(scored[condition]))} |"
+    lines.append(total)
+    return lines
+
+
 def build_report(documents, baseline_run=None, earlier_runs=()):
     """The Markdown report from one or more results documents."""
     document = merge_documents(documents)
@@ -1213,14 +1681,14 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     present = [c for c in CONDITIONS if by_condition[c]]
     paired = None
     if len(present) == 2:
-        both = {r["pr"] for r in by_condition["with"]} & {
+        paired = {r["pr"] for r in by_condition["with"]} & {
             r["pr"] for r in by_condition["without"]
         }
-        paired = both
     scored = {
         c: [r for r in by_condition[c] if paired is None or r["pr"] in paired]
         for c in present
     }
+    unpaired = [r for r in runs if paired is not None and r["pr"] not in paired]
     n = (
         len(paired)
         if paired is not None
@@ -1275,48 +1743,73 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     if document.get("stopped"):
         lines += [document["stopped"], ""]
     if by_condition["with"]:
-        used = sum(1 for r in by_condition["with"] if r.get("knowledge_calls"))
+        used = sum(1 for r in scored["with"] if r.get("knowledge_calls"))
         lines += [
-            f"Knowledge tools used in {used} of {len(by_condition['with'])} cases.",
+            f"Knowledge tools used in {used} of {len(scored['with'])} cases.",
             "",
         ]
+    only = (
+        " Only cases that ran in both conditions are added up."
+        if paired is not None
+        else ""
+    )
     lines += [
         "## Totals",
         "",
+        ("Mean F1, tokens and cost use the same cases in each row." + only),
+        "",
         (
             "| Condition | Cases | Mean F1 | Mean recall | Mean precision "
-            "| Input tokens | Output tokens | Estimated cost |"
+            "| Input tokens (all kinds) | Output tokens | Real cost |"
         ),
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for condition in present:
         rows = scored[condition]
-        every = by_condition[condition]
-        known_in = [r["input_tokens"] for r in every if r["input_tokens"] is not None]
-        known_out = [
-            r["output_tokens"] for r in every if r["output_tokens"] is not None
-        ]
-        costs = [Decimal(r["cost_usd"]) for r in every if r["cost_usd"] is not None]
-        missing = len(every) - len(costs)
+        known_in, _ = sum_known(rows, "input_tokens")
+        known_out, _ = sum_known(rows, "output_tokens")
+        costs = [Decimal(r["cost_usd"]) for r in rows if r["cost_usd"] is not None]
+        missing = len(rows) - len(costs)
         label = {"with": "With knowledge base", "without": "Without"}[condition]
         lines.append(
             f"| {label} | {len(rows)} | {mean(r['f1'] for r in rows):.3f} "
             f"| {mean(r['recall'] for r in rows):.3f} "
             f"| {mean(r['precision'] for r in rows):.3f} "
-            f"| {tokens_text(sum(known_in) if known_in else None)} "
-            f"| {tokens_text(sum(known_out) if known_out else None)} "
+            f"| {tokens_text(known_in)} "
+            f"| {tokens_text(known_out)} "
             f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} |"
         )
+    lines += ["", *kinds_table(present, scored, document.get("rates"))]
     lines += [
         "",
         (
-            "Input tokens are the usage totals `keeplane usage` reports for each case. "
-            "The gateway (agentgateway v1.6.0) counts cache reads and cache creation "
-            "in prompt tokens, so they are included."
+            "Tokens are counted by kind from `keeplane usage --json` for each case: "
+            "new input, input stored for reuse (cache write) and input read again "
+            "(cache read). Each kind is priced at its own rate from the shipped list; "
+            "list price is never used when the kinds are missing."
         ),
     ]
+    if unpaired:
+        lines += ["", "## Cases that did not run in both conditions", ""]
+        lines += [
+            (
+                "These are not added up in the totals and do not count for the pass mark."
+            ),
+            "",
+            "| PR | Condition | F1 | Real cost |",
+            "| ---: | --- | ---: | ---: |",
+        ]
+        for r in sorted(
+            unpaired, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"]))
+        ):
+            cost = (
+                dollars(r["cost_usd"])
+                if r["cost_usd"] is not None
+                else (r.get("cost_note") or "n/a")
+            )
+            lines.append(f"| #{r['pr']} | {r['condition']} | {r['f1']:.2f} | {cost} |")
     if by_condition["with"]:
-        lines += [""] + questions_table(by_condition["with"])
+        lines += [""] + questions_table(scored["with"])
     build = document.get("build")
     if build:
         lines += [
@@ -1333,10 +1826,11 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     lines += ["", "## Per case", ""]
     lines += [
         (
-            "| PR | Scored files | Condition | F1 | Recall | Precision | Input tokens "
-            "| Output tokens | Estimated cost | Exit | Knowledge calls | Answer |"
+            "| PR | Scored files | Condition | F1 | Recall | Precision | New input "
+            "| Cache write | Cache read | Output tokens | Real cost | Exit "
+            "| Knowledge calls | Answer |"
         ),
-        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
     ]
     counts = {c["pr"]: len(c["scored_files"]) for c in document.get("cases", [])}
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
@@ -1351,28 +1845,34 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         lines.append(
             f"| #{r['pr']} | {counts.get(r['pr'], '')} | {r['condition']} "
             f"| {r['f1']:.2f} | {r['recall']:.2f} | {r['precision']:.2f} "
-            f"| {tokens_text(r['input_tokens'])} | {tokens_text(r['output_tokens'])} "
+            f"| {tokens_text(r.get('new_tokens'))} "
+            f"| {tokens_text(r.get('cache_write_tokens'))} "
+            f"| {tokens_text(r.get('cache_read_tokens'))} "
+            f"| {tokens_text(r['output_tokens'])} "
             f"| {cost} | {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
             f"| {answer} |"
         )
     lines += ["", "## Requirements", ""]
     lines += [
         (
-            "The text the model got for each case, after stripping, so you can judge "
-            "whether it is too thin or gives the answer away."
+            "The text the model got for each case: the pull request's title and "
+            "description, cleaned by rule. It comes from outside, so it is printed "
+            "inert (indented, HTML escaped, no mentions). Judge whether it is too "
+            "thin or gives the answer away."
         ),
         "",
     ]
     for case in sorted(document.get("cases", []), key=lambda c: -c["pr"]):
-        lines.append(f"- #{case['pr']}: {case.get('requirement', '')}")
+        lines += [f"Pull request #{case['pr']}:", ""]
+        lines += inert(case.get("requirement", ""))
+        lines += [""]
     lines += [
-        "",
         (
             "Scores compare the files the model named (at most 15) with the files the "
             "change modified or added that the rule scores. A case "
-            "with no readable answer scores 0. Costs are estimates from the list price "
-            f"of {document.get('price_list_date')} (tokens times list price, never a "
-            "bill); a trailing + means some runs had no cost."
+            "with no readable answer scores 0. Costs are real costs by kind at the "
+            f"list rates of {document.get('price_list_date')} (tokens times list "
+            "price, never a bill); a trailing + means some runs had no cost."
         ),
         "",
     ]
@@ -1390,7 +1890,7 @@ def run_snapshot(options):
     profile = ["--profile", options.profile] if options.profile else []
     env = cli_environment(options.developer_home)
     code, out, timed_out = run_process(
-        [*keeplane, "usage", *profile], Path.cwd(), env, 60, drop
+        [*keeplane, "usage", "--json", *profile], Path.cwd(), env, 60, drop
     )
     try:
         if timed_out or code != 0:
@@ -1408,38 +1908,48 @@ def run_snapshot(options):
 def build_usage(before, after, prices):
     """The knowledge base build's tokens and cost, from two usage snapshots."""
     try:
-        old = {m: tuple(v) for m, v in json.loads(Path(before).read_text()).items()}
-        new = {m: tuple(v) for m, v in json.loads(Path(after).read_text()).items()}
-    except (OSError, ValueError, TypeError):
+        old = {m: Usage(*v) for m, v in json.loads(Path(before).read_text()).items()}
+        new = {m: Usage(*v) for m, v in json.loads(Path(after).read_text()).items()}
+    except (OSError, ValueError, TypeError, AttributeError):
         raise BacktestError("Could not read the build usage snapshots.") from None
     delta = usage_delta(old, new)
+    empty = {"input_tokens": None, "output_tokens": None, "cost_usd": None}
     if delta is None:
-        return {"input_tokens": None, "output_tokens": None, "cost_usd": None}
-    costs = [prices.cost(m, *v) for m, v in delta.items()]
+        return empty
+    tokens_in, tokens_out, *_ = sum_kinds(delta)
+    costs = [prices.cost(m, v) for m, v in delta.items()]
     known = bool(delta) and all(c is not None for c in costs)
     return {
-        "input_tokens": sum(v[0] for v in delta.values()),
-        "output_tokens": sum(v[1] for v in delta.values()),
+        "input_tokens": tokens_in,
+        "output_tokens": tokens_out,
         "cost_usd": str(sum(costs)) if known else None,
     }
 
 
-def expected_cost(prices, model, cases):
-    """Dollars one condition's cases are expected to cost: an estimate."""
-    cost = prices.cost(
-        model, EXPECTED_INPUT_TOKENS * cases, EXPECTED_OUTPUT_TOKENS * cases
+def expected_cost(prices, model, cases, condition):
+    """Dollars one condition's cases are expected to cost: an estimate.
+
+    The tokens of the last measured cost per case, priced with prompt caching
+    as assumed in ADR 031 section 7: the named shares read again, stored for
+    reuse and new, each at its own rate. A row lacking a cache rate is refused.
+    """
+    prices.require_cache_rates(model)
+    row = prices.rows[model]
+    per_token = (
+        row["read"] * CACHE_READ_SHARE
+        + row["write"] * CACHE_WRITE_SHARE
+        + row["new"] * NEW_INPUT_SHARE
     )
-    if cost is None:
-        raise BacktestError(f"No list price for {model}.")
-    return cost
+    return per_token * EXPECTED_INPUT_TOKENS[condition] * cases / PER_MILLION
 
 
 def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
     """Split one spending limit over the jobs that spend, and state the expected cost.
 
-    The knowledge base build gets a fixed reserve; the with job and, when the
-    baseline is not reused, the without job split the rest equally (rounded
-    down to the cent, so the shares never add up to more than the limit).
+    The knowledge base build gets a fixed reserve; the with job and the
+    without job split the rest equally (each half rounded down to the cent, so
+    the shares never add up to more than the limit). When the baseline is
+    reused the with job keeps its half.
     """
     try:
         total = Decimal(str(total))
@@ -1456,31 +1966,31 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
             f"The spending limit must be more than the {dollars(BUILD_RESERVE)} "
             "kept for building the knowledge base."
         )
+    prices.require_cache_rates(model)
     conditions = ["with"] if reuse_baseline else ["with", "without"]
-
-    def split(jobs):
-        each = ((total - BUILD_RESERVE) / jobs / SHARE_STEP).to_integral_value(
+    share = (
+        ((total - BUILD_RESERVE) / 2 / SHARE_STEP).to_integral_value(
             rounding=ROUND_DOWN
-        ) * SHARE_STEP
-        return each.quantize(Decimal("0.01"))
-
-    # Reusing the baseline does not raise the with job's share: it stays what
-    # it would be with both jobs, so the unused money is a margin, not spending.
-    share = split(2)
-    per_condition = expected_cost(prices, model, cases)
-    if per_condition > share:
-        raise BacktestError(
-            f"One condition is expected to cost about {dollars(per_condition)} but "
-            f"its share of the limit is {dollars(share)}; the run could not finish."
         )
-    expected = per_condition * len(conditions) + BUILD_RESERVE
+        * SHARE_STEP
+    ).quantize(Decimal("0.01"))
+    per_condition = {c: expected_cost(prices, model, cases, c) for c in conditions}
+    for condition, cost in per_condition.items():
+        if cost > share:
+            raise BacktestError(
+                f"The {condition} job is expected to cost about {dollars(cost)} but "
+                f"its share of the limit is {dollars(share)}; the run could not finish."
+            )
+    expected = sum(per_condition.values()) + BUILD_RESERVE
     return {
         "limit": str(total),
         "build_reserve": str(BUILD_RESERVE),
         "job_share": str(share),
         "conditions": conditions,
         "expected_cost": str(expected.quantize(Decimal("0.01"))),
-        "expected_per_condition": str(per_condition.quantize(Decimal("0.01"))),
+        "expected_per_condition": {
+            c: str(v.quantize(Decimal("0.01"))) for c, v in per_condition.items()
+        },
     }
 
 
@@ -1524,7 +2034,7 @@ def baseline_key(options, models, timeout=None):
     """What must be equal for an earlier run without the knowledge base to be reused."""
     document = read_cases(options.cases)
     return {
-        "format": 1,
+        "format": 2,
         "model": options.model,
         "resolved_models": sorted(models),
         "cases_sha256": file_sha256(options.cases),
@@ -1551,6 +2061,10 @@ def complete_baseline(results, cases):
         raise BacktestError("The kept run does not hold every case once.")
     if any(r.get("exit_status") != 0 or r.get("input_tokens") is None for r in runs):
         raise BacktestError("The kept run has a failed or timed-out case.")
+    if any(r.get("new_tokens") is None or r.get("cost_usd") is None for r in runs):
+        raise BacktestError(
+            "The kept run has no token kinds for a case, so its real cost is unknown."
+        )
     if results.get("case_count") != len(wanted):
         raise BacktestError("The kept run is for a different number of cases.")
 
@@ -1708,7 +2222,7 @@ def add_arguments(parser):
     parser.add_argument(
         "--max-cost",
         type=Decimal,
-        help="This job's share of the spending limit in US dollars (at most 15); "
+        help="This job's share of the spending limit in US dollars (at most 25); "
         "it stops before a case that could pass it",
     )
     parser.add_argument("--plan", action="store_true", help="Print the budget as JSON")
@@ -1859,7 +2373,9 @@ def main(argv=None):
     add_arguments(parser)
     result = run(parser.parse_args(argv))
     if isinstance(result, str):
-        print(result)
+        # A report holds text from outside: every printed line starts with
+        # spaces, so no line of a job log can start with `::`.
+        print(indented(result) if result.startswith("# ") else result)
     return 0
 
 

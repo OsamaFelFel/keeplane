@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -37,8 +38,33 @@ CASES = {
         "RuleTests.test_the_scored_files_follow_the_rule",
         "SelectionTests.test_only_added_and_modified_scored_files_count",
     ],
-    "KBT-03": ["RequirementTests.test_tags_suffix_paths_and_identifiers_are_removed"],
-    "KBT-04": ["SelectionTests.test_a_requirement_that_names_a_scored_file_is_dropped"],
+    "KBT-03": [
+        "RequirementTests.test_a_realistic_description_keeps_the_prose_and_loses_the_rest",
+        "RequirementTests.test_an_untouched_template_leaves_nothing",
+        "RequirementTests.test_comments_code_images_headings_and_check_lists_go_even_when_unclosed",
+        "RequirementTests.test_link_text_stays_unless_it_is_a_path_and_targets_never_do",
+        "RequirementTests.test_a_sentence_with_a_file_path_is_dropped_whole_but_names_stay",
+        "RequirementTests.test_the_extensions_are_the_scored_ones_and_the_fixed_extra_ones",
+        "RequirementTests.test_a_list_keeps_the_items_without_a_path_and_wrapped_lines_stay_whole",
+        "RequirementTests.test_a_title_that_loses_every_sentence_leaves_the_description",
+        "RequirementTests.test_the_runtime_expansion_sequences_are_neutralised",
+        "RequirementTests.test_the_text_is_cut_at_a_sentence_end_at_2000_characters",
+        "RequirementTests.test_control_characters_go_and_the_prompt_neutralises_again",
+        "RequirementTests.test_every_way_a_file_path_can_appear_drops_its_sentence",
+        "RequirementTests.test_ordinary_words_and_version_numbers_are_not_paths",
+        "RequirementTests.test_indented_fences_and_setext_headings_go",
+        "RequirementTests.test_the_title_loses_its_pull_request_number_and_leading_tags",
+        "RequirementTests.test_a_text_of_nothing_but_openers_is_cleaned_in_linear_time",
+        "SelectionTests.test_the_fetched_text_is_cut_before_it_is_cleaned_or_stored",
+    ],
+    "KBT-04": [
+        "SelectionTests.test_a_case_left_with_no_text_is_dropped_and_the_next_one_taken",
+        "SelectionTests.test_a_fetch_that_has_not_happened_is_asked_for_and_a_bad_one_fails",
+        "SelectionTests.test_a_number_that_is_not_a_pull_request_is_dropped_and_the_next_taken",
+        "SelectionTests.test_the_template_is_read_from_the_repo_at_the_cutoff",
+        "RequirementTests.test_a_body_with_a_json_fence_and_bars_round_trips_through_the_cases_file",
+        "WorkflowTests.test_the_plan_job_fetches_each_pull_requests_text_with_its_own_token",
+    ],
     "KBT-05": ["CaseFolderTests.test_the_folder_holds_the_parent_files_and_no_history"],
     "KBT-06": [
         "RunTests.test_the_with_condition_points_outside_the_case_folder_and_hides_the_cases"
@@ -53,9 +79,9 @@ CASES = {
     ],
     "KBT-10": ["RunTests.test_both_conditions_are_run_and_scored_for_every_case"],
     "KBT-11": [
-        "PassMarkTests.test_fewer_tokens_at_a_score_that_is_no_worse_passes",
+        "PassMarkTests.test_lower_real_cost_at_a_score_that_is_no_worse_passes",
         "PassMarkTests.test_a_tie_on_the_score_still_passes",
-        "PassMarkTests.test_more_tokens_fails_naming_the_tokens",
+        "PassMarkTests.test_a_higher_real_cost_fails_naming_the_cost",
         "PassMarkTests.test_a_worse_score_fails_naming_the_score",
         "PassMarkTests.test_both_parts_failing_says_both",
         "PassMarkTests.test_the_scores_are_compared_to_three_decimals",
@@ -67,18 +93,45 @@ CASES = {
     ],
     "KBT-13": [
         "BudgetTests.test_the_limit_is_split_after_the_build_reserve",
-        "BudgetTests.test_a_limit_over_15_or_not_above_the_reserve_is_refused",
+        "BudgetTests.test_a_limit_over_25_or_not_above_the_reserve_is_refused",
+        "BudgetTests.test_the_expected_cost_is_the_last_measured_cost_with_the_cache_shares",
         "BudgetTests.test_the_build_must_stay_in_its_reserve",
         "WorkflowTests.test_the_plan_summary_states_how_the_limit_works",
         "WorkflowTests.test_the_input_text_gives_the_current_build_reserve",
-        "UsageTests.test_cache_parts_are_priced_when_given_and_all_input_at_list_otherwise",
     ],
     "KBT-14": [
-        "RunTests.test_the_limit_stops_before_a_case_that_could_pass_it",
+        "RunTests.test_the_projection_stops_a_run_that_cannot_finish_inside_the_limit",
+        "RunTests.test_a_run_that_can_finish_is_not_stopped_by_the_projection",
+        "RunTests.test_the_25_percent_rule_still_stops_a_case_near_the_end",
         "RunTests.test_the_limit_fails_closed_when_a_cost_cannot_be_estimated",
         "RunTests.test_a_run_with_no_limit_is_refused",
         "RunTests.test_the_first_case_is_assumed_to_cost_fifty_cents_and_the_margin_is_25_percent",
         "UsageTests.test_requests_that_did_not_report_tokens_make_the_usage_unreadable",
+    ],
+    "KBT-24": [
+        "UsageTests.test_the_usage_answer_gives_the_three_kinds_of_input",
+        "UsageTests.test_an_older_cli_has_no_kinds_and_a_wrong_sum_has_none_either",
+        "UsageTests.test_a_case_is_the_change_between_two_readings_by_kind",
+        "UsageTests.test_steps_without_kinds_leave_the_case_without_kinds",
+        "UsageTests.test_each_kind_is_priced_at_its_own_rate_from_the_models_row",
+        "UsageTests.test_the_rates_in_the_shipped_price_list_are_read_when_it_has_them",
+        "BudgetTests.test_a_model_without_both_cache_rates_is_refused",
+        "RunTests.test_each_kind_of_input_is_kept_and_priced_at_its_own_rate",
+        "RunTests.test_usage_without_the_kinds_has_no_cost_and_no_verdict",
+        "RunTests.test_a_model_whose_price_row_lacks_a_cache_rate_starts_nothing",
+        "ReportTests.test_the_report_shows_the_three_kinds_apart_with_the_rate_of_each",
+    ],
+    "KBT-25": [
+        "ReportTests.test_the_totals_add_up_only_the_cases_that_ran_in_both_conditions",
+        "ReportTests.test_the_pass_mark_uses_the_paired_cases_for_cost_and_score",
+        "ReportTests.test_the_report_has_totals_a_per_case_table_n_and_the_pass_mark",
+    ],
+    "KBT-26": [
+        "ReportTests.test_a_requirement_is_printed_inert",
+        "ReportTests.test_every_printed_line_of_a_report_starts_with_spaces",
+        "ReportTests.test_the_report_command_prints_the_report_indented",
+        "WorkflowTests.test_the_report_is_printed_with_every_line_indented",
+        "ReportTests.test_keeplane_knowledge_backtest_prints_the_report_indented",
     ],
     "KBT-15": [
         "BaselineTests.test_a_matching_complete_baseline_is_accepted",
@@ -157,6 +210,107 @@ def commit(repo, subject, files, remove=(), author=("T", "t@example.test")):
 M = "mod/src/main/java/a/"
 
 
+# DolphinScheduler's pull request template, as the project writes it.
+TEMPLATE = """<!--Thanks very much for contributing to Apache DolphinScheduler, we are happy that you want to help us improve DolphinScheduler! -->
+
+<!--Please review https://dolphinscheduler.apache.org/en-us/community/development/pull-request.html before opening a pull request.-->
+
+## Purpose of the pull request
+
+<!--(For example: This pull request adds checkstyle plugin.)-->
+
+## Brief change log
+
+<!--*(for example:)*
+  - *Add maven-checkstyle-plugin to root pom.xml*
+-->
+
+## Verify this pull request
+
+<!--*(Please pick either of the following options)*-->
+
+This pull request is code cleanup without any test coverage.
+
+*(or)*
+
+This pull request is already covered by existing tests, such as *(please describe tests)*.
+
+(or)
+
+This change added tests and can be verified as follows:
+
+<!--*(example:)*
+  - *Added dolphinscheduler-dao tests for end-to-end.*
+  - *Added CronUtilsTest to verify the change.*
+  - *Manually verified the change by testing locally.* -->
+
+(or)
+
+If your pull request contains incompatible change, you should also add it to `docs/docs/en/guide/upgrade/incompatible.md`
+"""
+
+# A filled-in description: the template's headings and options kept, the
+# check-list and a screenshot left in, a path in some sentences.
+FILLED = """<!--Thanks very much for contributing to Apache DolphinScheduler, we are happy that you want to help us improve DolphinScheduler! -->
+
+<!--Please review https://dolphinscheduler.apache.org/en-us/community/development/pull-request.html before opening a pull request.-->
+
+## Purpose of the pull request
+
+close #12345. The master server picks a worker group by name, so a typo leaves the task waiting for ever.
+This change makes `WorkerGroupUtils.checkExists` fail fast instead.
+
+## Brief change log
+
+- Add a check in `WorkerGroupUtils.java` before the task is dispatched.
+- Update the error message in dolphinscheduler-api/src/main/resources/messages.properties.
+- Return the new `Status.WORKER_GROUP_NOT_EXIST` code to the caller.
+
+## Verify this pull request
+
+This pull request is already covered by existing tests, such as *(please describe tests)*.
+
+This change added tests and can be verified as follows:
+
+  - Added WorkerGroupUtilsTest to verify the change.
+  - Manually verified the change by testing locally.
+
+(or)
+
+- [x] Make sure that the commit message is well formed
+- [ ] I have updated the documentation
+
+![screenshot](https://user-images.githubusercontent.com/1/2.png)
+
+```
+java.lang.NullPointerException at org.apache.Foo
+```
+"""
+
+# Pull request number -> (title, description), as the API gives them.
+PULLS = {
+    1: (
+        "[Feature-1] Add first thing",
+        TEMPLATE + "\nAdd the first thing to the module.\n",
+    ),
+    3: ("Replace the old module", FILLED),
+    6: ("[Fix-6][Core] Handle half a dozen cases", FILLED.replace("12345", "6")),
+    7: ("Seventh feature", "## Purpose of the pull request\n\nSeven is added.\n"),
+    10: ("See docs/guide/eleven.md", TEMPLATE + "\n- [x] done\n"),
+}
+
+
+def fetched(log=None):
+    """A stand-in for the folder of fetched pull requests; ``log`` records numbers."""
+
+    def pulls(number):
+        if log is not None:
+            log.append(number)
+        return PULLS[number]
+
+    return pulls
+
+
 def make_history(root):
     """main with an initial commit and squash-merged pull requests 1 to 11."""
     repo = Path(root) / "repo"
@@ -165,6 +319,7 @@ def make_history(root):
     write(repo, M + "Old.java", "class Old {}\n")
     write(repo, "README.md", "# repo\n")
     write(repo, "docs/knowledge/README.md", "# later knowledge base\n")
+    write(repo, ".github/PULL_REQUEST_TEMPLATE.md", TEMPLATE)
     sh(repo, "add", "-A")
     sh(repo, "commit", "-q", "-m", "start")
     commit(repo, "[Feature-1] Add first thing (#1)", {M + "One.java": "1\n"})
@@ -221,7 +376,9 @@ def make_history(root):
 
 
 def select(repo, cutoff, **kw):
-    return sel.select_cases(repo, cutoff, **kw)
+    pulls = kw.pop("pulls", fetched())
+    template = kw.pop("template", sel.read_template(repo, cutoff)[1])
+    return sel.select_cases(repo, cutoff, pulls, template=template, **kw)
 
 
 class RuleTests(unittest.TestCase):
@@ -285,6 +442,12 @@ class SelectionTests(unittest.TestCase):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo, self.cutoff = make_history(self.tmp.name)
+        self.pulls = Path(self.tmp.name) / "pulls"
+        self.pulls.mkdir()
+        for number, (title, body) in PULLS.items():
+            (self.pulls / f"{number}.json").write_text(
+                json.dumps({"title": title, "body": body})
+            )
 
     def test_the_most_recent_qualifying_commits_before_the_cutoff_are_chosen(self):
         cases, base, cutoff, drops = select(self.repo, self.cutoff)
@@ -310,6 +473,8 @@ class SelectionTests(unittest.TestCase):
                 str(self.repo),
                 "--cutoff",
                 self.cutoff,
+                "--pulls",
+                str(self.pulls),
                 "--cases",
                 str(saved),
             ],
@@ -334,6 +499,8 @@ class SelectionTests(unittest.TestCase):
                 str(self.repo),
                 "--cutoff",
                 self.cutoff,
+                "--pulls",
+                str(self.pulls),
                 "--branch",
                 "main",
                 "--count",
@@ -369,27 +536,127 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([c["pr"] for c in cases], [7, 6])
         self.assertEqual(base, cases[-1]["parent_commit"])
 
-    def test_a_requirement_that_names_a_scored_file_is_dropped(self):
-        cases, _, _, drops = select(self.repo, self.cutoff)
+    def test_a_case_left_with_no_text_is_dropped_and_the_next_one_taken(self):
+        fetches = []
+        cases, _, _, drops = select(self.repo, self.cutoff, pulls=fetched(fetches))
         self.assertNotIn(10, [c["pr"] for c in cases])
-        self.assertEqual(drops[0]["reason"], "requirement names a scored file")
+        self.assertEqual(drops[0]["reason"], "no text left")
+        # Only pull requests that pass the file rule are fetched, newest first.
+        self.assertEqual(fetches, [10, 7, 6, 3, 1])
         path = Path(self.tmp.name) / "cases.md"
         sel.write_cases(path, cases, "b" * 40, self.cutoff, drops=drops, branch="main")
         text = path.read_text()
         self.assertIn("Dropped by rule: 1", text)
-        self.assertIn("- #10: requirement names a scored file", text)
+        self.assertIn("- #10: no text left", text)
         self.assertEqual(kb.read_cases(path)["drops"], drops)
+        # A scored file's base name in the text no longer drops a case.
+        cases, *_ = select(
+            self.repo,
+            self.cutoff,
+            pulls=lambda n: (
+                ("Seven handles the Seven class", "") if n == 7 else PULLS[n]
+            ),
+        )
+        self.assertEqual(cases[0]["requirement"], "Seven handles the Seven class")
+
+    def test_a_fetch_that_has_not_happened_is_asked_for_and_a_bad_one_fails(self):
+        with self.assertRaises(sel.NeedPull) as caught:
+            sel.read_pull(self.pulls, 99)
+        self.assertEqual(caught.exception.number, 99)
+        (self.pulls / "98.json").write_text("not json")
+        (self.pulls / "97.json").write_text(json.dumps({"title": 5, "body": None}))
+        for number in (98, 97):
+            with self.assertRaises(kb.BacktestError):
+                sel.read_pull(self.pulls, number)
+        (self.pulls / "96.json").write_text(json.dumps({"title": "T", "body": None}))
+        self.assertEqual(sel.read_pull(self.pulls, 96), ("T", ""))
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "tests.support.select_backtest_cases",
+                "--repo",
+                str(self.repo),
+                "--cutoff",
+                self.cutoff,
+                "--pulls",
+                str(Path(self.tmp.name) / "empty"),
+                "--cases",
+                str(Path(self.tmp.name) / "c.md"),
+            ],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT)},
+            check=False,
+        )
+        self.assertEqual(done.returncode, sel.NEEDS_EXIT)
+        self.assertEqual(done.stderr.strip(), "Needs pull request 10")
+
+    def test_the_fetched_text_is_cut_before_it_is_cleaned_or_stored(self):
+        (self.pulls / "95.json").write_text(
+            json.dumps({"title": "t" * 400, "body": "b" * 25000})
+        )
+        title, body = sel.read_pull(self.pulls, 95)
+        self.assertEqual((len(title), len(body)), (300, 20000))
+
+    def test_a_number_that_is_not_a_pull_request_is_dropped_and_the_next_taken(self):
+        def pulls(number):
+            if number == 7:
+                raise sel.NotAPull(number)
+            return PULLS[number]
+
+        cases, _, _, drops = select(self.repo, self.cutoff, pulls=pulls)
+        self.assertNotIn(7, [c["pr"] for c in cases])
+        self.assertIn(
+            {"pr": 7, "reason": "not a pull request"},
+            [{"pr": d["pr"], "reason": d["reason"]} for d in drops],
+        )
+        (self.pulls / "94.json").write_text('{"not_a_pull_request": true}')
+        with self.assertRaises(sel.NotAPull):
+            sel.read_pull(self.pulls, 94)
+
+    def test_the_template_is_read_from_the_repo_at_the_cutoff(self):
+        path, lines = sel.read_template(self.repo, self.cutoff)
+        self.assertEqual(path, ".github/PULL_REQUEST_TEMPLATE.md")
+        self.assertIn(
+            "this pull request is code cleanup without any test coverage.", lines
+        )
+        self.assertIn("(or)", lines)
+        self.assertNotIn("purpose of the pull request", " ".join(lines))  # headings
+        bare = Path(self.tmp.name) / "bare"
+        bare.mkdir()
+        sh(bare, "init", "-q", "-b", "main")
+        write(bare, "a.txt", "a\n")
+        sh(bare, "add", "-A")
+        sh(bare, "commit", "-q", "-m", "a")
+        self.assertEqual(sel.read_template(bare, "HEAD"), (None, []))
 
     def test_the_cases_file_holds_no_answers_and_round_trips(self):
         cases, base, cutoff, drops = select(self.repo, self.cutoff)
         path = Path(self.tmp.name) / "backtest/cases.md"
-        sel.write_cases(path, cases, base, cutoff, drops=drops, branch="main")
+        sel.write_cases(
+            path,
+            cases,
+            base,
+            cutoff,
+            drops=drops,
+            branch="main",
+            template=sel.read_template(self.repo, cutoff),
+        )
         text = path.read_text()
         self.assertIn("| PR | Commit | Parent commit | Requirement |", text)
         self.assertNotIn("scored_files", text)
         self.assertNotIn("Seven.java", text)
         document = kb.read_cases(path)
+        # The title and description as fetched are stored, so the hash covers them.
         self.assertEqual(document["cases"], cases)
+        self.assertEqual(document["cases"][1]["title"], PULLS[6][0])
+        self.assertEqual(document["cases"][1]["body"], PULLS[6][1])
+        self.assertEqual(
+            document["template"]["path"], ".github/PULL_REQUEST_TEMPLATE.md"
+        )
+        self.assertTrue(document["template"]["lines"])
         self.assertEqual(document["base_commit"], base)
         self.assertEqual(
             kb.Rule.from_dict(document["rule"]).to_dict(), kb.DOLPHINSCHEDULER.to_dict()
@@ -413,36 +680,229 @@ class SelectionTests(unittest.TestCase):
     def test_the_selection_reads_git_only(self):
         text = (ROOT / "tests/support/select_backtest_cases.py").read_text()
         self.assertNotIn("urllib", text)
+        self.assertNotIn("socket", text)
         self.assertNotIn("api.github.com", text)
 
 
 class RequirementTests(unittest.TestCase):
-    def test_tags_suffix_paths_and_identifiers_are_removed(self):
-        cases = {
-            "[Fix-1886] [Kubernetes] Helm configuration issues and K8S CI (#18868)": "Helm configuration issues and",
-            "[Fix-18776][DAO] Fix @Param name of K8sNamespaceMapper#queryByNamespaceCode (#18777)": "Fix @Param name of",
-            "[Fix-18697][TaskPlugin] Fix DinkyTask worker interrupt leak (#18771)": "Fix worker interrupt leak",
-            "[Chore] Update `fooBar()` in components/cli/x.py and see https://e.test/x (#5)": "Update in and see",
-            "Use snake_case names and a.b.c plus node.js (#6)": "Use names and plus",
-            "Fix NPE when ${msg} is empty (#7)": "Fix when $msg is empty",
-        }
-        for subject, expected in cases.items():
-            self.assertEqual(sel.requirement_for(subject), expected, subject)
+    template = kb.template_lines(TEMPLATE)
 
-    def test_braces_and_control_characters_never_reach_the_runtime(self):
-        text = sel.requirement_for("Use env\x00 {env:HOME} and {file:x} now (#1)")
-        self.assertNotIn("{", text)
-        self.assertNotIn("}", text)
-        self.assertNotIn("\x00", text)
+    def clean(self, title, body, **kw):
+        return kb.clean_requirement(title, body, self.template, **kw)
 
-    def test_a_requirement_is_at_most_600_characters_and_cut_at_a_word(self):
-        text = sel.requirement_for("word " * 400 + "(#1)")
-        self.assertLessEqual(len(text), 600)
-        self.assertTrue(text.endswith("word"))
+    def test_a_realistic_description_keeps_the_prose_and_loses_the_rest(self):
+        text = self.clean("[Fix-6][Core] Handle half a dozen cases", FILLED)
+        self.assertEqual(
+            text,
+            "Handle half a dozen cases close #12345. The master server "
+            "picks a worker group by name, so a typo leaves the task waiting for ever. "
+            "This change makes `WorkerGroupUtils.checkExists` fail fast instead. "
+            "Return the new `Status.WORKER_GROUP_NOT_EXIST` code to the caller. "
+            "Added WorkerGroupUtilsTest to verify the change.",
+        )
+        # Class and method names stay; comments, headings, template lines,
+        # check-lists, images, fenced code and sentences with a path do not.
+        for gone in (
+            "Thanks very much",
+            "Purpose of the pull request",
+            "Brief change log",
+            "code cleanup",
+            "already covered by existing tests",
+            "Make sure that the commit message",
+            "screenshot",
+            "NullPointerException",
+            "WorkerGroupUtils.java",
+            "messages.properties",
+            "Manually verified",
+        ):
+            self.assertNotIn(gone, text)
 
-    def test_an_empty_subject_gives_nothing(self):
-        self.assertEqual(sel.requirement_for(None), "")
-        self.assertEqual(sel.requirement_for("[Fix-1][Api] `x` (#2)"), "")
+    def test_an_untouched_template_leaves_nothing(self):
+        self.assertEqual(self.clean("", TEMPLATE), "")
+        self.assertEqual(self.clean("", TEMPLATE + "\n- [x] Done\n"), "")
+
+    def test_comments_code_images_headings_and_check_lists_go_even_when_unclosed(self):
+        body = (
+            "Kept one.\r\n<!-- gone\r\nstill gone -->\r\n# Heading\r\n"
+            "- [ ] unchecked\r\n* [X] checked\r\n1. [x] numbered\r\n"
+            "![alt](https://x.test/i.png) ![ref][img] <img src=a.png>\r\n"
+            "```java\r\nclass Gone {}\r\n```\r\n~~~\r\nalso gone\r\n~~~\r\n"
+            "Kept two.\r\n<!-- unclosed comment to the end\r\nGone three."
+        )
+        self.assertEqual(self.clean("", body), "Kept one. Kept two.")
+        self.assertEqual(self.clean("", "Kept.\n```\nnever closed\nGone."), "Kept.")
+        self.assertEqual(self.clean("Title.", None), "Title.")
+        self.assertEqual(self.clean(None, "Body."), "Body.")
+
+    def test_link_text_stays_unless_it_is_a_path_and_targets_never_do(self):
+        body = (
+            "See [the guide](https://x.test/a/b) and [docs/a.md](https://x.test/b) "
+            "and [ref text][1] and [other][2]. Visit https://example.test/some/page now.\n"
+            "\n[1]: https://x.test/ref\n"
+        )
+        # `[other][2]` has no definition, so it is not a link.
+        self.assertEqual(
+            self.clean("", body),
+            "See the guide and and ref text and [other][2]. Visit now.",
+        )
+        self.assertNotIn("x.test", self.clean("", body))
+
+    def test_a_sentence_with_a_file_path_is_dropped_whole_but_names_stay(self):
+        body = (
+            "Fix Foo.getBar() for version 3.2.1, e.g. when a task is empty. "
+            "Change src/main/Foo.java first. Then edit application.YAML. "
+            "Update docs/guide.md. Edit pom.xml. Use node.js for a.sh. "
+            "The org.apache.dolphinscheduler.api.Foo class stays. And/or this."
+        )
+        self.assertEqual(
+            self.clean("", body),
+            "Fix Foo.getBar() for version 3.2.1, e.g. when a task is empty. "
+            "The org.apache.dolphinscheduler.api.Foo class stays.",
+        )
+        for word in (
+            "a/b",
+            "src/main/Foo.java",
+            "x.yml",
+            "A.kts",
+            "b.gradle",
+            "c.tsx",
+            "d.txt",
+        ):
+            self.assertTrue(kb.is_path_word(word), word)
+        for word in ("Foo.getBar()", "e.g.", "3.2.1", "Status.OK", "plain", "(see)"):
+            self.assertFalse(kb.is_path_word(word), word)
+
+    def test_every_way_a_file_path_can_appear_drops_its_sentence(self):
+        sentences = [
+            "See dolphinscheduler-api/src/main/java/Foo.java:120 for the bug.",
+            "Fix the leak (see WorkflowServiceImpl.java).",
+            'Edit "application.yaml".',
+            "Edit **Foo.java**.",
+            "Open the file `Foo.java`.",
+            "Change in api/src/Foo.java#L10 today.",
+            "Touch a/b/C.java,d/e/F.java now.",
+            "Set config=conf/application.yaml please.",
+            "Foo.java's parser is wrong.",
+            "Look in ~/conf/common.properties now.",
+        ]
+        for sentence in sentences:
+            self.assertEqual(self.clean("", sentence + " Kept here."), "Kept here.")
+            self.assertEqual(self.clean("", sentence), "", sentence)
+
+    def test_ordinary_words_and_version_numbers_are_not_paths(self):
+        for word in ("e.g.", "i.e.", "3.2.1", "v1.2", "etc.", "Foo.getBar()", "node"):
+            self.assertFalse(kb.is_path_word(word), word)
+        # "and/or" holds a slash between name characters, which counts.
+        self.assertTrue(kb.is_path_word("and/or"))
+        self.assertEqual(
+            self.clean("", "Use 3.2.1, i.e. the new one, e.g. today."),
+            "Use 3.2.1, i.e. the new one, e.g. today.",
+        )
+
+    def test_indented_fences_and_setext_headings_go(self):
+        body = (
+            "Kept one.\n\n- an item\n\n    ```\n    code with words\n    ```\n\n"
+            "Heading text\n============\n\nKept two.\n\nOther heading\n---\n\n"
+            "Kept three."
+        )
+        self.assertEqual(
+            self.clean("", body), "Kept one. an item Kept two. Kept three."
+        )
+
+    def test_the_title_loses_its_pull_request_number_and_leading_tags(self):
+        self.assertEqual(
+            self.clean("[Fix-6][Core] Handle the cases (#6)", ""), "Handle the cases"
+        )
+        self.assertEqual(
+            self.clean("Keep [this] tag (#6) here", ""), "Keep [this] tag (#6) here"
+        )
+
+    def test_a_text_of_nothing_but_openers_is_cleaned_in_linear_time(self):
+        for opener in (
+            "[",
+            "![",
+            "(",
+            "*",
+            "[a](",
+            "![a](",
+            "[a][",
+            "<a:",
+            "<img ",
+            "a",
+        ):
+            body = (opener * 20000)[:20000]
+            started = time.monotonic()
+            self.clean("", body)
+            self.clean(body, "")
+            self.assertLess(time.monotonic() - started, 1.0, opener)
+
+    def test_the_extensions_are_the_scored_ones_and_the_fixed_extra_ones(self):
+        scored = {e.lstrip(".") for e in kb.DOLPHINSCHEDULER.extensions}
+        extra = {"md", "json", "ts", "tsx", "js", "sh", "txt", "gradle", "kts"}
+        self.assertEqual(set(kb.PATH_EXTENSIONS), scored | extra)
+
+    def test_a_list_keeps_the_items_without_a_path_and_wrapped_lines_stay_whole(self):
+        body = (
+            "- Item one names Foo.java here.\n- Item two is fine.\n"
+            "- Item three wraps over\n  two lines and stays.\n\n"
+            "A paragraph that wraps\nover two lines. Its second sentence names a/b."
+        )
+        self.assertEqual(
+            self.clean("A title", body),
+            "A title Item two is fine. Item three wraps over two lines and stays. "
+            "A paragraph that wraps over two lines.",
+        )
+
+    def test_a_title_that_loses_every_sentence_leaves_the_description(self):
+        self.assertEqual(
+            self.clean("Fix docs/guide/a.md", "The body stays."), "The body stays."
+        )
+        self.assertEqual(self.clean("Fix docs/guide/a.md", "Also b.sh."), "")
+
+    def test_the_runtime_expansion_sequences_are_neutralised(self):
+        text = self.clean(
+            "Use {env:HOME} now.", "And {FILE:x} and {{file:y}} too. {Env:Z}"
+        )
+        self.assertNotIn("{env:", text.lower())
+        self.assertNotIn("{file:", text.lower())
+        self.assertFalse(kb.substitution.contains(text))
+        self.assertIn("{ env:HOME}", text)
+
+    def test_the_text_is_cut_at_a_sentence_end_at_2000_characters(self):
+        body = " ".join(f"Sentence number {i} is here." for i in range(300))
+        text = self.clean("Title.", body)
+        self.assertLessEqual(len(text), 2000)
+        self.assertTrue(text.endswith("is here."))
+        self.assertGreater(len(text), 1950)
+        self.assertEqual(kb.REQUIREMENT_LIMIT, 2000)
+        self.assertEqual(
+            self.clean("Title.", body, limit=60),
+            "Title. Sentence number 0 is here. Sentence number 1 is here.",
+        )
+        one = "x" * 2500 + "."
+        self.assertEqual(self.clean("", one), "")  # no whole sentence fits
+
+    def test_control_characters_go_and_the_prompt_neutralises_again(self):
+        self.assertEqual(self.clean("A\x00B\x1b.", "C\x7fD."), "A B . C D.")
+        prompt = kb.prompt_for("see {env:HOME}")
+        self.assertNotIn("{env:", prompt)
+
+    def test_a_body_with_a_json_fence_and_bars_round_trips_through_the_cases_file(self):
+        body = 'Text | with bars.\n```json\n{"a": 1}\n```\nAfter.\n'
+        with TemporaryDirectory() as tmp:
+            case = {
+                "pr": 5,
+                "commit": "c" * 40,
+                "parent_commit": "p" * 40,
+                "title": "T | U",
+                "body": body,
+                "requirement": self.clean("T | U", body),
+            }
+            path = Path(tmp) / "cases.md"
+            sel.write_cases(path, [case], "p" * 40, "c" * 40)
+            document = kb.read_cases(path)
+            self.assertEqual(document["cases"], [case])
+            self.assertEqual(case["requirement"], "T | U Text | with bars. After.")
 
 
 class ScoreTests(unittest.TestCase):
@@ -472,20 +932,11 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(kb.parse_answer("I could not decide."), ([], False))
         self.assertEqual(kb.parse_answer('{"files": "a.py"}'), ([], False))
 
-    def test_usage_is_read_like_the_real_task_set_reads_it(self):
-        from tests.real_tasks import run as real
-
-        out = subprocess.run(
-            [sys.executable, str(FAKE), "usage"],
-            env={**os.environ, "FAKE_STATE": "/nonexistent"},
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout
-        self.assertEqual(kb.parse_usage(out), real.parse_usage(out))
-
 
 def run_record(pr, condition, f1, tokens=1000, exit_status=0, **extra):
+    """A finished run. ``tokens`` is all new input; it costs $1 per 1,000."""
+    known = tokens is not None
+    cost = Decimal(tokens or 0) / 1000
     return {
         "pr": pr,
         "condition": condition,
@@ -495,8 +946,19 @@ def run_record(pr, condition, f1, tokens=1000, exit_status=0, **extra):
         "recall": f1,
         "precision": f1,
         "input_tokens": tokens,
+        "new_tokens": tokens,
+        "cache_write_tokens": 0 if known else None,
+        "cache_read_tokens": 0 if known else None,
         "output_tokens": 10,
-        "cost_usd": "0.5",
+        "cost_usd": str(cost) if known else None,
+        "cost_parts": {
+            "new": str(cost),
+            "write": "0",
+            "read": "0",
+            "output": "0",
+        }
+        if known
+        else None,
         "cost_note": None,
         "seconds": 1.0,
         "exit_status": exit_status,
@@ -509,47 +971,164 @@ def cohort(condition, f1s, tokens=1000, **extra):
     return [run_record(i, condition, f, tokens, **extra) for i, f in enumerate(f1s)]
 
 
-class UsageTests(unittest.TestCase):
-    TABLE = (
-        "Your usage for today and this month\n\n"
-        "Model  Period      Input tokens  Output tokens  Estimated cost\n"
-        "m      Today                 10              1  n/a\n"
-        "       This month            10              1  n/a\n"
+def usage_answer(rows, kinds_reported=True):
+    """A `keeplane usage --json` answer; each row is ``(model, this-month fields)``."""
+    return json.dumps(
+        {
+            "time_zone": "UTC",
+            "today": "2026-12-10",
+            "month": "2026-12",
+            "kinds_reported": kinds_reported,
+            "price_list": None,
+            "models": [
+                {
+                    "model": name,
+                    "cost_status": "local",
+                    "today": period,
+                    "this_month": period,
+                }
+                for name, period in rows
+            ],
+        }
     )
 
+
+def month(tokens_in, tokens_out, write=0, read=0, missing=0, **extra):
+    return {
+        "input_tokens": tokens_in,
+        "output_tokens": tokens_out,
+        "cache_write_tokens": write,
+        "cache_read_tokens": read,
+        "requests": 1,
+        "requests_without_usage": 0,
+        "requests_without_kinds": missing,
+        **extra,
+    }
+
+
+class UsageTests(unittest.TestCase):
+    def test_the_usage_answer_gives_the_three_kinds_of_input(self):
+        text = usage_answer([("m", month(1000, 50, write=200, read=400))])
+        self.assertEqual(
+            kb.parse_usage(text), {"m": kb.Usage(1000, 50, 400, 200, 400, 0)}
+        )
+        self.assertEqual(kb.parse_usage(usage_answer([])), {})
+
+    def test_an_older_cli_has_no_kinds_and_a_wrong_sum_has_none_either(self):
+        old = month(1000, 50)
+        for name in (
+            "cache_write_tokens",
+            "cache_read_tokens",
+            "requests_without_kinds",
+        ):
+            del old[name]
+        parsed = kb.parse_usage(usage_answer([("m", old)]))
+        self.assertEqual(parsed, {"m": kb.Usage(1000, 50, None, None, None, None)})
+        parsed = kb.parse_usage(usage_answer([("m", month(100, 5, write=80, read=80))]))
+        self.assertIsNone(parsed["m"].new)
+        # An older server says so: the zeros it sends are not kinds.
+        parsed = kb.parse_usage(
+            usage_answer([("m", month(1000, 50))], kinds_reported=False)
+        )
+        self.assertEqual(parsed, {"m": kb.Usage(1000, 50, None, None, None, None)})
+
     def test_requests_that_did_not_report_tokens_make_the_usage_unreadable(self):
-        self.assertEqual(kb.parse_usage(self.TABLE), {"m": (10, 1)})
-        note = "m: 2 requests didn't report tokens, so its totals may be low."
-        with self.assertRaises(kb.UsageUnavailable):
-            kb.parse_usage(self.TABLE + "\n" + note)
         with self.assertRaises(kb.UsageUnavailable):
             kb.parse_usage(
-                self.TABLE
-                + "\nm: 1 request didn't report tokens, so its totals may be low."
+                usage_answer([("m", month(10, 1, requests_without_usage=2))])
+            )
+        for bad in (
+            "",
+            "not json",
+            "[]",
+            '{"models": 3}',
+            '{"models": [{"model": "m"}]}',
+        ):
+            with self.assertRaises(kb.UsageUnavailable, msg=bad):
+                kb.parse_usage(bad)
+        with self.assertRaises(kb.UsageUnavailable):
+            kb.parse_usage(
+                usage_answer([("m", {"input_tokens": True, "output_tokens": 1})])
             )
 
-    def test_cache_parts_are_priced_when_given_and_all_input_at_list_otherwise(self):
+    def test_a_case_is_the_change_between_two_readings_by_kind(self):
+        before = kb.parse_usage(usage_answer([("m", month(1000, 50, 200, 100))]))
+        after = kb.parse_usage(usage_answer([("m", month(3000, 90, 700, 600))]))
+        self.assertEqual(
+            kb.usage_delta(before, after), {"m": kb.Usage(2000, 40, 1000, 500, 500, 0)}
+        )
+        self.assertEqual(
+            kb.sum_kinds(kb.usage_delta(before, after)), (2000, 40, 1000, 500, 500)
+        )
+        # A model first seen in the second reading starts from zero.
+        self.assertEqual(
+            kb.usage_delta({}, after), {"m": kb.Usage(3000, 90, 1700, 700, 600, 0)}
+        )
+        self.assertIsNone(kb.usage_delta(None, after))
+        self.assertIsNone(kb.usage_delta(after, before))  # the month rolled over
+
+    def test_steps_without_kinds_leave_the_case_without_kinds(self):
+        before = kb.parse_usage(usage_answer([("m", month(1000, 50))]))
+        lacking = kb.parse_usage(usage_answer([("m", month(2000, 60, missing=1))]))
+        delta = kb.usage_delta(before, lacking)
+        self.assertEqual(delta, {"m": kb.Usage(1000, 10, None, None, None, 1)})
+        self.assertEqual(kb.sum_kinds(delta), (1000, 10, None, None, None))
+        old = {"m": kb.Usage(1000, 50, None, None, None, None)}  # an older CLI
+        delta = kb.usage_delta(old, lacking)
+        self.assertIsNone(delta["m"].new)
+
+    def test_each_kind_is_priced_at_its_own_rate_from_the_models_row(self):
         with TemporaryDirectory() as tmp:
-            prices = BudgetTests().prices(tmp, "1000000", "0")
-            self.assertEqual(prices.cost("claude-test", 1000, 0), Decimal(1000))
-            # 400 plain, 200 written (x1.25), 400 read (x0.1) of 1,000.
-            self.assertEqual(
-                prices.cost("claude-test", 1000, 0, cache_write=200, cache_read=400),
-                Decimal(400 + 250 + 40),
+            prices = BudgetTests().prices(
+                tmp, "1000000", "2000000", "1250000", "100000"
             )
-            self.assertIsNone(prices.cost("claude-test", 100, 0, cache_write=200))
+            # 400 new at 1, 200 written at 1.25, 400 read at 0.1, 10 out at 2 (US$ per token).
+            usage = kb.Usage(1000, 10, 400, 200, 400, 0)
+            self.assertEqual(
+                prices.cost_parts("claude-test", usage),
+                {
+                    "new": Decimal(400),
+                    "write": Decimal(250),
+                    "read": Decimal(40),
+                    "output": Decimal(20),
+                },
+            )
+            self.assertEqual(prices.cost("claude-test", usage), Decimal(710))
+            self.assertEqual(
+                prices.rates("claude-test"),
+                {
+                    "new": "1000000",
+                    "write": "1250000",
+                    "read": "100000",
+                    "output": "2000000",
+                },
+            )
+            # Never list price when the kinds are missing, or the model is unknown.
+            self.assertIsNone(
+                prices.cost("claude-test", kb.Usage(1000, 10, None, None, None, None))
+            )
+            self.assertIsNone(prices.cost("claude-other", usage))
+
+    def test_the_rates_in_the_shipped_price_list_are_read_when_it_has_them(self):
+        prices = kb.Prices()
+        row = prices.rows["claude-haiku-4-5"]
+        self.assertEqual(row["new"], Decimal(1))
+        self.assertEqual(row["output"], Decimal(5))
+        for rate in ("write", "read"):
+            self.assertTrue(row[rate] is None or row[rate] > 0)
 
 
 class PassMarkTests(unittest.TestCase):
-    def test_fewer_tokens_at_a_score_that_is_no_worse_passes(self):
+    def test_lower_real_cost_at_a_score_that_is_no_worse_passes(self):
         passed, text = kb.pass_mark(
             cohort("with", [0.5, 0.5], 750), cohort("without", [0.4, 0.4], 1000), 2
         )
         self.assertIs(passed, True)
         self.assertEqual(
             text,
-            "Pass: the knowledge base used 25.0% fewer input tokens at a score that "
-            "is no worse (mean F1 0.500 with, 0.400 without). "
+            "Pass: the knowledge base cost 25.0% less (real cost $1.5000 with, "
+            "$2.0000 without) at a score that is no worse (mean F1 0.500 with, "
+            "0.400 without). "
             "A difference this small over 2 cases from one run is not proof.",
         )
 
@@ -560,18 +1139,18 @@ class PassMarkTests(unittest.TestCase):
         self.assertIs(passed, True)
         self.assertIn("mean F1 0.300 with, 0.300 without", text)
 
-    def test_more_tokens_fails_naming_the_tokens(self):
+    def test_a_higher_real_cost_fails_naming_the_cost(self):
         passed, text = kb.pass_mark(
             cohort("with", [0.5, 0.5], 1500), cohort("without", [0.4, 0.4], 1000), 2
         )
         self.assertIs(passed, False)
-        self.assertTrue(text.startswith("Fail: it used 50.0% more input tokens"))
+        self.assertTrue(text.startswith("Fail: it cost 50.0% more"))
         self.assertIn("the score was no worse", text)
         passed, text = kb.pass_mark(
             cohort("with", [0.5, 0.5], 1000), cohort("without", [0.4, 0.4], 1000), 2
         )
         self.assertIs(passed, False)
-        self.assertIn("did not use fewer input tokens (the same number", text)
+        self.assertIn("did not cost less (the same real cost", text)
 
     def test_a_worse_score_fails_naming_the_score(self):
         passed, text = kb.pass_mark(
@@ -581,7 +1160,7 @@ class PassMarkTests(unittest.TestCase):
         self.assertEqual(
             text,
             "Fail: the score was worse (mean F1 0.200 with, 0.400 without), "
-            "although it used 50.0% fewer input tokens. "
+            "although it cost 50.0% less (real cost $1.0000 with, $2.0000 without). "
             "A difference this small over 2 cases from one run is not proof.",
         )
 
@@ -590,7 +1169,8 @@ class PassMarkTests(unittest.TestCase):
             cohort("with", [0.2, 0.2], 1500), cohort("without", [0.4, 0.4], 1000), 2
         )
         self.assertIs(passed, False)
-        self.assertIn("used 50.0% more input tokens and the score was worse", text)
+        self.assertIn("cost 50.0% more", text)
+        self.assertIn("and the score was worse", text)
         self.assertTrue(text.endswith("is not proof."))
 
     def test_the_scores_are_compared_to_three_decimals(self):
@@ -627,6 +1207,18 @@ class PassMarkTests(unittest.TestCase):
                 good_without,
                 2,
                 "no token count",
+            ),
+            (
+                cohort("with", [0.5, 0.5], new_tokens=None),
+                good_without,
+                2,
+                "no token kinds",
+            ),
+            (
+                cohort("with", [0.5, 0.5], cost_usd=None),
+                good_without,
+                2,
+                "no token kinds",
             ),
             (good_with, good_without[:1], 2, "Only 1 of 2 cases"),
             (
@@ -713,13 +1305,23 @@ class CaseFolderTests(unittest.TestCase):
 class Rehearsal:
     """A backtest run with the stand-in command on the synthetic repo."""
 
-    def __init__(self, test, answers, tokens="1000,200", price=("1", "1"), **options):
+    def __init__(
+        self,
+        test,
+        answers,
+        tokens="1000,200",
+        price=("1", "1", "1.25", "0.1"),
+        pulls=None,
+        **options,
+    ):
         self.test = test
         tmp = TemporaryDirectory()
         test.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.repo, self.cutoff = make_history(self.root)
-        cases, base, cutoff, drops = select(self.repo, self.cutoff, count=3)
+        cases, base, cutoff, drops = select(
+            self.repo, self.cutoff, count=3, pulls=pulls or fetched()
+        )
         self.cases = cases
         self.base = base
         self.cases_file = self.root / "inputs/cases.md"
@@ -742,6 +1344,8 @@ class Rehearsal:
                             "model": "claude-test",
                             "input_per_million": price[0],
                             "output_per_million": price[1],
+                            "cache_write_per_million": price[2],
+                            "cache_read_per_million": price[3],
                         }
                     ],
                 }
@@ -824,7 +1428,61 @@ class RunTests(unittest.TestCase):
         self.assertEqual(seven["with"]["output_tokens"], 200)
         self.assertEqual(seven["with"]["models"], ["claude-test"])
         self.assertEqual(Decimal(seven["with"]["cost_usd"]), Decimal("0.0012"))
+        self.assertEqual(seven["with"]["new_tokens"], 1000)
+        self.assertEqual(
+            (seven["with"]["cache_write_tokens"], seven["with"]["cache_read_tokens"]),
+            (0, 0),
+        )
         self.assertIn("n = 3, single run", (r.out / "report.md").read_text())
+
+    def test_each_kind_of_input_is_kept_and_priced_at_its_own_rate(self):
+        # 1,000 input in all: 300 new, 300 written for reuse, 400 read again.
+        r = self.rehearse(tokens="1000,200,300,400")
+        r.options.condition = "with"
+        r.run()
+        run = r.results["runs"][0]
+        self.assertEqual(
+            (
+                run["input_tokens"],
+                run["new_tokens"],
+                run["cache_write_tokens"],
+                run["cache_read_tokens"],
+                run["output_tokens"],
+            ),
+            (1000, 300, 300, 400, 200),
+        )
+        # $1 / $1.25 / $0.10 / $1 per million for new, write, read and output.
+        self.assertEqual(
+            {k: Decimal(v) for k, v in run["cost_parts"].items()},
+            {
+                "new": Decimal("0.0003"),
+                "write": Decimal("0.000375"),
+                "read": Decimal("0.00004"),
+                "output": Decimal("0.0002"),
+            },
+        )
+        self.assertEqual(Decimal(run["cost_usd"]), Decimal("0.000915"))
+        self.assertEqual(
+            r.results["rates"],
+            {"new": "1", "write": "1.25", "read": "0.1", "output": "1"},
+        )
+
+    def test_usage_without_the_kinds_has_no_cost_and_no_verdict(self):
+        for variable, value in (("FAKE_NO_KINDS", "1"), ("FAKE_MISSING_KINDS", "1")):
+            r = self.rehearse()
+            r.env[variable] = value
+            r.run()
+            self.assertEqual(len(r.results["runs"]), 1, variable)
+            run = r.results["runs"][0]
+            self.assertIsNone(run["cost_usd"], variable)  # never list price
+            self.assertIsNone(run["new_tokens"], variable)
+            self.assertEqual(run["cost_note"], "kinds not reported")
+            self.assertIn("could not be estimated", r.results["stopped"])
+            report = (r.out / "report.md").read_text()
+            self.assertIn("Stopped after PR #7", report)
+            self.assertNotIn("Pass:", report)
+            self.assertNotIn("Fail:", report)
+            self.assertIn("kinds not reported", report)
 
     def test_excluded_paths_in_the_answer_are_dropped_before_scoring(self):
         r = self.rehearse()
@@ -894,17 +1552,42 @@ class RunTests(unittest.TestCase):
             self.assertNotIn("LIVE_ANTHROPIC_API_KEY", seen["env_names"])
         self.assertNotIn("sk-should-never", json.dumps(r.results))
 
-    def test_the_limit_stops_before_a_case_that_could_pass_it(self):
-        # $1 per 1M input tokens: a case (two runs) costs $2.
+    def test_the_projection_stops_a_run_that_cannot_finish_inside_the_limit(self):
+        # $1 per 1M input tokens: a case (two runs) costs $2, three cases $6.
         r = self.rehearse(tokens="1000000,0", max_cost="5")
         self.assertIsInstance(r.run(), str)
         results = r.results
-        # After two cases $4 is spent and a third ($2) could pass $5.
-        self.assertEqual({x["pr"] for x in results["runs"]}, {7, 6})
-        self.assertIn("Stopped before PR #3", results["stopped"])
+        # After one case: $2 spent + $2 a case x 2 cases left = $6, over $5.
+        self.assertEqual({x["pr"] for x in results["runs"]}, {7})
+        self.assertIn("can't finish inside the limit", results["stopped"])
+        self.assertIn("$2.0000 spent over 1 cases", results["stopped"])
+        self.assertIn("$6.0000", results["stopped"])
         report = (r.out / "report.md").read_text()
         self.assertIn("No verdict: the spending limit stopped the run.", report)
+        self.assertIn("can't finish inside the limit", report)
         self.assertNotIn("Pass:", report)
+
+    def test_a_run_that_can_finish_is_not_stopped_by_the_projection(self):
+        r = self.rehearse(tokens="1000000,0", max_cost="10")
+        r.run()
+        self.assertEqual(len(r.results["runs"]), 6)
+        self.assertIsNone(r.results["stopped"])
+        self.assertEqual(
+            kb.projection_stop([], {"pr": 1}, 3, 0, Decimal(1)), None
+        )  # nothing spent yet
+
+    def test_the_25_percent_rule_still_stops_a_case_near_the_end(self):
+        # Three cases at $2 projects to $6, inside $6.2; but before the third the
+        # estimate is $4 + 1.25 x $2 = $6.50.
+        r = self.rehearse(tokens="1000000,0", max_cost="6.2")
+        r.run()
+        self.assertEqual({x["pr"] for x in r.results["runs"]}, {7, 6})
+        self.assertIn("Stopped before PR #3", r.results["stopped"])
+        self.assertIn("25% over the dearest case", r.results["stopped"])
+        r = self.rehearse(tokens="1000000,0", max_cost="6.5")  # exactly enough
+        r.run()
+        self.assertEqual({x["pr"] for x in r.results["runs"]}, {7, 6, 3})
+        self.assertIsNone(r.results["stopped"])
 
     def test_the_first_case_is_assumed_to_cost_fifty_cents_and_the_margin_is_25_percent(
         self,
@@ -915,13 +1598,6 @@ class RunTests(unittest.TestCase):
         self.assertEqual(r.results["runs"], [])
         self.assertIn("Stopped before PR #7", r.results["stopped"])
         self.assertIn("25% over the dearest case", r.results["stopped"])
-        # $4.5 is exactly enough to start a second case after a $2 first one.
-        r = self.rehearse(tokens="1000000,0", max_cost="4.5")
-        r.run()
-        self.assertEqual({x["pr"] for x in r.results["runs"]}, {7, 6})
-        r = self.rehearse(tokens="1000000,0", max_cost="4.49")
-        r.run()
-        self.assertEqual({x["pr"] for x in r.results["runs"]}, {7})
 
     def test_the_limit_reached_exactly_also_stops(self):
         r = self.rehearse(tokens="1000000,0", max_cost="2")
@@ -941,7 +1617,7 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(kb.BacktestError):
             r.run()
         r = self.rehearse()
-        r.options.max_cost = Decimal("15.01")
+        r.options.max_cost = Decimal("25.01")
         with self.assertRaises(kb.BacktestError):
             r.run()
         self.assertFalse(r.log.exists())
@@ -1053,6 +1729,14 @@ class RunTests(unittest.TestCase):
             r.run()
         self.assertFalse(r.log.exists())
 
+    def test_a_model_whose_price_row_lacks_a_cache_rate_starts_nothing(self):
+        for price in (("1", "1", None, "0.1"), ("1", "1", "1.25", None)):
+            r = self.rehearse(price=price)
+            with self.assertRaises(kb.BacktestError) as caught:
+                r.run()
+            self.assertIn("cache write and cache read", str(caught.exception))
+            self.assertFalse(r.log.exists())
+
     def test_the_with_condition_needs_a_knowledge_base_and_an_index(self):
         for name in ("knowledge", "index"):
             r = self.rehearse()
@@ -1075,63 +1759,113 @@ class RunTests(unittest.TestCase):
 
 
 class BudgetTests(unittest.TestCase):
-    def prices(self, tmp, input_price="1", output_price="5"):
+    def prices(self, tmp, input_price="1", output_price="5", write="1.25", read="0.1"):
+        row = {
+            "provider": "x",
+            "model": "claude-test",
+            "input_per_million": input_price,
+            "output_per_million": output_price,
+        }
+        if write is not None:
+            row["cache_write_per_million"] = write
+        if read is not None:
+            row["cache_read_per_million"] = read
         path = Path(tmp) / "p.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "date": "d",
-                    "prices": [
-                        {
-                            "provider": "x",
-                            "model": "claude-test",
-                            "input_per_million": input_price,
-                            "output_per_million": output_price,
-                        }
-                    ],
-                }
-            )
-        )
+        path.write_text(json.dumps({"date": "d", "prices": [row]}))
         return kb.Prices(path)
 
     def test_the_limit_is_split_after_the_build_reserve(self):
         with TemporaryDirectory() as tmp:
-            prices = self.prices(tmp)
-            plan = kb.plan_budget("15", False, prices, "claude-test")
-            self.assertEqual(plan["job_share"], "7.00")
+            # $1 new, $1.25 write, $0.10 read: $0.26 a million tokens, so 20
+            # cases cost $4.42 with and $6.448 without.
+            prices = self.prices(tmp, "1")
+            plan = kb.plan_budget("25", False, prices, "claude-test")
+            self.assertEqual(plan["job_share"], "12.25")  # (25 - 0.50) / 2, to the cent
             self.assertEqual(plan["conditions"], ["with", "without"])
             self.assertEqual(plan["build_reserve"], "0.50")
-            # 20 cases x (250,000 in, 3,000 out) at $1 / $5 per million, twice, plus the reserve.
-            self.assertEqual(plan["expected_per_condition"], "5.30")
-            self.assertEqual(plan["expected_cost"], "11.10")
-            reused = kb.plan_budget("15", True, prices, "claude-test")
-            self.assertEqual(reused["job_share"], "7.00")  # not raised by reuse
+            self.assertEqual(
+                plan["expected_per_condition"], {"with": "4.42", "without": "6.45"}
+            )
+            self.assertEqual(plan["expected_cost"], "11.37")
+            reused = kb.plan_budget("25", True, prices, "claude-test")
+            self.assertEqual(
+                reused["job_share"], "12.25"
+            )  # the with job keeps its half
             self.assertEqual(reused["conditions"], ["with"])
-            self.assertEqual(reused["expected_cost"], "5.80")
-            odd = kb.plan_budget("12.35", False, prices, "claude-test")
-            self.assertEqual(odd["job_share"], "5.50")  # rounded down to 50 cents
+            self.assertEqual(reused["expected_cost"], "4.92")
+            odd = kb.plan_budget("17.35", True, prices, "claude-test")
+            self.assertEqual(
+                odd["job_share"], "8.42"
+            )  # (17.35 - 0.50) / 2, down to the cent
 
-    def test_a_limit_over_15_or_not_above_the_reserve_is_refused(self):
+    def test_the_expected_cost_is_the_last_measured_cost_with_the_cache_shares(self):
+        self.assertEqual(kb.EXPECTED_COST_WITH, Decimal("0.85"))
+        self.assertEqual(kb.EXPECTED_COST_WITHOUT, Decimal("1.24"))
+        self.assertEqual(
+            kb.CACHE_READ_SHARE + kb.CACHE_WRITE_SHARE + kb.NEW_INPUT_SHARE, 1
+        )
+        self.assertEqual(
+            (kb.CACHE_READ_SHARE, kb.CACHE_WRITE_SHARE, kb.NEW_INPUT_SHARE),
+            (Decimal("0.85"), Decimal("0.10"), Decimal("0.05")),
+        )
         with TemporaryDirectory() as tmp:
-            prices = self.prices(tmp)
-            for bad in ("15.01", "100", "0", "-3", "1", "0.5", "abc", "NaN"):
+            # claude-haiku-4-5 rates: $1 new, $1.25 write, $0.10 read.
+            prices = self.prices(tmp, "1")
+            with_kb = kb.expected_cost(prices, "claude-test", 20, "with")
+            without = kb.expected_cost(prices, "claude-test", 20, "without")
+            self.assertEqual(with_kb, Decimal("4.42"))
+            self.assertEqual(without, Decimal("6.448"))
+            # About 20 x (0.85 + 1.24) x 0.26 = $10.87, plus the $0.50 reserve.
+            self.assertEqual(with_kb + without, Decimal("10.868"))
+            plan = kb.plan_budget("25", False, prices, "claude-test")
+            self.assertEqual(plan["expected_cost"], "11.37")
+            self.assertEqual(plan["expected_per_condition"]["with"], "4.42")
+
+    def test_a_limit_of_25_with_20_cases_per_condition_is_accepted(self):
+        with TemporaryDirectory() as tmp:
+            prices = self.prices(tmp, "1")
+            plan = kb.plan_budget("25", False, prices, "claude-test", 20)
+            self.assertEqual(plan["job_share"], "12.25")
+            self.assertLess(Decimal(plan["expected_cost"]), Decimal(25))
+
+    def test_a_limit_over_25_or_not_above_the_reserve_is_refused(self):
+        with TemporaryDirectory() as tmp:
+            prices = self.prices(tmp, "0.4")
+            for bad in ("25.01", "100", "0", "-3", "1", "0.5", "abc", "NaN"):
                 with self.assertRaises(kb.BacktestError, msg=bad):
                     kb.plan_budget(bad, False, prices, "claude-test")
-            with self.assertRaises(kb.BacktestError):  # one condition can't finish
-                kb.plan_budget("8", False, prices, "claude-test")
+            with self.assertRaises(kb.BacktestError) as caught:  # can't finish
+                kb.plan_budget("10", False, self.prices(tmp, "1"), "claude-test")
+            self.assertIn("without job", str(caught.exception))
+            self.assertIn("$6.4480", str(caught.exception))
+            self.assertIn("$4.75", str(caught.exception))
             with self.assertRaises(kb.BacktestError):
-                kb.plan_budget("15", False, prices, "claude-unknown")
+                kb.plan_budget("25", False, prices, "claude-unknown")
+
+    def test_a_model_without_both_cache_rates_is_refused(self):
+        for write, read in ((None, "0.1"), ("1.25", None), (None, None)):
+            with TemporaryDirectory() as tmp:
+                prices = self.prices(tmp, "0.4", write=write, read=read)
+                with self.assertRaises(kb.BacktestError) as caught:
+                    prices.require_cache_rates("claude-test")
+                self.assertIn("cache write and cache read", str(caught.exception))
+                with self.assertRaises(kb.BacktestError):
+                    kb.plan_budget("25", False, prices, "claude-test")
+                with self.assertRaises(kb.BacktestError):
+                    kb.expected_cost(prices, "claude-test", 20, "with")
+                usage = kb.Usage(10, 1, 10, 0, 0, 0)
+                self.assertIsNone(prices.cost("claude-test", usage))  # no fallback
 
     def test_the_plan_command_prints_json(self):
         with TemporaryDirectory() as tmp:
-            self.prices(tmp)
+            self.prices(tmp, "0.4")
             done = subprocess.run(
                 [
                     sys.executable,
                     str(ROOT / "components/cli/knowledge_backtest.py"),
                     "--plan",
                     "--max-total-usd",
-                    "15",
+                    "25",
                     "--model",
                     "claude-test",
                     "--price-list",
@@ -1142,14 +1876,14 @@ class BudgetTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertEqual(json.loads(done.stdout)["job_share"], "7.00")
+            self.assertEqual(json.loads(done.stdout)["job_share"], "12.25")
             done = subprocess.run(
                 [
                     sys.executable,
                     str(ROOT / "components/cli/knowledge_backtest.py"),
                     "--plan",
                     "--max-total-usd",
-                    "16",
+                    "26",
                     "--model",
                     "claude-test",
                     "--price-list",
@@ -1163,10 +1897,12 @@ class BudgetTests(unittest.TestCase):
 
     def test_the_build_must_stay_in_its_reserve(self):
         with TemporaryDirectory() as tmp:
-            self.prices(tmp, "1000", "1000")
+            self.prices(tmp, "1000", "1000", write="1000", read="1000")
             before, after = Path(tmp) / "b.json", Path(tmp) / "a.json"
-            before.write_text(json.dumps({"claude-test": [100, 10]}))
-            after.write_text(json.dumps({"claude-test": [1100, 210]}))  # $1.20
+            before.write_text(json.dumps({"claude-test": [100, 10, 100, 0, 0, 0]}))
+            after.write_text(
+                json.dumps({"claude-test": [1100, 210, 1100, 0, 0, 0]})
+            )  # $1.20
             options = argparse.Namespace(
                 build_usage=(before, after),
                 price_list=str(Path(tmp) / "p.json"),
@@ -1176,8 +1912,16 @@ class BudgetTests(unittest.TestCase):
             options.reserve = Decimal(1)
             with self.assertRaises(kb.BacktestError):
                 kb.check_build_cost(options)
-            after.write_text(json.dumps({"claude-test": [50, 5]}))  # month rolled over
+            after.write_text(
+                json.dumps({"claude-test": [50, 5, 50, 0, 0, 0]})
+            )  # rolled over
             options.reserve = Decimal(2)
+            with self.assertRaises(kb.BacktestError):
+                kb.check_build_cost(options)
+            # A build whose usage lacks the kinds has no real cost: never list price.
+            after.write_text(
+                json.dumps({"claude-test": [1100, 210, None, None, None, None]})
+            )
             with self.assertRaises(kb.BacktestError):
                 kb.check_build_cost(options)
 
@@ -1370,6 +2114,7 @@ class ReportTests(unittest.TestCase):
             "cases_sha256": "a" * 64,
             "timeout": 300,
             "price_list_date": "2026-11-09",
+            "rates": {"new": "1", "write": "1.25", "read": "0.1", "output": "5"},
             "conditions": [condition],
             "case_count": len(f1s),
             "stopped": None,
@@ -1394,11 +2139,79 @@ class ReportTests(unittest.TestCase):
             text,
         )
         self.assertIn(
-            "| Without | 2 | 0.250 | 0.250 | 0.250 | 3,000 | 20 | $1.0000 |", text
+            "| Without | 2 | 0.250 | 0.250 | 0.250 | 3,000 | 20 | $3.0000 |", text
         )
         self.assertIn("## Per case", text)
-        self.assertIn("Pass: the knowledge base used 66.7% fewer input tokens", text)
-        self.assertIn("agentgateway v1.6.0", text)
+        self.assertIn("Pass: the knowledge base cost 66.7% less", text)
+        self.assertIn(
+            "A difference this small over 2 cases from one run is not proof.", text
+        )
+
+    def test_the_report_shows_the_three_kinds_apart_with_the_rate_of_each(self):
+        with_ = self.document("with", [0.5, 1.0], 500)
+        for run in with_["runs"]:
+            run.update(
+                input_tokens=1000,
+                new_tokens=300,
+                cache_write_tokens=200,
+                cache_read_tokens=500,
+                cost_usd="0.123",
+                cost_parts={
+                    "new": "0.03",
+                    "write": "0.05",
+                    "read": "0.04",
+                    "output": "0",
+                },
+            )
+        text = kb.build_report([with_, self.document("without", [0.0, 0.5], 1500)])
+        self.assertIn("## Cost by kind", text)
+        self.assertIn("| Kind | Rate per million | With knowledge base: tokens", text)
+        self.assertIn("| New input | $1 | 600 | $0.0600 | 3,000 | $3.0000 |", text)
+        self.assertIn("| Cache write | $1.25 | 400 | $0.1000 | 0 | $0.0000 |", text)
+        self.assertIn("| Cache read | $0.1 | 1,000 | $0.0800 | 0 | $0.0000 |", text)
+        self.assertIn("| Output | $5 |", text)
+        # And per case.
+        self.assertIn("| New input | Cache write | Cache read |", text)
+        self.assertIn("| 300 | 200 | 500 |", text)
+
+    def test_the_totals_add_up_only_the_cases_that_ran_in_both_conditions(self):
+        # The old bug: 7 cases with the knowledge base and 4 without, with the
+        # tokens and cost added over all runs but the scores over the pairs.
+        with_ = self.document("with", [0.5] * 7, 1000)
+        without = self.document("without", [0.25] * 4, 3000)
+        with_["case_count"] = without["case_count"] = 7
+        text = kb.build_report([with_, without])
+        self.assertIn("n = 4, single run", text)
+        self.assertIn(
+            "| With knowledge base | 4 | 0.500 | 0.500 | 0.500 | 4,000 | 40 | $4.0000 |",
+            text,
+        )
+        self.assertIn(
+            "| Without | 4 | 0.250 | 0.250 | 0.250 | 12,000 | 40 | $12.0000 |", text
+        )
+        self.assertNotIn("7,000", text)
+        self.assertNotIn("$7.0000", text)
+        # The three others are listed apart, with no totals.
+        self.assertIn("## Cases that did not run in both conditions", text)
+        self.assertIn("| #6 | with | 0.50 | $1.0000 |", text)
+        self.assertIn("| #4 | with | 0.50 | $1.0000 |", text)
+        self.assertNotIn(
+            "| #3 | with | 0.50 | $1.0000 |", text.split("## Cases that")[1]
+        )
+        self.assertIn("Only 4 of 7 cases ran under both conditions", text)
+        self.assertNotIn("Pass:", text)
+
+    def test_the_pass_mark_uses_the_paired_cases_for_cost_and_score(self):
+        # Three paired cases (cost 1 vs 2 each) and two unpaired with-cases that
+        # cost a lot: the paired cost alone decides.
+        with_ = self.document("with", [0.5] * 5, 1000)
+        for run in with_["runs"][3:]:
+            run.update(tokens=0)
+            run.update(cost_usd="100", new_tokens=100, input_tokens=100)
+        without = self.document("without", [0.5] * 3, 2000)
+        with_["case_count"] = without["case_count"] = 3
+        text = kb.build_report([with_, without])
+        self.assertIn("Pass: the knowledge base cost 50.0% less", text)
 
     def test_a_failing_pass_mark_is_reported(self):
         text = kb.build_report(
@@ -1428,7 +2241,7 @@ class ReportTests(unittest.TestCase):
         document = self.document("with", [1.0, 1.0])
         document["runs"][1].update(cost_usd=None, cost_note="no tokens recorded")
         text = kb.build_report([document, self.document("without", [0.0, 0.0])])
-        self.assertIn("$0.5000+", text)
+        self.assertIn("$1.0000+", text)
         self.assertIn("no tokens recorded", text)
 
     def test_the_report_has_a_questions_table_with_estimated_tokens(self):
@@ -1460,7 +2273,94 @@ class ReportTests(unittest.TestCase):
     def test_the_report_lists_the_requirements(self):
         text = kb.build_report([self.document("with", [0.5, 0.5])])
         self.assertIn("## Requirements", text)
-        self.assertIn("- #1: Fix thing 1", text)
+        self.assertIn("\n    Fix thing 1\n", text)
+
+    def test_a_requirement_is_printed_inert(self):
+        document = self.document("with", [0.5])
+        document["cases"][0]["requirement"] = (
+            "::error::stop <script>alert(1)</script> & @owner @team/x " + "word " * 60
+        )
+        text = kb.build_report([document])
+        section = text.split("Pull request #0:", 1)[1].split("Scores compare", 1)[0]
+        block = [line for line in section.splitlines() if line.strip()]
+        self.assertTrue(block)
+        for line in block:
+            self.assertTrue(line.startswith("    "), line)  # an indented code block
+        shown = "\n".join(block)
+        self.assertIn(
+            "::error::stop &lt;script&gt;alert(1)&lt;/script&gt; &amp;", shown
+        )
+        self.assertNotIn("<script>", text)
+        self.assertNotIn("@o", shown)  # every @ is followed by a zero-width space
+        self.assertIn("@\u200bowner @\u200bteam/x", shown)
+        self.assertGreater(len(block), 1)  # long text wraps, every line indented
+
+    def test_every_printed_line_of_a_report_starts_with_spaces(self):
+        text = kb.indented("# Title\n::error::x\n\n| a |")
+        for line in text.splitlines():
+            self.assertTrue(line.startswith("  "), line)
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "components/cli/knowledge_backtest.py")]
+            + ["--report"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 2)  # no files: an error, not a report
+
+    def test_the_report_command_prints_the_report_indented(self):
+        with TemporaryDirectory() as tmp:
+            document = self.document("with", [0.5])
+            document["cases"][0]["requirement"] = "::warning::x"
+            (Path(tmp) / "a.json").write_text(json.dumps(document))
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "components/cli/knowledge_backtest.py"),
+                    "--report",
+                    f"{tmp}/a.json",
+                    "--out",
+                    f"{tmp}/out",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            lines = [line for line in done.stdout.splitlines() if line]
+            self.assertTrue(lines)
+            self.assertTrue(all(line.startswith("  ") for line in lines))
+            self.assertFalse(
+                any(line.startswith("::") for line in done.stdout.splitlines())
+            )
+
+    def test_keeplane_knowledge_backtest_prints_the_report_indented(self):
+        with TemporaryDirectory() as tmp:
+            document = self.document("with", [0.5])
+            document["cases"][0]["requirement"] = "::warning::x"
+            (Path(tmp) / "a.json").write_text(json.dumps(document))
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "components/cli/keeplane.py"),
+                    "knowledge",
+                    "backtest",
+                    "--report",
+                    f"{tmp}/a.json",
+                    "--out",
+                    f"{tmp}/out",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            lines = [line for line in done.stdout.splitlines() if line]
+            self.assertTrue(lines)
+            self.assertTrue(all(line.startswith("  ") for line in lines))
+            self.assertFalse(
+                any(line.startswith("::") for line in done.stdout.splitlines())
+            )
 
     def test_report_mode_writes_results_and_report_files(self):
         with TemporaryDirectory() as tmp:
@@ -1502,8 +2402,8 @@ class ReportTests(unittest.TestCase):
     def test_the_build_usage_is_the_change_between_two_snapshots(self):
         with TemporaryDirectory() as tmp:
             before, after = Path(tmp) / "b.json", Path(tmp) / "a.json"
-            before.write_text(json.dumps({"claude-test": [100, 10]}))
-            after.write_text(json.dumps({"claude-test": [1100, 210]}))
+            before.write_text(json.dumps({"claude-test": [100, 10, 100, 0, 0, 0]}))
+            after.write_text(json.dumps({"claude-test": [1100, 210, 1100, 0, 0, 0]}))
             prices = BudgetTests().prices(tmp, "1000", "1000")
             build = kb.build_usage(before, after, prices)
             self.assertEqual(
@@ -1586,7 +2486,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn(event, trigger)
         for name, default in (
             ("model", "claude-haiku-4-5"),
-            ("max_total_usd", "15"),
+            ("max_total_usd", "25"),
             ("cutoff", "46d3716f09850139544a80c5a809d28d825c5570"),
             ("baseline_run", ""),
         ):
@@ -1643,9 +2543,34 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn(
             "GITHUB_TOKEN: ${{ github.token }}\n          CUTOFF", self.TEXT
         )
-        # The cases are chosen from Git only.
-        self.assertIn("select_backtest_cases", job)
+        # The cases are chosen once, in the secret-free plan job, and downloaded.
+        self.assertNotIn("select_backtest_cases", job)
+        self.assertIn("backtest-cases-$GITHUB_RUN_ID", job)
+        self.assertIn("select_backtest_cases", self.job("plan"))
         self.assertNotIn("pull-requests", self.TEXT)
+
+    def test_the_plan_job_fetches_each_pull_requests_text_with_its_own_token(self):
+        plan = self.job("plan")
+        self.assertIn("permissions:\n      contents: read\n    outputs:", plan)
+        self.assertNotIn("secrets.", plan)
+        self.assertNotIn("actions: read", plan)
+        choose = plan.split("- name: Choose the cases and fetch")[1].split(
+            "      - uses:"
+        )[0]
+        self.assertIn("GH_TOKEN: ${{ github.token }}", choose)
+        self.assertIn('gh api "repos/apache/dolphinscheduler/pulls/$number"', choose)
+        self.assertIn("set -eu", choose)  # a failed fetch fails the plan
+        self.assertIn("--pulls", choose)
+        self.assertIn("-ne 3", choose)  # the script's status for a text it needs
+        upload = plan.split("name: backtest-cases-")[1].split("if-no-files-found")[0]
+        self.assertIn("cases/cases.md", upload)
+        self.assertLess(
+            plan.index("Check the inputs and plan"), plan.index("Clone the target repo")
+        )
+        # Both case jobs check the plan chose its cases at their cutoff.
+        job = self.job("backtest")
+        self.assertIn('[ "$chosen" = "$CUTOFF" ]', job)
+        self.assertIn("gh run download", job.split("Get the cases the plan chose")[1])
 
     def test_git_is_told_the_runner_owned_clone_is_safe_before_the_build_fetch(self):
         build = (
@@ -1742,10 +2667,23 @@ class WorkflowTests(unittest.TestCase):
         plan = self.job("plan")
         for text in (
             "enforced before each case with a 25% margin over the dearest case",
-            "a case cannot be stopped mid-run",
-            "the unused build reserve is the remaining margin under",
+            "after each case by a projection",
+            "stops at once",
+            "A case cannot be stopped mid-run",
+            "about \\$0.85 with the knowledge base and \\$1.24 without",
+            "assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new",
+            "The projection stop after each case uses the real cost",
         ):
             self.assertIn(text, plan)
+
+    def test_the_report_is_printed_with_every_line_indented(self):
+        code = self.code()
+        self.assertNotIn('cat "$RESULTS/run/report.md"', code)
+        self.assertNotIn('cat "$out/report.md"', code)
+        self.assertIn("sed 's/^/  /' \"$RESULTS/run/report.md\"", code)
+        self.assertIn(
+            'sed \'s/^/  /\' "$out/report.md" >> "$GITHUB_STEP_SUMMARY"', code
+        )
 
     def test_the_build_gets_only_the_base_ancestry_and_cases_get_the_full_clone(self):
         build = (

@@ -91,6 +91,7 @@ def main(argv):
     if mode == "fail":
         print("The model did not answer.", file=sys.stderr)
         return 3
+    time.sleep(0.1)  # run.py rounds seconds to 0.1; a run must record a time above 0
     for folder in (REPO / "tests/real_tasks/tasks").iterdir():
         task = folder / "task.json"
         if task.is_file() and json.loads(task.read_text())["prompt"] == prompt:

@@ -1,13 +1,13 @@
 # Score a knowledge base with a backtest
 
-The backtest asks one question: does the knowledge base cut the input tokens a
-task uses, at a score that is no worse? It runs 20 past changes of Apache
+The backtest asks one question: does the knowledge base cut what a task
+costs, at a score that is no worse? It runs 20 past changes of Apache
 DolphinScheduler twice, with and without the knowledge base, and reports
 whether the pass mark was met. A difference this small over 20 cases from one
 run is not proof, and the report says so every time.
 
 **It spends real money**, but only when you start it, and never more than the
-limit you give it (at most $15).
+limit you give it (at most $25).
 
 ## What it measures
 
@@ -15,23 +15,44 @@ limit you give it (at most $15).
   (Apache-2.0): a large Java repo with a long history, wired through Spring
   annotations, MyBatis mappers and YAML settings. The cutoff is its `dev`
   commit `46d3716f09850139544a80c5a809d28d825c5570`.
-- **Cases** are chosen by rule from Git alone, with no API: the 20 most recent
-  commits on the first-parent history of `dev` at or before the cutoff whose
-  subject ends with `(#N)` (a squash-merged pull request), whose author is not a
-  bot, and that change 1 to 12 scored files. Scored files are the modified or
-  added `.java`, `.py`, `.xml`, `.yaml`, `.yml`, `.properties` and `.sql` files
-  outside test folders (`/src/test/`, `/test/`, `/tests/`, `*Test.java`,
-  `*Tests.java`, `*IT.java`, `test_*.py`), `docs/`, `.github/` and
-  `dolphinscheduler-ui/`. If fewer than 20 qualify the selection fails. Those
-  test-name exclusions are part of the rule, and so is dropping a case whose
-  requirement is empty after stripping.
-- **The requirement** is the commit subject without the `(#N)` suffix and the
-  leading `[...]` tags, with paths, file names, backticked text and code
-  identifiers (words with an inner capital letter, or containing `#`, `.` or
-  `_`) removed. A case whose requirement still holds the base name of one of its
-  scored files is dropped by the rule and the next one is taken; drops are
-  written in the cases file. The report prints every requirement so you can see
-  whether one is too thin or gives the answer away.
+- **Cases** are chosen by rule from Git: the 20 most recent commits on the
+  first-parent history of `dev` at or before the cutoff whose subject ends with
+  `(#N)` (a squash-merged pull request), whose author is not a bot, that change
+  1 to 12 scored files, and whose requirement (below) is not empty. Scored files
+  are the modified or added `.java`, `.py`, `.xml`, `.yaml`, `.yml`,
+  `.properties` and `.sql` files outside test folders (`/src/test/`, `/test/`,
+  `/tests/`, `*Test.java`, `*Tests.java`, `*IT.java`, `test_*.py`), `docs/`,
+  `.github/` and `dolphinscheduler-ui/`. If fewer than 20 qualify the selection
+  fails. A case left with no requirement text is dropped by the rule, the next
+  one is taken, and the cases file records the drop.
+- **The requirement** is the pull request's title, then its description, as
+  GitHub shows them for the case's PR number. The secret-free plan job fetches
+  them from `api.github.com` with the workflow's own token (a failed fetch fails
+  the plan before anything is paid for, except a number that is not a pull
+  request, which GitHub answers with 404: that case is dropped, the next one is
+  taken and the drop is recorded). A title is cut at 300 characters and a
+  description at 20,000 when read, before they are cleaned or stored; the model never reaches the network.
+  The text is untrusted, so it is cleaned by rule, with no hand step:
+  - HTML comments, fenced code (also when the fence is indented), images, check-list lines, headings (also underlined ones), link targets
+    and the lines of DolphinScheduler's pull request template (read from the
+    repo at the cutoff) are dropped; a link's text stays unless it is a path;
+  - the rest is split into sentences (a wrapped line stays whole, each list item
+    is its own) and every sentence that holds a file path is dropped: a word
+    with `/` between name characters (so `and/or` counts), or holding a scored
+    extension or `.md`, `.json`, `.ts`, `.tsx`, `.js`, `.sh`, `.txt`, `.gradle`
+    or `.kts` followed by anything but a name character or the end of the word
+    (`Foo.java:120`, `"a.yaml"`, `Foo.java's`);
+    bare web addresses are link targets and are dropped without the sentence;
+  - `{env:` and `{file:` are neutralised, because the coding runtime would
+    expand them;
+  - the text is cut at a sentence end within 2,000 characters.
+
+  A title's trailing `(#N)` and leading `[...]` tags are dropped. Class and method names stay. A title that loses every sentence leaves only
+  the description. The cases file holds each title and description as fetched,
+  so its hash covers them, and the report prints every requirement in full,
+  inert: in an indented code block, with HTML escaped and a zero-width space
+  after each `@`, and every line of the report starts with spaces wherever it is
+  printed (the job log, the step summary), so no line can be a workflow command.
 - **No leakage.** The index and the reviewed knowledge are built at the parent of
   the earliest case. Each case runs in a fresh folder with that case's parent
   commit's files, no Git history and no `docs/knowledge`. The model's user has no
@@ -45,29 +66,41 @@ limit you give it (at most $15).
 - **The answer** is a JSON list of at most 15 paths, filtered like the truth. An
   empty, invalid or longer answer scores 0. The truth is read from Git: the
   scored files of the commit against its parent.
-- **Input tokens** are the usage totals `keeplane usage` reports for each case.
-  The gateway (agentgateway v1.6.0) counts cache reads and cache creation in
-  prompt tokens, so they are included. The overview's build tokens are
-  reported separately and are not part of the pass mark. If `keeplane usage`
-  says some requests did not report tokens, the totals may be low and there is
-  no verdict.
+- **Input by kind.** The backtest reads `keeplane usage --json` before and
+  after each case and keeps the change as *new input*, *cache write* (input
+  stored for reuse), *cache read* (input read again) and output. New input is all
+  input minus the other two. The overview's build tokens are reported
+  separately and are not part of the pass mark.
+- **Real cost** is each kind at its own rate from the model's row of the shipped
+  price list (`cache_write_per_million`, `cache_read_per_million`); it is never
+  a bill. A model whose row lacks either cache rate is refused before anything
+  is paid for. If any case has requests that lacked the kinds
+  (`requests_without_kinds` above zero), or the usage has no kinds (an older CLI
+  or server), that case has no cost and the run has no verdict: list price is
+  never used instead. If `keeplane usage` says some requests did not report
+  tokens, the totals may be low and there is also no verdict.
 
 ## The pass mark
 
-Fixed before any result. The knowledge base **passes** when its total input
-tokens are lower than without it **and** its mean F1 is at least the mean F1
-without it (both rounded to three decimals). The report says one of:
+Fixed before any result. The knowledge base **passes** when its total real cost
+is lower than without it **and** its mean F1 is at least the mean F1 without it
+(F1 rounded to three decimals), over the cases that ran in both conditions. The
+report says one of:
 
-- "Pass: the knowledge base used N% fewer input tokens at a score that is no
-  worse (mean F1 X with, Y without)."
-- "Fail: ..." naming the part that failed: more input tokens, a worse score, or
-  both.
+- "Pass: the knowledge base cost N% less (real cost $X with, $Y without) at a
+  score that is no worse (mean F1 X with, Y without)."
+- "Fail: ..." naming the part that failed: a higher cost, a worse score, or both.
 
 Both end with "A difference this small over 20 cases from one run is not
 proof." There is **no verdict** when both mean F1 values are below 0.10, when
 any case in either condition errored or hit its time limit, when a token count
-is missing, when fewer cases ran than were chosen, or when the spending limit
-stopped the run.
+or a token kind is missing, when fewer cases ran in both conditions than were
+chosen, or when the spending limit stopped the run.
+
+The totals row adds up only the cases that ran in both conditions, for the
+scores, tokens and cost alike. Cases that ran in one condition only are listed
+apart with no totals. The report shows new input, cache write and cache read
+apart, per case and in the totals, with the rate used for each.
 
 The report also shows **questions used**: for each of the five tools
 (`kb_uses`, `kb_entry_points`, `kb_tests_for`, `kb_touches`, `kb_changes_with`)
@@ -84,27 +117,35 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `model` | `claude-haiku-4-5` | The model that writes the overview and is scored |
-| `max_total_usd` | `15` | The spending limit for the whole run; more than 15 is refused |
+| `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused |
 
-**Cost.** A first step prints the expected cost and the limit before anything is
-paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one
+**Cost.** The plan job prints the expected cost and the limit before anything
+is paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one
 call of at most 800 tokens) and is stopped if it costs more. The jobs that run
-the cases split the rest equally, rounded down to 50 cents: with the default
-limit the with job and the without job each have $7.00. The limit is enforced
-before each case with a 25% margin over the dearest case: a job stops before a
-case when what it has spent plus 1.25 times the dearest case so far (at least
-$0.50, which the first case is assumed to cost) would pass its share, and also
-stops if a case's cost cannot be estimated; either way there is no verdict. A
-case cannot be stopped mid-run (its 300 second limit bounds it); the unused
-build reserve is the remaining margin under $15. Cache writes are priced at
-1.25 times and cache reads at 0.1 times the input price when the usage gives
-them separately; otherwise all input is priced at the list price. The
-expected cost is about 250,000 input tokens per case (measured with another
-model on a smaller repo, so only an estimate): about $11.10 for both
-conditions with Haiku 4.5, about $5.80 when the baseline is reused (the with job keeps its $7.00 share). The cost
-shown is always an estimate from the shipped list price, never a bill.
+the cases split the rest equally, rounded down to the cent: with the default
+limit the with job and the without job each have $12.25; when the baseline is
+reused the with job keeps its half. The plan prices the expected cost from the
+last measured run: about $0.85 a case with the knowledge base and $1.24 without,
+with prompt caching assumed: 85% of the input read again, 10% stored for reuse
+and 5% new, each at its own list rate (the constants `EXPECTED_COST_WITH` and
+`EXPECTED_COST_WITHOUT`, priced with the model's three rates: new input, cache
+write and cache read; the shares are an assumption from ADR 031 section 7). A
+model whose price row lacks a cache rate is refused. The projection stop after
+each case uses the real cost. A plan whose expected cost for a condition passes
+its share is refused before anything is paid for. Two rules stop a job early:
+
+- before each case, when what it has spent plus 1.25 times the dearest case so
+  far (at least $0.50, which the first case is assumed to cost) would pass its
+  share;
+- after each case, when what it has spent plus its mean cost per case so far
+  times the cases left would pass its share: it stops at once with "can't finish
+  inside the limit".
+
+Either way, and also when a case's cost cannot be estimated, there is no
+verdict. A case cannot be stopped mid-run (its 300 second limit bounds it). The
+cost shown is always an estimate from the shipped list rates, never a bill.
 
 **The kept baseline.** The without job uploads its results as an artifact with
 90-day retention, with a key: the model and the model ID the usage table
@@ -116,7 +157,7 @@ first checks through the API that the run is this workflow, started by hand,
 on this commit of this repo, then downloads the artifact and refuses it unless
 the key (including the run's own ID) matches in every field, the kept results
 name the same model, cases, base commit and time limit, and all 20 cases
-finished. It then pays only for the with run. The report names the
+finished with their token kinds. It then pays only for the with run. The report names the
 baseline run and lists earlier paid runs on the same cases, because repeated
 runs tune towards them.
 
@@ -130,26 +171,33 @@ holding only the base commit and its ancestors.
 The workflow needs the second version's `keeplane knowledge build --index`,
 `keeplane code --index`, `keeplane knowledge serve --index` and the five
 question tools; its plan job checks the three `--help` texts first and no paid
-job starts if one is missing.
+job starts if one is missing. The plan job also clones DolphinScheduler, chooses
+the cases and fetches each candidate pull request's text (with `contents: read`
+only, and no secret); both case jobs download that one cases file.
 
 ## Run it yourself
 
 ```sh
-# 1. Clone DolphinScheduler with full blobs and choose the cases
+# 1. Clone DolphinScheduler with full blobs and choose the cases. The script opens
+#    no connection: when it needs a pull request's text it stops with status 3 and
+#    "Needs pull request N". Save {"title": ..., "body": ...} as /tmp/pulls/N.json
+#    (for example with `gh api repos/apache/dolphinscheduler/pulls/N --jq
+#    '{title: .title, body: .body}'`) and run it again.
 git init /tmp/ds && git -C /tmp/ds remote add origin https://github.com/apache/dolphinscheduler
 git -C /tmp/ds fetch --no-tags --depth 3000 origin 46d3716f09850139544a80c5a809d28d825c5570
 PYTHONPATH=. python3 -m tests.support.select_backtest_cases \
-  --repo /tmp/ds --cutoff 46d3716f09850139544a80c5a809d28d825c5570 --cases /tmp/backtest/cases.md
+  --repo /tmp/ds --cutoff 46d3716f09850139544a80c5a809d28d825c5570 \
+  --pulls /tmp/pulls --cases /tmp/backtest/cases.md
 
 # 2. Build the index and the reviewed knowledge at the base commit printed above,
 #    then run (the module has options `keeplane knowledge backtest` does not yet)
 python3 components/cli/knowledge_backtest.py --cases /tmp/backtest/cases.md \
   --knowledge /tmp/kb --index /tmp/index --repo /tmp/ds \
-  --model claude-haiku-4-5 --out /tmp/backtest/out --max-cost 7
+  --model claude-haiku-4-5 --out /tmp/backtest/out --max-cost 12
 ```
 
 `--condition with|without|both` picks the condition (default `both`).
-`--max-cost` (required, at most 15) is this run's whole limit. `--out` must be
+`--max-cost` (required, at most 25) is this run's whole limit. `--out` must be
 outside the repository. Run it in a disposable container as root with
 `--sandbox-users` so `keeplane code` runs as an unprivileged user; on your own
 machine it runs as you, so the model could read the cases file.
@@ -171,8 +219,10 @@ machine it runs as you, so the model could read the cases file.
 - **Failed runs give no verdict.** Each case's exit status is in the per-case
   table; any failed or timed-out case in either condition means no verdict.
 - **Only the model's final text is read for the answer,** never a tool's output.
-- **The requirement text** has braces removed, so it can't use the runtime's
-  `{env:}` or `{file:}` expansion.
+- **The requirement text** has `{env:` and `{file:` neutralised, so it can't use
+  the runtime's expansion, and is printed inert in the report.
+- **A failed fetch of a pull request's text fails the plan,** so nothing is paid
+  for.
 
 ## Limits
 
@@ -181,9 +231,14 @@ machine it runs as you, so the model could read the cases file.
 - A change that adds a file can't be matched by a model that reads only the
   existing files; it lowers recall for both conditions alike.
 - Scores compare file names only, not whether the plan is right.
-- Stripping identifiers also removes upper-case acronyms (`API`, `CI`), which can
-  leave a requirement thin; the report prints each requirement.
-- Tokens come from `keeplane usage` before and after each case, so cases run one
+- A sentence with a path is dropped whole, so a description that names files in
+  most of its sentences leaves a thin requirement; the report prints each one.
+  Words like `and/or` count as paths by the rule.
+- Tokens come from `keeplane usage --json` before and after each case, so cases run one
   at a time and nobody else should use the account meanwhile.
 - A job's spending limit can't stop a case that is already running; the 300
   second limit per case bounds it, and the 25% margin covers the usual spread.
+- With prompt caching assumed, a $25 run of 20 cases per condition on
+  `claude-haiku-4-5` is expected to cost about $4.42 with the knowledge base and
+  $6.45 without, $11.37 with the $0.50 build reserve, so the plan accepts it. A
+  limit too small for one condition's expected cost is still refused.
