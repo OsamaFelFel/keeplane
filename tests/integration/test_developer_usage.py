@@ -620,3 +620,21 @@ def test_du_23_cache_counts_are_checked_and_capped(usage):
         row.cache_write_tokens == row.input_tokens == 2 * totals.MAX_TOKENS_PER_REQUEST
     )
     assert row.requests_without_kinds == 2
+
+
+# DU-23 At the hourly limit, cache write plus cache read stay within input.
+def test_du_23_the_hourly_limit_keeps_cache_within_input(usage):
+    user = usage.developer.id
+    totals.add(user, "coder", totals.capped(report(input_tokens=10)), now=NOW)
+    UsageTotal.objects.update(
+        input_tokens=totals.MAX_TOTAL - 5,
+        cache_write_tokens=totals.MAX_TOTAL - 5,
+        cache_read_tokens=0,
+    )
+    more = totals.capped(
+        report(input_tokens=100, cache_write_tokens=40, cache_read_tokens=60)
+    )
+    totals.add(user, "coder", more, now=NOW)
+    row = UsageTotal.objects.get()
+    assert row.input_tokens == totals.MAX_TOTAL
+    assert row.cache_write_tokens + row.cache_read_tokens <= row.input_tokens

@@ -555,9 +555,12 @@ def run_cases(install=PREVIEW, expected=CASES, report_file=REPORT):
                 def tokens(answers, per):
                     return {
                         "input_tokens": per[0] * answers,
+                        "cache_write_tokens": 0,
+                        "cache_read_tokens": 0,
                         "output_tokens": per[1] * answers,
                         "requests": answers,
                         "requests_without_usage": 0,
+                        "requests_without_kinds": 0,
                     }
 
                 own_coder = tokens(

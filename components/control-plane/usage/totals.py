@@ -125,6 +125,15 @@ def add(user_id, model_id, counts, now=None):
     increase = {
         name: Least(F(name) + counts.get(name, 0), MAX_TOTAL) for name in COUNTS
     }
+    # The cache parts of a total never pass its input, whatever the caps did.
+    whole = increase["input_tokens"]
+    increase["cache_write_tokens"] = Least(
+        F("cache_write_tokens") + counts.get("cache_write_tokens", 0), whole
+    )
+    increase["cache_read_tokens"] = Least(
+        F("cache_read_tokens") + counts.get("cache_read_tokens", 0),
+        whole - increase["cache_write_tokens"],
+    )
     with transaction.atomic():
         # Ordered against Keeplane recording the model's provider, and the hour
         # read after that, so the report lands either before or after it.

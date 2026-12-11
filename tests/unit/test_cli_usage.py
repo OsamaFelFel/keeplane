@@ -1172,3 +1172,75 @@ def test_use_13_table_keeps_the_backtest_columns():
         "local": (1200, 300),
         "unpriced": (40, 10),
     }
+
+
+# USE-13 A prompt_tokens that isn't a whole number isn't the OpenAI shape: the
+# usage reads as it did before (input_tokens, or nothing).
+@pytest.mark.parametrize(
+    "usage_object,expected",
+    [
+        ({"prompt_tokens": None, "completion_tokens": None}, None),
+        ({"prompt_tokens": "x"}, None),
+        ({"prompt_tokens": -1}, None),
+        (
+            {"prompt_tokens": None, "input_tokens": 7, "output_tokens": 2},
+            (7, 0, 0, 2, True),
+        ),
+        # The Responses API: input_tokens includes the cached part.
+        (
+            {
+                "input_tokens": 10,
+                "output_tokens": 2,
+                "input_tokens_details": {"cached_tokens": 4},
+            },
+            (6, 0, 4, 2, True),
+        ),
+        (
+            {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "input_tokens_details": {"cached_tokens": 4},
+            },
+            (3, 0, 0, 2, False),
+        ),
+    ],
+)
+def test_use_13_shapes_that_are_not_openai(usage_object, expected):
+    assert kinds(usage_object) == expected
+
+
+# USE-13 An answer whose usage can't be read counts as a request without usage.
+def test_use_13_unreadable_prompt_tokens_count_as_without_usage():
+    reader = usage_relay.Reader(False)
+    reader.feed(json.dumps({"usage": {"prompt_tokens": None}}).encode())
+    assert reader.finish() is None
+    assert usage_relay.tokens({"prompt_tokens": None, "input_tokens": 7}) == (7, 0)
+
+
+# USE-14 `--json` against a server without the route and against an invalid
+# answer: the message on stderr, exit 1, nothing on stdout.
+@pytest.mark.parametrize("status,bad", [(404, False), (200, True)])
+def test_use_14_json_failures(server, monkeypatch, capsys, status, bad):
+    server.status = status
+    if bad:
+        server.answer = {"models": "nope"}
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    assert keeplane_usage(monkeypatch, server, "--json") == 1
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.strip()
+
+
+# The request helper never lets a caller replace its own headers.
+@pytest.mark.parametrize(
+    "name", ["Authorization", "accept", "Content-Type", "HOST", "content-length"]
+)
+def test_use_14_reserved_headers_are_refused(name):
+    from components.cli import server_connection
+
+    with pytest.raises(ServerConnectionError):
+        server_connection.request(
+            "https://keeplane.example",
+            "/api/runtime/usage",
+            "token",
+            headers={name: "x"},
+        )

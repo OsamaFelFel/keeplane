@@ -90,8 +90,8 @@ def kinds(usage):
     kinds weren't reported: all of the input counts as new and ``kinds_known``
     is False. An Anthropic-shaped ``usage`` (no ``prompt_tokens``) gives
     ``input_tokens`` as new input beside the two top-level cache counts. The
-    Responses API names the whole ``input_tokens`` and reports no kinds, so
-    that is new input too. ``completion_tokens`` includes reasoning.
+    Responses API's ``input_tokens`` includes ``input_tokens_details.cached_tokens``
+    (cache read), so new input is what is left. ``completion_tokens`` includes reasoning.
     """
     if not isinstance(usage, dict):
         return None
@@ -106,8 +106,8 @@ def kinds(usage):
         return None
 
     used_out = whole(usage, "completion_tokens", "output_tokens")
-    if "prompt_tokens" in usage:
-        total = whole(usage, "prompt_tokens") or 0
+    total = whole(usage, "prompt_tokens")
+    if total is not None:
         details = usage.get("prompt_tokens_details")
         read = whole(details, "cached_tokens")
         if read is None:
@@ -122,6 +122,16 @@ def kinds(usage):
     used_in = whole(usage, "input_tokens")
     if used_in is None and used_out is None:
         return None
+    if "prompt_tokens" in usage:
+        # A prompt_tokens that isn't a count: nothing of the OpenAI shape is
+        # trusted, and input_tokens counts as it always did.
+        return used_in or 0, 0, 0, used_out or 0, True
+    cached = whole(usage.get("input_tokens_details"), "cached_tokens")
+    if cached is not None and used_in is not None:
+        # Responses API: input_tokens includes the cached part.
+        if cached > used_in:
+            return used_in, 0, 0, used_out or 0, False
+        return used_in - cached, 0, cached, used_out or 0, True
     write = whole(usage, "cache_creation_input_tokens") or 0
     read = whole(usage, "cache_read_input_tokens") or 0
     return used_in or 0, write, read, used_out or 0, True

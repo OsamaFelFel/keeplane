@@ -15,15 +15,15 @@ class UsageTotal(models.Model):
     hour = models.DateTimeField()
     input_tokens = models.BigIntegerField(default=0)
     # ``input_tokens`` holds all input: new, cache write and cache read (ADR 031).
-    cache_write_tokens = models.BigIntegerField(default=0)
-    cache_read_tokens = models.BigIntegerField(default=0)
+    cache_write_tokens = models.BigIntegerField(default=0, db_default=0)
+    cache_read_tokens = models.BigIntegerField(default=0, db_default=0)
     output_tokens = models.BigIntegerField(default=0)
     requests = models.BigIntegerField(default=0)
     # Requests whose answer reported no token counts; their tokens are not guessed.
     requests_without_usage = models.BigIntegerField(default=0)
     # Requests whose answer's cache kinds could not be told apart; their input
     # is counted as new input (ADR 031).
-    requests_without_kinds = models.BigIntegerField(default=0)
+    requests_without_kinds = models.BigIntegerField(default=0, db_default=0)
 
     class Meta:
         constraints = [

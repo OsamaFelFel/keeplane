@@ -599,13 +599,29 @@ def test_du_c13_existing_totals_read_as_all_new_input_after_the_upgrade(usage): 
         new_model = upgraded.loader.project_state(after).apps.get_model(
             "usage", "UsageTotal"
         )
-        row = new_model.objects.values(
-            "input_tokens", "cache_write_tokens", "cache_read_tokens"
-        ).get()
-        assert row == {
-            "input_tokens": 900,
-            "cache_write_tokens": 0,
-            "cache_read_tokens": 0,
-        }
+        # An app copy from before the upgrade can still save a total.
+        old_model.objects.create(
+            user_id=usage.developer.id,
+            model_id="older-copy",
+            hour=NOW.replace(minute=0),
+            input_tokens=5,
+        )
+        rows = new_model.objects.values(
+            "model_id",
+            "input_tokens",
+            "cache_write_tokens",
+            "cache_read_tokens",
+            "requests_without_kinds",
+        ).order_by("model_id")
+        assert list(rows) == [
+            {
+                "model_id": model,
+                "input_tokens": tokens,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+                "requests_without_kinds": 0,
+            }
+            for model, tokens in (("earlier", 900), ("older-copy", 5))
+        ]
     finally:
         MigrationExecutor(connection).migrate(latest)

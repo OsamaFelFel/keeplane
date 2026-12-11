@@ -10,16 +10,16 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="usagetotal",
             name="cache_write_tokens",
-            field=models.BigIntegerField(default=0),
+            field=models.BigIntegerField(default=0, db_default=0),
         ),
         migrations.AddField(
             model_name="usagetotal",
             name="cache_read_tokens",
-            field=models.BigIntegerField(default=0),
+            field=models.BigIntegerField(default=0, db_default=0),
         ),
         migrations.AddField(
             model_name="usagetotal",
             name="requests_without_kinds",
-            field=models.BigIntegerField(default=0),
+            field=models.BigIntegerField(default=0, db_default=0),
         ),
     ]
