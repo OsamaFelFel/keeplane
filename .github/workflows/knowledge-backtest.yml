@@ -370,7 +370,7 @@ jobs:
               chown -R 65534:65534 "$DEVELOPER_HOME"
               mkdir -p /work/repo /out/knowledge /out/index
               git -c safe.directory="*" -C /work/repo init -q
-              git -c safe.directory="*" -C /work/repo fetch -q --no-tags /root/target "$BASE"
+              git -c safe.directory="*" -C /work/repo fetch -q --no-tags --update-shallow /root/target "$BASE"
               git -c safe.directory="*" -C /work/repo update-ref refs/heads/main "$BASE"
               git -c safe.directory="*" -C /work/repo symbolic-ref HEAD refs/heads/main
               chown -R 65534:65534 /work /out

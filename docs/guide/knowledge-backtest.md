@@ -43,8 +43,10 @@ limit you give it (at most $15).
 - **The answer** is a JSON list of at most 15 paths, filtered like the truth. An
   empty, invalid or longer answer scores 0. The truth is read from Git: the
   scored files of the commit against its parent.
-- **Input tokens** are the usage totals `keeplane usage` reports for each case,
-  including cache reads and writes. The overview's build tokens are reported
+- **Input tokens** are the usage totals `keeplane usage` reports for each case.
+  The usage relay counts prompt tokens, which in the OpenAI-compatible format
+  include cached input; whether the gateway reports cache writes the same way
+  is not checked by the backtest. The overview's build tokens are reported
   separately and are not part of the pass mark.
 
 ## The pass mark

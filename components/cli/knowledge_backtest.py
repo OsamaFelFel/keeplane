@@ -1291,8 +1291,9 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     lines += [
         "",
         (
-            "Input tokens are the usage totals `keeplane usage` reports for each case, "
-            "including cache reads and writes."
+            "Input tokens are the usage totals `keeplane usage` reports for each case: "
+            "the relay counts prompt tokens, which include cached input when the "
+            "gateway reports them that way (not checked here)."
         ),
     ]
     if by_condition["with"]:

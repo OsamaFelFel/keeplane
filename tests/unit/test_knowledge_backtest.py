@@ -406,7 +406,7 @@ class RequirementTests(unittest.TestCase):
     def test_tags_suffix_paths_and_identifiers_are_removed(self):
         cases = {
             "[Fix-1886] [Kubernetes] Helm configuration issues and K8S CI (#18868)": "Helm configuration issues and",
-            "[Fix-18776][DAO] Fix @Param name of K8sNamespaceMapper#queryByNamespaceCode (#18777)": "Fix name of",
+            "[Fix-18776][DAO] Fix @Param name of K8sNamespaceMapper#queryByNamespaceCode (#18777)": "Fix @Param name of",
             "[Fix-18697][TaskPlugin] Fix DinkyTask worker interrupt leak (#18771)": "Fix worker interrupt leak",
             "[Chore] Update `fooBar()` in components/cli/x.py and see https://e.test/x (#5)": "Update in and see",
             "Use snake_case names and a.b.c plus node.js (#6)": "Use names and plus",
@@ -1309,7 +1309,7 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn("## Per case", text)
         self.assertIn("Pass: the knowledge base used 66.7% fewer input tokens", text)
-        self.assertIn("including cache reads and writes", text)
+        self.assertIn("prompt tokens, which include cached input", text)
 
     def test_a_failing_pass_mark_is_reported(self):
         text = kb.build_report(
@@ -1567,7 +1567,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("matrix.condition == 'with'", build)
         self.assertIn("knowledge build --commit", build)
         self.assertIn("--index", build)
-        self.assertIn("fetch -q --no-tags", build)
+        self.assertIn("fetch -q --no-tags --update-shallow", build)
         self.assertNotIn("clone", build)  # the build user never gets later commits
 
     def test_two_conditions_run_in_parallel_each_with_its_own_preview(self):

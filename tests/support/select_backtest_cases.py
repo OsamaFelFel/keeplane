@@ -44,7 +44,10 @@ def is_identifier(word):
     word = word.strip("()[]{}<>,;:!?\"'*").rstrip(".")
     if not word:
         return False
-    return bool(re.search(r"[#._]", word)) or any(c.isupper() for c in word[1:])
+    if re.search(r"[#._]", word):
+        return True
+    letters = word.lstrip("@$&%^~=+-/|\\")  # a mark before the word is not part of it
+    return any(c.isupper() for c in letters[1:])
 
 
 def strip_answers(text):
