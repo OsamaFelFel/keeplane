@@ -1,0 +1,4 @@
+{"access":"read","file":"order-service/src/main/java/com/acme/order/OrderMapper.xml","line":26,"part":"findOrder","table":"customers"}
+{"access":"map","file":"order-service/src/main/java/com/acme/order/Order.java","line":8,"part":"Order","table":"orders"}
+{"access":"write","file":"order-service/src/main/java/com/acme/order/OrderMapper.xml","line":14,"part":"insertOrder","table":"orders"}
+{"access":"read","file":"order-service/src/main/java/com/acme/order/OrderMapper.xml","line":20,"part":"findOrder","table":"orders"}
