@@ -66,18 +66,55 @@ LISTENERS = {
     "KafkaHandler": "message",
     "EventListener": "message",
 }
+# Listeners that name a topic or queue; the others in LISTENERS are not interfaces
+# (an application event, or a handler that gets its topic from the class).
+NOT_INTERFACES = frozenset({"EventListener", "KafkaHandler"})
+# Client calls: RestTemplate-style methods and the HTTP method each one means. The
+# first group is distinctive; the second needs a receiver whose name says "rest".
+REST_DISTINCT = {
+    "getForObject": "GET",
+    "getForEntity": "GET",
+    "postForObject": "POST",
+    "postForEntity": "POST",
+    "postForLocation": "POST",
+    "patchForObject": "PATCH",
+    "headForHeaders": "HEAD",
+    "optionsForAllow": "OPTIONS",
+}
+REST_NEEDS_RECEIVER = {"put": "PUT", "delete": "DELETE", "exchange": None}
+CLIENT_VERBS = {"get", "post", "put", "delete", "patch", "head", "options"}
+SEND_CALLS = ("send", "convertAndSend")
 MAX_REFS = 4000
+MAX_INTERFACES = 4000
 MAX_TYPE_DEPTH = 32
 READ_CALLS = ("getenv", "getProperty", "getRequiredProperty")
 PLACEHOLDER = re.compile(r"\$\{([^}:#]+)(?::[^}]*)?\}")
 
 
-def tokens(text):
-    """[(kind, text, line)] with kind 'i' identifier, 's' string, 'n' number, 'p' punctuation."""
+def comment_line(value):
+    """The first line of words in a comment (``/** ... */`` or ``// ...``), or ``""``.
+    A line that starts with ``@`` (a tag) is not words."""
+    for raw in value.splitlines():
+        line = raw.strip().lstrip("/*").strip().rstrip("*/").strip()
+        if line:
+            return "" if line.startswith("@") else line
+    return ""
+
+
+def tokens(text, docs=None):
+    """[(kind, text, line)] with kind 'i' identifier, 's' string, 'n' number, 'p' punctuation.
+
+    When ``docs`` is a dict, it gets {index of the next token: first comment line} for
+    each comment that starts its own line."""
     out, line = [], 1
     for found in TOKEN.finditer(text):
         kind = found.lastgroup
         value = found.group()
+        if docs is not None and kind in ("lc", "bc"):
+            before = text[text.rfind("\n", 0, found.start()) + 1 : found.start()]
+            words = comment_line(value) if not before.strip() else ""
+            if words:
+                docs[len(out)] = words
         if kind == "ws" or kind == "lc":
             line += value.count("\n") if kind == "ws" else 0
         elif kind == "bc":
@@ -210,7 +247,8 @@ def reference_ok(name):
 
 class Reader:
     def __init__(self, text):
-        self.toks = tokens(text)
+        self.docs = {}
+        self.toks = tokens(text, self.docs)
         self.pair = pair_table(self.toks)
         self.type_depth = 0
         self.facts = {
@@ -224,6 +262,9 @@ class Reader:
             "tables": [],
             "settings": [],
             "consts": [],
+            "interfaces": [],
+            "dynamic": 0,
+            "comments": [],
         }
         self.seen_refs = set()
         self.scopes = []  # dicts: kind, name, depth, class_prefix, ...
@@ -271,6 +312,197 @@ class Reader:
         self.facts["entries"].append(
             {"kind": kind, "name": name, "line": line, "handler": handler}
         )
+
+    def comment(self, i, part, line):
+        """The first comment line before the declaration that has toks[i] in it."""
+        found, depth = "", 0
+        for j in range(i, -1, -1):
+            tok = self.toks[j]
+            if tok[0] == "p":
+                if tok[1] == ")":
+                    depth += 1
+                elif tok[1] == "(":
+                    depth -= 1
+                elif depth <= 0 and tok[1] in (";", "{", "}"):
+                    break
+            if j in self.docs:
+                found = self.docs[j]
+        if found:
+            self.facts["comments"].append({"part": part, "line": line, "text": found})
+
+    def interface(self, role, kind, name, line, part, target=""):
+        """An offer or a call. A name that is not a literal (a placeholder, a variable,
+        a built string) is left out and counted."""
+        if not name or "${" in name or "#{" in name:
+            self.facts["dynamic"] += 1
+        elif len(self.facts["interfaces"]) < MAX_INTERFACES:
+            self.facts["interfaces"].append(
+                {
+                    "role": role,
+                    "kind": kind,
+                    "name": name,
+                    "line": line,
+                    "part": part,
+                    "target": target,
+                }
+            )
+
+    def listener_interfaces(self, note, line, part):
+        """Offers of one listener annotation: every literal topic or queue it names."""
+        a = note["args"]
+        if "topicPattern" in a or "topicPatterns" in a:
+            self.facts["dynamic"] += 1
+            return
+        topics = (
+            a.get("topics")
+            or a.get("topic")
+            or a.get("queues")
+            or a.get("destination")
+            or a.get("value")
+            or []
+        )
+        if not topics:
+            self.facts["dynamic"] += 1
+        for topic in topics:
+            self.interface("offer", "message", topic, line, part)
+
+    @staticmethod
+    def feign_target(args):
+        """Who a Feign client calls: the settings key its ``url`` is read from, else
+        the host of a literal ``url``, else the client's name."""
+        url = first(args.get("url") or [])
+        if url:
+            host = Reader.split_url(url + "/x")[1]
+            if host:
+                return host
+        name = first(args.get("name") or args.get("value") or [])
+        key = re.match(r"^\$\{([^}:#]+)", name)
+        return key.group(1).strip() if key else name
+
+    def literal_at(self, k):
+        """The literal that is the whole argument starting at toks[k], and None for
+        anything else. A string, or a constant (``NAME`` or ``Class.NAME``) that
+        assembly resolves like an annotation's."""
+        toks = self.toks
+        if k + 1 >= len(toks):
+            return None
+        if toks[k][0] == "s" and toks[k + 1][1] in (",", ")"):
+            return string_value(toks[k][1])
+        chain, j = [], k
+        while j < len(toks) and toks[j][0] == "i":
+            chain.append(toks[j][1])
+            if toks[j + 1 : j + 2] and toks[j + 1][:2] == ("p", "."):
+                j += 2
+            else:
+                j += 1
+                break
+        if (
+            chain
+            and j < len(toks)
+            and toks[j][1] in (",", ")")
+            and chain[-1] == chain[-1].upper()
+            and len(chain[-1]) > 1
+            and chain[-1][0].isalpha()
+        ):
+            return "<ref:%s>" % ".".join(chain[-2:])
+        return None
+
+    @staticmethod
+    def split_url(text):
+        """(path, host) of a literal URL: no scheme, no query; the host is "" for a
+        bare path, and the settings key for a ``${key}`` base. (None, "") when the text
+        is neither a path nor a full URL."""
+        host = ""
+        match = re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://([^/]*)(/.*)?$", text)
+        base = re.match(r"^\$\{([^}:#]+)(?::[^}]*)?\}(/.*)?$", text)
+        if match:
+            host, text = match.group(1), match.group(2) or "/"
+        elif base:
+            host, text = base.group(1).strip(), base.group(2) or "/"
+        elif not (text.startswith("/") or text.startswith("<ref:")):
+            return None, ""
+        key = re.match(r"^\$\{([^}:#]+)", host)
+        host = (
+            key.group(1).strip() if key else ("" if re.search(r"[{$<]", host) else host)
+        )
+        return re.split(r"[?#]", text, maxsplit=1)[0], host
+
+    def client_call(self, verb, k, line):
+        """A client's HTTP call whose first argument starts at toks[k]."""
+        text = self.literal_at(k)
+        path, host = self.split_url(text) if text is not None else (None, "")
+        if path is None:
+            self.facts["dynamic"] += 1
+        else:
+            self.interface(
+                "call", "http", "%s %s" % (verb, path), line, self.part(), host
+            )
+
+    def call_site(self, i):
+        """toks[i] is an identifier: read a client call that starts here."""
+        toks = self.toks
+        name, line = toks[i][1], toks[i][2]
+        if (
+            name == "ProducerRecord"
+            and i
+            and toks[i - 1][1] == "new"
+            and i + 1 < len(toks)
+        ):
+            k = i + 1
+            if toks[k][1] == "<":
+                depth = 0
+                while k < len(toks):
+                    depth += (toks[k][1] == "<") - (toks[k][1] == ">")
+                    k += 1
+                    if depth <= 0:
+                        break
+            if k + 1 < len(toks) and toks[k][1] == "(":
+                topic = self.literal_at(k + 1)
+                self.interface("call", "message", topic, line, self.part())
+            return
+        if not (
+            i >= 2
+            and toks[i - 1][:2] == ("p", ".")
+            and i + 2 < len(toks)
+            and toks[i + 1][:2] == ("p", "(")
+        ):
+            return
+        receiver = toks[i - 2][1].lower() if toks[i - 2][0] == "i" else ""
+        if name in REST_DISTINCT or (
+            name in REST_NEEDS_RECEIVER and "rest" in receiver
+        ):
+            verb = REST_DISTINCT.get(name) or REST_NEEDS_RECEIVER.get(name)
+            if verb is None:  # exchange(url, HttpMethod.X, ...)
+                end = self.pair.get(i + 1, i + 1)
+                for k in range(i + 2, end):
+                    if toks[k][1] == "HttpMethod" and toks[k + 1 : k + 3]:
+                        verb = toks[k + 2][1].upper()
+                        break
+            if verb is None:
+                self.facts["dynamic"] += 1
+            else:
+                self.client_call(verb, i + 2, line)
+        elif name == "uri" and toks[i - 2][:2] == ("p", ")"):
+            # webClient.get().uri("/x"), .method(HttpMethod.X).uri("/x")
+            close = i - 2
+            opened = next((o for o, c in self.pair.items() if c == close), None)
+            if opened is None or opened < 2 or toks[opened - 2][1] != ".":
+                return
+            head = toks[opened - 1][1]
+            verb = None
+            if head in CLIENT_VERBS and opened + 1 == close:
+                verb = head.upper()
+            elif head == "method" and toks[opened + 1 : close]:
+                last = toks[close - 1]
+                verb = last[1].upper() if last[0] == "i" else None
+                if toks[close - 2][1] != "." or toks[close - 3][1] != "HttpMethod":
+                    verb = None
+            if verb:
+                self.client_call(verb, i + 2, line)
+        elif name in SEND_CALLS and ("kafka" in receiver or "jms" in receiver):
+            if toks[i + 2][1] == "new":
+                return  # send(new ProducerRecord<>(...)) is read at the record
+            self.interface("call", "message", self.literal_at(i + 2), line, self.part())
 
     def setting(self, key, line, part, prefix=False):
         self.facts["settings"].append(
@@ -387,9 +619,11 @@ class Reader:
             header.append(tok)
             k += 1
         self.facts["types"].append({"name": name, "line": line, "kind": "type"})
+        self.comment(i, name, line)
         self.refs_in(header, part=name)
         notes, self.pending = self.pending, []
         prefixes = []
+        feign, feign_path, feign_target = False, "", ""
         for note in notes:
             n, a = note["name"], note["args"]
             if n in ("RequestMapping", "Path"):
@@ -412,7 +646,13 @@ class Reader:
             elif n == "WebServlet":
                 for pattern in a.get("urlPatterns") or a.get("value") or [""]:
                     self.entry("servlet", pattern or short, line, name)
+            elif n == "FeignClient":
+                feign = True
+                feign_path = first(a.get("path") or [])
+                feign_target = self.feign_target(a)
             elif n in LISTENERS and short:
+                if n not in NOT_INTERFACES:
+                    self.listener_interfaces(note, line, name)
                 topic = first(
                     a.get("topics")
                     or a.get("topic")
@@ -427,6 +667,9 @@ class Reader:
             "kind": "type",
             "name": name,
             "prefixes": prefixes,
+            "feign": feign,
+            "feign_path": feign_path,
+            "feign_target": feign_target,
             "depth": None,
             "enum": toks[i][1] == "enum",
         }
@@ -460,6 +703,7 @@ class Reader:
         before = toks[max(0, i - 8) : i]
         notes, self.pending = self.pending, []
         self.facts["types"].append({"name": qualified, "line": line, "kind": "method"})
+        self.comment(i, qualified, line)
         self.refs_in(toks[i + 1 : tail], part=qualified)
         # return type / generics before the name
         if before:
@@ -502,6 +746,8 @@ class Reader:
                 )
                 self.entry("scheduled", label, line, qualified)
             elif n in LISTENERS:
+                if n not in NOT_INTERFACES:
+                    self.listener_interfaces(note, line, qualified)
                 topic = first(
                     a.get("topics")
                     or a.get("topic")
@@ -519,10 +765,24 @@ class Reader:
             for verb in verbs:
                 for prefix in prefixes[:4]:
                     for path in (paths or [""])[:4]:
+                        base = (scope.get("feign_path", ""), prefix, path)
                         full = "/" + "/".join(
-                            p.strip("/") for p in (prefix, path) if p.strip("/")
+                            p.strip("/") for p in base if p.strip("/")
                         )
-                        self.entry("http", "%s %s" % (verb, full), line, qualified)
+                        route = "%s %s" % (verb, full)
+                        if scope.get("feign"):
+                            # a Feign client's mappings are calls it makes
+                            self.interface(
+                                "call",
+                                "http",
+                                route,
+                                line,
+                                qualified,
+                                scope.get("feign_target", ""),
+                            )
+                        else:
+                            self.entry("http", route, line, qualified)
+                            self.interface("offer", "http", route, line, qualified)
         for note in notes:
             if note["name"] == "ConfigurationProperties":
                 prefix = first(
@@ -618,6 +878,7 @@ class Reader:
                     if j is not None:
                         i = j
                         continue
+                self.call_site(i)
                 if (
                     value in READ_CALLS
                     and i + 3 < n

@@ -37,7 +37,7 @@ else:
     import knowledge_python
     import knowledge_terms
 
-PARSER_VERSION = "p1"
+PARSER_VERSION = "p2"
 CHUNK = 300
 EXTENSIONS = {
     ".java": "java",
@@ -123,6 +123,33 @@ def _list(value):
     return isinstance(value, list)
 
 
+def _interfaces_ok(value):
+    return _list(value) and all(
+        isinstance(r, dict)
+        and r.get("role") in ("offer", "call")
+        and r.get("kind") in ("http", "message")
+        and isinstance(r.get("name"), str)
+        and isinstance(r.get("line"), int)
+        and isinstance(r.get("part"), str)
+        and isinstance(r.get("target"), str)
+        for r in value
+    )
+
+
+def _comments_ok(value):
+    return _list(value) and all(
+        isinstance(r, dict)
+        and isinstance(r.get("part"), str)
+        and isinstance(r.get("line"), int)
+        and isinstance(r.get("text"), str)
+        for r in value
+    )
+
+
+def _count_ok(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 SHAPES = {
     "java": {
         "package": lambda v: isinstance(v, str),
@@ -196,6 +223,9 @@ SHAPES = {
                 for r in v
             )
         ),
+        "interfaces": _interfaces_ok,
+        "dynamic": _count_ok,
+        "comments": _comments_ok,
     },
     "python": {
         "imports": lambda v: (
@@ -259,6 +289,9 @@ SHAPES = {
                 for r in v
             )
         ),
+        "interfaces": _interfaces_ok,
+        "dynamic": _count_ok,
+        "comments": _comments_ok,
     },
     "xml": {
         "classes": lambda v: (
@@ -418,6 +451,7 @@ class Assembly:
         self.uses_seen = set()
         self._of = {}
         self.last, self.pairs = history
+        self.not_literal = 0
 
     def good(self, path):
         found = self.facts.get(path)
@@ -487,6 +521,8 @@ class Assembly:
                 return value if value is not None else "<%s>" % match.group(1)
 
             return re.sub(r"/{2,}", "/", REF.sub(one, text))
+
+        self.fill = fill
 
         def own_owner(path):
             return {t["name"].split(".")[0] for t in self.facts[path]["types"]}
@@ -724,6 +760,66 @@ class Assembly:
                     }
                 )
 
+    # --- what a system offers and calls (ADR 031 section 8) -------------
+    def interfaces(self):
+        """``interfaces`` (offers and calls) from the readers' facts and from the
+        table records, and ``comments``, the first comment line of each named part. Test files are left out: they exercise a system's interfaces, they
+        are not part of them. A name that is not a literal was left out by the reader
+        or stays a ``<constant>`` here, and is counted."""
+        records = self.records["interfaces"]
+        for lang in ("java", "python"):
+            for path in self.of(lang):
+                facts = self.facts[path]
+                for item in facts["comments"]:
+                    self.records["comments"].append(
+                        {
+                            "file": path,
+                            "part": item["part"],
+                            "line": item["line"],
+                            "text": item["text"],
+                        }
+                    )
+                if is_test_file(path):
+                    continue
+                self.not_literal += facts["dynamic"]
+                for item in facts["interfaces"]:
+                    name = item["name"]
+                    if lang == "java":
+                        name = self.fill(name, path)
+                        if "<" in name:
+                            self.not_literal += 1
+                            continue
+                    name = ki.interface_name(item["kind"], name)
+                    if name:
+                        records.append(
+                            {
+                                "role": item["role"],
+                                "kind": item["kind"],
+                                "name": name,
+                                "file": path,
+                                "line": item["line"],
+                                "part": item["part"],
+                                "access": "",
+                                "target": item["target"],
+                            }
+                        )
+        # A table: writing it offers its contents, reading it is a call on it.
+        for table in self.records["tables"]:
+            role = {"write": "offer", "read": "call"}.get(table["access"])
+            if role and not is_test_file(table["file"]):
+                records.append(
+                    {
+                        "role": role,
+                        "kind": "table",
+                        "name": table["table"],
+                        "file": table["file"],
+                        "line": table["line"],
+                        "part": table["part"],
+                        "access": table["access"],
+                        "target": "",
+                    }
+                )
+
     # --- tests ---------------------------------------------------------
     def tests(self):
         by_test = {}
@@ -958,6 +1054,7 @@ def build(repo, commit="HEAD", out_dir=None, parse_log=None):
     assembly.xml()
     assembly.settings_files()
     assembly.python()
+    assembly.interfaces()
     assembly.tests()
     assembly.history()
     assembly.documents()
@@ -989,6 +1086,9 @@ def build(repo, commit="HEAD", out_dir=None, parse_log=None):
             "max_files_per_commit": knowledge_history.MAX_FILES,
         },
         "skipped_paths": skipped + odd,
+        # Names read from the code that were not literal and so are not in `offers`
+        # or `calls`.
+        "interfaces": {"not_literal": assembly.not_literal},
     }
     try:
         return ki.write_index(out_dir, manifest, assembly.records)

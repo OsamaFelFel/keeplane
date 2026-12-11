@@ -386,7 +386,7 @@ def test_kb_05_layout(repo, tmp_path):
     commit = git(repo, "rev-parse", "HEAD")
     record = json.loads((folder / "index.json").read_text())
     assert record["commit"] == commit and record["index"] == {
-        "format": 1,
+        "format": 2,
         "parser": "fixture-1",
     }
     readme = (folder / "README.md").read_text()
@@ -415,7 +415,7 @@ def test_kb_05_layout(repo, tmp_path):
         and "and 0 more" not in service
     )
     assert "OrderServiceTest.java" in service and "`docs/orders.md`" in service
-    assert "Index: 4 cochange" in "\n".join(result.lines())
+    assert "Index: 4 cochange, 2 comments" in "\n".join(result.lines())
 
 
 # KB-06 The rules and the cases are the team's.

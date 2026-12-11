@@ -24,7 +24,7 @@ else:
     import knowledge_files
     import knowledge_map
 
-FORMAT = 1
+FORMAT = 2
 DEFAULT_LIMIT = 10
 MAX_LIMIT = 50
 MAX_VALUE = 240  # characters of any text taken from the repo
@@ -45,6 +45,9 @@ PATH_VALUE = 1024
 PATH_FIELDS = ("file", "to_file", "test", "covers", "doc", "a", "b", "declared_in")
 ACCESS = ("read", "write", "map")  # map: an entity or model declares its table
 ROLES = ("read", "defined")
+ROLE_WORDS = ("offer", "call")
+INTERFACE_KINDS = ("http", "message", "table")
+INTERFACE_ACCESS = ("", "read", "write")  # a table's access; "" for the others
 
 # kind -> (fields, sort key). A field's type is "str", "int", "bool" or a tuple of
 # allowed words. Records are written with exactly these fields.
@@ -96,6 +99,28 @@ SCHEMA = {
         },
         ("key", "role", "file", "line", "part"),
     ),
+    # What a system offers to others and what it calls in others (ADR 031 section 8).
+    # ``access`` is "read" or "write" for a table and "" for every other kind;
+    # ``target`` is who is called (a client's name, a host, a settings key) when the
+    # code says so literally, and "" otherwise.
+    "interfaces": (
+        {
+            "role": ROLE_WORDS,
+            "kind": INTERFACE_KINDS,
+            "name": "str",
+            "file": "str",
+            "line": "int",
+            "part": "str",
+            "access": INTERFACE_ACCESS,
+            "target": "str",
+        },
+        ("role", "kind", "name", "file", "line", "part", "access", "target"),
+    ),
+    # The first comment or docstring line of a named part.
+    "comments": (
+        {"file": "str", "part": "str", "line": "int", "text": "str"},
+        ("file", "part", "line", "text"),
+    ),
     "cochange": (
         {"a": "str", "b": "str", "count": "int"},
         ("a", "b"),
@@ -127,7 +152,7 @@ SCHEMA = {
     ),
 }
 KINDS = tuple(SCHEMA)
-MANIFEST_FIELDS = ("format", "commit", "tree", "parser", "counts")
+MANIFEST_FIELDS = ("format", "commit", "tree", "parser", "counts", "interfaces")
 
 # OpenCode expands these anywhere in its settings text, so no text of the repo may
 # carry them (ADR 031 section 3). Case-insensitive on purpose.
@@ -166,6 +191,39 @@ def neutralise_all(value):
 
 def has_expansion(text):
     return bool(EXPANSION.search(text))
+
+
+def interface_name(kind, raw):
+    """The name of an offer or a call, in one spelling, or None when nothing is left.
+
+    ``http``: the upper-case method, a space and the path with every path variable
+    written ``{}`` (Spring and FastAPI ``{id}``, ``{id:[0-9]+}``, Flask ``<int:id>``),
+    no query, one slash between segments. ``message``: the topic or queue as written.
+    ``table``: the table's name."""
+    raw = str(raw).strip()
+    if kind != "http":
+        return raw or None
+    method, _, path = raw.partition(" ")
+    if not path:
+        method, path = "ANY", raw
+    path = re.split(r"[?#]", path, maxsplit=1)[0].strip()
+    out, depth = [], 0
+    for char in path:
+        if char == "{":
+            if depth == 0:
+                out.append("{}")
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+        elif depth == 0:
+            out.append(char)
+    if depth:  # unbalanced: leave the path as it was written
+        out = list(path)
+    path = re.sub(r"<[^<>/]*>", "{}", "".join(out))
+    path = re.sub(r"/{2,}", "/", path)
+    if not path.startswith("/"):
+        path = "/" + path
+    return "%s %s" % (method.upper(), path)
 
 
 def default_index_dir(repo):
@@ -311,6 +369,35 @@ def validate_index(path):
         if manifest.get("counts", {}).get(kind) != count:
             problems.append("manifest count of %s is not %d" % (kind, count))
     return problems
+
+
+def interfaces_output(directory, given=None, as_json=False):
+    """What `keeplane knowledge interfaces` prints: the index's offers and calls."""
+    path = Path(given).expanduser() if given else default_index_dir(directory)
+    try:
+        found = Index(path).interfaces()
+    except IndexMissing as error:
+        raise knowledge_map.MapError(
+            "%s Run `keeplane knowledge build` first." % error
+        ) from None
+    if as_json:
+        return json.dumps(found, indent=2, ensure_ascii=True)
+    lines = ["Index commit %s" % found["commit"]]
+    for role in ("offers", "calls"):
+        lines.append("%s: %d" % (role.capitalize(), len(found[role])))
+        for row in found[role]:
+            lines.append(
+                "  %s %s  %s:%d%s%s"
+                % (
+                    row["kind"],
+                    row["name"],
+                    row["file"],
+                    row["line"],
+                    "  " + row["part"] if row["part"] else "",
+                    "  to " + row["target"] if row.get("target") else "",
+                )
+            )
+    return "\n".join(lines)
 
 
 def build_index(repo, commit="HEAD", out_dir=None, parse_log=None):
@@ -487,6 +574,7 @@ class Index:
         """Where something starts, and the code that handles it."""
         words = [w for w in re.split(r"\s+", str(query).lower().strip()) if w]
         scored = []
+        scored += self._interface_matches(words)
         for row in self.rows("entry_points"):
             name = row["name"].lower()
             other = " ".join((row["kind"], row["handler"], row["file"])).lower()
@@ -513,6 +601,111 @@ class Index:
                 )
             )
         return self._answer(scored, limit)
+
+    def _interface_matches(self, words):
+        """Offers an entry point does not already show (a topic listened on in Python,
+        say) and the calls that reach them, for ``entry_points``."""
+        covered = {(row["file"], row["line"]) for row in self.rows("entry_points")}
+        scored = []
+        for row in self.rows("interfaces"):
+            role = row["role"] + "s"
+            if row["kind"] == "table":
+                continue
+            if role == "offers" and (row["file"], row["line"]) in covered:
+                continue
+            if (
+                role == "calls" and not words
+            ):  # a call is not a place where things start
+                continue
+            name = row["name"].lower()
+            other = " ".join((row["kind"], role, row["part"], row["file"])).lower()
+            if words and not all(w in name or w in other for w in words):
+                continue
+            phrase = " ".join(words)
+            if phrase and name == phrase:
+                rank = 0
+            elif words and all(w in name for w in words):
+                rank = 1
+            else:
+                rank = 2
+            where = " in " + row["part"] if row["part"] else ""
+            note = "%s %s %s%s%s" % (
+                role,
+                row["kind"],
+                row["name"],
+                " to " + row["target"] if row["target"] else "",
+                where,
+            )
+            scored.append(
+                (
+                    (rank + (3 if role == "calls" else 0), is_test_path(row["file"])),
+                    Match(row["file"], row["line"], note),
+                )
+            )
+        return scored
+
+    def _touching(self, wanted):
+        """What offers or calls a named route or topic, for ``touches``."""
+        forms = {wanted}
+        if wanted.startswith("/"):
+            forms.add(wanted.split(" ", 1)[0])
+        if wanted.startswith(("/", "get ", "post ", "put ", "delete ", "patch ")):
+            made = interface_name("http", wanted.upper() if " " in wanted else wanted)
+            forms.add(made.lower())
+            forms.add(made.split(" ", 1)[1].lower())
+        scored = []
+        for row in self.rows("interfaces"):
+            role = row["role"] + "s"
+            if row["kind"] == "table":
+                continue
+            name = row["name"].lower()
+            path = name.split(" ", 1)[-1] if row["kind"] == "http" else name
+            if name not in forms and path not in forms:
+                continue
+            where = " in " + row["part"] if row["part"] else ""
+            scored.append(
+                (
+                    (0, is_test_path(row["file"]), 6 + (role == "calls")),
+                    Match(
+                        row["file"],
+                        row["line"],
+                        "%s %s %s%s%s"
+                        % (
+                            role,
+                            row["kind"],
+                            row["name"],
+                            " to " + row["target"] if row["target"] else "",
+                            where,
+                        ),
+                    ),
+                )
+            )
+        return scored
+
+    def interfaces(self):
+        """What the system offers and calls, in one stable shape (the export)."""
+
+        def shape(row):
+            out = {name: row[name] for name in ("kind", "name", "file", "line", "part")}
+            if row["kind"] == "table":
+                out["access"] = row["access"]
+            if row["target"]:
+                out["target"] = row["target"]
+            return out
+
+        def ordered(role):
+            rows = sorted(
+                (r for r in self.rows("interfaces") if r["role"] == role),
+                key=lambda r: sort_key("interfaces", r),
+            )
+            return [neutralise_all(shape(row)) for row in rows]
+
+        return {
+            "format": self.manifest.get("format"),
+            "commit": neutralise(self.commit),
+            "offers": ordered("offer"),
+            "calls": ordered("call"),
+        }
 
     def tests_for(self, path, limit=DEFAULT_LIMIT):
         """Which tests cover a file."""
@@ -575,6 +768,7 @@ class Index:
                     Match(row["file"], row["line"], "%s %s%s" % (verb, what, where)),
                 )
             )
+        scored += self._touching(wanted)
         return self._answer(scored, limit)
 
     def locate(self, text, limit=DEFAULT_LIMIT):
