@@ -264,10 +264,12 @@ def records_hold(check, verdict):
     return check == FINAL and getattr(verdict, "reason", None) in FINAL_CHECK_REASONS
 
 
-def authorized_model(request, body, *, record_hold=None):
+def authorized_model(request, body, *, record_hold=None, refuse=None):
     """Authorize; at a recording gateway check, also record a held request.
 
     ``record_hold`` is ENTRY, FINAL or None (this check never records).
+    ``refuse`` may raise ModelAccessDenied for an authorized request; it runs
+    before any hold is recorded, so a request refused by it records none.
     """
     policy = model_policy()
     verdict = personal_data_verdict(policy, body)
@@ -283,6 +285,8 @@ def authorized_model(request, body, *, record_hold=None):
         if error.held is not None and records_hold(record_hold, verdict):
             held_request(error.held, verdict)
         raise
+    if refuse is not None:
+        refuse(result)
     if "held_class" in result and records_hold(record_hold, verdict):
         held_request({**result, "allowed": True}, verdict)
     return result, verdict
@@ -367,16 +371,21 @@ def authorize_installed(request, *, selected=False):
             MODEL_GATEWAY_COPIES,
         ).require_installed(body["model_id"], body.get("definition_fingerprint"))
         body.pop("gateway_copy", None)
+        def caching(result):
+            # D108: the class decides, never the client's header. Caching is on
+            # unless the project's class (or the class a detected request is
+            # handled as) turns it off. Checked before a hold is recorded.
+            if prompt_cache and not DATA_CLASSES.prompt_caching_allowed(
+                result["project_id"], result.get("held_class")
+            ):
+                raise ModelAccessDenied(403, PROMPT_CACHE_OFF)
+
         result, _ = authorized_model(
-            request, body, record_hold=FINAL if selected else ENTRY
+            request,
+            body,
+            record_hold=FINAL if selected else ENTRY,
+            refuse=caching,
         )
-        # D108: the class decides, never the client's header. Caching is on
-        # unless the project's class (or the class a detected request is
-        # handled as) turns it off.
-        if prompt_cache and not DATA_CLASSES.prompt_caching_allowed(
-            result["project_id"], result.get("held_class")
-        ):
-            return Response({"error": PROMPT_CACHE_OFF}, status=403)
         if not selected and enrollment["key_choice"] == "personal":
             # Missing keys must fail before native backend selection, where a
             # failed token exchange would change the enrolled backend's health.

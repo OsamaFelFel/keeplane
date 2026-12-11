@@ -791,10 +791,15 @@ does not use it. For Anthropic the gateway turns a client-sent
 `prompt_cache_breakpoint` (`{"mode": "explicit"}`) on a text content part into an
 ephemeral `cache_control`. So:
 
-1. `GET /api/runtime/projects/{project_id}/prompt-caching` answers
-   `{"project_id", "prompt_caching": bool}` from the project's class (true with
-   classes off or no class). `keeplane code` calls it once per turn; an older
-   server, or any answer that is not exactly true, means off. It is a separate
+1. `GET /api/runtime/projects/{project_id}/prompt-caching?model_id=ID` answers
+   `{"project_id", "model_id", "prompt_caching": bool}` for the turn's model. It
+   is true only when the model is served by the `anthropic` provider (read from
+   the gateway's model definition) and the project's class allows caching (true
+   with classes off or no class). For OpenAI and custom providers the gateway
+   passes `prompt_cache_breakpoint` upstream, where a strict server may answer
+   400, so they get none; an unknown model gets none. `keeplane code` calls it
+   once per turn with the model it uses; an older server, or any answer that is
+   not exactly true for that project and model, means off. It is a separate
    route, so an older CLI's strict model catalog answer is not changed.
 2. When it is true, the CLI's usage relay adds up to three breakpoints to
    chat-completions requests (`with_breakpoints` in `usage_relay.py`): on the
@@ -809,7 +814,8 @@ ephemeral `cache_control`. So:
    merely mentions the name is also flagged. CEL at 1.6.0 gives text, not a
    parse tree, and a parsed walk that failed on an unexpected shape would deny
    the request. The app refuses (403) a flagged request when the project's class
-   (or the class a detected request is handled as) has caching off. Kubernetes
+   (or the class a detected request is handled as) has caching off, before any
+   held-request record is written, so a refused request records none. Kubernetes
    copies (named, frozen) do not send the field and are unchanged.
 
 The setting covers only the markers Keeplane adds. OpenAI caches long prompts

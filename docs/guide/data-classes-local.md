@@ -67,9 +67,19 @@ change it; the change is recorded in Audit like other class changes.
 
 - A project with no class, and any project while data classes are off, keeps the
   default: caching on.
-- `keeplane code` asks Keeplane whether the project's class allows caching and
-  adds the markers only if it does. Keeplane's check refuses a request that
-  carries markers for a class with caching off, whatever sent it.
+- `keeplane code` asks Keeplane whether the turn's model takes the markers and
+  the project's class allows caching, and adds them only if both are yes. Only
+  models served by the Anthropic provider get markers: other providers would be
+  sent the extra fields unchanged, and a strict OpenAI-compatible server may
+  refuse them. An unknown model gets none.
+- Keeplane's check refuses a request that carries markers for a class with
+  caching off, whatever sent it. The check is deliberately strict: it reads the
+  request text, and refuses any request whose body contains the marker's name
+  (`prompt_cache_breakpoint`) or a JSON escape of a letter or `_` in the range
+  `\u0040` to `\u007f` (for example a source file's escaped letters, such as
+  `\u0041`, sent as part of the conversation). Such a conversation stays
+  refused for a class with caching off for as long as that text is in it. Move
+  the project to a class with caching on, or take that text out of the task.
 - The setting does not control what a provider does by itself. OpenAI caches long
   prompts automatically, without markers, and Keeplane can't switch that off.
 - It applies in the Docker preview and local install. The Kubernetes chart is

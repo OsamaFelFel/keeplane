@@ -12,6 +12,7 @@ from data_classes import services as class_services
 from data_classes.models import DataClass, ProjectClass
 from django.test import Client
 from model_registry import runtime_callback, runtime_views
+from model_registry.authorization import DjangoModelAuthorization
 
 from tests.integration.test_installed_runtime import installed, send  # noqa: F401
 
@@ -24,9 +25,11 @@ OFF = "Provider prompt caching is turned off for this project's data class"
 def classes_store(request, monkeypatch):
     """The app's checks read this test's own class store."""
     if "installed" in request.fixturenames:
-        store = request.getfixturevalue("installed").stores.classes
+        fixture = request.getfixturevalue("installed")
+        store = fixture.stores.classes
         monkeypatch.setattr(runtime_callback, "DATA_CLASSES", store)
         monkeypatch.setattr(runtime_views, "DATA_CLASSES", store)
+        monkeypatch.setattr(runtime_views, "MODEL_GATEWAY", fixture.gateway)
 
 
 def turn_off(name="confidential"):
@@ -84,22 +87,55 @@ def test_pc_08_a_held_request_follows_the_class_it_is_handled_as(installed):  # 
     assert store.prompt_caching_allowed(installed.project, "Public") is True
 
 
-def project_answer(f, project=None):
+def project_answer(f, project=None, model="private"):
+    query = "" if model is None else "?model_id=" + model
     return f.client.get(
-        f"/api/runtime/projects/{project or f.project}/prompt-caching",
+        f"/api/runtime/projects/{project or f.project}/prompt-caching{query}",
         HTTP_AUTHORIZATION="Bearer " + f.token,
     )
 
 
+def serve_from(f, provider, model="private"):
+    for row in f.resources:
+        if row["id"] == model:
+            row["value"]["provider"] = provider
+
+
 def test_pc_09_the_project_answer_follows_the_class(installed):  # noqa: F811
+    serve_from(installed, "anthropic")
     assert project_answer(installed).json() == {
         "project_id": installed.project,
+        "model_id": "private",
         "prompt_caching": True,
     }
     turn_off()
     assert project_answer(installed).json()["prompt_caching"] is False
     installed.stores.classes.set_enabled(False)
     assert project_answer(installed).json()["prompt_caching"] is True
+
+
+@pytest.mark.parametrize("provider", ["openAI", "custom", {"custom": {}}])
+def test_pc_09b_only_an_anthropic_model_gets_markers(installed, provider):  # noqa: F811
+    serve_from(installed, provider)
+    assert project_answer(installed).json()["prompt_caching"] is False
+    serve_from(installed, "anthropic")
+    assert project_answer(installed).json()["prompt_caching"] is True
+
+
+def test_pc_09c_an_unknown_model_gets_none_and_the_model_is_required(installed):  # noqa: F811
+    serve_from(installed, "anthropic")
+    assert project_answer(installed, model="nothing").json()["prompt_caching"] is False
+    assert project_answer(installed, model=None).status_code == 400
+    assert project_answer(installed, model="").status_code == 400
+    extra = project_answer(installed, model="private")
+    assert extra.status_code == 200
+
+
+def test_pc_09d_an_unreachable_gateway_is_said_so(installed):  # noqa: F811
+    installed.state.status = 503
+    answer = project_answer(installed)
+    assert answer.status_code == 503
+    assert answer.json()["code"] == "gateway_unreachable"
 
 
 def test_pc_10_the_project_answer_needs_a_sign_in_and_a_project(installed):  # noqa: F811
@@ -146,7 +182,9 @@ def test_pc_11_the_starters_and_a_new_class_start_with_caching_on(admin):
     call, _ = admin
     listing = call("get", "/api/data-classes")["classes"]
     assert [row["prompt_caching"] for row in listing] == [True, True, True]
-    added = call("post", "/api/data-classes", {"name": "Plain", "approved_model_ids": []}, 201)
+    added = call(
+        "post", "/api/data-classes", {"name": "Plain", "approved_model_ids": []}, 201
+    )
     assert added["prompt_caching"] is True
 
 
@@ -165,7 +203,9 @@ def test_pc_12_a_class_can_be_added_with_caching_off_and_is_audited(admin):
 def test_pc_13_editing_sets_caching_and_an_edit_without_it_keeps_it(admin):
     call, _ = admin
     body = {"name": "Internal", "approved_model_ids": []}
-    edited = call("put", "/api/data-classes/internal", {**body, "prompt_caching": False})
+    edited = call(
+        "put", "/api/data-classes/internal", {**body, "prompt_caching": False}
+    )
     assert edited["prompt_caching"] is False
     kept = call("put", "/api/data-classes/internal", body)
     assert kept["prompt_caching"] is False
@@ -183,3 +223,26 @@ def test_pc_14_the_setting_must_be_a_boolean(admin, value):
     call("put", "/api/data-classes/internal", body, 400)
     call("post", "/api/data-classes", {**body, "name": "Another"}, 400)
     assert DataClass.objects.get(pk="internal").prompt_caching is True
+
+
+def held(monkeypatch):
+    """Make the entry check see a request handled as another class; record holds."""
+    records = []
+    original = DjangoModelAuthorization.authorize
+
+    def authorize(self, *args, **kwargs):
+        return {**original(self, *args, **kwargs), "held_class": "Internal"}
+
+    monkeypatch.setattr(DjangoModelAuthorization, "authorize", authorize)
+    monkeypatch.setattr(runtime_callback, "held_request", lambda *a: records.append(a))
+    return records
+
+
+def test_pc_15_a_refused_request_records_no_hold(installed, monkeypatch):  # noqa: F811
+    records = held(monkeypatch)
+    turn_off("internal")  # the class the request is handled as
+    assert send(installed, prompt_cache=True).status_code == 403
+    assert records == []
+    # The same request without markers is allowed, and its hold is recorded.
+    assert send(installed, prompt_cache=False).status_code == 200
+    assert len(records) == 1

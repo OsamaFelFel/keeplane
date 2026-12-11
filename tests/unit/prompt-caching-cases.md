@@ -13,7 +13,7 @@ tests/unit/test_cli_prompt_caching.py`.
 | PC-23 | Build the configuration by default and for a named gateway copy (Kubernetes). | No `prompt_cache` anywhere; the named copy's configuration is identical to before. |
 | PC-24 | Read the copy name from a configuration with the field. | Still read. |
 | PC-25 to PC-27 | Read back the served route. | Accepted only when it holds exactly the generated check; a missing field, an added field or another expression is refused. |
-| PC-30 | The server answers the project's caching question in each way. | Only an exact `true` for this project turns caching on; a missing field, other types, another project or extra fields mean off. |
+| PC-30 | The server answers the caching question for the turn's model in each way. | Only an exact `true` for this project and model turns caching on; a missing field, other types, another project or model, or extra fields mean off. The question names the model. |
 | PC-31 | The server is older (404) or unavailable (403, 503). | The turn runs without caching. |
 | PC-32 | The sign-in has expired. | The turn stops as usual. |
 | PC-33 | Send a chat with a system message and three more. | Breakpoints on the system message and the last two; text becomes a one-part list; others untouched. |
@@ -28,4 +28,4 @@ tests/unit/test_cli_prompt_caching.py`.
 | PC-42 | Relay a chat with caching allowed. | The gateway receives the markers and the right length. |
 | PC-43 | Relay with caching off, unset, or not exactly true. | The gateway receives the exact bytes. |
 | PC-44 | Relay a non-chat request with caching allowed. | Exact bytes. |
-| PC-45 | Run `keeplane code` when the server says yes, says no, and when it is older. | Markers only for yes. |
+| PC-45 | Run `keeplane code` when the server says yes, says no, and when it is older. | The CLI asks about the model it uses; markers only for yes. |

@@ -25,7 +25,10 @@ def generated(**options):
         "llm": {
             "models": [],
             "policies": {
-                "apiKey": {"mode": "strict", "keys": [{"keyHash": "sha256:" + "a" * 64}]}
+                "apiKey": {
+                    "mode": "strict",
+                    "keys": [{"keyHash": "sha256:" + "a" * 64}],
+                }
             },
         },
     }
@@ -87,7 +90,11 @@ def test_pc_20b_a_plain_and_an_escaped_key_are_both_flagged():
     for position, char in enumerate(key):
         for form in ("\\u%04x", "\\u%04X"):
             spelled = key[:position] + form % ord(char) + key[position + 1 :]
-            body = '{"messages":[{"content":[{"type":"text","text":"x","' + spelled + '":{}}]}]}'
+            body = (
+                '{"messages":[{"content":[{"type":"text","text":"x","'
+                + spelled
+                + '":{}}]}]}'
+            )
             # The gateway decodes the key, so it would honour this one...
             assert json.loads(body)["messages"][0]["content"][0][key] == {}
             # ...and so the check must flag it.
@@ -129,7 +136,10 @@ def overlay_without_the_option():
         "llm": {
             "models": [],
             "policies": {
-                "apiKey": {"mode": "strict", "keys": [{"keyHash": "sha256:" + "a" * 64}]}
+                "apiKey": {
+                    "mode": "strict",
+                    "keys": [{"keyHash": "sha256:" + "a" * 64}],
+                }
             },
         },
     }

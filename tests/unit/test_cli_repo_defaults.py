@@ -109,7 +109,7 @@ def test_repo_02_code_with_only_the_task_uses_the_repo_profile_gateway_and_pick(
         ("POST", "/api/runtime/projects"),
         ("GET", f"/api/runtime/projects/{PROJECT}/models"),
         ("GET", f"/api/runtime/projects/{PROJECT}/task-model"),
-        ("GET", f"/api/runtime/projects/{PROJECT}/prompt-caching"),
+        ("GET", f"/api/runtime/projects/{PROJECT}/prompt-caching?model_id=coder"),
     ]
     assert calls[1][3] == {"project_id": PROJECT, "name": "Platform/payments-api"}
     native, options = fake_runtime[1][0]

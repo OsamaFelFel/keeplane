@@ -37,10 +37,12 @@ model-choice and model-alternatives routes:
 `keeplane code` then says the gateway can't be reached, not that Keeplane is
 unavailable.
 
-`GET /api/runtime/projects/{project_id}/prompt-caching` answers
-`{"project_id": "...", "prompt_caching": true}` for the signed-in developer's
-project, with the same 401, 403 and 503 meanings. It is false only when data
-classes are on and the project's class turned provider prompt caching off. An
+`GET /api/runtime/projects/{project_id}/prompt-caching?model_id=ID` answers
+`{"project_id": "...", "model_id": "ID", "prompt_caching": true}` for the
+signed-in developer's project and the model a turn uses, with the same 401, 403
+and 503 meanings (400 without exactly one model). It is true only for a model on
+the Anthropic provider, and false when data classes are on and the project's
+class turned provider prompt caching off. An
 older server has no such route, and `keeplane code` then adds no cache markers.
 
 Responses are not cached. The credential currently resolves through Django's

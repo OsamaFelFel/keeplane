@@ -26,6 +26,7 @@ from .policy import (
     DjangoModelPolicy,
     GatewayUnavailable,
     ModelPolicyUnavailable,
+    registry_rows,
 )
 
 
@@ -66,11 +67,22 @@ def project_models(request, project_id):
 @authentication_classes([RuntimeSessionAuthentication])
 @permission_classes([IsAuthenticated])
 def project_prompt_caching(request, project_id):
-    """Whether this project's turn may use provider prompt caching (D108).
+    """Whether this turn's model may get Keeplane's prompt-cache markers (D108).
 
-    The gateway's entry check enforces the same rule; this answer lets the CLI
-    ask for caching only when it will be allowed.
+    Yes only when the model is served by the anthropic provider (the gateway
+    passes the markers on to other providers unchanged, and a strict
+    OpenAI-compatible server may refuse them) and the project's data class
+    allows caching. The gateway's entry check enforces the class rule too.
     """
+    model_id = request.query_params.get("model_id", "")
+    if (
+        request.body
+        or set(request.query_params) != {"model_id"}
+        or len(request.query_params.getlist("model_id")) != 1
+        or not 0 < len(model_id) <= 256
+        or any(ord(c) < 32 or ord(c) == 127 for c in model_id)
+    ):
+        return Response({"error": "Send one model ID"}, status=400)
     try:
         project_id = str(uuid.UUID(project_id))
     except (ValueError, TypeError, AttributeError):
@@ -78,10 +90,18 @@ def project_prompt_caching(request, project_id):
     if not organization_project_access(str(request.user.pk), project_id):
         return Response({"error": "This project is unavailable"}, status=403)
     try:
-        allowed = DATA_CLASSES.prompt_caching_allowed(project_id)
-    except StorageUnavailable:
+        status, registry = MODEL_GATEWAY.resources()
+        if status != 200:
+            return gateway_unreachable()
+        rows = registry_rows(registry, "resources")
+        value = next((row.get("value") for row in rows if row["id"] == model_id), None)
+        anthropic = isinstance(value, dict) and value.get("provider") == "anthropic"
+        allowed = anthropic and DATA_CLASSES.prompt_caching_allowed(project_id)
+    except (ModelPolicyUnavailable, StorageUnavailable):
         return Response({"error": "Prompt caching setting is unavailable"}, status=503)
-    return Response({"project_id": project_id, "prompt_caching": allowed})
+    return Response(
+        {"project_id": project_id, "model_id": model_id, "prompt_caching": allowed}
+    )
 
 
 @never_cache

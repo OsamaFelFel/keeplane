@@ -255,15 +255,16 @@ def task_model(issuer, project_id, credential, switch=None, *, persona=None, lev
     return data
 
 
-def turn_prompt_caching(issuer, project_id, credential):
+def turn_prompt_caching(issuer, project_id, model, credential):
     """Whether this turn asks the gateway for provider prompt caching (D108).
 
-    Only when the server says the project's data class allows it. An older
+    Only when the server says this model takes the markers (an anthropic
+    model; others get none) and the project's data class allows it. An older
     server, or any answer the CLI can't use, means off: caching is an
     optimisation, so it never stops a turn. A sign-in that expired still does.
     """
     try:
-        return prompt_caching(issuer, project_id, credential)
+        return prompt_caching(issuer, project_id, model, credential)
     except SignInExpired:
         raise
     except (ConnectionError, Unreachable, KeeplaneUnavailable):
@@ -687,7 +688,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                      credential.access_token, report)
                 if model not in allowed:
                     raise ConnectionError(NOT_ALLOWED)
-            cache = turn_prompt_caching(credential.issuer, project_id,
+            cache = turn_prompt_caching(credential.issuer, project_id, model,
                                         credential.access_token)
         except SignInExpired:
             raise
