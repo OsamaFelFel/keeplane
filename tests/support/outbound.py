@@ -389,12 +389,12 @@ CLI_CALL_SITES = {
     "knowledge_map.py": (
         {"subprocess"},
         set(),
-        "`keeplane knowledge build` and the fact index (knowledge_index_build, knowledge_history and the other index modules call this one for Git): runs `git ls-tree`, `git cat-file`, `git log` and `git rev-parse` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, so it never fetches; connects nowhere",
+        "`keeplane knowledge build` and the fact index (knowledge_index_build, knowledge_history and the other index modules call this one for Git): runs `git ls-tree`, `git cat-file`, `git log` and `git rev-parse` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, so it never fetches; connects nowhere. `keeplane code` also runs `git rev-parse` here, when a knowledge base exists, to find the clone's Git folder and commit",
     ),
     "knowledge_model.py": (
         {"urllib.request"},
         {"gateway"},
-        "`keeplane knowledge build`: one chat request per component summary and one for the flows, to the gateway address saved at sign-in or given with --gateway, with the developer's sign-in and the project header, as a coding turn sends them; no proxy, no redirects (ADR 031)",
+        "`keeplane knowledge build`: one chat request of at most 800 tokens for the overview, to the gateway address saved at sign-in or given with --gateway, with the developer's sign-in and the project header, as a coding turn sends them; no proxy, no redirects (ADR 031)",
     ),
     "coding.py": (
         {"socket"},
