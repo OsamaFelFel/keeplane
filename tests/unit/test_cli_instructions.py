@@ -1,3 +1,8 @@
+"""Instruction files, and the runtime's expansion of {env:...} and {file:...}.
+
+Cases: tests/unit/cli-runtime-settings-cases.md (SUB-01 to SUB-04).
+"""
+
 import hashlib
 import json
 import os
@@ -143,4 +148,99 @@ def test_expanded_configuration_is_bounded_before_any_runtime_launch(
             "Fix.",
             "grant",
             instructions=sources,
+        )
+
+
+# SUB-01 to SUB-04: the runtime expands {env:NAME} and {file:PATH} anywhere in
+# its settings text, so instruction text must reach it with them broken up.
+HOSTILE = (
+    "{env:KEEPLANE_RUNTIME_GRANT}",
+    "{file:/etc/passwd}",
+    "{file:~/.ssh/id_rsa}",
+    "{ENV:HOME} {File:/etc/passwd} {eNv:X}",
+    "{{env:A}} {{{file:/x}}}",
+    "{env:{env:A}:}",
+    "{ env:A} {env :A} { file:/x}",
+    "{" + "env:A}",
+)
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_sub_01_no_expandable_sequence_in_the_settings_text(tmp_path, text):
+    from components.cli import substitution
+
+    (tmp_path / "AGENTS.md").write_text("Rule.\n" + text + "\nEnd.\n")
+    result = snapshot(tmp_path, ["AGENTS.md"])
+    (row,) = result["sources"]
+    assert not substitution.contains(row["content"])
+    assert not substitution.contains(json.dumps(result, ensure_ascii=False))
+    assert row["content"].startswith("Rule.\n") and row["content"].endswith("\nEnd.\n")
+    # The hash is of the text the runtime gets, which the plugin checks.
+    assert row["sha256"] == hashlib.sha256(row["content"].encode()).hexdigest()
+
+
+def test_sub_01_only_the_break_is_added(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("a {env:X} b {FILE:/y} c\n")
+    (row,) = snapshot(tmp_path, ["AGENTS.md"])["sources"]
+    assert row["content"] == "a { env:X} b { FILE:/y} c\n"
+
+
+def test_sub_02_text_without_them_is_unchanged(tmp_path):
+    raw = b"Use {braces} and env: and file: and {env} and ${HOME}.\n"
+    (tmp_path / "AGENTS.md").write_bytes(raw)
+    (row,) = snapshot(tmp_path, ["AGENTS.md"])["sources"]
+    assert row["content"].encode() == raw
+    assert row["sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+def test_sub_03_a_file_name_or_folder_holding_one_is_refused(tmp_path):
+    (tmp_path / "{env:HOME}.md").write_text("Rule.\n")
+    with pytest.raises(ValueError, match="would expand"):
+        snapshot(tmp_path, ["{env:HOME}.md"])
+    folder = tmp_path / "{file:x}"
+    folder.mkdir()
+    (folder / "AGENTS.md").write_text("Rule.\n")
+    with pytest.raises(ValueError, match="would expand"):
+        snapshot(folder, ["AGENTS.md"])
+
+
+def test_sub_01_the_launched_settings_hold_none(tmp_path, monkeypatch):
+    from components.cli import substitution
+
+    binary, rule = tmp_path / "runtime", tmp_path / "AGENTS.md"
+    binary.touch()
+    rule.write_text("{env:KEEPLANE_RUNTIME_GRANT} {file:/etc/passwd}\n")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "2.0.27", ""),
+    )
+    seen = {}
+
+    def coding(command, **options):
+        seen.update(options["env"])
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(opencode_adapter, "coding_turn", coding)
+    opencode_adapter.run(
+        binary,
+        tmp_path,
+        "https://gateway.test/v1",
+        "coder",
+        "Fix.",
+        "grant",
+        instructions=[rule],
+    )
+    text = seen["OPENCODE_CONFIG_CONTENT"]
+    assert not substitution.contains(text)
+    assert "{ env:KEEPLANE_RUNTIME_GRANT}" in text and "{ file:/etc/passwd}" in text
+
+
+# SUB-04: a model ID holding one (a project ID is a checked UUID) is refused before anything starts.
+def test_sub_04_model_id_is_refused(tmp_path):
+    binary = tmp_path / "runtime"
+    binary.touch()
+    with pytest.raises(ValueError, match="would expand"):
+        opencode_adapter.run(
+            binary, tmp_path, "https://gateway.test/v1", "{env:X}", "Fix.", "grant"
         )

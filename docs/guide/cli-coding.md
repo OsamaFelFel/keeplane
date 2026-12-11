@@ -423,9 +423,10 @@ or a path.
 The counts come from the gateway's answers. For each turn, `code` starts a
 small relay on `127.0.0.1`, on a port picked for that turn, and gives the
 runtime the relay's address as its only provider. The relay sends every
-request on unchanged to the gateway, and nowhere else; it adds no credential
-(the runtime's own Keeplane grant goes through as it is; a request without
-this turn's grant is refused) and reads the token
+request on to the gateway, and nowhere else; it adds nothing else
+(the runtime holds only a one-turn token for the relay, never your Keeplane
+grant; the relay swaps in the grant on the way to the gateway, and a request
+without this turn's token is refused) and reads the token
 counts in each answer, streamed or not, as it passes it back. So the turn's
 last answer and calls made by subagents are counted too. The runtime also asks
 the gateway to include token counts in streamed answers.
@@ -570,10 +571,20 @@ flowchart LR
   Model -->|too big for its context| Tell
 ```
 
-Only the access token reaches the local runtime. The refresh token stays in the
+Not even the access token reaches the local runtime: it holds only a one-turn token for the CLI's own relay. The refresh token stays in the
 private account profile. Provider keys remain on the server. Reviewed instruction
 files can be selected with repeatable `--instructions AGENTS.md` arguments;
 repository plugins and provider overrides stay disabled.
+
+The coding runtime treats `{env:NAME}` and `{file:PATH}` in its settings as
+instructions to insert an environment variable or a file. Instruction text is
+part of those settings, so `keeplane code` breaks each such sequence up (in any
+capital letters) with one space, `{ env:NAME}`, before the model sees it, and
+the model never gets a variable's value or a file's contents this way. Text
+without these sequences is sent exactly as written. An instruction file name,
+the working directory path or the model ID that holds one is refused, and
+nothing is sent. The runtime's settings are checked for them again just before
+it starts.
 
 Add `--state-dir "$HOME/.local/state/keeplane/example"` to keep private conversation
 history outside the repository. Resume with that same option and `--session ID`,

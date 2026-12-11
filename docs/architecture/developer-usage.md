@@ -7,7 +7,7 @@ ST31, ADR 029). Open Source has the whole feature; Enterprise adds nothing.
 ```mermaid
 flowchart LR
   Runtime[Coding runtime] -->|model calls| Relay[CLI usage relay<br/>127.0.0.1, one turn]
-  Relay -->|the same calls, unchanged| Gateway[Gateway]
+  Relay -->|the same calls, grant swapped in| Gateway[Gateway]
   Gateway -->|answers with usage| Relay
   Relay -->|counts per model| CLI[Developer CLI]
   CLI -->|POST /api/runtime/usage<br/>one report per model per turn| Auth[Sign-in token<br/>sent as a bearer]
@@ -30,8 +30,9 @@ Token counts exist only in the model's answer, which passes through the gateway
 to the developer's coding runtime. The control plane approves a request before
 it is sent and never sees the answer. So `keeplane code` puts a relay on
 `127.0.0.1` between the runtime and the gateway for each turn: the runtime's
-only provider address is the relay, which sends each request on unchanged,
-adds no credential, and reads the `usage` object of each answer (the last
+only provider address is the relay, which sends each request on unchanged
+(swapping the runtime's one-turn token for the turn's grant, which the runtime
+never holds), and reads the `usage` object of each answer (the last
 event of a stream, or the whole answer) as it passes it back. This counts
 every model call, including the turn's last answer and subagents' calls, which
 the runtime itself doesn't print. A call whose answer has no `usage` counts in

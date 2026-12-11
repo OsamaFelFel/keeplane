@@ -5,6 +5,11 @@ import os
 import stat
 from pathlib import Path
 
+if __package__:
+    from . import substitution
+else:
+    import substitution
+
 LIMIT = 32768
 
 
@@ -12,6 +17,7 @@ def snapshot(directory, sources):
     if len(sources) > 8:
         raise ValueError("Choose at most eight instruction files.")
     root, result, total = Path(directory), [], 0
+    substitution.refuse(root, "The working directory path")
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for source in sources:
@@ -22,6 +28,7 @@ def snapshot(directory, sources):
                 raise ValueError(
                     "Choose distinct instruction files directly in the working directory."
                 )
+            substitution.refuse(path.name, "The instruction file name " + path.name)
             file = os.open(
                 path.name,
                 os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
@@ -39,10 +46,13 @@ def snapshot(directory, sources):
                 raise ValueError(
                     "Instructions must contain nonempty UTF-8 text without NUL bytes."
                 )
+            # The runtime expands {env:...} and {file:...} in its settings, so
+            # the text it gets has them broken up; the hash is of that text.
+            content = substitution.neutralise(content)
             result.append(
                 {
                     "path": path.name,
-                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
                     "content": content,
                 }
             )

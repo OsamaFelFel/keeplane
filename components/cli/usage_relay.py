@@ -6,8 +6,9 @@ events for a turn's last call, nor any for a subagent's), so `keeplane code`
 puts this relay between the runtime and the gateway for one turn.
 
 The relay listens on 127.0.0.1 only, on a port the system picks. It sends each
-request on to the gateway as it came, with the runtime's own headers (its
-Keeplane grant included) and nothing added: it holds no credential. It only
+request on to the gateway as it came, with the runtime's own headers, and
+nothing added but the turn's grant in place of the runtime's own one-turn
+token (the runtime never holds the grant). It only
 asks for an uncompressed answer, so it can read it. It passes each answer back
 as it arrives, streamed or not, and reads the ``usage`` object from it. It
 keeps nothing else: no prompt, answer or header.
@@ -194,10 +195,15 @@ class Relay:
     counts per model, keyed by the model each request named.
     """
 
-    def __init__(self, gateway, timeout=300, *, grant):
+    def __init__(self, gateway, timeout=300, *, grant, token=None):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
-        self.authorization = ("Bearer " + grant).encode("utf-8")
+        if token is not None and (not isinstance(token, str) or not token):
+            raise RelayError("The relay's runtime token must be text.")
+        # The runtime proves itself with `token` (the grant itself when none is
+        # given) and the gateway receives the grant.
+        self.authorization = ("Bearer " + (token or grant)).encode("utf-8")
+        self.upstream_authorization = "Bearer " + grant
         url = urlsplit(gateway)
         if (
             url.scheme not in ("http", "https")
@@ -336,6 +342,8 @@ class Relay:
             )
             upstream.putheader("Host", self.netloc)
             for name, value in client.headers.items():
+                if name.lower() == "authorization":
+                    value = self.upstream_authorization
                 if name.lower() not in HOP_BY_HOP:
                     upstream.putheader(name, value)
             upstream.putheader("Accept-Encoding", "identity")
