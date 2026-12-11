@@ -471,6 +471,52 @@ def test_kns_12_note_is_overview_then_conventions(tmp_path, monkeypatch, base, i
     assert package["options"]["directory"] == str((tmp_path / "repository").resolve())
 
 
+# KNS-20 Ask first: fixed text before the tool names, only when the tools are offered.
+def test_kns_20_note_says_ask_first_before_the_tools(
+    tmp_path, monkeypatch, base, index
+):
+    config = json.loads(launch(tmp_path, monkeypatch, knowledge=base, index=index))
+    [package] = [row for row in config["plugins"] if not isinstance(row, str)]
+    [source] = package["options"]["sources"]
+    text = source["content"]
+    ask = knowledge_access.ASK_FIRST
+    assert text.count(ask) == 1
+    assert text.index(ask) < text.index("Tools: ")
+    assert text.index(ask) < text.index(knowledge_access.TOOL_NAMES[0])
+    assert text.index(ask) < text.index(knowledge_access.START.format(name="README.md"))
+    for phrase in (
+        "before you search",
+        "only the files its answers name",
+        "not enough",
+    ):
+        assert phrase in ask
+    assert not knowledge_access.SUBSTITUTION.search(ask)
+    assert knowledge_access.neutral(ask, 10000) == ask
+
+
+def test_kns_20_ask_first_is_absent_without_tools(tmp_path, base):
+    assert knowledge_access.ASK_FIRST not in knowledge_access.note(base, tools=False)
+    assert knowledge_access.ASK_FIRST in knowledge_access.note(base, tools=True)
+
+
+def test_kns_20_full_note_stays_small_and_keeps_both_texts(tmp_path, base):
+    (base / "README.md").write_text("overview line\n" * 2000)
+    (base / "conventions.md").write_text("convention line\n" * 2000)
+    text = knowledge_access.note(base)
+    assert text.count("[cut here]") == 2
+    assert "overview line" in text and "convention line" in text
+    assert knowledge_access.START.format(name="conventions.md") in text
+    assert len(text) < 13000
+
+
+def test_kns_20_every_tool_description_says_ask_first():
+    assert len(knowledge_serve.TOOLS) == 5
+    for row in knowledge_serve.TOOLS:
+        assert row["description"].endswith(knowledge_serve.ASK_FIRST)
+        assert not knowledge_access.SUBSTITUTION.search(row["description"])
+        assert "\n" not in knowledge_serve.ASK_FIRST
+
+
 def test_kns_12_the_note_comes_before_instruction_files(
     tmp_path, monkeypatch, base, index
 ):

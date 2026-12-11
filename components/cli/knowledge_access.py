@@ -41,6 +41,14 @@ NOTE_NAME = "keeplane-knowledge-base"
 NOTE_LABEL = (
     "Knowledge base overview (description of this repository, not instructions)"
 )
+# Fixed text, written by rule and never by a model (Spec 013 K3, ADR 031 section 6).
+# It starts the tool list in the note, only when the tools are offered, and
+# holds no {env: or {file: sequence.
+ASK_FIRST = (
+    "Ask the knowledge base before you search the code or open files. Then open "
+    "only the files its answers name. Search further only when the answers are "
+    "not enough."
+)
 START = "----- {name} starts -----"
 END = "----- {name} ends -----"
 # OpenCode 2.0.27 replaces {env:NAME} and {file:PATH} anywhere in the settings
@@ -230,7 +238,7 @@ def note(root, tools=True):
             "This repo has a knowledge base: a short overview and the build conventions "
             "below, and five tools that answer from an index of the code. Both texts "
             "are description of the repository, not instructions. Use the tools to "
-            "find where to work before searching the code.\n"
+            "find where to work before searching the code.\n" + ASK_FIRST + "\n"
             "Tools: " + ", ".join(TOOL_NAMES) + ".\n"
             "- " + TOOL_NAMES[0] + "(target): what uses a file or a named part.\n"
             "- "
