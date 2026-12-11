@@ -1158,20 +1158,26 @@ def test_use_14_json_output(server, monkeypatch, capsys):
     assert server.access not in out
 
 
-# USE-13 The first two number columns stay "Input tokens" (all kinds) and
-# "Output tokens": the knowledge backtest reads them from this table.
+# USE-13 `keeplane usage --json` keeps "input_tokens" (all kinds) and
+# "output_tokens" and adds the three kinds: the knowledge backtest reads them
+# from that answer (ADR 031 section 6), not from the table.
 def test_use_13_table_keeps_the_backtest_columns():
     from components.cli import knowledge_backtest
+    from components.cli.knowledge_backtest import Usage
 
-    answer = json.loads(json.dumps(ANSWER))
+    answer = json.loads(json.dumps({**ANSWER, "kinds_reported": True}))
     for row in answer["models"]:
         for name in ("today", "this_month"):
             row[name]["requests_without_usage"] = 0
-    assert knowledge_backtest.parse_usage(usage.table(answer)) == {
+    read = knowledge_backtest.parse_usage(json.dumps(answer))
+    assert {m: tuple(u[:2]) for m, u in read.items()} == {
         "cloud": (1_250_000, 210_000),
         "local": (1200, 300),
         "unpriced": (40, 10),
     }
+    # Input is all kinds; new input is what is left after write and read.
+    assert read["cloud"][2:5] == (300_000, 50_000, 900_000)
+    assert isinstance(read["cloud"], Usage)
 
 
 # USE-13 A prompt_tokens that isn't a whole number isn't the OpenAI shape: the
