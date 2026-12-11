@@ -25,6 +25,7 @@ if __package__:
         knowledge_java,
         knowledge_map,
         knowledge_python,
+        knowledge_terms,
     )
 else:
     import knowledge_config
@@ -34,6 +35,7 @@ else:
     import knowledge_java
     import knowledge_map
     import knowledge_python
+    import knowledge_terms
 
 PARSER_VERSION = "p2"
 CHUNK = 300
@@ -1017,6 +1019,54 @@ class Assembly:
                 )
 
 
+def term_table(repo, rows, files, facts, comments, subjects, docs):
+    """The ``terms`` records for ``kb_locate`` (ADR 031 section 8): for each file the
+    words of its path and of the subjects of the commits that changed it, for each
+    named part the words of its name and of its first comment line (the ``comments``
+    records), and for each component the words of the first heading and the first
+    line of each document that covers it (read from Git). The named parts are the
+    parsers' (Java ``types``, Python ``defs``)."""
+    said, parts, covering = {}, {}, {}
+    for record in comments:
+        said[(record["file"], record["part"])] = (record["line"], record["text"])
+    for path in sorted(files):
+        if knowledge_map.secret_named(path):
+            continue
+        found = facts.get(path)
+        named = {}
+        if found and "skip" not in found:
+            if files[path] == "python":
+                named = dict(found.get("defs", {}))
+            elif files[path] == "java":
+                named = {item["name"]: item["line"] for item in found["types"]}
+        for (file, part), (line, _) in said.items():
+            if file == path:
+                named.setdefault(part, line)
+        parts[path] = [
+            (part, line, said.get((path, part), (0, ""))[1])
+            for part, line in sorted(named.items())
+        ]
+    wanted = {record["doc"] for record in docs}
+    found = [r for r in rows if r[0] in wanted and not knowledge_map.secret_named(r[0])]
+    data = {}
+    for start in range(0, len(found), CHUNK):
+        data.update(
+            knowledge_map.blobs(repo, [r[1] for r in found[start : start + CHUNK]])
+        )
+    heads = {}
+    for path, blob, size, _ in found:
+        loaded = knowledge_map.load(path, blob, size, data.get(blob))
+        heads[path] = (
+            knowledge_terms.heads(loaded.text)
+            if loaded.status == knowledge_map.READ
+            else ""
+        )
+    for record in docs:
+        if heads.get(record["doc"]):
+            covering.setdefault(record["component"], set()).add(heads[record["doc"]])
+    return knowledge_terms.rows_of(parts, subjects, covering, set(parts))
+
+
 def git_folder(repo):
     """The clone's Git folder: where the index lives, so a link on the way to it, inside
     that folder, is refused."""
@@ -1063,6 +1113,15 @@ def build(repo, commit="HEAD", out_dir=None, parse_log=None):
     assembly.tests()
     assembly.history()
     assembly.documents()
+    assembly.records["terms"] = term_table(
+        repo,
+        rows,
+        files,
+        facts,
+        assembly.records["comments"],
+        history[2]["subjects"],
+        assembly.records["docs"],
+    )
     coverage = {}
     for lang in COVERED:
         listed = [p for p, f in files.items() if f == lang]

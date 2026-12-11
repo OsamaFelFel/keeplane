@@ -22,6 +22,7 @@ One sorted JSON Lines file for each kind of fact, and `manifest.json`:
 | `cochange.jsonl` | two files that changed together, and how many times |
 | `last_change.jsonl` | the last commit that changed a file: commit, date, short subject |
 | `docs.jsonl` | a document covers a component, and whether it is possibly out of date |
+| `terms.jsonl` | the words that describe a file or a named part, in one of four fields (`names`, `comments`, `history`, `docs`), for `kb_locate`; a `docs` row has no file and names the component |
 
 `manifest.json` has the format version (2), the commit and tree the index was built from,
 the parser version, the number of lines of each kind, how many names were left out

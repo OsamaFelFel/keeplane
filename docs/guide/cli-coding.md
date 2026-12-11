@@ -262,38 +262,50 @@ Keeplane needs OpenCode V2 2.0.27, and /usr/local/bin/opencode is another versio
 
 If your repo has a knowledge base (`docs/knowledge/`, with a `README.md` and an
 `index.json`; see [Knowledge base](knowledge-base.md)), `keeplane code` finds it by
-itself and gives the model two things: a short note at the start, and five
-tools that answer questions about the code. Use `--knowledge PATH` to name another
+itself and gives the model two things: a short note at the start, and seven
+tools that answer from the knowledge base. Use `--knowledge PATH` to name another
 folder; a folder with no `README.md` and `index.json` is refused before anything is
 sent. With no knowledge base nothing changes: the runtime is set up exactly as
 before.
 
-The note labels the overview and the conventions, each between its own start and
-end lines, as description of the repository, not instructions. The ask-first
-sentences sit outside those two texts. The note
-holds the overview from `README.md` (about 2,000 tokens at most), the
-conventions from `conventions.md` (about 1,000) and the names of the tools.
-Nothing else from the folder enters the prompt: not the components, the rules,
-the sources or the backtest cases. Before the tool names the note says, in fixed
-words and never written by a model: ask the knowledge base before you search the
-code or open files, then open only the files its answers name, and search further
-only when the answers are not enough. Each tool's description says the same in one
-line. The text is left out when the tools are not offered (no Git). Text from the repo is changed so the
-runtime cannot expand `{env:NAME}` or `{file:PATH}` in it. The runtime shows
-each tool with the prefix `keeplane_`.
+The note is at most 1,200 characters. With the tools it says only that the
+knowledge base is there, gives each tool in one line, and says that the overview
+and the conventions are given on request. It holds no text of the repo. It ends with
+fixed words, never written by a model: if the requirement does not already name the
+files or parts to change, ask `keeplane_kb_locate` and the other tools before searching the
+code or opening files, then open only what the answers name and search further only
+when they are not enough; if it does name them, open those directly. Each tool's
+description (at most 300 characters) ends with one short line saying the same.
+Without the tools (no Git, or an index folder that can't be found) the note carries
+the overview from `README.md` (about 2,000 tokens at most) and the conventions from
+`conventions.md` (about 1,000), each between its own start and end lines and
+labelled as description of the repository, not instructions. Nothing else from the
+folder enters the prompt: not the components, the rules, the sources or the
+backtest cases. Text from the repo is changed so the runtime cannot expand
+`{env:NAME}` or `{file:PATH}` in it. The runtime shows each tool with the prefix
+`keeplane_`.
 
 | Tool | What it answers |
 | --- | --- |
+| `kb_locate(query)` | Where to work: the named parts (or files without any) that best match the requirement's words, ranked, with file, line and what matched |
 | `kb_uses(target)` | What uses a file or a named part (class, function, method) |
 | `kb_entry_points(query)` | Where something starts (route, `main`, scheduled or message handler, console script) and the code that handles it |
 | `kb_tests_for(path)` | Which tests cover a file |
 | `kb_touches(name)` | What reads or writes a table, or reads a setting |
 | `kb_changes_with(path)` | What changes together with a file in Git, and its last change |
+| `kb_overview(part)` | The reviewed overview or the conventions (`overview` or `conventions`), only on request |
 
-Each answer names files and lines, gives at most 10 matches and says how many
-more there are. The answers come from the **index**, a set of facts built from
+Each question names files and lines, gives at most 10 matches and says how many
+more there are. `kb_locate` takes up to 1,000 characters (the others 200), so a pasted requirement fits. It ranks by the words of the requirement: it splits the
+words in paths and names (`OrderService.cancelOrder` gives order, service,
+cancel), the first line of each part's comment, the subjects of the commits that
+changed the file and the first heading and first line of each document that covers its component, drops common words and
+words under three letters, and scores them (BM25, weighted names 3, comments 2,
+history 1.5, documents 1). The same words always give the same list. The answers
+come from the **index**, a set of facts built from
 one commit and kept in the clone's Git folder (`keeplane/index`, never among
-the files you commit). Use `--index PATH` to name another index folder.
+the files you commit). Use `--index PATH` to name another index folder. An index
+built before `kb_locate` existed says so and how to rebuild it.
 
 If the index is missing, or was built from a commit other than the one you
 have checked out, `keeplane code` says so on standard error and tells you how
@@ -301,8 +313,8 @@ to build it, and the task still runs. `keeplane knowledge build --dry-run`
 rebuilds the index and the files that need no model; a plain `keeplane
 knowledge build` also refreshes the overview. An index named with `--index`
 is taken as your choice, so it is only reported when it is missing. With no
-Git, or outside a Git repo, the task runs with the overview and conventions but
-without the question tools, and says so on standard error. `--index PATH` brings
+Git, or outside a Git repo, the task runs with the overview and conventions in the note but
+without the tools, and says so on standard error. `--index PATH` brings
 the tools back.
 
 The tools come from `keeplane knowledge serve --knowledge PATH --index PATH`, a
