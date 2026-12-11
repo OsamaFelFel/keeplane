@@ -12,26 +12,47 @@ keeplane usage
 ```text
 Your usage for today, 9 November 2026, and this month, November 2026.
 
-Model  Period      Input tokens  Output tokens  Estimated cost
-cloud  Today              2,000            500  $0.0035
-       This month     1,250,000        210,000  $4.57
-local  Today              1,200            300  —
-       This month         1,200            300  —
+Model  Period      Input tokens  Output tokens  New input  Cache write  Cache read  Estimated cost
+cloud  Today              2,000            500        500          300       1,200  $0.0035
+       This month     1,250,000        210,000    300,000       50,000     900,000  $4.57
+local  Today              1,200            300      1,200            0           0  —
+       This month         1,200            300      1,200            0           0  —
 
 Costs are estimates from each provider's list price (price list of 3 November 2026), in US dollars.
 cloud: 3 requests didn't report tokens, so its totals may be low.
 ```
 
-Each model you used this month has two rows. Input tokens include cached
-input; output tokens include reasoning.
+Each model you used this month has two rows. Input tokens are all your input.
+The next three columns split it: new input, input stored for reuse by the
+provider (cache write) and input read again from the provider's cache (cache
+read). They add up to Input tokens. Output tokens include reasoning. Usage
+recorded by an older CLI has no split and shows as all new input, and so does
+a model call whose answer gave parts larger than the whole.
+
+## As JSON
+
+`keeplane usage --json` prints the same answer as JSON, for scripts, instead of
+the table. Every period holds `input_tokens` (all input), `cache_write_tokens`,
+`cache_read_tokens`, `output_tokens`, `requests`, `requests_without_usage`,
+`requests_without_kinds`, `estimated_cost` and `cost_partial`; new input is
+`input_tokens` less the two cache counts. A server that is older than this gives
+0 for the three kind fields, and the top-level `kinds_reported` is then `false`
+(it is `true` when the server gave them, and `false` when you have no models).
+
+```sh
+keeplane usage --json
+```
 
 ## What the cost means
 
 - **A dollar amount** is an estimate: your tokens times the provider's public
   list price, from the price list shipped with your Keeplane server. The line
   under the table names that list's date. Discounts and negotiated prices are
-  never applied, and cached input and reasoning tokens are priced as ordinary
-  tokens. It is never a bill. Amounts under $1 show to the millionth of a
+  never applied. New input is priced at the input price, cache write and
+  cache read at their own rates (the provider's published 5-minute cache write
+  and cache read prices), and output at the output price; reasoning tokens
+  are priced as output. A model whose price row has no cache rates prices cached
+  input at its input price. It is never a bill. Amounts under $1 show to the millionth of a
   dollar; from $1 they are rounded to the cent.
 - **—** is a model your admin added from a local runner. It has no cost.
 - **no list price** is a cloud model Keeplane has no price for. Its tokens
@@ -69,8 +90,8 @@ You haven't used any models this month.
 ## Where the numbers come from
 
 After each `keeplane code` turn, the CLI sends your Keeplane server one report
-per model the turn used: the project, the model, input and output tokens, the
-number of model calls and how many came back without token counts. A report
+per model the turn used: the project, the model, input tokens (all kinds),
+cache write and cache read tokens, output tokens, the number of model calls and how many came back without token counts. A report
 holds no prompt, answer, file or path, and the server takes the account from
 your sign-in, never from the report.
 

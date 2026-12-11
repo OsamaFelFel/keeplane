@@ -1,7 +1,8 @@
 """Report each turn's usage and show the developer their own usage (Spec 009 ST31).
 
 ADR 029: after each turn ``keeplane code`` sends one report per model, with
-the counts its relay read from the gateway's answers. ``keeplane usage`` shows
+the counts its relay read from the gateway's answers, with input split into
+new, cache write and cache read (ADR 031). ``keeplane usage`` shows
 the signed-in developer's own tokens and estimated cost per model, for today
 and this month in the machine's time zone. The server takes the developer from
 the sign-in, and there is no way to ask for anyone else (D191).
@@ -22,8 +23,22 @@ else:
     from server_connection import ConnectionError, request
 
 ROUTE = "/api/runtime/usage"
-COUNTS = ("input_tokens", "output_tokens", "requests", "requests_without_usage")
-PERIOD_FIELDS = frozenset(COUNTS) | {"estimated_cost", "cost_partial"}
+COUNTS = (
+    "input_tokens",
+    "cache_write_tokens",
+    "cache_read_tokens",
+    "output_tokens",
+    "requests",
+    "requests_without_usage",
+    "requests_without_kinds",
+)
+# An older server's answer has none of these: they read as none, and all of
+# its input as new input. The server adds them only when asked with this header
+# (an older CLI refuses an answer with fields it doesn't know).
+KIND_COUNTS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
+KINDS_HEADER = {"Keeplane-Usage-Kinds": "1"}
+OLD_COUNTS = tuple(name for name in COUNTS if name not in KIND_COUNTS)
+PERIOD_FIELDS = frozenset(OLD_COUNTS) | {"estimated_cost", "cost_partial"}
 STATUSES = ("estimate", "local", "no_list_price")
 MAX_MODELS = 1000
 # The same zone names the server takes.
@@ -135,11 +150,23 @@ def machine_time_zone(environ=None, localtime="/etc/localtime", named="/etc/time
 
 
 def valid_period(period, status):
-    if not isinstance(period, dict) or set(period) != PERIOD_FIELDS:
+    if not isinstance(period, dict):
         return False
-    if not all(type(period[name]) is int and period[name] >= 0 for name in COUNTS):
+    given = set(period)
+    if given != PERIOD_FIELDS and given != PERIOD_FIELDS | set(KIND_COUNTS):
+        return False
+    if not all(
+        type(period[name]) is int and period[name] >= 0 for name in given & set(COUNTS)
+    ):
+        return False
+    if (
+        period.get("cache_write_tokens", 0) + period.get("cache_read_tokens", 0)
+        > (period["input_tokens"])
+    ):
         return False
     if period["requests_without_usage"] > period["requests"]:
+        return False
+    if period.get("requests_without_kinds", 0) > period["requests"]:
         return False
     if type(period["cost_partial"]) is not bool:
         return False
@@ -205,13 +232,15 @@ def fetch(issuer, credential, zone):
     if zone is not None:
         try:
             return checked(
-                request(issuer, ROUTE, credential, query={"tz": zone})
+                request(
+                    issuer, ROUTE, credential, query={"tz": zone}, headers=KINDS_HEADER
+                )
             ), False
         except ConnectionError as error:
             if error.status != 400:
                 raise
             # This server doesn't know the machine's zone name: use UTC.
-    return checked(request(issuer, ROUTE, credential)), True
+    return checked(request(issuer, ROUTE, credential, headers=KINDS_HEADER)), True
 
 
 def long_date(value):
@@ -254,22 +283,40 @@ def table(data, utc=False):
     )
     if not data["models"]:
         return heading + "\n\n" + NOTHING_YET
-    rows = [("Model", "Period", "Input tokens", "Output tokens", "Estimated cost")]
+    # "Input tokens" (all kinds) and "Output tokens" stay first and in this
+    # order: the backtest reads them from this table. The three kinds follow.
+    rows = [
+        (
+            "Model",
+            "Period",
+            "Input tokens",
+            "Output tokens",
+            "New input",
+            "Cache write",
+            "Cache read",
+            "Estimated cost",
+        )
+    ]
     for row in data["models"]:
         for label, period, name in (
             ("Today", row["today"], row["model"]),
             ("This month", row["this_month"], ""),
         ):
+            write = period.get("cache_write_tokens", 0)
+            read = period.get("cache_read_tokens", 0)
             rows.append(
                 (
                     name,
                     label,
                     format(period["input_tokens"], ","),
                     format(period["output_tokens"], ","),
+                    format(period["input_tokens"] - write - read, ","),
+                    format(write, ","),
+                    format(read, ","),
                     cost(row["cost_status"], period),
                 )
             )
-    widths = [max(len(row[index]) for row in rows) for index in range(5)]
+    widths = [max(len(row[index]) for row in rows) for index in range(7)]
     lines = []
     for row in rows:
         cells = [
@@ -277,7 +324,10 @@ def table(data, utc=False):
             row[1].ljust(widths[1]),
             row[2].rjust(widths[2]),
             row[3].rjust(widths[3]),
-            row[4],
+            row[4].rjust(widths[4]),
+            row[5].rjust(widths[5]),
+            row[6].rjust(widths[6]),
+            row[7],
         ]
         lines.append("  ".join(cells).rstrip())
     notes = []
@@ -300,8 +350,34 @@ def table(data, utc=False):
     return text
 
 
-def show(profile_path, zone=None):
-    """``keeplane usage``: the signed-in developer's own usage, as a table."""
+def with_kinds(data):
+    """The answer with the three kind counts in every period (none from an older
+    server: all its input is new input)."""
+    data = json.loads(json.dumps(data))
+    # Every period of a newer server's answer has the fields; with no models
+    # there is nothing to tell, so it counts as not reported.
+    data["kinds_reported"] = bool(data["models"]) and all(
+        count in row[name]
+        for row in data["models"]
+        for name in ("today", "this_month")
+        for count in KIND_COUNTS
+    )
+    for row in data["models"]:
+        for name in ("today", "this_month"):
+            for count in KIND_COUNTS:
+                row[name].setdefault(count, 0)
+    return data
+
+
+def show(profile_path, zone=None, as_json=False):
+    """``keeplane usage``: the signed-in developer's own usage, as a table.
+
+    With ``as_json`` the checked answer as JSON instead (``--json``), every
+    period holding ``cache_write_tokens``, ``cache_read_tokens`` and
+    ``requests_without_kinds``; ``input_tokens`` is all input. The top-level
+    ``kinds_reported`` is false when the server was older and the kind counts
+    are 0 only because it doesn't give them.
+    """
     zone = machine_time_zone() if zone is None else zone
     with opened(profile_path) as profile:
         credential = profile.load()
@@ -311,7 +387,10 @@ def show(profile_path, zone=None):
             if error.status == 404:
                 raise ConnectionError(NO_USAGE_ROUTE, 404) from None
             raise
-        output = table(data, utc=utc or zone is None)
+        if as_json:
+            output = json.dumps(with_kinds(data), indent=2)
+        else:
+            output = table(data, utc=utc or zone is None)
         for secret in (credential.access_token, credential.refresh_token):
             output = output.replace(secret, "[redacted]")
         return output

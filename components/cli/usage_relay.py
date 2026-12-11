@@ -51,7 +51,18 @@ MAX_ANSWER = 16 * 1024 * 1024
 # A streamed event line longer than this is passed on but not read.
 MAX_LINE = 1024 * 1024
 CHUNK = 64 * 1024
-COUNTS = ("input_tokens", "output_tokens", "requests", "requests_without_usage")
+# ``input_tokens`` is the sum of new input, cache write and cache read.
+# ``requests_without_kinds`` stays in the CLI: answers whose cache kinds were
+# not reported count all their input as new.
+COUNTS = (
+    "input_tokens",
+    "cache_write_tokens",
+    "cache_read_tokens",
+    "output_tokens",
+    "requests",
+    "requests_without_usage",
+    "requests_without_kinds",
+)
 GATEWAY_UNREACHABLE = (
     b'{"error":{"message":"Keeplane could not reach the gateway.",'
     b'"type":"keeplane_relay"}}'
@@ -68,44 +79,79 @@ class RelayError(ValueError):
     pass
 
 
-def tokens(usage):
-    """(input, output) from an OpenAI-compatible ``usage`` object, or None.
+def kinds(usage):
+    """``(new, cache_write, cache_read, output, kinds_known)`` or None.
 
-    ``prompt_tokens`` already includes cached input and ``completion_tokens``
-    includes reasoning, so neither detail is added again. The Responses API
-    names them ``input_tokens`` and ``output_tokens``. An Anthropic-shaped
-    ``usage`` (``input_tokens`` with the top-level ``cache_read_input_tokens``
-    and ``cache_creation_input_tokens``) counts the uncached input only, so
-    both cache counts are added (ADR 031: input tokens include cache reads and
-    writes).
+    ADR 031 section 6. In the gateway's OpenAI-shaped ``usage``,
+    ``prompt_tokens`` is all input, cache kinds included. Read is
+    ``prompt_tokens_details.cached_tokens``, or else the top-level
+    ``cache_read_input_tokens``; write is ``prompt_tokens_details.cache_write_tokens``,
+    or else ``cache_creation_input_tokens``; new is what is left. A missing
+    cache field means none of that kind. Parts larger than the whole mean the
+    kinds weren't reported: all of the input counts as new and ``kinds_known``
+    is False. An Anthropic-shaped ``usage`` (no ``prompt_tokens``) gives
+    ``input_tokens`` as new input beside the two top-level cache counts. The
+    Responses API's ``input_tokens`` includes ``input_tokens_details.cached_tokens``
+    (cache read), so new input is what is left. ``completion_tokens`` includes reasoning.
     """
     if not isinstance(usage, dict):
         return None
 
-    def whole(*names):
+    def whole(source, *names):
+        if not isinstance(source, dict):
+            return None
         for name in names:
-            value = usage.get(name)
+            value = source.get(name)
             if type(value) is int and value >= 0:
                 return value
         return None
 
-    used_in = whole("prompt_tokens", "input_tokens")
-    used_out = whole("completion_tokens", "output_tokens")
-    if "prompt_tokens" not in usage and used_in is not None:
-        used_in += (whole("cache_read_input_tokens") or 0) + (
-            whole("cache_creation_input_tokens") or 0
-        )
+    used_out = whole(usage, "completion_tokens", "output_tokens")
+    total = whole(usage, "prompt_tokens")
+    if total is not None:
+        details = usage.get("prompt_tokens_details")
+        read = whole(details, "cached_tokens")
+        if read is None:
+            read = whole(usage, "cache_read_input_tokens")
+        write = whole(details, "cache_write_tokens")
+        if write is None:
+            write = whole(usage, "cache_creation_input_tokens")
+        read, write = read or 0, write or 0
+        if read + write > total:
+            return total, 0, 0, used_out or 0, False
+        return total - read - write, write, read, used_out or 0, True
+    used_in = whole(usage, "input_tokens")
     if used_in is None and used_out is None:
         return None
-    return used_in or 0, used_out or 0
+    if "prompt_tokens" in usage:
+        # A prompt_tokens that isn't a count: nothing of the OpenAI shape is
+        # trusted, and input_tokens counts as it always did.
+        return used_in or 0, 0, 0, used_out or 0, True
+    cached = whole(usage.get("input_tokens_details"), "cached_tokens")
+    if cached is not None and used_in is not None:
+        # Responses API: input_tokens includes the cached part.
+        if cached > used_in:
+            return used_in, 0, 0, used_out or 0, False
+        return used_in - cached, 0, cached, used_out or 0, True
+    write = whole(usage, "cache_creation_input_tokens") or 0
+    read = whole(usage, "cache_read_input_tokens") or 0
+    return used_in or 0, write, read, used_out or 0, True
+
+
+def tokens(usage):
+    """(all input, output) from a ``usage`` object, or None; see ``kinds``."""
+    found = kinds(usage)
+    if found is None:
+        return None
+    return found[0] + found[1] + found[2], found[3]
 
 
 def usage_in(event):
     if not isinstance(event, dict):
         return None
-    found = tokens(event.get("usage"))
+    found = kinds(event.get("usage"))
     if found is None and isinstance(event.get("response"), dict):
-        found = tokens(event["response"].get("usage"))  # Responses API stream
+        found = kinds(event["response"].get("usage"))  # Responses API stream
     return found
 
 
@@ -287,8 +333,13 @@ class Relay:
             if found is None:
                 row["requests_without_usage"] += 1
             else:
-                row["input_tokens"] += found[0]
-                row["output_tokens"] += found[1]
+                new, write, read, out, known = found
+                row["input_tokens"] += new + write + read
+                row["cache_write_tokens"] += write
+                row["cache_read_tokens"] += read
+                row["output_tokens"] += out
+                if not known:
+                    row["requests_without_kinds"] += 1
 
     def connection(self):
         if self.scheme == "https":

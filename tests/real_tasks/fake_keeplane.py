@@ -30,15 +30,18 @@ TOKENS = (1_000, 200)  # Per run, whatever the model.
 def period(tokens_in, tokens_out):
     return {
         "input_tokens": tokens_in,
+        "cache_write_tokens": 0,
+        "cache_read_tokens": 0,
         "output_tokens": tokens_out,
         "requests": 1,
         "requests_without_usage": 0,
+        "requests_without_kinds": 0,
         "estimated_cost": None,
         "cost_partial": False,
     }
 
 
-def show(state):
+def show(state, as_json=False):
     models = [
         {
             "model": name,
@@ -55,18 +58,21 @@ def show(state):
         "price_list": None,
         "models": models,
     }
-    print(usage.table(data, utc=True))
+    if as_json:
+        print(json.dumps(usage.with_kinds(data), indent=2))
+    else:
+        print(usage.table(data, utc=True))
 
 
 def main(argv):
     state_file = Path(os.environ["FAKE_KEEPLANE_STATE"])
     mode = os.environ.get("FAKE_KEEPLANE_MODE", "solve")
     state = json.loads(state_file.read_text()) if state_file.is_file() else {}
-    if argv[:1] == ["usage"]:
+    if argv[:1] == ["usage"] and argv[1:] in ([], ["--json"]):
         if mode == "no-usage":
             print("This Keeplane server doesn't show usage yet.", file=sys.stderr)
             return 1
-        show(state)
+        show(state, as_json=argv[1:] == ["--json"])
         return 0
     if argv[:1] != ["code"]:
         return 2
