@@ -8,7 +8,8 @@ puts this relay between the runtime and the gateway for one turn.
 The relay listens on 127.0.0.1 only, on a port the system picks. It sends each
 request on to the gateway as it came, with the runtime's own headers, and
 nothing added but the turn's grant in place of the runtime's own one-turn
-token (the runtime never holds the grant). It only
+token (the runtime never holds the grant) and, when the server allowed it for
+the project, the prompt-cache breakpoints of `with_breakpoints` (D108). It only
 asks for an uncompressed answer, so it can read it. It passes each answer back
 as it arrives, streamed or not, and reads the ``usage`` object from it. It
 keeps nothing else: no prompt, answer or header.
@@ -205,7 +206,7 @@ class Relay:
     counts per model, keyed by the model each request named.
     """
 
-    def __init__(self, gateway, timeout=300, *, grant, token=None):
+    def __init__(self, gateway, timeout=300, *, grant, token=None, prompt_cache=False):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
         if token is not None and (not isinstance(token, str) or not token):
@@ -214,6 +215,7 @@ class Relay:
         # given) and the gateway receives the grant.
         self.authorization = ("Bearer " + (token or grant)).encode("utf-8")
         self.upstream_authorization = "Bearer " + grant
+        self.prompt_cache = prompt_cache is True
         url = urlsplit(gateway)
         if (
             url.scheme not in ("http", "https")
@@ -331,6 +333,8 @@ class Relay:
                 model = None
         if not isinstance(model, str) or not 0 < len(model) <= 256:
             model = None
+        if self.prompt_cache and client.command == "POST":
+            body = with_breakpoints(path, body)
         upstream = self.connection()
         with self.lock:
             self.active.add(upstream)
@@ -406,6 +410,89 @@ class Relay:
         finally:
             if counted:
                 self.record(model, reader.finish())
+
+
+# D108: Anthropic allows four cache breakpoints; Keeplane uses three.
+BREAKPOINTS = 3
+BREAKPOINT = {"mode": "explicit"}
+
+
+def with_breakpoints(path, body):
+    """The chat-completions request with explicit prompt-cache breakpoints.
+
+    Up to three, each on a message's last non-blank text part (text content
+    becomes a one-part list; the gateway drops a blank part, so one is never
+    marked): the last system message, the last message, and the last user or
+    assistant message holding text before it. In a tool loop the last message
+    is a tool result, so the third marker stays on the conversation's text and
+    the cached prefix keeps growing. The gateway turns them into the
+    provider's cache markers. Anything that isn't a JSON chat-completions
+    request, one that already carries a breakpoint (spelled out or escaped),
+    or a body with nothing to mark is returned byte for byte.
+    """
+    if not body or path.split("?")[0].rstrip("/").split("/")[-2:] != [
+        "chat",
+        "completions",
+    ]:
+        return body
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return body
+    messages = data.get("messages") if isinstance(data, dict) else None
+    if not isinstance(messages, list) or "prompt_cache_breakpoint" in json.dumps(data):
+        return body
+    rows = [row for row in messages if isinstance(row, dict)]
+    wanted = [
+        [row for row in rows if row.get("role") == "system"][-1:],
+        rows[-1:],
+        [
+            row
+            for row in rows[:-1]
+            if row.get("role") in ("user", "assistant") and text(row)
+        ][-1:],
+    ]
+    marked = []
+    for group in wanted:
+        for message in group:
+            if (
+                len(marked) < BREAKPOINTS
+                and not any(message is other for other in marked)
+                and mark(message)
+            ):
+                marked.append(message)
+    if not marked:
+        return body
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def text(message):
+    """The message's last non-blank text part (or its text), or None."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content if content.strip() else None
+    if isinstance(content, list):
+        for part in reversed(content):
+            if (
+                isinstance(part, dict)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+                and part["text"].strip()
+            ):
+                return part
+    return None
+
+
+def mark(message):
+    """Put a breakpoint on the message's last text part; say whether it did."""
+    found = text(message)
+    if found is None:
+        return False
+    if isinstance(found, str):
+        message["content"] = [{"type": "text", "text": found}]
+        found = message["content"][0]
+    found["prompt_cache_breakpoint"] = dict(BREAKPOINT)
+    return True
 
 
 def request_body(client):

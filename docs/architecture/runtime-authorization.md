@@ -779,3 +779,38 @@ held-request Audit records will be written; nothing is recorded yet. Cases:
 [detection rules](../../tests/unit/personal-data-detection-cases.md),
 [routing](../../tests/integration/personal-data-routing-cases.md) and
 [the model bar](../../tests/integration/personal-data-model-cases.md).
+
+## Provider prompt caching
+
+Owner decision of 11 December 2026 (governance #108): provider prompt caching is
+on by default, and a project's data class can switch it off
+(`DataClass.prompt_caching`, set through `/api/data-classes`, default true).
+
+agentgateway 1.6.0's `promptCaching` policy reaches only Bedrock, so Keeplane
+does not use it. For Anthropic the gateway turns a client-sent
+`prompt_cache_breakpoint` (`{"mode": "explicit"}`) on a text content part into an
+ephemeral `cache_control`. So:
+
+1. `GET /api/runtime/projects/{project_id}/prompt-caching` answers
+   `{"project_id", "prompt_caching": bool}` from the project's class (true with
+   classes off or no class). `keeplane code` calls it once per turn; an older
+   server, or any answer that is not exactly true, means off. It is a separate
+   route, so an older CLI's strict model catalog answer is not changed.
+2. When it is true, the CLI's usage relay adds up to three breakpoints to
+   chat-completions requests (`with_breakpoints` in `usage_relay.py`): on the
+   last system message, the last message, and the last user or assistant
+   message with text before it. String content becomes a one-part list and a
+   blank part is never marked. Otherwise the body is forwarded byte for byte.
+3. In the Docker preview and local install the entry check
+   (`/internal/runtime/installed/entry`) sends `"prompt_cache": <bool>`. It is
+   true when the request body text contains `prompt_cache_breakpoint`, or a
+   `\u004`..`\u007` escape that could spell it (the gateway decodes JSON keys,
+   so an escaped key is honoured). It can only be too strict: a body that
+   merely mentions the name is also flagged. CEL at 1.6.0 gives text, not a
+   parse tree, and a parsed walk that failed on an unexpected shape would deny
+   the request. The app refuses (403) a flagged request when the project's class
+   (or the class a detected request is handled as) has caching off. Kubernetes
+   copies (named, frozen) do not send the field and are unchanged.
+
+The setting covers only the markers Keeplane adds. OpenAI caches long prompts
+by itself, with no markers, and this does not affect that.

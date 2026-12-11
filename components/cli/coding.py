@@ -29,6 +29,7 @@ if __package__:
         model_alternatives,
         model_choice,
         models,
+        prompt_caching,
         request,
     )
 else:
@@ -52,6 +53,7 @@ else:
         model_alternatives,
         model_choice,
         models,
+        prompt_caching,
         request,
     )
 
@@ -251,6 +253,21 @@ def task_model(issuer, project_id, credential, switch=None, *, persona=None, lev
     except (ValueError, UnicodeError, RecursionError, TypeError):
         raise ConnectionError("The server returned an invalid model choice.") from None
     return data
+
+
+def turn_prompt_caching(issuer, project_id, credential):
+    """Whether this turn asks the gateway for provider prompt caching (D108).
+
+    Only when the server says the project's data class allows it. An older
+    server, or any answer the CLI can't use, means off: caching is an
+    optimisation, so it never stops a turn. A sign-in that expired still does.
+    """
+    try:
+        return prompt_caching(issuer, project_id, credential)
+    except SignInExpired:
+        raise
+    except (ConnectionError, Unreachable, KeeplaneUnavailable):
+        return False
 
 
 def chosen_model(issuer, project_id, model, credential, notify, *, switched=False):
@@ -670,6 +687,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                      credential.access_token, report)
                 if model not in allowed:
                     raise ConnectionError(NOT_ALLOWED)
+            cache = turn_prompt_caching(credential.issuer, project_id,
+                                        credential.access_token)
         except SignInExpired:
             raise
         except (Unreachable, KeeplaneUnavailable) as error:
@@ -681,6 +700,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
                 timeout, cancelled=cancelled, instructions=instructions,
+                prompt_cache=cache,
                 state_dir=state_dir, session=session,
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},

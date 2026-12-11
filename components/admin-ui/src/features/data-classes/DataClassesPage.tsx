@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
-type DataClass = { id: string; name: string; approved_model_ids: string[]; project_count: number }
+type DataClass = { id: string; name: string; approved_model_ids: string[]; project_count: number; prompt_caching?: boolean }
 type Detection = { enabled: boolean; class_id: string | null; available?: boolean }
 type ClassListing = { enabled: boolean; classes: DataClass[]; detection?: Detection }
 type Model = { id: string; approved: boolean }
@@ -22,6 +22,7 @@ export function DataClassesPage() {
   const [dialogError, setDialogError] = useState('')
   const [notice, setNotice] = useState('')
   const [removing, setRemoving] = useState<DataClass | null>(null)
+  const [caching, setCaching] = useState(true)
 
   const refresh = useCallback(async () => {
     try { setListing(await api<ClassListing>('/api/data-classes')); setError('') }
@@ -62,6 +63,7 @@ export function DataClassesPage() {
     setEditing(item); setDialogError('')
     setName(item === 'new' ? '' : item.name)
     setApproved(item === 'new' ? [] : item.approved_model_ids)
+    setCaching(item === 'new' ? true : item.prompt_caching !== false)
     try {
       const result = await api<{ models: Model[] }>('/api/models')
       setModels(result.models.filter(model => model.approved))
@@ -74,7 +76,7 @@ export function DataClassesPage() {
     setBusy(true); setDialogError('')
     try {
       const path = editing === 'new' ? '/api/data-classes' : `/api/data-classes/${encodeURIComponent(editing.id)}`
-      await action(path, editing === 'new' ? 'POST' : 'PUT', { name, approved_model_ids: approved })
+      await action(path, editing === 'new' ? 'POST' : 'PUT', { name, approved_model_ids: approved, prompt_caching: caching })
       setEditing(null); setNotice(editing === 'new' ? `Added ${name}.` : `Saved ${name}.`)
       await refresh()
     } catch (cause) { setDialogError((cause as Error).message) }
@@ -145,6 +147,12 @@ export function DataClassesPage() {
               <input type="checkbox" checked={approved.includes(model.id)} onChange={event => setApproved(current => event.target.checked ? [...current, model.id] : current.filter(id => id !== model.id))} />{model.id}
             </label>) : <p className="text-[14px] text-muted-foreground">No models set up yet</p>}
           </fieldset>
+          <div>
+            <label className="flex min-h-9 items-center gap-2 text-[15px]">
+              <input type="checkbox" role="switch" checked={caching} onChange={event => setCaching(event.target.checked)} aria-describedby="class-caching-help" />Provider prompt caching
+            </label>
+            <p id="class-caching-help" className="pl-6 text-[14px] leading-5 text-muted-foreground">On by default. Turn it off to stop Keeplane marking this class's requests so the provider can cache them (less cost, but the provider keeps the prompt for a short time).</p>
+          </div>
           {dialogError && <p role="alert" className="text-[15px]">{dialogError}</p>}
           <div className="flex flex-wrap justify-end gap-3">
             {editing !== 'new' && <Button type="button" variant="outline" className="mr-auto" onClick={() => setRemoving(editing)}>Remove class</Button>}

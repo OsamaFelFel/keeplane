@@ -37,6 +37,12 @@ model-choice and model-alternatives routes:
 `keeplane code` then says the gateway can't be reached, not that Keeplane is
 unavailable.
 
+`GET /api/runtime/projects/{project_id}/prompt-caching` answers
+`{"project_id": "...", "prompt_caching": true}` for the signed-in developer's
+project, with the same 401, 403 and 503 meanings. It is false only when data
+classes are on and the project's class turned provider prompt caching off. An
+older server has no such route, and `keeplane code` then adds no cache markers.
+
 Responses are not cached. The credential currently resolves through Django's
 database session support. No provider key is returned, and this endpoint sends
 no model traffic. Final gateway enforcement remains separate work.

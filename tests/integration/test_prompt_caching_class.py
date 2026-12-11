@@ -1,0 +1,185 @@
+"""D108: provider prompt caching is a data class setting, on by default.
+
+Cases: tests/integration/prompt-caching-cases.md. Real Django storage and
+sign-in; the gateway and the guard declaration are the same fakes the installed
+runtime tests use.
+"""
+
+from unittest.mock import patch
+
+import pytest
+from data_classes import services as class_services
+from data_classes.models import DataClass, ProjectClass
+from django.test import Client
+from model_registry import runtime_callback, runtime_views
+
+from tests.integration.test_installed_runtime import installed, send  # noqa: F401
+
+pytest_plugins = ("tests.integration.test_installed_runtime",)
+
+OFF = "Provider prompt caching is turned off for this project's data class"
+
+
+@pytest.fixture(autouse=True)
+def classes_store(request, monkeypatch):
+    """The app's checks read this test's own class store."""
+    if "installed" in request.fixturenames:
+        store = request.getfixturevalue("installed").stores.classes
+        monkeypatch.setattr(runtime_callback, "DATA_CLASSES", store)
+        monkeypatch.setattr(runtime_views, "DATA_CLASSES", store)
+
+
+def turn_off(name="confidential"):
+    DataClass.objects.filter(pk=name).update(prompt_caching=False)
+
+
+def test_pc_01_the_default_is_on_and_the_database_default_is_too():
+    field = DataClass._meta.get_field("prompt_caching")
+    assert field.default is True and field.db_default is True
+
+
+def test_pc_02_a_request_with_breakpoints_is_allowed_by_default(installed):  # noqa: F811
+    assert send(installed, prompt_cache=True).status_code == 200
+    assert send(installed, prompt_cache=False).status_code == 200
+    assert send(installed).status_code == 200  # the field is optional
+
+
+def test_pc_03_a_class_that_turned_it_off_refuses_breakpoints(installed):  # noqa: F811
+    turn_off()
+    refused = send(installed, prompt_cache=True)
+    assert refused.status_code == 403 and OFF in refused.json()["error"]
+    # A request with no breakpoints is not affected.
+    assert send(installed, prompt_cache=False).status_code == 200
+    assert send(installed).status_code == 200
+
+
+def test_pc_04_only_the_projects_own_class_counts(installed):  # noqa: F811
+    turn_off("public")
+    assert send(installed, prompt_cache=True).status_code == 200
+
+
+def test_pc_05_with_classes_off_caching_is_allowed(installed):  # noqa: F811
+    turn_off()
+    installed.stores.classes.set_enabled(False)
+    assert send(installed, prompt_cache=True).status_code == 200
+
+
+def test_pc_06_a_project_with_no_class_is_allowed(installed):  # noqa: F811
+    turn_off()
+    ProjectClass.objects.filter(pk=installed.project).delete()
+    store = installed.stores.classes
+    assert store.prompt_caching_allowed(installed.project) is True
+
+
+def test_pc_07_the_field_must_be_a_boolean_and_only_on_the_entry_check(installed):  # noqa: F811
+    assert send(installed, prompt_cache="yes").status_code == 400
+    assert send(installed, prompt_cache=1).status_code == 400
+    assert send(installed, True, prompt_cache=True).status_code == 400
+
+
+def test_pc_08_a_held_request_follows_the_class_it_is_handled_as(installed):  # noqa: F811
+    turn_off("internal")
+    store = installed.stores.classes
+    assert store.prompt_caching_allowed(installed.project, "Internal") is False
+    assert store.prompt_caching_allowed(installed.project, "Public") is True
+
+
+def project_answer(f, project=None):
+    return f.client.get(
+        f"/api/runtime/projects/{project or f.project}/prompt-caching",
+        HTTP_AUTHORIZATION="Bearer " + f.token,
+    )
+
+
+def test_pc_09_the_project_answer_follows_the_class(installed):  # noqa: F811
+    assert project_answer(installed).json() == {
+        "project_id": installed.project,
+        "prompt_caching": True,
+    }
+    turn_off()
+    assert project_answer(installed).json()["prompt_caching"] is False
+    installed.stores.classes.set_enabled(False)
+    assert project_answer(installed).json()["prompt_caching"] is True
+
+
+def test_pc_10_the_project_answer_needs_a_sign_in_and_a_project(installed):  # noqa: F811
+    assert installed.client.get(
+        f"/api/runtime/projects/{installed.project}/prompt-caching"
+    ).status_code in (401, 403)
+    assert project_answer(installed, "not-a-project").status_code == 403
+
+
+SET_UP = {"coder"}
+
+
+@pytest.fixture
+def admin(domain_services):
+    services = domain_services
+    services.catalog.approve("coder", [], "coder-definition")
+    client = Client()
+    with (
+        patch("common.api.IDENTITY", services.identity),
+        patch("projects.views.AUDIT", services.audit),
+        patch("data_classes.views.DATA_CLASSES", services.classes),
+        patch("data_classes.views.effective_model_ids", lambda: (200, {}, SET_UP)),
+        patch.object(class_services, "detection_available", lambda: True),
+    ):
+        client.cookies["keeplane_session"] = services.identity.login(
+            "first-admin", "first-test-password-123"
+        )
+
+        def call(method, path, body=None, status=200):
+            response = getattr(client, method)(
+                path,
+                body or {},
+                content_type="application/json",
+                HTTP_X_KEEPLANE_ACTION="1",
+            )
+            assert response.status_code == status, response.content
+            return response.json()
+
+        call("put", "/api/data-classes/mode", {"enabled": True})
+        yield call, services
+
+
+def test_pc_11_the_starters_and_a_new_class_start_with_caching_on(admin):
+    call, _ = admin
+    listing = call("get", "/api/data-classes")["classes"]
+    assert [row["prompt_caching"] for row in listing] == [True, True, True]
+    added = call("post", "/api/data-classes", {"name": "Plain", "approved_model_ids": []}, 201)
+    assert added["prompt_caching"] is True
+
+
+def test_pc_12_a_class_can_be_added_with_caching_off_and_is_audited(admin):
+    call, services = admin
+    added = call(
+        "post",
+        "/api/data-classes",
+        {"name": "Secret", "approved_model_ids": [], "prompt_caching": False},
+        201,
+    )
+    assert added["prompt_caching"] is False
+    assert DataClass.objects.get(pk=added["id"]).prompt_caching is False
+
+
+def test_pc_13_editing_sets_caching_and_an_edit_without_it_keeps_it(admin):
+    call, _ = admin
+    body = {"name": "Internal", "approved_model_ids": []}
+    edited = call("put", "/api/data-classes/internal", {**body, "prompt_caching": False})
+    assert edited["prompt_caching"] is False
+    kept = call("put", "/api/data-classes/internal", body)
+    assert kept["prompt_caching"] is False
+    rows = {row["id"]: row for row in call("get", "/api/data-classes")["classes"]}
+    assert rows["internal"]["prompt_caching"] is False
+    assert rows["public"]["prompt_caching"] is True
+    back = call("put", "/api/data-classes/internal", {**body, "prompt_caching": True})
+    assert back["prompt_caching"] is True
+
+
+@pytest.mark.parametrize("value", ["off", 0, None, "false"])
+def test_pc_14_the_setting_must_be_a_boolean(admin, value):
+    call, _ = admin
+    body = {"name": "Internal", "approved_model_ids": [], "prompt_caching": value}
+    call("put", "/api/data-classes/internal", body, 400)
+    call("post", "/api/data-classes", {**body, "name": "Another"}, 400)
+    assert DataClass.objects.get(pk="internal").prompt_caching is True

@@ -56,6 +56,29 @@ Assign a class to a project in [Projects](projects.md); that page also explains
 how the class limits which models get the project's tasks. The
 Docker model preview at port 3000 uses this same protected account session.
 
+## Provider prompt caching
+
+Each data class has a **Provider prompt caching** setting, on by default. It
+governs the cache markers Keeplane adds to a developer's requests so a provider
+such as Anthropic can reuse the unchanged start of a long prompt at a lower
+cost; the provider then keeps that prompt for a short time. Turn it off for a
+class whose prompts must not be kept at all. Edit a class (or add one) to
+change it; the change is recorded in Audit like other class changes.
+
+- A project with no class, and any project while data classes are off, keeps the
+  default: caching on.
+- `keeplane code` asks Keeplane whether the project's class allows caching and
+  adds the markers only if it does. Keeplane's check refuses a request that
+  carries markers for a class with caching off, whatever sent it.
+- The setting does not control what a provider does by itself. OpenAI caches long
+  prompts automatically, without markers, and Keeplane can't switch that off.
+- It applies in the Docker preview and local install. The Kubernetes chart is
+  unchanged and its requests are not checked for markers.
+
+How it works: [Prompt caching](../architecture/runtime-authorization.md#provider-prompt-caching).
+Cases: [prompt caching](../../tests/integration/prompt-caching-cases.md) and
+[the relay and the CLI](../../tests/unit/prompt-caching-cases.md).
+
 ## Detect personal data in requests
 
 Detection is off until you turn it on, and works only while data classes are
