@@ -261,7 +261,34 @@ def tool_lines():
     )
 
 
-def note(root, tools=True):
+def extension_lines(extensions):
+    """One line for each extension tool, from its neutralised name and description.
+
+    Counted apart from the note's 1,200-character budget (ADR 031 section 8).
+    """
+    return "".join(
+        "- %s_%s(%s): %s\n"
+        % (SERVER, row.name, row.argument, neutral(row.description, 200))
+        for row in extensions
+    )
+
+
+def extension_tool_names(extensions=None):
+    """The runtime's names for the extension tools, as for the built-in ones."""
+    if extensions is None:
+        extensions = loaded_extensions()
+    return tuple(SERVER + "_" + row.name for row in extensions)
+
+
+def loaded_extensions():
+    if __package__:
+        from . import knowledge_tools
+    else:
+        import knowledge_tools
+    return knowledge_tools.load()
+
+
+def note(root, tools=True, extensions=None):
     """What the model is told at the start.
 
     With the tools: that the knowledge base is there, one line for each tool, that
@@ -270,12 +297,15 @@ def note(root, tools=True):
     and the conventions between their start and end lines.
     """
     if tools:
+        if extensions is None:
+            extensions = loaded_extensions()
         return (
             "This repo has a knowledge base, answered by tools from an index of the "
             "code. The overview and the conventions are given on request through "
             + TOOL_NAMES[TOOLS.index("kb_overview")]
             + ".\n"
             + tool_lines()
+            + extension_lines(extensions)
             + ASK_FIRST
             + "\n"
         )
@@ -301,9 +331,9 @@ def note(root, tools=True):
     return "".join(parts)
 
 
-def note_source(root, tools=True):
+def note_source(root, tools=True, extensions=None):
     """The note in the shape the runtime's instruction plugin carries."""
-    content = note(root, tools)
+    content = note(root, tools, extensions)
     return {
         "label": NOTE_LABEL,
         "path": NOTE_NAME,

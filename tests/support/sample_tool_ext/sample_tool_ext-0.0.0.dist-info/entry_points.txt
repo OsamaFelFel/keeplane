@@ -1,0 +1,2 @@
+[keeplane.knowledge_tools]
+echo = sample_tool_ext_tools:ECHO
