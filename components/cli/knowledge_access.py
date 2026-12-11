@@ -10,6 +10,11 @@ import re
 import sys
 from pathlib import Path
 
+if __package__:
+    from . import substitution
+else:
+    import substitution
+
 SERVER = "keeplane"
 # The runtime names a tool <server>_<tool>.
 TOOL_NAMES = (
@@ -31,7 +36,7 @@ END = "----- README.md ends -----"
 # text it is given, the note and the server command included (checked with the
 # pinned binary). The overview is repo text, so these are broken up, and a path
 # holding one is refused.
-SUBSTITUTION = re.compile(r"\{(env|file):", re.IGNORECASE)
+SUBSTITUTION = substitution.SUBSTITUTION
 # Text that could pass for the note's own start or end line.
 MARKER_WORDS = re.compile(r"README\.md\s+(starts|ends)", re.IGNORECASE)
 LEADING_DASHES = re.compile(r"^([ \t]*)-{3,}", re.MULTILINE)
@@ -96,7 +101,7 @@ def overview(root):
         raise ValueError(
             "The knowledge base overview holds a NUL character, so nothing was sent."
         )
-    text = SUBSTITUTION.sub(lambda match: "{ " + match.group(1) + ":", text)
+    text = substitution.neutralise(text)
     # Neither marker can be formed from the text, however it overlaps itself.
     previous = None
     while previous != text:

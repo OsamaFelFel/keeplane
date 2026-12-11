@@ -384,7 +384,7 @@ CLI_CALL_SITES = {
     "usage_relay.py": (
         {"http.client", "socket", "socketserver", "ssl"},
         {"usage-relay", "gateway"},
-        "One turn's loopback relay: sends each runtime request unchanged to the gateway, adds no credential, reads each answer's usage; no proxy, no redirects",
+        "One turn's loopback relay: sends each runtime request on to the gateway (its one-turn token swapped for the turn's grant), reads each answer's usage; no proxy, no redirects",
     ),
     "knowledge_map.py": (
         {"subprocess"},

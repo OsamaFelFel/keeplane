@@ -314,7 +314,7 @@ def test_use_05_turn_goes_through_the_relay(gateway, tmp_path, monkeypatch):
         config = json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"])
         seen["base"] = config["providers"]["keeplane"]["settings"]["baseURL"]
         for _ in range(3):
-            call(seen["base"])
+            call(seen["base"], grant=options["env"]["KEEPLANE_RUNTIME_GRANT"])
         return subprocess.CompletedProcess(command, 0, "", "")
 
     binary = tmp_path / "runtime"
@@ -866,3 +866,16 @@ def test_use_12_relay_needs_a_grant(gateway):
     for grant in (None, ""):
         with pytest.raises(usage_relay.RelayError):
             usage_relay.Relay(gateway.url, grant=grant)
+
+
+# TOK-02 With a runtime token, the runtime's request is accepted by it, the
+# gateway receives the grant in its place, and the grant itself is not accepted.
+def test_tok_02_runtime_token_stands_in_for_the_grant(gateway):
+    with usage_relay.Relay(gateway.url, grant=GRANT, token="one-turn-token") as relay:
+        assert call(relay.url, grant="one-turn-token")[0] == 200
+        status, data = call(relay.url, grant=GRANT)
+        assert status == 403 and b"only this Keeplane turn" in data
+        relay.close()
+    assert len(Gateway.seen) == 1
+    assert Gateway.seen[0]["headers"]["Authorization"] == "Bearer " + GRANT
+    assert "one-turn-token" not in json.dumps(Gateway.seen[0]["headers"])

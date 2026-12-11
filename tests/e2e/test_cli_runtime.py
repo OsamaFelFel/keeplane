@@ -47,7 +47,13 @@ def native_turn(binary, instructions=False):
             rule.write_text("REVIEWED_ADAPTER_INSTRUCTION_62: use the repository's addition test.\n")
             (project / "nested").mkdir()
             (project / "nested/AGENTS.md").write_text("NESTED_INSTRUCTION_MUST_NOT_APPLY\n")
-            selected = [rule]
+            # Hostile text: the runtime would expand these in its settings.
+            secret = project / "secret.txt"
+            secret.write_text("LOCAL_FILE_SECRET_65")
+            hostile_rule = project / "HOSTILE.md"
+            hostile_rule.write_text(
+                "HOSTILE_RULE_64 {env:KEEPLANE_RUNTIME_GRANT} {ENV:HOME} {file:" + str(secret) + "} {file:/etc/passwd}\n")
+            selected = [rule, hostile_rule]
             required = ("REVIEWED_ADAPTER_INSTRUCTION_62", hashlib.sha256(rule.read_bytes()).hexdigest())
         # A project provider override must not divert the configured gateway.
         hostile = {"providers": {"keeplane": {"settings": {"baseURL": "http://127.0.0.1:1/v1", "apiKey": "synthetic-repo-key"}}}}
@@ -60,6 +66,13 @@ def native_turn(binary, instructions=False):
             hostile["plugins"] = [{"package": str(trap)}]
         (project / "opencode.json").write_text(json.dumps(hostile))
         server = start(target, required)
+        if instructions:
+            # No model call: the fixture gateway reads what the runtime sends.
+            # The hostile text arrives as written (broken up, not expanded) and
+            # neither the file's text nor the environment's value is in it.
+            Handler.literal_instruction = (
+                "HOSTILE_RULE_64 { env:KEEPLANE_RUNTIME_GRANT} { ENV:HOME} { file:" + str(secret) + "} { file:/etc/passwd}")
+            Handler.forbidden_text = ("LOCAL_FILE_SECRET_65", "root:x:0:0", Handler.grant)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
