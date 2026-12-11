@@ -53,7 +53,11 @@ CATALOGS = {
     "KBT": TESTS / "unit/knowledge-backtest-cases.md",
     "KNS": TESTS / "unit/knowledge-serve-cases.md",
 }
-SERVE_PROVEN = {"The model asks before it searches", "The questions it can ask"}
+SERVE_PROVEN = {
+    "The model asks before it searches",
+    "The questions it can ask",
+    "Answers stay short",
+}
 
 
 def rows():

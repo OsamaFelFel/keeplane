@@ -272,7 +272,7 @@ The note is at most 1,200 characters. With the tools it says only that the
 knowledge base is there, gives each tool in one line, and says that the overview
 and the conventions are given on request. It holds no text of the repo. It ends with
 fixed words, never written by a model: if the requirement does not already name the
-files or parts to change, ask `kb_locate` and the other tools before searching the
+files or parts to change, ask `keeplane_kb_locate` and the other tools before searching the
 code or opening files, then open only what the answers name and search further only
 when they are not enough; if it does name them, open those directly. Each tool's
 description (at most 300 characters) ends with one short line saying the same.
@@ -296,10 +296,10 @@ backtest cases. Text from the repo is changed so the runtime cannot expand
 | `kb_overview(part)` | The reviewed overview or the conventions (`overview` or `conventions`), only on request |
 
 Each question names files and lines, gives at most 10 matches and says how many
-more there are. `kb_locate` ranks by the words of the requirement: it splits the
+more there are. `kb_locate` takes up to 1,000 characters (the others 200), so a pasted requirement fits. It ranks by the words of the requirement: it splits the
 words in paths and names (`OrderService.cancelOrder` gives order, service,
 cancel), the first line of each part's comment, the subjects of the commits that
-changed the file and the documents that cover its component, drops common words and
+changed the file and the first heading and first line of each document that covers its component, drops common words and
 words under three letters, and scores them (BM25, weighted names 3, comments 2,
 history 1.5, documents 1). The same words always give the same list. The answers
 come from the **index**, a set of facts built from
@@ -323,6 +323,40 @@ output. It is read-only, opens no network connection, reads only the index's
 own files (links are never followed) and never serves `backtest/`. Each answer
 is capped at 8,000 characters. Web search, web fetch, plugins and provider
 sign-ins stay off.
+
+#### Adding question tools from an installed package
+
+A Python package installed beside Keeplane (into the same environment) can add
+question tools. It registers an object under the entry-point group
+`keeplane.knowledge_tools`, in its `entry_points.txt`. The object has `name`,
+`description`, `argument` (the name of the tool's one text argument),
+`argument_description` and `handler(knowledge_dir, index_dir, value)`, which
+gets the knowledge folder and the index folder as paths and returns text.
+
+Keeplane then lists the tool with the built-in ones, with the same read-only
+marks and the same argument checks, and adds one line for it to the note. These
+lines are counted apart from the note's 1,200 characters. Beside the index, an
+`extensions/` folder is left alone by `keeplane knowledge build`, for a tool's own
+data; the handler can read it through the index folder it is given.
+
+An installed extension is trusted code. It runs in the `keeplane code` process
+(to write the note) and in the tool server, as you, with your files and network.
+Keeplane limits what the model sees, not what the extension can do, so install
+only packages you trust. The limits:
+
+- The name matches `kb_` and 1 to 40 of `a-z`, `0-9` and `_`, and is not a
+  built-in tool's or another extension's.
+- The description is at most 200 characters after `{env:` and `{file:` are broken
+  up and text that could pass for the note's markers is rewritten.
+- At most 5 extension tools are used, in the order of their entry-point names.
+- A registration that breaks a rule, or does not load, is skipped with a warning
+  on standard error that names it. Keeplane carries on.
+- A handler has 10 seconds. Its standard output goes to standard error, so it can
+  never reach the channel to the runtime. An exception, a timeout or an answer
+  that is not text becomes an error answer.
+- An answer is neutralised and cut at 8,000 characters like any other.
+
+With no extension installed nothing changes.
 
 ### The settings file
 

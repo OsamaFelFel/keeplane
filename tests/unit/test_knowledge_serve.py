@@ -340,6 +340,19 @@ def test_kns_09_read_only_and_local(base, index):
     source = (CLI / "knowledge_serve.py").read_text()
     imports = set(re.findall(r"^(?:from|import)\s+([\w.]+)", source, re.MULTILINE))
     assert imports <= {"json", "os", "stat", "sys", "pathlib"}
+    # Importing the server pulls in no process, network or Git module (a fresh
+    # interpreter, so nothing an earlier test imported is counted).
+    probe = (
+        "import sys; sys.path.insert(0, %r); import components.cli.knowledge_serve; "
+        "bad = {'subprocess', 'socket', 'urllib', 'http', 'ssl', 'asyncio', 'ctypes', "
+        "'multiprocessing', 'components.cli.knowledge_map', "
+        "'components.cli.knowledge_access'} & set(sys.modules); "
+        "print(sorted(bad))"
+    ) % str(ROOT)
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", probe], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.strip() == "[]", done.stdout
     assert not re.search(r"socket|subprocess|urllib|http", source.split('"""', 2)[2])
     assert not re.search(
         r"open\([^)]*[\"'][wa+]|write_text|write_bytes|unlink|rename|mkdir", source
@@ -500,7 +513,7 @@ def test_kns_20_note_says_ask_first_only_when_the_place_is_not_named(
     assert text.count(ask) == 1
     for phrase in (
         "does not already name the files or parts to change",
-        "kb_locate and the other tools before you search the code or open files",
+        "keeplane_kb_locate and the other tools before you search the code or open files",
         "open only what the answers name",
         "not enough",
         "If it does name them, open those directly",
@@ -1037,7 +1050,10 @@ def test_kns_21_locate_neutralises_what_the_repo_wrote(base, index):
             row["part"] = "{env:HOME}.expire"
     (index / "terms.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     error, text = ask(base, index, "kb_locate", query="expire")
+    assert not error
     assert not re.search(r"\{(env|file):", text, re.IGNORECASE)
+    # The sequence is broken up (`(env:`), and the answer still names the part.
+    assert "(env:HOME}.expire matched" in text
 
 
 # KNS-22 kb_overview: the reviewed text on request, neutralised, within its limits.
@@ -1092,3 +1108,21 @@ def test_kns_22_overview_never_follows_a_link(base, index, tmp_path):
     (base / "conventions.md").symlink_to(outside)
     error, text = ask(base, index, "kb_overview", part="conventions")
     assert error and "OUTSIDE-SECRET" not in text
+
+
+def test_kns_22_a_nul_in_the_overview_has_its_own_message(base, index):
+    (base / "README.md").write_text("# x\0y\n")
+    error, text = ask(base, index, "kb_overview", part="overview")
+    assert error and "NUL character" in text and "could not be read" not in text
+
+
+def test_kns_21_locate_takes_a_pasted_requirement_of_a_thousand_characters(base, index):
+    words = "When an order is never paid, expire it and tell the customer. "
+    query = (words * 20)[:1000]
+    error, text = ask(base, index, "kb_locate", query=query)
+    assert not error and "match" in text
+    error, text = ask(base, index, "kb_locate", query=query + "x")
+    assert error and "1000 characters" in text
+    # Every other tool keeps 200.
+    error, text = ask(base, index, "kb_uses", target="x" * 201)
+    assert error and "200 characters" in text

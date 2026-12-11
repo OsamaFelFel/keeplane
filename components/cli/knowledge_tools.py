@@ -23,9 +23,9 @@ import sys
 from importlib import metadata
 
 if __package__:
-    from . import knowledge_access
+    from . import knowledge_text
 else:
-    import knowledge_access
+    import knowledge_text
 
 GROUP = "keeplane.knowledge_tools"
 NAME = re.compile(r"^kb_[a-z0-9_]{1,40}$")
@@ -63,17 +63,17 @@ def text_of(value, limit):
     """One neutralised line, or None when it is not text or is too long."""
     if not isinstance(value, str):
         return None
-    text = knowledge_access.neutral(" ".join(value.split()), 10 * limit)
+    text = knowledge_text.neutral(" ".join(value.split()), 10 * limit)
     return text if text and len(text) <= limit else None
 
 
-def check(label, loaded, taken):
+def check(label, loaded, taken, reserved):
     """An Extension for the loaded object, or None (after a warning)."""
     name = getattr(loaded, "name", None)
     if not isinstance(name, str) or not NAME.match(name):
         warn(label, "its name must match kb_ followed by 1 to 40 of a-z, 0-9, _")
         return None
-    if name in knowledge_access.TOOLS or name in taken:
+    if name in reserved or name in taken:
         warn(label, "the name %s is already used" % name)
         return None
     description = text_of(getattr(loaded, "description", None), MAX_DESCRIPTION)
@@ -102,8 +102,11 @@ def check(label, loaded, taken):
     return Extension(name, description, argument, what, handler)
 
 
-def load():
-    """The accepted extension tools, in a fixed order; never raises."""
+def load(reserved):
+    """The accepted extension tools, in a fixed order; never raises.
+
+    ``reserved`` holds the built-in tool names an extension may not take.
+    """
     accepted = {}
     try:
         points = entry_points()
@@ -118,7 +121,7 @@ def load():
             warn(label, "it did not load (%s)" % type(error).__name__)
             continue
         try:
-            extension = check(label, loaded, accepted)
+            extension = check(label, loaded, accepted, reserved)
         except Exception as error:  # odd objects, such as a failing property
             warn(label, "it could not be read (%s)" % type(error).__name__)
             continue

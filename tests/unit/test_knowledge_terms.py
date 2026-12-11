@@ -5,6 +5,7 @@ Cases KNS-23 and KNS-24 in tests/unit/knowledge-serve-cases.md. No Git, no model
 
 import json
 import random
+from math import log
 import shutil
 from pathlib import Path
 
@@ -34,7 +35,18 @@ def test_kns_23_words_are_split_and_filtered():
         "http",
         "server",
     ]
-    assert terms.words("Add a fix for the src/main/java path") == ["path"]
+    assert terms.words("Add a fix for the src/main/java path") == [
+        "add",
+        "fix",
+        "src",
+        "main",
+        "java",
+        "path",
+    ]
+    # Only ordinary English words are stop words: code words are kept.
+    for word in ("add", "fix", "use", "get", "set", "new", "test", "docs", "main"):
+        assert word not in terms.STOP_WORDS
+    assert {"the", "and", "with", "would"} <= terms.STOP_WORDS
 
 
 def test_kns_23_suffix_fold_is_longest_first_and_keeps_three_letters():
@@ -76,7 +88,7 @@ def test_kns_23_a_name_beats_a_comment_beats_history():
 def test_kns_23_docs_come_last_and_are_shared_by_the_component():
     found = table(
         {"order-service/a/One.java": [("One.run", 1, "")]},
-        covering={"order-service": ["docs/expiry.md"]},
+        covering={"order-service": ["Expiry How orders expire"]},
     )
     shown, total, _ = found.locate("expiry", 10)
     assert [(f, p, w) for f, p, _, w in shown] == [
@@ -194,8 +206,15 @@ COMMENTS = [
 ]
 
 
-def made():
+DOC = b"# Order service\n\nHow orders are placed.\nMore text that is not read.\n"
+ROWS = [("docs/svc.md", "b1", len(DOC), "doc")]
+
+
+def made(monkeypatch):
+    monkeypatch.setattr(build.knowledge_map, "blobs", lambda repo, ids: {"b1": DOC})
     return build.term_table(
+        "repo",
+        ROWS,
         FILES,
         FACTS,
         COMMENTS,
@@ -211,10 +230,12 @@ def made():
     )
 
 
-def test_kns_24_term_table_holds_the_four_fields():
-    rows = made()
+def test_kns_24_term_table_holds_the_four_fields(monkeypatch):
+    rows = made(monkeypatch)
     by = {(r["file"], r["part"], r["field"]): r for r in rows}
-    assert by[("svc/OrderService.java", "", "names")]["words"] == "svc order service"
+    assert (
+        by[("svc/OrderService.java", "", "names")]["words"] == "svc order service java"
+    )
     assert (
         by[("svc/OrderService.java", "OrderService.cancelOrder", "names")]["words"]
         == "order service cancel"
@@ -227,16 +248,150 @@ def test_kns_24_term_table_holds_the_four_fields():
         "read token environment"
     )
     assert by[("svc/OrderService.java", "", "history")]["words"].split()[0] == "cancel"
-    assert by[("", "svc", "docs")]["words"] == "svc"
+    # The documents are read by their first heading and first line, not their path.
+    assert by[("", "svc", "docs")]["words"] == "order service orders placed"
     assert not [r for r in rows if r["file"] in (".env", "svc/secret.pem")]
     assert all(len(r["words"]) <= 230 and "{" not in r["words"] for r in rows)
 
 
-def test_kns_24_two_builds_give_the_same_table_and_it_fits_the_schema():
-    assert made() == made()
-    for row in made():
+def test_kns_24_two_builds_give_the_same_table_and_it_fits_the_schema(monkeypatch):
+    assert made(monkeypatch) == made(monkeypatch)
+    for row in made(monkeypatch):
         assert ki.check_record("terms", row) is None
-    text, count = ki.render("terms", made())
+    text, count = ki.render("terms", made(monkeypatch))
     assert (
-        count == len(made()) and text == ki.render("terms", list(reversed(made())))[0]
+        count == len(made(monkeypatch))
+        and text == ki.render("terms", list(reversed(made(monkeypatch))))[0]
     )
+
+
+# KNS-23 The ranking holds the plan's numbers. Each case is worked out by hand.
+# BM25 for one word in one field: idf * tf * (k1 + 1) / (tf + k1 * norm), with
+# idf = ln(1 + (N - df + 0.5) / (df + 0.5)), norm = 1 - b + b * length / average,
+# k1 = 1.2 and b = 0.75; the score is that times the field's weight.
+LN2 = log(2)
+
+
+def score_of(found, query):
+    ranked, _ = found.ranked(query)
+    return {unit: (score, fields) for score, unit, fields in ranked}
+
+
+def test_kns_23_numbers_names_weight_three():
+    # Two units with one name word each: N = 2, df = 1, length = average = 1.
+    # idf = ln(1 + (2 - 1 + 0.5) / (1 + 0.5)) = ln 2; norm = 1; tf term = 2.2 / 2.2 = 1.
+    # score = 3 * ln 2 = 2.079442
+    found = table({"a/b": [("Foo", 1, "")], "c/d": [("Bar", 1, "")]})
+    assert score_of(found, "foo") == {("a/b", "Foo"): (2.079442, ["names"])}
+
+
+def test_kns_23_numbers_length_normalisation_and_k1():
+    # Unit one has names foo and bar (length 2), unit two has baz (length 1):
+    # average = 1.5, norm = 1 - 0.75 + 0.75 * 2 / 1.5 = 1.25 (b = 0.75),
+    # tf term = 1 * 2.2 / (1 + 1.2 * 1.25) = 2.2 / 2.5 = 0.88 (k1 = 1.2),
+    # score = 3 * ln 2 * 0.88 = 1.829909
+    found = table({"a/b": [("FooBar", 1, "")], "c/d": [("Baz", 1, "")]})
+    assert score_of(found, "foo") == {("a/b", "FooBar"): (1.829909, ["names"])}
+    assert round(3 * LN2 * 2.2 / 2.5, 6) == 1.829909
+
+
+def test_kns_23_numbers_term_frequency_saturates():
+    # The path adds foo to the part's own foo: names foo, foo (tf 2, length 2);
+    # the other unit has baz. average = 1.5, norm = 1.25,
+    # tf term = 2 * 2.2 / (2 + 1.2 * 1.25) = 4.4 / 3.5 = 1.257143 (not 2),
+    # score = 3 * ln 2 * 4.4 / 3.5 = 2.614155.
+    found = table({"foo/zz": [("Foo", 1, "")], "c/d": [("Baz", 1, "")]})
+    assert score_of(found, "foo") == {
+        ("foo/zz", "Foo"): (round(3 * LN2 * 4.4 / 3.5, 6), ["names"])
+    }
+    assert round(3 * LN2 * 4.4 / 3.5, 6) == 2.614155
+
+
+def test_kns_23_numbers_a_word_in_more_units_weighs_less():
+    # Three units, foo in two: df = 2, idf = ln(1 + (3 - 2 + 0.5) / (2 + 0.5)) = ln 1.6,
+    # lengths are all 1, so score = 3 * ln 1.6 = 1.410011; baz alone: df = 1,
+    # idf = ln(1 + (3 - 1 + 0.5) / 1.5) = ln(8/3), score = 3 * ln(8/3) = 2.942488
+    found = table(
+        {"a/b": [("Foo", 1, "")], "c/d": [("Foo", 2, "")], "e/f": [("Baz", 1, "")]}
+    )
+    assert score_of(found, "foo")[("a/b", "Foo")][0] == round(3 * log(1.6), 6)
+    assert round(3 * log(1.6), 6) == 1.410011
+    assert score_of(found, "baz")[("e/f", "Baz")][0] == round(3 * log(8 / 3), 6)
+    assert round(3 * log(8 / 3), 6) == 2.942488
+
+
+def test_kns_23_numbers_each_other_field_has_its_weight():
+    # Comments weight 2: 2 * ln 2 = 1.386294.
+    found = table({"a/b": [("Xyz", 1, "foo")], "c/d": [("Abc", 1, "bar")]})
+    assert score_of(found, "foo")[("a/b", "Xyz")] == (1.386294, ["comments"])
+    # History weight 1.5, one word each, shared by the file's parts: 1.5 * ln 2 = 1.039721.
+    found = table(
+        {"a/b": [("Xyz", 1, ""), ("Xyz.run", 2, "")], "c/d": [("Abc", 1, "")]},
+        subjects={"a/b": ["foo"], "c/d": ["bar"]},
+    )
+    got = score_of(found, "foo")
+    assert got[("a/b", "Xyz")] == (1.039721, ["history"])
+    assert got[("a/b", "Xyz.run")] == (1.039721, ["history"])
+    # Docs weight 1, shared by the component: ln 2 = 0.693147.
+    found = table(
+        {"ab/cd": [("Xyz", 1, "")], "ef/gh": [("Abc", 1, "")]},
+        covering={"ab": ["foo"], "ef": ["bar"]},
+    )
+    assert score_of(found, "foo") == {("ab/cd", "Xyz"): (0.693147, ["docs"])}
+
+
+def test_kns_23_numbers_the_fields_add_up():
+    # foo in all four fields of one unit, bar in the other, every length 1, N = 2:
+    # (3 + 2 + 1.5 + 1) * ln 2 = 7.5 * 0.693147 = 5.198604.
+    found = table(
+        {"ab/cd": [("Foo", 1, "foo")], "ef/gh": [("Bar", 1, "bar")]},
+        subjects={"ab/cd": ["foo"], "ef/gh": ["bar"]},
+        covering={"ab": ["foo"], "ef": ["bar"]},
+    )
+    assert score_of(found, "foo") == {
+        ("ab/cd", "Foo"): (5.198604, ["names", "comments", "history", "docs"])
+    }
+    assert round(7.5 * LN2, 6) == 5.198604
+
+
+def patched(monkeypatch, scores):
+    """A table whose names scores are given as they would be after weighting."""
+    found = table({unit[0]: [(unit[1], 1, "")] for unit in scores})
+    monkeypatch.setattr(
+        terms.Table,
+        "field_scores",
+        lambda self, field, query: (
+            {unit: value / 3 for unit, value in scores.items()}
+            if field == "names"
+            else {}
+        ),
+    )
+    return found
+
+
+def test_kns_23_scores_differing_after_the_sixth_decimal_tie_and_path_decides(
+    monkeypatch,
+):
+    # 1.0000004 and 1.0000001 are both 1.000000 at six decimals, so the path decides,
+    # although the later path scored higher.
+    found = patched(
+        monkeypatch, {("z/z", "Zulu"): 1.0000004, ("a/a", "Alfa"): 1.0000001}
+    )
+    ranked, _ = found.ranked("zzz")
+    assert [unit for _, unit, _ in ranked] == [("a/a", "Alfa"), ("z/z", "Zulu")]
+    assert [score for score, _, _ in ranked] == [1.0, 1.0]
+
+
+def test_kns_23_scores_differing_in_the_sixth_decimal_do_not_tie(monkeypatch):
+    # 1.000002 against 1.000001 differ at six decimals: the higher score wins.
+    found = patched(monkeypatch, {("z/z", "Zulu"): 1.000002, ("a/a", "Alfa"): 1.000001})
+    ranked, _ = found.ranked("zzz")
+    assert [unit for _, unit, _ in ranked] == [("z/z", "Zulu"), ("a/a", "Alfa")]
+    assert [score for score, _, _ in ranked] == [1.000002, 1.000001]
+
+
+def test_kns_23_a_document_is_read_by_its_first_heading_and_first_line():
+    text = "---\ntitle: x\n---\n\n# Order expiry\n\n```\ncode\n```\nHow an order expires.\nMore.\n"
+    assert terms.heads(text) == "Order expiry How an order expires."
+    assert terms.heads("Plain first line\nsecond") == "Plain first line"
+    assert terms.heads("") == ""

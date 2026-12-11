@@ -10,8 +10,9 @@ The table is a list of records ``{file, part, line, field, words}``:
 - ``comments``: the words of the first line of a part's comment or docstring;
 - ``history``: the words of the subjects of the commits that changed a file
   (part ""), shared by every part in it;
-- ``docs``: the words of the documents that cover a component, shared by every
-  file in it. Written with file "" and the component name as the part.
+- ``docs``: the words of the first heading and the first non-empty line of each
+  document that covers a component, shared by every file in it. Written with file
+  "" and the component name as the part.
 
 The unit ranked is a named part; a file with no named parts is one unit. Each unit
 has four fields: names (path and part name), comments, history and docs. BM25 with
@@ -33,13 +34,13 @@ FIELDS = ("names", "comments", "history", "docs")
 WEIGHTS = {"names": 3.0, "comments": 2.0, "history": 1.5, "docs": 1.0}
 MIN_LETTERS = 3
 WORDS_CHARS = 230  # an index text value is cut at 240 characters
-MAX_QUERY_WORDS = 30
+MAX_QUERY_WORDS = 200  # a pasted requirement of 1,000 characters fits
 K1 = 1.2
 B = 0.75
 DECIMALS = 6
 SUFFIXES = ("ing", "ion", "es", "ed", "s")  # longest first; the first that fits is cut
 
-# A fixed English list, plus the words nearly every path or commit subject holds.
+# A fixed list of ordinary English stop words, and nothing else.
 STOP_WORDS = frozenset(
     """
     about above after again all also and any are because been before being between
@@ -49,8 +50,6 @@ STOP_WORDS = frozenset(
     than that the their them then there these they this those through too under
     until upon very was were what when where which while who whom why will with
     would you your yours
-    add adds added fix fixes fixed use uses used using get gets set sets new
-    src com org net www java main feat chore docs test tests refactor merge
     """.split()
 )
 WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
@@ -91,12 +90,39 @@ def joined(found, limit=WORDS_CHARS):
     return " ".join(out)
 
 
+def heads(text):
+    """A document's first heading and its first non-empty line that is not that
+    heading, as one text (front matter, code fences and rulers are skipped)."""
+    heading, line, fenced = "", "", False
+    rows = str(text).splitlines()
+    if rows and rows[0].strip() == "---":
+        for at, raw in enumerate(rows[1:], 1):
+            if raw.strip() in ("---", "..."):
+                rows = rows[at + 1 :]
+                break
+    for raw in rows:
+        row = raw.strip()
+        if row.startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced or not row or set(row) <= set("-=*_~#"):
+            continue
+        if row.startswith("#"):
+            heading = heading or row.lstrip("#").strip()
+        elif not line:
+            line = row
+        if heading and line:
+            break
+    return (heading + " " + line).strip()[:400]
+
+
 def rows_of(parts, subjects, covering, files):
     """The term records, from:
 
     ``parts``: {file: [(part, line, comment)]} (a comment may be ""),
     ``subjects``: {file: [commit subject]},
-    ``covering``: {component: [path of a document covering it]},
+    ``covering``: {component: [text of a covering document: its first heading and
+    first line]},
     ``files``: every path that gets a record.
     """
     records = []
@@ -127,7 +153,7 @@ def rows_of(parts, subjects, covering, files):
             add(file, part, line, "names", words(part))
             add(file, part, line, "comments", words(comment))
     for component in sorted(covering):
-        found = [w for doc in sorted(covering[component]) for w in words(doc)]
+        found = [w for text in sorted(covering[component]) for w in words(text)]
         add("", component, 0, "docs", found)
     return records
 
@@ -207,9 +233,9 @@ class Table:
                 )
         return scores
 
-    def locate(self, text, limit):
-        """([(file, part, line, [fields])], total, query): the best ``limit`` units, by
-        score rounded to 6 decimals, then path and part; and how many matched."""
+    def ranked(self, text):
+        """([(score, (file, part), [fields])] best first, query): every matching unit,
+        by score rounded to 6 decimals, then path and part."""
         query = list(dict.fromkeys(fold(w) for w in words(text)))[:MAX_QUERY_WORDS]
         own = {field: self.field_scores(field, query) for field in FIELDS}
         found = {}
@@ -234,8 +260,14 @@ class Table:
                     sorted(weighted, key=lambda f: (-weighted[f], FIELDS.index(f))),
                 )
         ordered = sorted(found.items(), key=lambda item: (-item[1][0], item[0]))
+        return [(score, unit, fields) for unit, (score, fields) in ordered], query
+
+    def locate(self, text, limit):
+        """([(file, part, line, [fields])], total, query): the best ``limit`` units and
+        how many matched."""
+        ordered, query = self.ranked(text)
         shown = [
             (file, part, self.lines.get((file, part), 0), fields)
-            for (file, part), (_, fields) in ordered[:limit]
+            for _, (file, part), fields in ordered[:limit]
         ]
         return shown, len(ordered), query

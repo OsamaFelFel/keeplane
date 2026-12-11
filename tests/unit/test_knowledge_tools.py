@@ -154,14 +154,14 @@ def test_knx_02_the_note_has_a_line_for_each_extension_tool(base, installed):
 )
 def test_knx_03_a_bad_registration_is_dropped(point, reason, more, capsys):
     more({"zz_bad": point})
-    assert names(knowledge_tools.load()) == ["kb_echo"]
+    assert names(knowledge_tools.load(knowledge_access.TOOLS)) == ["kb_echo"]
     err = capsys.readouterr().err
     assert "zz_bad" in err and reason in err
 
 
 def test_knx_03_a_broken_registration_never_crashes(more, capsys):
     more({"aa_missing": "NO_SUCH_OBJECT"})
-    assert names(knowledge_tools.load()) == ["kb_echo"]
+    assert names(knowledge_tools.load(knowledge_access.TOOLS)) == ["kb_echo"]
     assert "aa_missing" in capsys.readouterr().err
 
 
@@ -176,7 +176,7 @@ def test_knx_03_a_description_that_grows_when_neutralised_is_checked_after(
     monkeypatch.setattr(module, "FITS", fits, raising=False)
     monkeypatch.setattr(module, "OVER", over, raising=False)
     more({"b_fits": "FITS", "c_over": "OVER"})
-    assert names(knowledge_tools.load()) == ["kb_fits", "kb_echo"]
+    assert names(knowledge_tools.load(knowledge_access.TOOLS)) == ["kb_fits", "kb_echo"]
 
 
 # KNX-04 At most five extension tools.
@@ -188,7 +188,7 @@ def test_knx_04_a_sixth_tool_is_dropped(more, monkeypatch, capsys):
         monkeypatch.setattr(module, "EXTRA_%d" % number, tool, raising=False)
         points["extra_%d" % number] = "EXTRA_%d" % number
     more(points)
-    loaded = names(knowledge_tools.load())
+    loaded = names(knowledge_tools.load(knowledge_access.TOOLS))
     assert len(loaded) == 5
     assert "kb_echo" in loaded and "kb_extra_4" not in loaded
     assert "extra_4" in capsys.readouterr().err
@@ -198,7 +198,7 @@ def test_knx_04_a_sixth_tool_is_dropped(more, monkeypatch, capsys):
 
 def test_knx_04_two_tools_with_one_name_keep_the_first(more, capsys):
     more({"a_dup": "ECHO"})
-    assert names(knowledge_tools.load()) == ["kb_echo"]
+    assert names(knowledge_tools.load(knowledge_access.TOOLS)) == ["kb_echo"]
     assert "already used" in capsys.readouterr().err
 
 
@@ -254,7 +254,7 @@ def test_knx_08_output_is_limited_and_neutralised(base, index, more):
 
 # KNX-09 With no extension installed, nothing changes.
 def test_knx_09_nothing_installed_nothing_changes(base, index):
-    assert knowledge_tools.load() == []
+    assert knowledge_tools.load(knowledge_access.TOOLS) == []
     assert [row["name"] for row in listed(base, index)] == list(BUILT_IN)
     assert knowledge_access.note(base, tools=True) == knowledge_access.note(
         base, tools=True, extensions=[]
@@ -285,7 +285,7 @@ def test_knx_10_the_dict_form_of_python_3_9_is_read(installed, monkeypatch):
         "entry_points",
         lambda: {"keeplane.knowledge_tools": chosen, "other": []},
     )
-    assert names(knowledge_tools.load()) == ["kb_echo"]
+    assert names(knowledge_tools.load(knowledge_access.TOOLS)) == ["kb_echo"]
 
 
 # KNX-11 The extensions folder beside the index survives a rebuild and is given to the handler.

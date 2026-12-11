@@ -12,16 +12,15 @@ nothing changes.
 import hashlib
 import json
 import os
-import re
-import stat
 import sys
 from pathlib import Path
 
 if __package__:
-    from . import knowledge_files, knowledge_map, substitution
+    from . import knowledge_files, knowledge_map, knowledge_text, substitution
 else:
     import knowledge_files
     import knowledge_map
+    import knowledge_text
     import substitution
 
 SERVER = "keeplane"
@@ -38,9 +37,6 @@ TOOLS = (
 TOOL_NAMES = tuple(SERVER + "_" + name for name in TOOLS)
 DEFAULT = Path("docs") / "knowledge"
 INDEX_FILE = "index.json"
-# About 2,000 tokens of the overview and 1,000 of the conventions, whatever the files hold.
-OVERVIEW_LIMIT = 7000
-CONVENTIONS_LIMIT = 4000
 NOTE_NAME = "keeplane-knowledge-base"
 NOTE_LABEL = "Knowledge base note"
 # Fixed text, written by rule and never by a model (Spec 013 K3, ADR 031 section 8).
@@ -48,20 +44,21 @@ NOTE_LABEL = "Knowledge base note"
 # sequence.
 ASK_FIRST = (
     "If the requirement does not already name the files or parts to change, ask "
-    "kb_locate and the other tools before you search the code or open files, then "
+    + TOOL_NAMES[TOOLS.index("kb_locate")]
+    + " and the other tools before you search the code or open files, then "
     "open only what the answers name, and search further only when they are not "
     "enough. If it does name them, open those directly."
 )
-START = "----- {name} starts -----"
-END = "----- {name} ends -----"
+START = knowledge_text.START
+END = knowledge_text.END
+OVERVIEW_LIMIT = knowledge_text.OVERVIEW_LIMIT
+CONVENTIONS_LIMIT = knowledge_text.CONVENTIONS_LIMIT
+neutral = knowledge_text.neutral
 # OpenCode 2.0.27 replaces {env:NAME} and {file:PATH} anywhere in the settings
 # text it is given, the note and the server command included (checked with the
 # pinned binary). The knowledge text is repo text, so these are broken up, and a
 # path holding one is refused.
 SUBSTITUTION = substitution.SUBSTITUTION
-# Text that could pass for the note's own start or end line.
-MARKER_WORDS = re.compile(r"(README|conventions)\.md\s+(starts|ends)", re.IGNORECASE)
-LEADING_DASHES = re.compile(r"^([ \t]*)-{3,}", re.MULTILINE)
 PATH_REFUSED = (
     "The {what} {path} holds {{env: or {{file:, which the coding runtime "
     "would expand, so nothing was sent. Use a path without them."
@@ -187,43 +184,7 @@ def read_text(root, name, limit):
         handle = os.open(str(Path(root) / name), os.O_RDONLY | knowledge_files.NOFOLLOW)
     except OSError:
         raise ValueError(NOT_FOUND.format(path=root)) from None
-    return read_handle(handle, root, name, limit)
-
-
-def read_text_at(fd, name, limit):
-    """``read_text`` below a folder already opened (``fd``); a missing file raises
-    FileNotFoundError, a link or a non-file ValueError."""
-    handle = os.open(name, os.O_RDONLY | knowledge_files.NOFOLLOW, dir_fd=fd)
-    return read_handle(handle, "this folder", name, limit)
-
-
-def read_handle(handle, root, name, limit):
-    with os.fdopen(handle, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError(NOT_FOUND.format(path=root))
-        raw = stream.read(4 * limit)
-    text = raw.decode("utf-8", errors="replace").strip()
-    if "\0" in text:
-        raise ValueError(
-            "The knowledge base's %s holds a NUL character, so nothing was sent." % name
-        )
-    return text
-
-
-def neutral(text, limit):
-    """Repo text made safe for the note: no expansion sequence, no fake note marker, short."""
-    text = substitution.neutralise(text)
-    # Neither marker can be formed from the text, however it overlaps itself.
-    previous = None
-    while previous != text:
-        previous = text
-        text = MARKER_WORDS.sub(
-            lambda match: match.group(1) + ".md [" + match.group(2) + "]", text
-        )
-        text = LEADING_DASHES.sub(lambda match: match.group(1) + "===", text)
-    if len(text) > limit:
-        text = text[:limit].rsplit("\n", 1)[0].rstrip() + "\n[cut here]"
-    return text
+    return knowledge_text.read_handle(handle, name, limit, NOT_FOUND.format(path=root))
 
 
 def overview(root):
@@ -285,7 +246,7 @@ def loaded_extensions():
         from . import knowledge_tools
     else:
         import knowledge_tools
-    return knowledge_tools.load()
+    return knowledge_tools.load(TOOLS)
 
 
 def note(root, tools=True, extensions=None):
