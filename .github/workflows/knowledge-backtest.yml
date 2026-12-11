@@ -1,33 +1,39 @@
 name: Knowledge base backtest
 
-# Scores a repo's knowledge base (Spec 013 K4, ADR 031): it chooses the 20 most
-# recent merged pull requests up to a pinned cutoff, builds the knowledge base at
-# the commit before the earliest one, then asks a real model, in a fresh folder
-# per case with no history, which files each change touched, once with and once
-# without the knowledge base. It spends real provider money, so it only runs when
-# someone starts it by hand, never on pull requests, pushes or a schedule, and it
-# does nothing when the repository has no provider key secret. Two parallel jobs
-# select the same cases by the same rule and pinned cutoff; the with job also
-# builds the knowledge base. max_cost applies to each condition's cases; the
-# build's cost is reported separately.
+# Scores a repo's knowledge base (Spec 013 K4, ADR 031 section 4). It takes the 20
+# most recent squash-merged pull requests on the first-parent history of the
+# target repo (Apache DolphinScheduler, dev) at or before a pinned cutoff, builds
+# the index and the reviewed knowledge at the commit before the earliest one, then
+# asks a real model, in a fresh folder per case with no history, which files each
+# change touched, once with and once without the knowledge base. It spends real
+# provider money, so it only runs when someone starts it by hand, never on pull
+# requests, pushes or a schedule, and it does nothing when the repository has no
+# provider key secret. One spending limit covers the whole run: the build gets a
+# fixed reserve and the jobs that spend split the rest. The run without the
+# knowledge base is kept for 90 days; give its run ID as baseline_run to reuse it.
 
 on:
   workflow_dispatch:
     inputs:
       model:
-        description: Model to build the knowledge base with and to score
+        description: Model to build the overview with and to score
         required: false
-        default: claude-sonnet-5-5
+        default: claude-haiku-4-5
         type: string
-      max_cost:
-        description: Estimated US dollars each condition's cases may spend (the knowledge base build is reported separately)
+      max_total_usd:
+        description: Spending limit in US dollars for the whole run (at most 15; the build gets 1 and the jobs that run the cases split the rest)
         required: false
-        default: "20"
+        default: "15"
         type: string
       cutoff:
-        description: The full 40-character commit SHA the cases are chosen before (default is keeplane main, merge of #298)
+        description: The full 40-character commit SHA of the target repo the cases are chosen at or before (default is DolphinScheduler dev)
         required: false
-        default: 8c7e7520ac657b0ad9a978433291210bccef42e5
+        default: 46d3716f09850139544a80c5a809d28d825c5570
+        type: string
+      baseline_run:
+        description: Optional ID of an earlier run whose kept result without the knowledge base is reused (skips the without job)
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -40,24 +46,112 @@ concurrency:
 env:
   # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
   # V2 2.0.27, linux x64 baseline musl build, from npm.
+  RUNTIME_VERSION: 2.0.27
   RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
   RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
   RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
   KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+  TARGET_URL: https://github.com/apache/dolphinscheduler
+  TARGET_BRANCH: dev
 
 jobs:
-  # One job per condition, in parallel, each on its own preview. Both choose the
-  # cases the same way; only the with job builds and uses the knowledge base.
+  # Checks every input and works out the spending plan before anything is paid
+  # for. It never sees a secret.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      conditions: ${{ steps.plan.outputs.conditions }}
+      job_share: ${{ steps.plan.outputs.job_share }}
+      build_reserve: ${{ steps.plan.outputs.build_reserve }}
+      expected_cost: ${{ steps.plan.outputs.expected_cost }}
+      limit: ${{ steps.plan.outputs.limit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # Before any money: the CLI must offer what the with run needs, or no paid
+      # job starts. It needs no secret and no network.
+      - name: Check the CLI offers the index options
+        run: |
+          set -eu
+          cli=components/cli/keeplane.py
+          python3 "$cli" code --help > "$RUNNER_TEMP/code-help.txt"
+          python3 "$cli" knowledge build --help > "$RUNNER_TEMP/build-help.txt"
+          python3 "$cli" knowledge serve --help > "$RUNNER_TEMP/serve-help.txt"
+          grep -q -e '--knowledge' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --knowledge"; exit 1; }
+          for name in code build serve; do
+            grep -q -e '--index' "$RUNNER_TEMP/$name-help.txt" || { echo "::error::keeplane $name has no --index, so the with run can't use the index"; exit 1; }
+          done
+      - name: Check the inputs and plan the spending
+        id: plan
+        env:
+          REQUESTED_MODEL: ${{ inputs.model }}
+          REQUESTED_LIMIT: ${{ inputs.max_total_usd }}
+          REQUESTED_CUTOFF: ${{ inputs.cutoff }}
+          BASELINE_RUN: ${{ inputs.baseline_run }}
+        run: |
+          set -eu
+          case "$REQUESTED_MODEL" in
+            claude*) ;;
+            *) echo "::error::Only Anthropic (claude*) models are supported here"; exit 1 ;;
+          esac
+          case "$REQUESTED_MODEL" in
+            ""|-*|*[!A-Za-z0-9._:-]*) echo "::error::Model names start with a letter or number and use only letters, numbers and . _ : -"; exit 1 ;;
+          esac
+          case "$REQUESTED_LIMIT" in
+            ""|*[!0-9.]*) echo "::error::max_total_usd is a number of US dollars"; exit 1 ;;
+          esac
+          case "$REQUESTED_CUTOFF" in
+            *[!0-9a-f]*) echo "::error::The cutoff is a full 40-character commit SHA"; exit 1 ;;
+          esac
+          if [ "${#REQUESTED_CUTOFF}" -ne 40 ]; then
+            echo "::error::The cutoff is a full 40-character commit SHA"
+            exit 1
+          fi
+          case "$BASELINE_RUN" in
+            *[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
+          esac
+          reuse=""
+          if [ -n "$BASELINE_RUN" ]; then reuse="--reuse-baseline"; fi
+          # shellcheck disable=SC2086
+          python3 components/cli/knowledge_backtest.py --plan $reuse \
+            --max-total-usd "$REQUESTED_LIMIT" --model "$REQUESTED_MODEL" > "$RUNNER_TEMP/plan.json"
+          {
+            echo "conditions=$(jq -c .conditions "$RUNNER_TEMP/plan.json")"
+            echo "job_share=$(jq -r .job_share "$RUNNER_TEMP/plan.json")"
+            echo "build_reserve=$(jq -r .build_reserve "$RUNNER_TEMP/plan.json")"
+            echo "expected_cost=$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")"
+            echo "limit=$(jq -r .limit "$RUNNER_TEMP/plan.json")"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Knowledge base backtest: spending plan"
+            echo
+            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json") (an estimate: about 250,000 input tokens per case at the shipped list price)."
+            echo "- Spending limit for the whole run: \$$(jq -r .limit "$RUNNER_TEMP/plan.json")."
+            echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
+            echo "- The limit is enforced before each case with a 25% margin over the dearest case so far; a case cannot be stopped mid-run; the unused build reserve is the remaining margin under \$15."
+            if [ -n "$BASELINE_RUN" ]; then
+              echo "- The run without the knowledge base is reused from run $BASELINE_RUN, so only the run with it is paid for."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # One job per condition, in parallel, each on its own preview. Only the with
+  # job builds the index and the knowledge base. When baseline_run is set there
+  # is no without job: the kept result is checked and used instead.
   backtest:
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
       contents: read
-      pull-requests: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
-        condition: [with, without]
+        condition: ${{ fromJSON(needs.plan.outputs.conditions) }}
     steps:
       # The only step that sees the secret. It masks it, writes it to a file only
       # the runner user can read and passes on the file's path, never the value.
@@ -66,8 +160,12 @@ jobs:
         env:
           LIVE_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
           REQUESTED_MODEL: ${{ inputs.model }}
-          REQUESTED_COST: ${{ inputs.max_cost }}
           REQUESTED_CUTOFF: ${{ inputs.cutoff }}
+          JOB_SHARE: ${{ needs.plan.outputs.job_share }}
+          LIMIT: ${{ needs.plan.outputs.limit }}
+          EXPECTED: ${{ needs.plan.outputs.expected_cost }}
+          RESERVE: ${{ needs.plan.outputs.build_reserve }}
+          CONDITION: ${{ matrix.condition }}
         run: |
           set -eu
           umask 077
@@ -78,9 +176,11 @@ jobs:
           case "$REQUESTED_MODEL" in
             ""|-*|*[!A-Za-z0-9._:-]*) echo "::error::Model names start with a letter or number and use only letters, numbers and . _ : -"; exit 1 ;;
           esac
-          case "$REQUESTED_COST" in
-            ""|*[!0-9.]*) echo "::error::max_cost is a number of US dollars"; exit 1 ;;
-          esac
+          for number in "$JOB_SHARE" "$LIMIT" "$EXPECTED" "$RESERVE"; do
+            case "$number" in
+              ""|*[!0-9.]*) echo "::error::The spending plan holds something that is not a number"; exit 1 ;;
+            esac
+          done
           case "$REQUESTED_CUTOFF" in
             *[!0-9a-f]*) echo "::error::The cutoff is a full 40-character commit SHA"; exit 1 ;;
           esac
@@ -92,9 +192,17 @@ jobs:
             echo "INPUTS=$RUNNER_TEMP/backtest-inputs"
             echo "RESULTS=$RUNNER_TEMP/backtest-results"
             echo "UPLOAD=$RUNNER_TEMP/backtest-upload"
+            echo "KEYS=$RUNNER_TEMP/backtest-key"
             echo "DEVELOPER_HOME=$RUNNER_TEMP/backtest-home"
             echo "STATE_FILE=$RUNNER_TEMP/backtest-state.json"
+            echo "TARGET_DIR=$RUNNER_TEMP/target"
+            echo "KEPT_DIR=$RUNNER_TEMP/kept"
           } >> "$GITHUB_ENV"
+          {
+            echo "## Spending: $CONDITION job"
+            echo
+            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE (the build is held to \$$RESERVE). The limit is enforced before each case with a 25% margin over the dearest case; a case cannot be stopped mid-run."
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ -z "$LIVE_ANTHROPIC_API_KEY" ]; then
             echo "::notice title=Knowledge base backtest skipped::No LIVE_ANTHROPIC_API_KEY secret is set, so no model was called."
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -108,7 +216,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: steps.keys.outputs.run == 'true'
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: steps.keys.outputs.run == 'true'
@@ -116,21 +223,69 @@ jobs:
           node-version: 22.22.2
           cache: npm
           cache-dependency-path: components/admin-ui/package-lock.json
-      - name: Choose the cases
+      # The target repo goes outside the workspace the model's folders come from:
+      # full blobs of the last 3000 commits up to the cutoff (case folders need
+      # the files, and nothing is fetched later). No secret is used here.
+      - name: Clone the target repo
         if: steps.keys.outputs.run == 'true'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           CUTOFF: ${{ inputs.cutoff }}
         run: |
           set -eu
-          mkdir -p "$INPUTS" "$RESULTS" "$UPLOAD"
+          git init -q "$TARGET_DIR"
+          git -C "$TARGET_DIR" remote add origin "$TARGET_URL"
+          git -C "$TARGET_DIR" fetch --no-tags --depth 3000 origin "$CUTOFF"
+          git -C "$TARGET_DIR" update-ref refs/heads/target "$CUTOFF"
+          [ "$(git -C "$TARGET_DIR" rev-parse --verify "$CUTOFF^{commit}")" = "$CUTOFF" ]
+          [ "$(git -C "$TARGET_DIR" rev-parse --is-shallow-repository)" = true ]
+      - name: Choose the cases
+        if: steps.keys.outputs.run == 'true'
+        env:
+          CUTOFF: ${{ inputs.cutoff }}
+        run: |
+          set -eu
+          mkdir -p "$INPUTS" "$RESULTS" "$UPLOAD" "$KEYS"
           PYTHONPATH=. python3 -m tests.support.select_backtest_cases \
-            --cutoff "$CUTOFF" --cases "$INPUTS/cases.md" | tee "$RESULTS/selection.log"
+            --repo "$TARGET_DIR" --branch "$TARGET_BRANCH" --cutoff "$CUTOFF" \
+            --cases "$INPUTS/cases.md" | tee "$RESULTS/selection.log"
           base=$(PYTHONPATH=. python3 -c 'import sys; from components.cli import knowledge_backtest as kb; print(kb.read_cases(sys.argv[1])["base_commit"])' "$INPUTS/cases.md")
           case "$base" in
             *[!0-9a-f]*|"") echo "::error::No base commit"; exit 1 ;;
           esac
           echo "BASE=$base" >> "$GITHUB_ENV"
+      # Before anything is paid for: the kept run must match this run exactly
+      # (model, cases, prompt, runtime, settings, limits, harness commit) and
+      # hold all 20 finished cases.
+      - name: Fetch the kept run
+        if: ${{ steps.keys.outputs.run == 'true' && matrix.condition == 'with' && inputs.baseline_run != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASELINE_RUN: ${{ inputs.baseline_run }}
+          MODEL: ${{ steps.keys.outputs.model }}
+        run: |
+          set -eu
+          case "$BASELINE_RUN" in
+            ""|*[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
+          esac
+          # The kept run must be this workflow, started by hand, on this commit
+          # of this repo, or anyone's artifact could stand in for a baseline.
+          run_json=$(gh api "repos/$GH_REPO/actions/runs/$BASELINE_RUN")
+          path=$(printf '%s' "$run_json" | jq -r .path)
+          [ "$(printf '%s' "$run_json" | jq -r .event)" = workflow_dispatch ] || { echo "::error::The kept run was not started by hand"; exit 1; }
+          [ "$(printf '%s' "$run_json" | jq -r .head_sha)" = "$GITHUB_SHA" ] || { echo "::error::The kept run is for another commit"; exit 1; }
+          [ "$(printf '%s' "$run_json" | jq -r .head_repository.full_name)" = "$GH_REPO" ] || { echo "::error::The kept run is from another repo"; exit 1; }
+          case "$path" in
+            .github/workflows/knowledge-backtest.yml|.github/workflows/knowledge-backtest.yml@*) ;;
+            *) echo "::error::The kept run is of another workflow"; exit 1 ;;
+          esac
+          gh run download "$BASELINE_RUN" -n "backtest-without-$BASELINE_RUN" -D "$KEPT_DIR"
+          python3 components/cli/knowledge_backtest.py --check-baseline "$KEPT_DIR" \
+            --cases "$INPUTS/cases.md" --model "$MODEL" \
+            --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
+            --harness-commit "$GITHUB_SHA" --baseline-run "$BASELINE_RUN"
+          mkdir -p "$UPLOAD/baseline"
+          cp "$KEPT_DIR/results.json" "$KEPT_DIR/baseline-key.json" "$UPLOAD/baseline/"
       - name: Start the Docker preview with real providers
         if: steps.keys.outputs.run == 'true'
         run: |
@@ -209,17 +364,20 @@ jobs:
         if: ${{ steps.keys.outputs.run == 'true' && matrix.condition == 'with' }}
         env:
           MODEL: ${{ steps.keys.outputs.model }}
-        # The build reads the base commit's files from Git objects (--commit) in a
-        # clone, so nothing newer is read. The runtime is built for musl, so this runs in Alpine, with host networking
-        # to reach the preview. The container is root only to set things up:
+        # The build user gets a Git folder that holds the base commit and its
+        # ancestors only (fetched from the clone, no later commit, no tags), so
+        # nothing newer can reach the index. The runtime is built for musl, so this runs in Alpine, with host
+        # networking to reach the preview. The container is root only to set things up:
         # `keeplane knowledge build` and the runtime run as uid/gid 65534 with no
-        # extra groups. The checkout is mounted read-only under /root, which that
-        # user cannot enter, so the cases file and the preview's credentials are
-        # out of its reach. No key is in this container's environment and there
-        # is no Docker socket.
+        # extra groups. The clone and the checkout are mounted read-only under
+        # /root, which that user cannot enter, so the cases file and the
+        # preview's credentials are out of its reach. No key is in this
+        # container's environment and there is no Docker socket. The build is
+        # stopped after 25 minutes.
         run: |
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE:/root/src:ro" -w /root/src \
+            -v "$TARGET_DIR:/root/target:ro" \
             -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
             -v "$INPUTS:/root/inputs" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
@@ -235,8 +393,14 @@ jobs:
               mkdir -p "$DEVELOPER_HOME/bin"
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
               chown -R 65534:65534 "$DEVELOPER_HOME"
-              mkdir -p /work /out/knowledge
-              git -c safe.directory="*" clone -q --no-local --no-checkout /root/src /work/repo
+              mkdir -p /work/repo /out/knowledge /out/index
+              # Git's own upload-pack refuses a repo another user owns unless the
+              # global setting allows it; -c on the command does not reach it.
+              git config --global --add safe.directory "*"
+              git -c safe.directory="*" -C /work/repo init -q
+              git -c safe.directory="*" -C /work/repo fetch -q --no-tags --update-shallow /root/target "$BASE"
+              git -c safe.directory="*" -C /work/repo update-ref refs/heads/main "$BASE"
+              git -c safe.directory="*" -C /work/repo symbolic-ref HEAD refs/heads/main
               chown -R 65534:65534 /work /out
               snapshot() {
                 python /opt/cli/knowledge_backtest.py --usage-snapshot "$1" \
@@ -245,36 +409,50 @@ jobs:
               }
               snapshot /root/inputs/build-usage-before.json
               cd /work/repo
-              python -c "import os, sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])" \
+              timeout 1500 python -c "import os, sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])" \
                 env HOME="$DEVELOPER_HOME" PATH="$DEVELOPER_HOME/bin:$PATH" \
-                python /opt/cli/keeplane.py knowledge build --commit "$BASE" --model "$MODEL" --knowledge /out/knowledge
+                python /opt/cli/keeplane.py knowledge build --commit "$BASE" --model "$MODEL" \
+                  --index /out/index --knowledge /out/knowledge
               snapshot /root/inputs/build-usage-after.json
               cp -R /out/knowledge /root/inputs/knowledge
+              cp -R /out/index /root/inputs/index
               chmod -R a+rX /root/inputs
             '
+      # Fails closed: the build is held to its reserve, and an unknown cost counts as over.
+      - name: Check the build stayed in its reserve
+        if: ${{ steps.keys.outputs.run == 'true' && matrix.condition == 'with' }}
+        env:
+          RESERVE: ${{ needs.plan.outputs.build_reserve }}
+        run: |
+          python3 components/cli/knowledge_backtest.py \
+            --build-usage "$INPUTS/build-usage-before.json" "$INPUTS/build-usage-after.json" \
+            --reserve "$RESERVE" \
+            --price-list components/control-plane/model_registry/prices/list-prices.json
       - name: Run the cases
         if: steps.keys.outputs.run == 'true'
         env:
           MODEL: ${{ steps.keys.outputs.model }}
           CONDITION: ${{ matrix.condition }}
-          MAX_COST: ${{ inputs.max_cost }}
+          JOB_SHARE: ${{ needs.plan.outputs.job_share }}
         # The runtime is built for musl, so the cases run in Alpine with host
         # networking to reach the preview. The container is root only to set
         # things up: `keeplane code` and the runtime run as uid/gid 65534 with no
         # extra groups, in a fresh folder per case that holds the parent commit's
-        # files and no history. The checkout and the cases file (which sits under
-        # /root, mode 0700) are out of that user's reach, so the model sees only
-        # the requirement and, in the with condition, a copy of the knowledge base
-        # without its backtest folder. No key is in this container's environment
-        # and there is no Docker socket.
+        # files and no history. The checkout, the target clone and the cases file
+        # (which sit under /root, mode 0700) are out of that user's reach, so the
+        # model sees only the requirement and, in the with condition, copies of
+        # the reviewed knowledge and the index. No key is in this container's
+        # environment and there is no Docker socket. Every case has a 300 second
+        # limit, the same in both conditions.
         run: |
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE:/root/src:ro" -w /root/src \
+            -v "$TARGET_DIR:/root/target:ro" \
             -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
             -v "$RESULTS:/root/results" \
             -v "$INPUTS:/root/inputs:ro" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
-            -e DEVELOPER_HOME -e MODEL -e CONDITION -e MAX_COST -e PYTHONDONTWRITEBYTECODE=1 \
+            -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e PYTHONDONTWRITEBYTECODE=1 \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
@@ -286,13 +464,28 @@ jobs:
               mkdir -p "$DEVELOPER_HOME/bin"
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
               python /opt/cli/knowledge_backtest.py \
-                --cases /root/inputs/cases.md --knowledge /root/inputs/knowledge \
-                --repo /root/src --model "$MODEL" --condition "$CONDITION" \
-                --max-cost "$MAX_COST" --out /root/results/run \
+                --cases /root/inputs/cases.md \
+                --knowledge /root/inputs/knowledge --index /root/inputs/index \
+                --repo /root/target --model "$MODEL" --condition "$CONDITION" \
+                --max-cost "$JOB_SHARE" --timeout 300 --out /root/results/run \
                 --price-list /root/src/components/control-plane/model_registry/prices/list-prices.json \
                 --keeplane "python /opt/cli/keeplane.py" \
                 --developer-home "$DEVELOPER_HOME" --sandbox-users
             '
+      # The key of this run (and, for the run without the knowledge base, the
+      # key a later run must match to reuse it). It holds no secret.
+      - name: Write the run's key
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        env:
+          MODEL: ${{ steps.keys.outputs.model }}
+        run: |
+          set -eu
+          if [ -f "$RESULTS/run/results.json" ]; then
+            python3 components/cli/knowledge_backtest.py --write-key "$KEYS/baseline-key.json" \
+              --out "$RESULTS/run" --cases "$INPUTS/cases.md" --model "$MODEL" \
+              --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
+              --harness-commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
+          fi
       - name: Show and collect the results
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         env:
@@ -307,19 +500,31 @@ jobs:
           mkdir -p "$UPLOAD"
           cp "$RESULTS/run/results.json" "$RESULTS/run/report.md" "$INPUTS/cases.md" "$UPLOAD/"
           cp -R "$RESULTS/run/logs" "$UPLOAD/logs"
+          if [ -f "$KEYS/baseline-key.json" ]; then cp "$KEYS/baseline-key.json" "$UPLOAD/"; fi
           if [ "$CONDITION" = with ]; then
             cp "$INPUTS/build-usage-before.json" "$INPUTS/build-usage-after.json" "$UPLOAD/"
             cp -R "$INPUTS/knowledge" "$UPLOAD/knowledge"
+            cp -R "$INPUTS/index" "$UPLOAD/index"
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         with:
           name: backtest-${{ matrix.condition }}-${{ github.run_id }}
-          # Results, the CLI's own logs, the cases and (with) the knowledge base
-          # and the build's usage only: never a key or a key file.
+          # Results, the CLI's own logs, the cases, the key and (with) the
+          # knowledge base, the index and the build's usage only: never a key
+          # or a key file. The run without the knowledge base is kept 90 days.
           path: ${{ runner.temp }}/backtest-upload
-          retention-days: 30
+          retention-days: ${{ matrix.condition == 'without' && 90 || 30 }}
           if-no-files-found: error
+      # A small artifact per run, read by later runs to list the earlier paid
+      # runs on the same cases.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' && matrix.condition == 'with' }}
+        with:
+          name: backtest-key-${{ github.run_id }}
+          path: ${{ runner.temp }}/backtest-key
+          retention-days: 90
+          if-no-files-found: ignore
       # Always runs: removes the model (and with it the billed key) and the
       # developer the setup created, even when the build or the cases failed.
       - name: Remove the models and the developer
@@ -343,7 +548,7 @@ jobs:
 
   # Combines both conditions into the report. It never sees a secret.
   report:
-    needs: backtest
+    needs: [plan, backtest]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -359,8 +564,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BACKTEST_RESULT: ${{ needs.backtest.result }}
+          BASELINE_RUN: ${{ inputs.baseline_run }}
         run: |
           set -eu
+          case "$BASELINE_RUN" in
+            *[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
+          esac
           parts="$RUNNER_TEMP/parts"
           out="$RUNNER_TEMP/knowledge-backtest"
           mkdir -p "$parts" "$out"
@@ -368,9 +577,13 @@ jobs:
             gh run download "$GITHUB_RUN_ID" -n "backtest-$condition-$GITHUB_RUN_ID" -D "$parts/$condition" || true
           done
           set --
-          for condition in with without; do
-            if [ -f "$parts/$condition/results.json" ]; then set -- "$@" "$parts/$condition/results.json"; fi
-          done
+          if [ -f "$parts/with/results.json" ]; then set -- "$@" "$parts/with/results.json"; fi
+          if [ -n "$BASELINE_RUN" ]; then
+            baseline="$parts/with/baseline/results.json"
+          else
+            baseline="$parts/without/results.json"
+          fi
+          if [ -f "$baseline" ]; then set -- "$@" "$baseline"; fi
           if [ "$#" -eq 0 ]; then
             if [ "$BACKTEST_RESULT" = success ]; then
               echo "::notice title=Knowledge base backtest::No results: the key secret is not set."
@@ -386,25 +599,35 @@ jobs:
               exit 1
             fi
           fi
-          if [ -f "$parts/with/build-usage-after.json" ]; then
-            python3 components/cli/knowledge_backtest.py --report "$@" \
-              --build-usage "$parts/with/build-usage-before.json" "$parts/with/build-usage-after.json" \
-              --price-list components/control-plane/model_registry/prices/list-prices.json \
-              --out "$out"
-          else
-            python3 components/cli/knowledge_backtest.py --report "$@" \
-              --price-list components/control-plane/model_registry/prices/list-prices.json \
-              --out "$out"
-          fi
-          for condition in with without; do
-            if [ -f "$parts/$condition/cases.md" ]; then cp "$parts/$condition/cases.md" "$out/cases.md"; fi
+          # Earlier paid runs on the same cases: the small key artifacts of other runs.
+          keys="$parts/keys"
+          mkdir -p "$keys"
+          for id in $(gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" \
+              --jq '.artifacts[] | select((.name | startswith("backtest-key-")) and (.expired | not)) | .workflow_run.id' | head -n 40); do
+            if [ "$id" != "$GITHUB_RUN_ID" ]; then
+              gh run download "$id" -n "backtest-key-$id" -D "$keys/$id" || true
+            fi
           done
+          extra=""
+          if [ -n "$BASELINE_RUN" ]; then extra="--baseline-run $BASELINE_RUN"; fi
+          earlier=$(find "$keys" -name baseline-key.json | sort)
+          usage=""
+          if [ -f "$parts/with/build-usage-after.json" ]; then
+            usage="--build-usage $parts/with/build-usage-before.json $parts/with/build-usage-after.json"
+          fi
+          # shellcheck disable=SC2086
+          python3 components/cli/knowledge_backtest.py --report "$@" $usage $extra \
+            --run-id "$GITHUB_RUN_ID" --earlier-keys $earlier \
+            --price-list components/control-plane/model_registry/prices/list-prices.json \
+            --out "$out"
+          if [ -f "$parts/with/cases.md" ]; then cp "$parts/with/cases.md" "$out/cases.md"; fi
           if [ -d "$parts/with/knowledge" ]; then cp -R "$parts/with/knowledge" "$out/knowledge"; fi
+          if [ -d "$parts/with/index" ]; then cp -R "$parts/with/index" "$out/index"; fi
           cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: knowledge-backtest-${{ github.run_id }}
-          # The report, the combined results, the cases and the knowledge base.
+          # The report, the combined results, the cases, the knowledge base and the index.
           path: ${{ runner.temp }}/knowledge-backtest
           retention-days: 30
           if-no-files-found: ignore
