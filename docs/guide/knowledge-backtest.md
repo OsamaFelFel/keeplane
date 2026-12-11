@@ -22,7 +22,9 @@ limit you give it (at most $15).
   added `.java`, `.py`, `.xml`, `.yaml`, `.yml`, `.properties` and `.sql` files
   outside test folders (`/src/test/`, `/test/`, `/tests/`, `*Test.java`,
   `*Tests.java`, `*IT.java`, `test_*.py`), `docs/`, `.github/` and
-  `dolphinscheduler-ui/`. If fewer than 20 qualify the selection fails.
+  `dolphinscheduler-ui/`. If fewer than 20 qualify the selection fails. Those
+  test-name exclusions are part of the rule, and so is dropping a case whose
+  requirement is empty after stripping.
 - **The requirement** is the commit subject without the `(#N)` suffix and the
   leading `[...]` tags, with paths, file names, backticked text and code
   identifiers (words with an inner capital letter, or containing `#`, `.` or
@@ -44,10 +46,11 @@ limit you give it (at most $15).
   empty, invalid or longer answer scores 0. The truth is read from Git: the
   scored files of the commit against its parent.
 - **Input tokens** are the usage totals `keeplane usage` reports for each case.
-  The usage relay counts prompt tokens, which in the OpenAI-compatible format
-  include cached input; whether the gateway reports cache writes the same way
-  is not checked by the backtest. The overview's build tokens are reported
-  separately and are not part of the pass mark.
+  The gateway (agentgateway v1.6.0) counts cache reads and cache creation in
+  prompt tokens, so they are included. The overview's build tokens are
+  reported separately and are not part of the pass mark. If `keeplane usage`
+  says some requests did not report tokens, the totals may be low and there is
+  no verdict.
 
 ## The pass mark
 
@@ -86,14 +89,21 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused |
 
 **Cost.** A first step prints the expected cost and the limit before anything is
-paid for. The knowledge base build gets a fixed reserve of $1 and is stopped if
-it costs more. The jobs that run the cases split the rest equally: with the
-default limit the with job and the without job each stop at $7. A job stops
-before a case that, counting the dearest case so far, could pass its share, and
-stops if a case's cost cannot be estimated; either way there is no verdict. The
+paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one
+call of at most 800 tokens) and is stopped if it costs more. The jobs that run
+the cases split the rest equally, rounded down to 50 cents: with the default
+limit the with job and the without job each have $7.00. The limit is enforced
+before each case with a 25% margin over the dearest case: a job stops before a
+case when what it has spent plus 1.25 times the dearest case so far (at least
+$0.50, which the first case is assumed to cost) would pass its share, and also
+stops if a case's cost cannot be estimated; either way there is no verdict. A
+case cannot be stopped mid-run (its 300 second limit bounds it); the unused
+build reserve is the remaining margin under $15. Cache writes are priced at
+1.25 times and cache reads at 0.1 times the input price when the usage gives
+them separately; otherwise all input is priced at the list price. The
 expected cost is about 250,000 input tokens per case (measured with another
-model on a smaller repo, so only an estimate): about $11.60 for both
-conditions with Haiku 4.5, about $6.30 when the baseline is reused. The cost
+model on a smaller repo, so only an estimate): about $11.10 for both
+conditions with Haiku 4.5, about $5.80 when the baseline is reused. The cost
 shown is always an estimate from the shipped list price, never a bill.
 
 **The kept baseline.** The without job uploads its results as an artifact with
@@ -102,8 +112,11 @@ reported, the cases file's hash, the prompt's hash, the runtime version and
 hash, a hash of the code that writes the runtime's settings, the per-case limit,
 the commit of this harness and the cutoff. Start a later run with
 `baseline_run` set to that run's ID and the workflow skips the without job,
-downloads the artifact, refuses it unless the key matches in every field and
-all 20 cases finished, and pays only for the with run. The report names the
+first checks through the API that the run is this workflow, started by hand,
+on this commit of this repo, then downloads the artifact and refuses it unless
+the key (including the run's own ID) matches in every field, the kept results
+name the same model, cases, base commit and time limit, and all 20 cases
+finished. It then pays only for the with run. The report names the
 baseline run and lists earlier paid runs on the same cases, because repeated
 runs tune towards them.
 
@@ -115,8 +128,9 @@ a 0700 folder the model's user cannot enter. The build user gets a Git folder
 holding only the base commit and its ancestors.
 
 The workflow needs the second version's `keeplane knowledge build --index`,
-`keeplane code --index` and the five question tools; it stops at its checks
-until those are merged.
+`keeplane code --index`, `keeplane knowledge serve --index` and the five
+question tools; its plan job checks the three `--help` texts first and no paid
+job starts if one is missing.
 
 ## Run it yourself
 
@@ -172,4 +186,4 @@ machine it runs as you, so the model could read the cases file.
 - Tokens come from `keeplane usage` before and after each case, so cases run one
   at a time and nobody else should use the account meanwhile.
 - A job's spending limit can't stop a case that is already running; the 300
-  second limit per case bounds it.
+  second limit per case bounds it, and the 25% margin covers the usual spread.

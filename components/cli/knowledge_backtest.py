@@ -1,4 +1,4 @@
-"""Score a knowledge base with a backtest of past changes (Spec 013 K4, ADR 031 section 5).
+"""Score a knowledge base with a backtest of past changes (Spec 013 K4, ADR 031 section 4).
 
 Two modes of ``keeplane knowledge backtest``:
 
@@ -65,7 +65,11 @@ KNOWLEDGE_TOOLS = (
 )
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
 NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
-BUILD_RESERVE = Decimal(1)  # dollars set aside for building the knowledge base
+BUILD_RESERVE = Decimal("0.50")  # the build is one call of at most 800 tokens
+SHARE_STEP = Decimal("0.50")  # a job's share is rounded down to this
+MARGIN = Decimal("1.25")  # a case may cost this much more than the dearest so far
+CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
+CACHE_WRITE, CACHE_READ = Decimal("1.25"), Decimal("0.1")  # times the input price
 # What a case is expected to use, for the cost shown before the run: the
 # input measured on the last run, and an assumed answer length.
 EXPECTED_INPUT_TOKENS = 250_000
@@ -380,6 +384,9 @@ def parse_usage(text):
         raise UsageUnavailable("no usage heading")
     if any("haven't used any models" in line for line in lines):
         return {}
+    if any("didn't report tokens" in line for line in lines):
+        # Totals that may be low can't be compared: no verdict.
+        raise UsageUnavailable("requests without tokens")
     totals, current = {}, None
     for line in lines:
         today = USAGE_TODAY.match(line)
@@ -431,12 +438,22 @@ class Prices:
                 "Could not read the price list; pass --price-list."
             ) from None
 
-    def cost(self, model, tokens_in, tokens_out):
-        """Estimated US dollars, or None when the model has no list price."""
+    def cost(self, model, tokens_in, tokens_out, cache_write=0, cache_read=0):
+        """Estimated US dollars, or None when the model has no list price.
+
+        ``tokens_in`` includes cached input (the gateway counts cache reads and
+        writes in prompt tokens). When the usage gives the cache parts
+        separately, writes are priced at 1.25 times and reads at 0.1 times the
+        input price; otherwise all input is priced at the list price.
+        """
         price = self.rows.get(model)
         if price is None:
             return None
-        return (price[0] * tokens_in + price[1] * tokens_out) / Decimal(1_000_000)
+        plain = tokens_in - cache_write - cache_read
+        if plain < 0:
+            return None
+        weighted = plain + CACHE_WRITE * cache_write + CACHE_READ * cache_read
+        return (price[0] * weighted + price[1] * tokens_out) / Decimal(1_000_000)
 
 
 # ------------------------------------------------------------ process helpers
@@ -1001,12 +1018,14 @@ def run_backtest(options):
             hand_over(options.developer_home)
         limit = Decimal(str(options.max_cost))
         for case in document["cases"]:
-            total, worst = spent(results["runs"]), dearest(results["runs"])
-            if total >= limit or total + worst > limit:
+            total = spent(results["runs"])
+            worst = max(dearest(results["runs"]), CASE_FLOOR)
+            if total + MARGIN * worst > limit:
                 results["stopped"] = (
                     f"Stopped before PR #{case['pr']}: the estimated cost "
-                    f"{dollars(total)} plus the dearest case so far {dollars(worst)} "
-                    f"would pass the spending limit {dollars(limit)}."
+                    f"{dollars(total)} plus 25% over the dearest case so far "
+                    f"({dollars(MARGIN * worst)}) would pass the spending limit "
+                    f"{dollars(limit)}."
                 )
                 print(results["stopped"], flush=True)
                 break
@@ -1291,9 +1310,9 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     lines += [
         "",
         (
-            "Input tokens are the usage totals `keeplane usage` reports for each case: "
-            "the relay counts prompt tokens, which include cached input when the "
-            "gateway reports them that way (not checked here)."
+            "Input tokens are the usage totals `keeplane usage` reports for each case. "
+            "The gateway (agentgateway v1.6.0) counts cache reads and cache creation "
+            "in prompt tokens, so they are included."
         ),
     ]
     if by_condition["with"]:
@@ -1438,9 +1457,10 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
             "kept for building the knowledge base."
         )
     conditions = ["with"] if reuse_baseline else ["with", "without"]
-    share = ((total - BUILD_RESERVE) / len(conditions)).quantize(
-        Decimal("0.01"), rounding=ROUND_DOWN
-    )
+    share = ((total - BUILD_RESERVE) / len(conditions) / SHARE_STEP).to_integral_value(
+        rounding=ROUND_DOWN
+    ) * SHARE_STEP
+    share = share.quantize(Decimal("0.01"))
     per_condition = expected_cost(prices, model, cases)
     if per_condition > share:
         raise BacktestError(
@@ -1494,7 +1514,7 @@ def prompt_hash(rule=None):
     return hashlib.sha256(prompt_for("{requirement}", rule).encode()).hexdigest()
 
 
-def baseline_key(options, models):
+def baseline_key(options, models, timeout=None):
     """What must be equal for an earlier run without the knowledge base to be reused."""
     document = read_cases(options.cases)
     return {
@@ -1506,7 +1526,7 @@ def baseline_key(options, models):
         "runtime_version": options.runtime_version,
         "runtime_sha256": options.runtime_sha256,
         "runtime_settings_sha256": settings_hash(),
-        "per_case_timeout": options.timeout,
+        "per_case_timeout": options.timeout if timeout is None else timeout,
         "answer_limit": ANSWER_LIMIT,
         "harness_commit": options.harness_commit,
         "cutoff": document.get("cutoff_commit"),
@@ -1533,7 +1553,7 @@ def write_key(options):
     """Write the key beside the results of the run without the knowledge base."""
     results = json.loads((Path(options.out) / "results.json").read_text())
     models = {m for r in results["runs"] for m in r.get("models", [])}
-    key = baseline_key(options, models)
+    key = baseline_key(options, models, results.get("timeout"))
     path = Path(options.write_key)
     path.write_text(json.dumps({"key": key, "run_id": options.run_id}, indent=2) + "\n")
     return f"Wrote the baseline key to {path}."
@@ -1547,6 +1567,26 @@ def check_baseline(options):
         results = json.loads((folder / "results.json").read_text())
     except (OSError, ValueError, KeyError, TypeError):
         raise BacktestError("The kept run has no readable key and results.") from None
+    try:
+        saved = json.loads((folder / "baseline-key.json").read_text())
+    except (OSError, ValueError):
+        raise BacktestError("The kept run has no readable key.") from None
+    if not options.baseline_run or str(saved.get("run_id")) != str(
+        options.baseline_run
+    ):
+        raise BacktestError("The kept run's key is for a different workflow run.")
+    document = read_cases(options.cases)
+    for field, wanted in (
+        ("model", options.model),
+        ("cases_sha256", file_sha256(options.cases)),
+        ("base_commit", document.get("base_commit")),
+        ("timeout", options.timeout),
+    ):
+        if results.get(field) != wanted:
+            raise BacktestError(
+                f"The kept run's results differ from this run ({field}); "
+                "run without baseline_run to pay for a new one."
+            )
     expected = baseline_key(options, kept.get("resolved_models") or [])
     differing = sorted(k for k in expected if kept.get(k) != expected[k])
     if differing or not kept.get("resolved_models"):
@@ -1585,7 +1625,7 @@ def earlier_runs(files, cases_sha256, this_run):
                 found.add(str(data["run_id"]))
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    return sorted(found, key=int)
+    return sorted((r for r in found if r.isdigit()), key=int)
 
 
 def run_report(options):

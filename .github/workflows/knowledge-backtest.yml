@@ -72,6 +72,19 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # Before any money: the CLI must offer what the with run needs, or no paid
+      # job starts. It needs no secret and no network.
+      - name: Check the CLI offers the index options
+        run: |
+          set -eu
+          cli=components/cli/keeplane.py
+          python3 "$cli" code --help > "$RUNNER_TEMP/code-help.txt"
+          python3 "$cli" knowledge build --help > "$RUNNER_TEMP/build-help.txt"
+          python3 "$cli" knowledge serve --help > "$RUNNER_TEMP/serve-help.txt"
+          grep -q -e '--knowledge' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --knowledge"; exit 1; }
+          for name in code build serve; do
+            grep -q -e '--index' "$RUNNER_TEMP/$name-help.txt" || { echo "::error::keeplane $name has no --index, so the with run can't use the index"; exit 1; }
+          done
       - name: Check the inputs and plan the spending
         id: plan
         env:
@@ -118,7 +131,8 @@ jobs:
             echo
             echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json") (an estimate: about 250,000 input tokens per case at the shipped list price)."
             echo "- Spending limit for the whole run: \$$(jq -r .limit "$RUNNER_TEMP/plan.json")."
-            echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases stops at \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
+            echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
+            echo "- The limit is enforced before each case with a 25% margin over the dearest case so far; a case cannot be stopped mid-run; the unused build reserve is the remaining margin under \$15."
             if [ -n "$BASELINE_RUN" ]; then
               echo "- The run without the knowledge base is reused from run $BASELINE_RUN, so only the run with it is paid for."
             fi
@@ -187,7 +201,7 @@ jobs:
           {
             echo "## Spending: $CONDITION job"
             echo
-            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE (the build is held to \$$RESERVE)."
+            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE (the build is held to \$$RESERVE). The limit is enforced before each case with a 25% margin over the dearest case; a case cannot be stopped mid-run."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -z "$LIVE_ANTHROPIC_API_KEY" ]; then
             echo "::notice title=Knowledge base backtest skipped::No LIVE_ANTHROPIC_API_KEY secret is set, so no model was called."
@@ -253,6 +267,17 @@ jobs:
           set -eu
           case "$BASELINE_RUN" in
             ""|*[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
+          esac
+          # The kept run must be this workflow, started by hand, on this commit
+          # of this repo, or anyone's artifact could stand in for a baseline.
+          run_json=$(gh api "repos/$GH_REPO/actions/runs/$BASELINE_RUN")
+          path=$(printf '%s' "$run_json" | jq -r .path)
+          [ "$(printf '%s' "$run_json" | jq -r .event)" = workflow_dispatch ] || { echo "::error::The kept run was not started by hand"; exit 1; }
+          [ "$(printf '%s' "$run_json" | jq -r .head_sha)" = "$GITHUB_SHA" ] || { echo "::error::The kept run is for another commit"; exit 1; }
+          [ "$(printf '%s' "$run_json" | jq -r .head_repository.full_name)" = "$GH_REPO" ] || { echo "::error::The kept run is from another repo"; exit 1; }
+          case "$path" in
+            .github/workflows/knowledge-backtest.yml|.github/workflows/knowledge-backtest.yml@*) ;;
+            *) echo "::error::The kept run is of another workflow"; exit 1 ;;
           esac
           gh run download "$BASELINE_RUN" -n "backtest-without-$BASELINE_RUN" -D "$KEPT_DIR"
           python3 components/cli/knowledge_backtest.py --check-baseline "$KEPT_DIR" \
@@ -369,6 +394,9 @@ jobs:
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
               chown -R 65534:65534 "$DEVELOPER_HOME"
               mkdir -p /work/repo /out/knowledge /out/index
+              # Git's own upload-pack refuses a repo another user owns unless the
+              # global setting allows it; -c on the command does not reach it.
+              git config --global --add safe.directory "*"
               git -c safe.directory="*" -C /work/repo init -q
               git -c safe.directory="*" -C /work/repo fetch -q --no-tags --update-shallow /root/target "$BASE"
               git -c safe.directory="*" -C /work/repo update-ref refs/heads/main "$BASE"
@@ -539,6 +567,9 @@ jobs:
           BASELINE_RUN: ${{ inputs.baseline_run }}
         run: |
           set -eu
+          case "$BASELINE_RUN" in
+            *[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
+          esac
           parts="$RUNNER_TEMP/parts"
           out="$RUNNER_TEMP/knowledge-backtest"
           mkdir -p "$parts" "$out"

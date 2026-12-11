@@ -69,20 +69,30 @@ CASES = {
         "BudgetTests.test_the_limit_is_split_after_the_build_reserve",
         "BudgetTests.test_a_limit_over_15_or_not_above_the_reserve_is_refused",
         "BudgetTests.test_the_build_must_stay_in_its_reserve",
+        "WorkflowTests.test_the_plan_summary_states_how_the_limit_works",
+        "UsageTests.test_cache_parts_are_priced_when_given_and_all_input_at_list_otherwise",
     ],
     "KBT-14": [
         "RunTests.test_the_limit_stops_before_a_case_that_could_pass_it",
         "RunTests.test_the_limit_fails_closed_when_a_cost_cannot_be_estimated",
         "RunTests.test_a_run_with_no_limit_is_refused",
+        "RunTests.test_the_first_case_is_assumed_to_cost_fifty_cents_and_the_margin_is_25_percent",
+        "UsageTests.test_requests_that_did_not_report_tokens_make_the_usage_unreadable",
     ],
     "KBT-15": [
         "BaselineTests.test_a_matching_complete_baseline_is_accepted",
         "BaselineTests.test_any_differing_field_refuses_the_baseline",
         "BaselineTests.test_an_incomplete_baseline_is_refused",
+        "BaselineTests.test_the_kept_run_must_be_the_named_run_and_the_same_work",
+        "BaselineTests.test_the_timeout_in_the_key_is_the_one_the_run_used",
+        "BaselineTests.test_earlier_paid_runs_on_the_same_cases_are_listed",
+        "WorkflowTests.test_the_kept_run_must_be_this_workflow_by_hand_on_this_commit_and_repo",
+        "WorkflowTests.test_the_report_job_revalidates_the_baseline_run",
     ],
     "KBT-16": [
         "RunTests.test_the_with_condition_needs_both_flags_and_a_working_server",
         "RunTests.test_an_index_built_at_another_commit_is_refused",
+        "WorkflowTests.test_the_plan_job_proves_the_index_options_before_any_paid_job",
     ],
     "KBT-17": ["RunTests.test_no_secret_like_environment_variable_reaches_the_command"],
     "KBT-18": ["WorkflowTests.test_it_starts_only_by_hand_with_the_inputs"],
@@ -95,6 +105,7 @@ CASES = {
         "WorkflowTests.test_the_target_repo_is_cloned_outside_the_workspace_with_full_blobs",
         "WorkflowTests.test_the_without_run_is_kept_for_90_days_and_can_be_reused",
         "WorkflowTests.test_the_spending_limit_is_planned_before_the_first_paid_step",
+        "WorkflowTests.test_git_is_told_the_runner_owned_clone_is_safe_before_the_build_fetch",
     ],
     "KBT-22": [
         "ReportTests.test_the_report_names_the_baseline_run_and_earlier_paid_runs",
@@ -495,6 +506,37 @@ def cohort(condition, f1s, tokens=1000, **extra):
     return [run_record(i, condition, f, tokens, **extra) for i, f in enumerate(f1s)]
 
 
+class UsageTests(unittest.TestCase):
+    TABLE = (
+        "Your usage for today and this month\n\n"
+        "Model  Period      Input tokens  Output tokens  Estimated cost\n"
+        "m      Today                 10              1  n/a\n"
+        "       This month            10              1  n/a\n"
+    )
+
+    def test_requests_that_did_not_report_tokens_make_the_usage_unreadable(self):
+        self.assertEqual(kb.parse_usage(self.TABLE), {"m": (10, 1)})
+        note = "m: 2 requests didn't report tokens, so its totals may be low."
+        with self.assertRaises(kb.UsageUnavailable):
+            kb.parse_usage(self.TABLE + "\n" + note)
+        with self.assertRaises(kb.UsageUnavailable):
+            kb.parse_usage(
+                self.TABLE
+                + "\nm: 1 request didn't report tokens, so its totals may be low."
+            )
+
+    def test_cache_parts_are_priced_when_given_and_all_input_at_list_otherwise(self):
+        with TemporaryDirectory() as tmp:
+            prices = BudgetTests().prices(tmp, "1000000", "0")
+            self.assertEqual(prices.cost("claude-test", 1000, 0), Decimal(1000))
+            # 400 plain, 200 written (x1.25), 400 read (x0.1) of 1,000.
+            self.assertEqual(
+                prices.cost("claude-test", 1000, 0, cache_write=200, cache_read=400),
+                Decimal(400 + 250 + 40),
+            )
+            self.assertIsNone(prices.cost("claude-test", 100, 0, cache_write=200))
+
+
 class PassMarkTests(unittest.TestCase):
     def test_fewer_tokens_at_a_score_that_is_no_worse_passes(self):
         passed, text = kb.pass_mark(
@@ -861,6 +903,23 @@ class RunTests(unittest.TestCase):
         self.assertIn("No verdict: the spending limit stopped the run.", report)
         self.assertNotIn("Pass:", report)
 
+    def test_the_first_case_is_assumed_to_cost_fifty_cents_and_the_margin_is_25_percent(
+        self,
+    ):
+        # The first case needs 1.25 x $0.50 = $0.625 of room.
+        r = self.rehearse(tokens="1000000,0", max_cost="0.6")
+        r.run()
+        self.assertEqual(r.results["runs"], [])
+        self.assertIn("Stopped before PR #7", r.results["stopped"])
+        self.assertIn("25% over the dearest case", r.results["stopped"])
+        # $4.5 is exactly enough to start a second case after a $2 first one.
+        r = self.rehearse(tokens="1000000,0", max_cost="4.5")
+        r.run()
+        self.assertEqual({x["pr"] for x in r.results["runs"]}, {7, 6})
+        r = self.rehearse(tokens="1000000,0", max_cost="4.49")
+        r.run()
+        self.assertEqual({x["pr"] for x in r.results["runs"]}, {7})
+
     def test_the_limit_reached_exactly_also_stops(self):
         r = self.rehearse(tokens="1000000,0", max_cost="2")
         r.run()
@@ -1038,18 +1097,16 @@ class BudgetTests(unittest.TestCase):
             plan = kb.plan_budget("15", False, prices, "claude-test")
             self.assertEqual(plan["job_share"], "7.00")
             self.assertEqual(plan["conditions"], ["with", "without"])
-            self.assertEqual(plan["build_reserve"], "1")
+            self.assertEqual(plan["build_reserve"], "0.50")
             # 20 cases x (250,000 in, 3,000 out) at $1 / $5 per million, twice, plus the reserve.
             self.assertEqual(plan["expected_per_condition"], "5.30")
-            self.assertEqual(plan["expected_cost"], "11.60")
+            self.assertEqual(plan["expected_cost"], "11.10")
             reused = kb.plan_budget("15", True, prices, "claude-test")
-            self.assertEqual(reused["job_share"], "14.00")
+            self.assertEqual(reused["job_share"], "14.50")
             self.assertEqual(reused["conditions"], ["with"])
-            self.assertEqual(reused["expected_cost"], "6.30")
+            self.assertEqual(reused["expected_cost"], "5.80")
             odd = kb.plan_budget("12.35", False, prices, "claude-test")
-            self.assertEqual(
-                odd["job_share"], "5.67"
-            )  # rounded down: 2 x 5.67 + 1 <= 12.35
+            self.assertEqual(odd["job_share"], "5.50")  # rounded down to 50 cents
 
     def test_a_limit_over_15_or_not_above_the_reserve_is_refused(self):
         with TemporaryDirectory() as tmp:
@@ -1162,6 +1219,10 @@ class BaselineTests(unittest.TestCase):
             "stopped": None,
             "case_count": len(self.cases),
             "runs": runs,
+            "model": "claude-test",
+            "cases_sha256": kb.file_sha256(self.cases_file),
+            "base_commit": kb.read_cases(self.cases_file)["base_commit"],
+            "timeout": 300,
             **results,
         }
         (self.kept / "results.json").write_text(json.dumps(document))
@@ -1242,6 +1303,29 @@ class BaselineTests(unittest.TestCase):
             with self.assertRaises(kb.BacktestError):
                 kb.check_baseline(self.options())
 
+    def test_the_kept_run_must_be_the_named_run_and_the_same_work(self):
+        self.keep()
+        with self.assertRaises(kb.BacktestError):  # another run's key
+            kb.check_baseline(self.options(baseline_run="124"))
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options(baseline_run=None))
+        for field, value in (
+            ("model", "claude-other"),
+            ("cases_sha256", "0" * 64),
+            ("base_commit", "f" * 40),
+            ("timeout", 60),
+        ):
+            self.keep(**{field: value})
+            with self.assertRaises(kb.BacktestError, msg=field):
+                kb.check_baseline(self.options())
+
+    def test_the_timeout_in_the_key_is_the_one_the_run_used(self):
+        self.keep(timeout=120)
+        saved = json.loads((self.kept / "baseline-key.json").read_text())
+        self.assertEqual(saved["key"]["per_case_timeout"], 120)
+        with self.assertRaises(kb.BacktestError):  # this run would use 300
+            kb.check_baseline(self.options())
+
     def test_a_missing_key_or_results_is_refused(self):
         with self.assertRaises(kb.BacktestError):
             kb.check_baseline(self.options())
@@ -1261,7 +1345,9 @@ class BaselineTests(unittest.TestCase):
                 json.dumps({"key": {"cases_sha256": cases_sha}, "run_id": run_id})
             )
             keys.append(path)
-        keys.append(self.root / "missing.json")
+        odd = self.root / "odd.json"
+        odd.write_text(json.dumps({"key": {"cases_sha256": sha}, "run_id": "abc"}))
+        keys += [odd, self.root / "missing.json"]
         self.assertEqual(kb.earlier_runs(keys, sha, "123"), ["5", "9"])
 
 
@@ -1309,7 +1395,7 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn("## Per case", text)
         self.assertIn("Pass: the knowledge base used 66.7% fewer input tokens", text)
-        self.assertIn("prompt tokens, which include cached input", text)
+        self.assertIn("agentgateway v1.6.0", text)
 
     def test_a_failing_pass_mark_is_reported(self):
         text = kb.build_report(
@@ -1557,6 +1643,64 @@ class WorkflowTests(unittest.TestCase):
         # The cases are chosen from Git only.
         self.assertIn("select_backtest_cases", job)
         self.assertNotIn("pull-requests", self.TEXT)
+
+    def test_git_is_told_the_runner_owned_clone_is_safe_before_the_build_fetch(self):
+        build = (
+            self.job("backtest")
+            .split("- name: Build the knowledge base")[1]
+            .split("      - name:")[0]
+        )
+        trust = 'git config --global --add safe.directory "*"'
+        self.assertIn(trust, build)
+        self.assertLess(build.index(trust), build.index(" fetch -q"))
+
+    def test_the_plan_job_proves_the_index_options_before_any_paid_job(self):
+        plan = self.job("plan")
+        check = plan.split("- name: Check the CLI offers the index options")[1].split(
+            "      - name:"
+        )[0]
+        for text in ("code --help", "knowledge build --help", "knowledge serve --help"):
+            self.assertIn(text, check)
+        self.assertIn("--knowledge", check)
+        self.assertIn("--index", check)
+        self.assertIn("exit 1", check)
+        self.assertLess(
+            plan.index("Check the CLI offers"), plan.index("Check the inputs and plan")
+        )
+        self.assertNotIn("secrets.", plan)
+        # Both case jobs (with and without) wait for it.
+        self.assertIn("needs: plan", self.job("backtest"))
+
+    def test_the_kept_run_must_be_this_workflow_by_hand_on_this_commit_and_repo(self):
+        fetch = (
+            self.job("backtest")
+            .split("- name: Fetch the kept run")[1]
+            .split("      - name:")[0]
+        )
+        self.assertIn('actions/runs/$BASELINE_RUN"', fetch)
+        for text in (
+            "workflow_dispatch",
+            '.head_sha)" = "$GITHUB_SHA"',
+            "head_repository.full_name",
+            ".github/workflows/knowledge-backtest.yml",
+        ):
+            self.assertIn(text, fetch)
+        self.assertLess(fetch.index("actions/runs"), fetch.index("gh run download"))
+        self.assertLess(fetch.index("gh run download"), fetch.index("--check-baseline"))
+
+    def test_the_report_job_revalidates_the_baseline_run(self):
+        report = self.job("report")
+        self.assertIn("baseline_run is a run ID: digits only", report)
+        self.assertLess(report.index("digits only"), report.index("gh run download"))
+
+    def test_the_plan_summary_states_how_the_limit_works(self):
+        plan = self.job("plan")
+        for text in (
+            "enforced before each case with a 25% margin over the dearest case",
+            "a case cannot be stopped mid-run",
+            "the unused build reserve is the remaining margin under",
+        ):
+            self.assertIn(text, plan)
 
     def test_the_build_gets_only_the_base_ancestry_and_cases_get_the_full_clone(self):
         build = (
