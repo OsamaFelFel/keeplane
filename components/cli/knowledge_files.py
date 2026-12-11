@@ -162,3 +162,15 @@ class Files:
             pass
         finally:
             os.close(fd)
+
+
+def read_regular(path, limit=8 * 1024 * 1024):
+    """The text of one regular file by its path, never through a link; None otherwise."""
+    try:
+        handle = os.open(str(path), os.O_RDONLY | NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(handle, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            return None
+        return stream.read(limit).decode("utf-8", "replace")

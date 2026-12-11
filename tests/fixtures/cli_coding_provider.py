@@ -16,6 +16,8 @@ class Handler(BaseHTTPRequestHandler):
     # Text that must reach the model as written, and text that must never reach it.
     literal_instruction = None
     forbidden_text = ()
+    # The runtime's own one-turn token: it must never reach the model either.
+    relay_token = None
     turn_scoped = False
     call_prefix = "call_"
     stream_options: ClassVar[list] = []
@@ -53,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.literal_instruction:
                 assert self.literal_instruction in system
             serialized = json.dumps(body)
-            assert not any(text in serialized for text in self.forbidden_text)
+            assert not any(text in serialized for text in (*self.forbidden_text, *filter(None, [self.relay_token])))
             type(self).instruction_checks += 1
             type(self).instruction_children += int(child)
         messages = body["messages"]
@@ -119,6 +121,7 @@ def start(target, required_instruction=None, *, handler=Handler, turn_scoped=Fal
     Handler.forbidden_instruction = None
     Handler.literal_instruction = None
     Handler.forbidden_text = ()
+    Handler.relay_token = None
     Handler.turn_scoped = turn_scoped
     Handler.call_prefix = "call_"
     Handler.stream_options = []
