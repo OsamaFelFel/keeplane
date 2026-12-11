@@ -1,0 +1,5 @@
+{"file":"tools/client.py","key":"ORDERS_TOKEN","line":12,"part":"fetch","prefix":false,"role":"read"}
+{"file":"order-service/src/main/java/com/acme/order/OrderProperties.java","key":"orders","line":6,"part":"OrderProperties","prefix":true,"role":"read"}
+{"file":"order-service/src/main/resources/application.yml","key":"orders.expire.days","line":5,"part":"","prefix":false,"role":"defined"}
+{"file":"order-service/src/main/java/com/acme/order/OrderService.java","key":"orders.expire.days","line":18,"part":"OrderService","prefix":false,"role":"read"}
+{"file":"order-service/src/main/resources/application.yml","key":"spring.datasource.url","line":2,"part":"","prefix":false,"role":"defined"}

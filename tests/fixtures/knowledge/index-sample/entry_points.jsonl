@@ -1,0 +1,6 @@
+{"declared_in":"pyproject.toml","file":"tools/sync.py","handler":"main","kind":"console_script","line":21,"name":"orders-sync"}
+{"declared_in":"","file":"order-service/src/main/java/com/acme/order/OrderController.java","handler":"OrderController.get","kind":"http","line":30,"name":"GET /orders/{id}"}
+{"declared_in":"","file":"order-service/src/main/java/com/acme/order/OrderController.java","handler":"OrderController.create","kind":"http","line":22,"name":"POST /orders"}
+{"declared_in":"","file":"order-service/src/main/java/com/acme/order/OrderApplication.java","handler":"OrderApplication.main","kind":"main","line":9,"name":"OrderApplication"}
+{"declared_in":"","file":"order-service/src/main/java/com/acme/order/OrderService.java","handler":"OrderService.expire","kind":"scheduled","line":44,"name":"fixedRate=60000"}
+{"declared_in":"order-service/src/main/webapp/WEB-INF/web.xml","file":"order-service/src/main/java/com/acme/order/LegacyServlet.java","handler":"LegacyServlet","kind":"servlet","line":7,"name":"/legacy/*"}
