@@ -101,8 +101,6 @@ def xml_facts(text):
                 tables.append(
                     {"table": table, "line": line, "part": ident, "access": access}
                 )
-            if buffers and parts:
-                buffers[-1][2].extend(parts)
         text = "".join(top[2].get("\0text", [])).strip()
         parent = stack[-1][0].split(":")[-1] if stack else ""
         if parent == "servlet" and local in ("servlet-name", "servlet-class"):
@@ -131,11 +129,13 @@ def xml_facts(text):
     for entry in pattern_of.values():
         if "servlet-class" in entry:
             by_name[entry.get("servlet-name", "")] = entry
+    mapped = set()
     for entry in pattern_of.values():
         if "mapping" in entry:
             target = by_name.get(entry["mapping"].get("name", ""))
             if target:
                 for pattern in entry["patterns"]:
+                    mapped.add(target["servlet-class"])
                     servlets.append(
                         {
                             "class": target["servlet-class"],
@@ -144,7 +144,7 @@ def xml_facts(text):
                         }
                     )
     for name_, target in by_name.items():
-        if not any(s["class"] == target["servlet-class"] for s in servlets):
+        if target["servlet-class"] not in mapped:
             servlets.append(
                 {
                     "class": target["servlet-class"],
@@ -179,9 +179,30 @@ def properties_keys(text):
     return keys
 
 
-YAML_KEY = re.compile(
-    r"""^(?:"([^"]+)"|'([^']+)'|([^\s:#'"\[\]{}][^:#]*?))\s*:(?:\s+(.*))?$"""
-)
+def yaml_key(text):
+    """(key, value) of a ``key: value`` line, or None; one pass, no backtracking."""
+    if not text or text[0] in "#[]{}":
+        return None
+    if text[0] in "\"'":
+        end = text.find(text[0], 1)
+        if end < 0:
+            return None
+        rest = text[end + 1 :].lstrip()
+        if not rest.startswith(":"):
+            return None
+        after = rest[1:]
+        if after and not after[0].isspace():
+            return None
+        return text[1:end], after.strip()
+    at = text.find(":")
+    while at >= 0:
+        if at + 1 == len(text) or text[at + 1].isspace():
+            key = text[:at].strip()
+            if not key or "#" in key:
+                return None
+            return key, text[at + 1 :].strip()
+        at = text.find(":", at + 1)
+    return None
 
 
 def yaml_keys(text):
@@ -213,11 +234,10 @@ def yaml_keys(text):
             indent += len(stripped) - len(content)
             stripped = content
             stack.append([indent - 1, base, 0])
-        match = YAML_KEY.match(stripped)
-        if not match:
+        found = yaml_key(stripped)
+        if not found:
             continue
-        key = (match.group(1) or match.group(2) or match.group(3)).strip()
-        value = (match.group(4) or "").strip()
+        key, value = found
         while stack and stack[-1][0] >= indent:
             stack.pop()
         path = (stack[-1][1] + "." if stack else "") + key
@@ -229,9 +249,9 @@ def yaml_keys(text):
     return keys
 
 
-PATHLIKE = re.compile(r"[\w.@+-]+(?:/[\w.@+-]+)+")
-DOTTED = re.compile(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\b")
-HYPHEN = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+\b")
+PATHLIKE = re.compile(r"(?<![\w.@+-])[\w.@+-]+(?:/[\w.@+-]+)+")
+DOTTED = re.compile(r"(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+(?!\w)")
+HYPHEN = re.compile(r"(?<![\w-])[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+(?![\w-])")
 
 
 def doc_facts(text):

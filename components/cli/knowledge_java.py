@@ -30,8 +30,8 @@ TOKEN = re.compile(
   | (?P<lc>//[^\n]*)
   | (?P<bc>/\*.*?(?:\*/|\Z))
   | (?P<tb>\"\"\".*?(?:\"\"\"|\Z))
-  | (?P<str>"(?:\\.|[^"\\\n])*")
-  | (?P<chr>'(?:\\.|[^'\\\n])+')
+  | (?P<str>"(?:\\.|[^"\\\n])*(?:"|(?=\n)|\Z))
+  | (?P<chr>'(?:\\.|[^'\\\n])*(?:'|(?=\n)|\Z))
   | (?P<id>[^\W\d][\w$]*)
   | (?P<num>\d[\w.]*)
   | (?P<p>::|->|\.\.\.|.)
@@ -67,6 +67,7 @@ LISTENERS = {
     "EventListener": "message",
 }
 MAX_REFS = 4000
+MAX_TYPE_DEPTH = 32
 READ_CALLS = ("getenv", "getProperty", "getRequiredProperty")
 PLACEHOLDER = re.compile(r"\$\{([^}:#]+)(?::[^}]*)?\}")
 
@@ -85,7 +86,10 @@ def tokens(text):
             out.append(("s", value[3:-3], line))
             line += value.count("\n")
         elif kind == "str":
-            out.append(("s", value[1:-1], line))
+            closed = (
+                len(value) > 1 and value.endswith('"') and not value.endswith('\\"')
+            )
+            out.append(("s", value[1:-1] if closed else value[1:], line))
         elif kind == "chr":
             pass
         elif kind == "id":
@@ -95,6 +99,18 @@ def tokens(text):
         else:
             out.append(("p", value, line))
     return out
+
+
+def pair_table(toks):
+    """{index of '(': index of its ')'} in one pass; an unclosed '(' has none."""
+    pair, stack = {}, []
+    for index, tok in enumerate(toks):
+        if tok[0] == "p":
+            if tok[1] == "(":
+                stack.append(index)
+            elif tok[1] == ")" and stack:
+                pair[stack.pop()] = index
+    return pair
 
 
 def string_value(raw):
@@ -195,6 +211,8 @@ def reference_ok(name):
 class Reader:
     def __init__(self, text):
         self.toks = tokens(text)
+        self.pair = pair_table(self.toks)
+        self.type_depth = 0
         self.facts = {
             "lang": "java",
             "status": "ok",
@@ -215,16 +233,29 @@ class Reader:
 
     # --- helpers -------------------------------------------------------
     def part(self):
-        for scope in reversed(self.scopes):
-            if scope["kind"] in ("method", "type"):
-                return scope["name"]
-        return ""
+        return self.scopes[-1]["pname"] if self.scopes else ""
 
-    def type_scope(self):
-        for scope in reversed(self.scopes):
-            if scope["kind"] == "type":
-                return scope
-        return None
+    def push(self, scope):
+        """Add a scope, remembering the nearest type and the nearest named part."""
+        parent = self.scopes[-1] if self.scopes else None
+        scope["tname"] = (
+            scope["name"]
+            if scope["kind"] == "type"
+            else (parent["tname"] if parent else "")
+        )
+        scope["pname"] = (
+            scope["name"]
+            if scope["kind"] in ("type", "method")
+            else (parent["pname"] if parent else "")
+        )
+        if scope["kind"] == "type":
+            self.type_depth += 1
+        self.scopes.append(scope)
+
+    def pop(self):
+        scope = self.scopes.pop()
+        if scope["kind"] == "type":
+            self.type_depth -= 1
 
     def ref(self, name, member, line, part=None):
         if len(self.facts["refs"]) >= MAX_REFS or not reference_ok(name):
@@ -335,12 +366,12 @@ class Reader:
         """toks[i] is class/interface/enum/record (or interface after '@'); handle it."""
         toks = self.toks
         j = i + 1
-        if j >= len(toks) or toks[j][0] != "i":
+        if j >= len(toks) or toks[j][0] != "i" or self.type_depth >= MAX_TYPE_DEPTH:
             return i + 1
         short = toks[j][1]
         line = toks[j][2]
-        outer = [s["name"] for s in self.scopes if s["kind"] == "type"]
-        name = (outer[-1] + "." + short) if outer else short
+        outer = self.scopes[-1]["tname"] if self.scopes else ""
+        name = (outer + "." + short) if outer else short
         # header up to '{'
         k = j + 1
         depth = 0
@@ -402,7 +433,7 @@ class Reader:
         if k < len(toks) and toks[k][1] == "{":
             self.depth += 1
             scope["depth"] = self.depth
-            self.scopes.append(scope)
+            self.push(scope)
             self.stmt_assign = False
             return k + 1
         return k + 1
@@ -411,15 +442,9 @@ class Reader:
         """toks[i] is an identifier followed by '(' directly in a type body."""
         toks = self.toks
         name = toks[i][1]
-        k, depth = i + 1, 0
-        while k < len(toks):
-            if toks[k][0] == "p" and toks[k][1] == "(":
-                depth += 1
-            elif toks[k][0] == "p" and toks[k][1] == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            k += 1
+        k = self.pair.get(i + 1)
+        if k is None:
+            return None
         end = k + 1
         tail = end
         while tail < len(toks) and not (
@@ -507,9 +532,7 @@ class Reader:
                     self.setting(prefix, note["line"], qualified, True)
         if toks[tail][1] == "{":
             self.depth += 1
-            self.scopes.append(
-                {"kind": "method", "name": qualified, "depth": self.depth}
-            )
+            self.push({"kind": "method", "name": qualified, "depth": self.depth})
             self.stmt_assign = False
             return tail + 1
         return tail + 1
@@ -524,14 +547,12 @@ class Reader:
             if kind == "p":
                 if value == "{":
                     self.depth += 1
-                    self.scopes.append(
-                        {"kind": "block", "name": "", "depth": self.depth}
-                    )
+                    self.push({"kind": "block", "name": "", "depth": self.depth})
                     self.pending = []
                     self.stmt_assign = False
                 elif value == "}":
                     while self.scopes and self.scopes[-1]["depth"] >= self.depth:
-                        self.scopes.pop()
+                        self.pop()
                     self.depth = max(0, self.depth - 1)
                     self.pending = []
                     self.stmt_assign = False

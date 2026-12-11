@@ -275,19 +275,18 @@ def python_facts(text):
             "settings": [],
         }
     visitor = Visitor()
-    # imports first (module level and nested) so a use before a late import still links
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
+    try:
+        # imports first (module level and nested) so a use before a late import still links
+        imports = [
+            n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
+        ]
+        for node in imports:
             visitor.visit(node)
-    saved = visitor.facts["imports"]
-    visitor.facts["imports"] = saved
-    skip = set(
-        map(
-            id,
-            (n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))),
-        )
-    )
-    for node in tree.body:
-        if id(node) not in skip:
-            visitor.visit(node)
+        skip = set(map(id, imports))
+        for node in tree.body:
+            if id(node) not in skip:
+                visitor.visit(node)
+    except (RecursionError, MemoryError):
+        # a file nested too deeply to walk: keep what was read
+        visitor.facts["status"] = "partial"
     return visitor.facts

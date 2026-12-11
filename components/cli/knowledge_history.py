@@ -23,8 +23,7 @@ SCAN_CAP = 30000  # commits read for each file's last change
 MAX_FILES = 50  # a commit touching more files says nothing about what goes together
 MIN_PAIR = 2
 PARTNERS = 25  # partners kept for each file
-MARK = "\x01"
-FORMAT = MARK + "%H %ct %s"
+FORMAT = "%x00%H%x00%ct%x00%s"
 
 
 def boundary(repo):
@@ -42,12 +41,14 @@ def boundary(repo):
 
 
 def read_log(repo, commit):
-    """[(commit, epoch, subject, [paths])], newest first."""
+    """[(commit, epoch, subject, [paths])], newest first.
+
+    ``-z`` separates every field with NUL, which neither a subject nor a path can
+    hold, so nothing in the repo can forge a commit boundary."""
     done = knowledge_map.git(
         repo,
-        "-c",
-        "core.quotepath=off",
         "log",
+        "-z",
         "--no-renames",
         "--name-only",
         "--format=" + FORMAT,
@@ -59,15 +60,20 @@ def read_log(repo, commit):
     )
     if done.returncode:
         raise knowledge_map.MapError("Git couldn't read this repo's history.")
-    text = done.stdout.decode("utf-8", "replace")
-    commits = []
-    for block in text.split(MARK)[1:]:
-        head, _, rest = block.partition("\n")
-        match = re.match(r"([0-9a-f]{40}|[0-9a-f]{64}) (\d+) ?(.*)", head)
-        if not match:
+    fields = done.stdout.decode("utf-8", "replace").split("\0")
+    commits, i = [], 0
+    while i < len(fields):
+        if fields[i] != "" or i + 3 >= len(fields):
+            i += 1
             continue
-        paths = [line for line in rest.split("\n") if line]
-        commits.append((match.group(1), int(match.group(2)), match.group(3), paths))
+        sha, epoch, subject = fields[i + 1 : i + 4]
+        i += 4
+        paths = []
+        while i < len(fields) and fields[i] != "":
+            paths.append(fields[i].lstrip("\n") if not paths else fields[i])
+            i += 1
+        if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha) and epoch.isdigit():
+            commits.append((sha, int(epoch), subject, [p for p in paths if p]))
     return commits
 
 

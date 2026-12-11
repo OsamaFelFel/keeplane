@@ -10,6 +10,7 @@ builds of one commit write identical files.
 """
 
 import json
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -88,7 +89,12 @@ def parse(lang, text, path):
     return json.loads(json.dumps(facts))
 
 
+LAST_EPOCH = 253402300799  # 9999-12-31T23:59:59Z
+
+
 def timestamp(epoch):
+    """An ISO date in UTC; a time Git allows but a date can't hold is clamped."""
+    epoch = max(0, min(int(epoch), LAST_EPOCH))
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -99,6 +105,245 @@ def is_test_named(path):
 
 def is_test_file(path):
     return ki.is_test_path(path) or is_test_named(path)
+
+
+def cache_lang(path, lang):
+    """What a file's facts depend on besides its content: its language and, for the
+    build configuration files, which one it is."""
+    return "pyconfig-" + PurePosixPath(path).name if lang == "pyconfig" else lang
+
+
+def cache_file(version, blob, key):
+    return "blobs/%s/%s-%s.json" % (version, blob, key)
+
+
+def _list(value):
+    return isinstance(value, list)
+
+
+SHAPES = {
+    "java": {
+        "package": lambda v: isinstance(v, str),
+        "imports": lambda v: (
+            _list(v)
+            and all(
+                _list(r)
+                and len(r) == 2
+                and isinstance(r[0], str)
+                and isinstance(r[1], int)
+                for r in v
+            )
+        ),
+        "types": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("name"), str)
+                and isinstance(r.get("line"), int)
+                and r.get("kind") in ("type", "method")
+                for r in v
+            )
+        ),
+        "refs": lambda v: (
+            _list(v)
+            and all(
+                _list(r)
+                and len(r) == 4
+                and all(isinstance(x, str) for x in r[:3])
+                and isinstance(r[3], int)
+                for r in v
+            )
+        ),
+        "entries": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("kind"), str)
+                and isinstance(r.get("name"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("handler"), str)
+                for r in v
+            )
+        ),
+        "tables": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("table"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("part"), str)
+                and r.get("access") in ki.ACCESS
+                for r in v
+            )
+        ),
+        "settings": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("key"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("part"), str)
+                and isinstance(r.get("prefix"), bool)
+                for r in v
+            )
+        ),
+        "consts": lambda v: (
+            _list(v)
+            and all(
+                _list(r) and len(r) == 2 and all(isinstance(x, str) for x in r)
+                for r in v
+            )
+        ),
+    },
+    "python": {
+        "imports": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("module"), str)
+                and isinstance(r.get("name"), str)
+                and isinstance(r.get("asname"), str)
+                and isinstance(r.get("level"), int)
+                and isinstance(r.get("line"), int)
+                for r in v
+            )
+        ),
+        "defs": lambda v: (
+            isinstance(v, dict) and all(isinstance(x, int) for x in v.values())
+        ),
+        "refs": lambda v: (
+            _list(v)
+            and all(
+                _list(r)
+                and len(r) == 3
+                and isinstance(r[0], str)
+                and _list(r[1])
+                and r[1]
+                and all(isinstance(x, str) for x in r[1])
+                and isinstance(r[2], int)
+                for r in v
+            )
+        ),
+        "entries": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("kind"), str)
+                and isinstance(r.get("name"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("handler"), str)
+                for r in v
+            )
+        ),
+        "tables": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("table"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("part"), str)
+                and r.get("access") in ki.ACCESS
+                for r in v
+            )
+        ),
+        "settings": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("key"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("part"), str)
+                and isinstance(r.get("prefix"), bool)
+                for r in v
+            )
+        ),
+    },
+    "xml": {
+        "classes": lambda v: (
+            _list(v)
+            and all(
+                _list(r)
+                and len(r) == 3
+                and isinstance(r[0], str)
+                and isinstance(r[1], int)
+                and isinstance(r[2], str)
+                for r in v
+            )
+        ),
+        "tables": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("table"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("part"), str)
+                and r.get("access") in ki.ACCESS
+                for r in v
+            )
+        ),
+        "servlets": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("class"), str)
+                and isinstance(r.get("name"), str)
+                and isinstance(r.get("line"), int)
+                for r in v
+            )
+        ),
+    },
+    "props": {
+        "keys": lambda v: (
+            _list(v)
+            and all(
+                _list(r)
+                and len(r) == 2
+                and isinstance(r[0], str)
+                and isinstance(r[1], int)
+                for r in v
+            )
+        )
+    },
+    "yaml": {
+        "keys": lambda v: (
+            _list(v)
+            and all(
+                _list(r)
+                and len(r) == 2
+                and isinstance(r[0], str)
+                and isinstance(r[1], int)
+                for r in v
+            )
+        )
+    },
+    "doc": {"tokens": lambda v: _list(v) and all(isinstance(x, str) for x in v)},
+    "pyconfig": {
+        "scripts": lambda v: (
+            _list(v)
+            and all(
+                _list(r)
+                and len(r) == 4
+                and all(isinstance(x, str) for x in r[:3])
+                and isinstance(r[3], int)
+                for r in v
+            )
+        )
+    },
+}
+
+
+def valid_facts(lang, found):
+    """Whether a cached entry has the shape ``parse`` makes (anything else is parsed
+    again: the cache folder is only a file on disk)."""
+    if not isinstance(found, dict) or found.get("lang") != lang:
+        return False
+    if "skip" in found:
+        return found["skip"] in ("secret", "binary")
+    if found.get("status") not in ("ok", "partial"):
+        return False
+    return all(
+        name in found and check(found[name]) for name, check in SHAPES[lang].items()
+    )
 
 
 def collect(repo, rows, cache, version, parse_log):
@@ -113,50 +358,51 @@ def collect(repo, rows, cache, version, parse_log):
         elif size > knowledge_map.MAX_FILE_BYTES:
             facts[path] = {"skip": "large"}
         else:
-            text = cache.read("blobs/%s/%s.json" % (version, blob))
+            key = cache_lang(path, lang)
+            text = cache.read(cache_file(version, blob, key))
             found = None
             if text:
                 try:
                     found = json.loads(text)
                 except ValueError:
                     found = None
-            if isinstance(found, dict) and found.get("lang") == lang:
+            if valid_facts(lang, found):
                 facts[path] = found
             else:
-                missing.append((path, blob, size, lang))
-    parsed = {}
+                missing.append((path, blob, size, lang, key))
     by_blob = {}
     for item in missing:
-        by_blob.setdefault(item[1], []).append(item)
+        by_blob.setdefault(item[1], {}).setdefault(item[4], []).append(item)
     ids = sorted(by_blob)
     for start in range(0, len(ids), CHUNK):
         chunk = ids[start : start + CHUNK]
         data = knowledge_map.blobs(repo, chunk)
         for blob in chunk:
-            path, _, size, lang = by_blob[blob][0]
-            loaded = knowledge_map.load(path, blob, size, data.get(blob))
-            if loaded.status == knowledge_map.READ:
-                parsed[blob] = parse(lang, loaded.text, path)
-                if parse_log is not None:
-                    parse_log.append(path)
-                cache.write(
-                    "blobs/%s/%s.json" % (version, blob),
-                    json.dumps(parsed[blob], sort_keys=True),
-                )
-            else:
-                reason = {
-                    knowledge_map.SECRET: "secret",
-                    knowledge_map.BINARY: "binary",
-                    knowledge_map.LARGE: "large",
-                }.get(loaded.status, "unavailable")
-                parsed[blob] = {"lang": lang, "skip": reason}
-                if reason in ("secret", "binary"):
+            for key, group in sorted(by_blob[blob].items()):
+                path, _, size, lang, _ = group[0]
+                loaded = knowledge_map.load(path, blob, size, data.get(blob))
+                if loaded.status == knowledge_map.READ:
+                    result = parse(lang, loaded.text, path)
+                    if parse_log is not None:
+                        parse_log.append(path)
                     cache.write(
-                        "blobs/%s/%s.json" % (version, blob),
-                        json.dumps(parsed[blob], sort_keys=True),
+                        cache_file(version, blob, key),
+                        json.dumps(result, sort_keys=True),
                     )
-            for item in by_blob[blob]:
-                facts[item[0]] = parsed[blob]
+                else:
+                    reason = {
+                        knowledge_map.SECRET: "secret",
+                        knowledge_map.BINARY: "binary",
+                        knowledge_map.LARGE: "large",
+                    }.get(loaded.status, "unavailable")
+                    result = {"lang": lang, "skip": reason}
+                    if reason in ("secret", "binary"):
+                        cache.write(
+                            cache_file(version, blob, key),
+                            json.dumps(result, sort_keys=True),
+                        )
+                for item in group:
+                    facts[item[0]] = result
     return facts
 
 
@@ -168,6 +414,7 @@ class Assembly:
         self.facts = facts
         self.records = {kind: [] for kind in ki.KINDS}
         self.uses_seen = set()
+        self._of = {}
         self.last, self.pairs = history
 
     def good(self, path):
@@ -175,7 +422,11 @@ class Assembly:
         return found if found and "skip" not in found else None
 
     def of(self, lang):
-        return sorted(p for p, f in self.files.items() if f == lang and self.good(p))
+        if lang not in self._of:
+            self._of[lang] = sorted(
+                p for p, f in self.files.items() if f == lang and self.good(p)
+            )
+        return self._of[lang]
 
     def add_use(self, path, part, target, to_part, line):
         if not target or target == path:
@@ -212,6 +463,10 @@ class Assembly:
                 owner, _, name = key.rpartition(".")
                 pair = (owner.split(".")[-1], name)
                 constants[pair] = value if constants.get(pair, value) == value else None
+        by_name = {}
+        for (owner, name), value in constants.items():
+            if value is not None:
+                by_name.setdefault(name, []).append((owner, value))
         self.fqns, self.simple = fqns, simple
 
         def fill(text, path):
@@ -511,11 +766,11 @@ class Assembly:
         if name.endswith(".py"):
             stem = name[:-3]
             base = stem[5:] if stem.startswith("test_") else stem[:-5]
-            found = [
-                p
-                for p in self.of("python")
-                if PurePosixPath(p).stem == base and not is_test_file(p)
-            ]
+            if not hasattr(self, "_stems"):
+                self._stems = {}
+                for p in self.of("python"):
+                    self._stems.setdefault(PurePosixPath(p).stem, []).append(p)
+            found = [p for p in self._stems.get(base, ()) if not is_test_file(p)]
             here = path.split("/")[:-1]
 
             def shared(p):
@@ -629,6 +884,16 @@ class Assembly:
                 )
 
 
+def git_folder(repo):
+    """The clone's Git folder: where the index lives, so a link on the way to it, inside
+    that folder, is refused."""
+    done = knowledge_map.git(repo, "rev-parse", "--git-common-dir")
+    folder = Path(done.stdout.decode("utf-8", "replace").strip() or ".git")
+    if not folder.is_absolute():
+        folder = Path(repo) / folder
+    return Path(os.path.realpath(str(folder)))
+
+
 def build(repo, commit="HEAD", out_dir=None, parse_log=None):
     """Build the index of ``commit`` into ``out_dir`` and return the manifest."""
     repo = str(repo)
@@ -638,7 +903,10 @@ def build(repo, commit="HEAD", out_dir=None, parse_log=None):
     )
     tree = tree.stdout.decode().strip()
     out_dir = Path(out_dir) if out_dir else ki.default_index_dir(repo)
-    cache = knowledge_files.Files(out_dir)
+    try:
+        cache = knowledge_files.Files(out_dir, repo=git_folder(repo))
+    except knowledge_files.UnsafeFolder as error:
+        raise knowledge_map.MapError(str(error)) from None
     found, skipped = knowledge_map.tracked(repo, sha)
     files, rows, odd = {}, [], 0
     for path, blob, size in found:
@@ -687,7 +955,10 @@ def build(repo, commit="HEAD", out_dir=None, parse_log=None):
         },
         "skipped_paths": skipped + odd,
     }
-    return ki.write_index(out_dir, manifest, assembly.records)
+    try:
+        return ki.write_index(out_dir, manifest, assembly.records)
+    except knowledge_files.UnsafeFolder as error:
+        raise knowledge_map.MapError(str(error)) from None
 
 
 def timed(repo, commit="HEAD", out_dir=None):

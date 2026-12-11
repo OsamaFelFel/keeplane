@@ -686,3 +686,276 @@ def test_not_a_commit_is_refused(repo, tmp_path):
     with pytest.raises(knowledge_map.MapError):
         ki.build_index(repo, "nosuchref", tmp_path / "o")
     assert not (tmp_path / "o").exists() or not list((tmp_path / "o").glob("*.jsonl"))
+
+
+# --- KI-19 to KI-26 hostile and odd input (review findings) ---------------------------
+
+
+def test_one_empty_blob_in_every_language(tmp_path):
+    """KI-19"""
+    root = tmp_path / "empty"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    names = [
+        "pkg/__init__.py",
+        "docs/a.md",
+        "conf/a.yaml",
+        "conf/a.properties",
+        "src/A.java",
+        "src/a.xml",
+        "pyproject.toml",
+        "setup.cfg",
+    ]
+    commit(root, {name: "" for name in names}, "empties", 0)
+    out = tmp_path / "out"
+    parsed = []
+    manifest = build.build(root, "HEAD", out, parsed)
+    assert sorted(parsed) == sorted(names)
+    coverage = manifest["coverage"]
+    assert coverage["python"]["files"] == 1 and coverage["doc"]["files"] == 1
+    assert coverage["pyconfig"]["files"] == 2 and coverage["pyconfig"]["parsed"] == 2
+    assert ki.validate_index(out) == []
+    again = []
+    build.build(root, "HEAD", out, again)
+    assert again == []
+
+
+HOSTILE = {
+    "python deep sum": ("a.py", "x = " + "+".join(["1"] * 3000) + "\n"),
+    "python call chain": ("a.py", "x = f" + "()" * 3000 + "\n"),
+    "python minus": ("a.py", "x = " + "-" * 3000 + "1\n"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(HOSTILE))
+def test_python_too_deep_to_walk_is_partial(tmp_path, name):
+    """KI-20"""
+    path, text = HOSTILE[name]
+    root = tmp_path / "deep"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    commit(root, {path: text, "ok.py": "def f():\n    pass\n"}, "deep", 0)
+    manifest = build.build(root, "HEAD", tmp_path / "out")
+    python = manifest["coverage"]["python"]
+    assert python["files"] == 2 and python["parsed"] >= 1
+    assert ki.validate_index(tmp_path / "out") == []
+
+
+def timing_cases():
+    cap = 200 * 1024
+    java = "java"
+    return {
+        "java unclosed calls": (java, "a( " * (cap // 3)),
+        "java unclosed annotations": (java, "@A( " * (cap // 4)),
+        "java quotes": (java, '\\"' * (cap // 2)),
+        "java apostrophes": (java, "\\'" * (cap // 2)),
+        "java nested classes": (java, "class A {" * (cap // 9)),
+        "java nested blocks": (java, "{ class A " * (cap // 10)),
+        "java class words": (java, "class A " * (cap // 8)),
+        "java generics": (java, "class A <" * (cap // 8)),
+        "java methods": (java, "class A { " + "void m(int a) {} " * (cap // 17) + "}"),
+        "java annotations": (java, "class A { " + "@B(c=1) " * (cap // 8)),
+        "java long string": (java, 'String s = "' + "select from " * (cap // 12)),
+        "python deep": ("python", "x = " + "+".join(["1"] * 60000)),
+        "python calls": ("python", "x = f" + "()" * (cap // 2)),
+        "python strings": (
+            "python",
+            "x = '''" + "select a from b " * (cap // 16) + "'''",
+        ),
+        "python attributes": ("python", "import a\nx = a" + ".b" * (cap // 2)),
+        "doc one word": ("doc", "a" * cap),
+        "doc slashes": ("doc", "a/" * (cap // 2)),
+        "doc dots": ("doc", "a." * (cap // 2)),
+        "doc hyphens": ("doc", "a-" * (cap // 2)),
+        "doc dots and digits": ("doc", "a.1" * (cap // 3)),
+        "yaml spaces": ("yaml", "a" + " " * (cap // 2) + "b\n"),
+        "yaml colons": ("yaml", "a:b" * (cap // 3) + "\n"),
+        "yaml many lines": ("yaml", "- a: 1\n" * (cap // 7)),
+        "yaml deep": ("yaml", "".join(" " * n + "a:\n" for n in range(0, 600, 2)) * 5),
+        "properties": ("props", "a" * cap),
+        "properties continued": ("props", "a=\\\n" * (cap // 3)),
+        "xml deep": ("xml", "<a>" * (cap // 3)),
+        "xml nested statements": ("xml", "<mapper>" + "<select>from a " * 5000),
+        "xml servlets": (
+            "xml",
+            "<web-app>"
+            + "<servlet><servlet-name>s</servlet-name><servlet-class>a.B</servlet-class></servlet>"
+            * 2000
+            + "</web-app>",
+        ),
+        "pyconfig": ("pyconfig", "[project.scripts]\n" + "a = 'b:c'\n" * (cap // 10)),
+        "sql": (
+            "java",
+            'class A { String s = "select * from ' + "x " * (cap // 2) + '"; }',
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(timing_cases()))
+def test_every_reader_is_linear_on_hostile_input(name):
+    """KI-21"""
+    import time
+
+    lang, text = timing_cases()[name]
+    started = time.monotonic()
+    build.parse(lang, text, "pyproject.toml" if lang == "pyconfig" else "x")
+    assert time.monotonic() - started < 2.0
+
+
+def test_a_far_future_commit_time_does_not_stop_the_build(repo, tmp_path):
+    """KI-22"""
+    tree = git(repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+    head = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    body = (
+        "tree %s\nparent %s\nauthor T <t@example.test> 99999999999 +0000\n"
+        "committer T <t@example.test> 99999999999999 +0000\n\nfuture\n" % (tree, head)
+    )
+    made = (
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "hash-object",
+                "-t",
+                "commit",
+                "-w",
+                "--stdin",
+                "--literally",
+            ],
+            input=body.encode(),
+            capture_output=True,
+            env=dict(os.environ, **ENV),
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    out = tmp_path / "out"
+    ki.build_index(repo, made, out)
+    dates = {r["date"] for r in records(out, "last_change")}
+    assert max(dates).startswith("9999-12-31") or all(len(d) == 20 for d in dates)
+    assert build.timestamp(10**18) == "9999-12-31T23:59:59Z"
+    assert build.timestamp(-5) == "1970-01-01T00:00:00Z"
+
+
+def test_a_subject_cannot_forge_a_commit(repo, tmp_path):
+    """KI-23"""
+    fake = "f" * 40
+    forged = "real\x01%s 1700000000 forged\ntools/evil.py\n\x00%s\x00" % (fake, fake)
+    git(
+        repo,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        forged.replace("\x00", ""),
+        when=BASE + DAY,
+    )
+    write(repo, {"tools/client.py": CLIENT + "# x\n"})
+    git(repo, "add", "-A")
+    git(
+        repo,
+        "commit",
+        "-q",
+        "-m",
+        "second\x01" + fake + " 1 forged",
+        when=BASE + 2 * DAY,
+    )
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    commits = {r["commit"] for r in records(out, "last_change")}
+    assert fake not in commits
+    assert "tools/evil.py" not in {r["file"] for r in records(out, "last_change")}
+    subject = {r["file"]: r["subject"] for r in records(out, "last_change")}[
+        "tools/client.py"
+    ]
+    assert subject.startswith("second")
+
+
+def test_control_characters_cannot_hide_an_expansion(tmp_path):
+    """KI-24"""
+    for hidden in (
+        "{\x02env:HOME}",
+        "{\x00file:x}",
+        "{\t\n env:A}",
+        "{{env:B}}",
+        "{\x7fENV:C}",
+    ):
+        assert not ki.has_expansion(ki.neutralise("a" + hidden + "b")), repr(hidden)
+    assert not ki.has_expansion(json.dumps(ki.neutralise_all({"k": ["{\x01env:x}"]})))
+    folder = tmp_path / "i"
+    import shutil
+
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "fixtures/knowledge/index-sample", folder
+    )
+    line = json.loads((folder / "last_change.jsonl").read_text().splitlines()[0])
+    line["subject"] = "{env:HOME} and {\x02file:x}"
+    rows = [json.dumps(line, sort_keys=True)] + (
+        folder / "last_change.jsonl"
+    ).read_text().splitlines()[1:]
+    (folder / "last_change.jsonl").write_text("\n".join(rows) + "\n")
+    answer = ki.Index(folder).changes_with(line["file"])
+    assert not ki.has_expansion(json.dumps(answer.as_dict()))
+    assert "(env:HOME}" in answer.extra["last_change"]["subject"]
+
+
+def test_a_link_inside_the_git_folder_is_refused(repo, tmp_path):
+    """KI-25"""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, repo / ".git" / "keeplane")
+    with pytest.raises(knowledge_map.MapError):
+        ki.build_index(repo)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_wrong_cache_entry_is_parsed_again(repo, tmp_path):
+    """KI-26"""
+    out = tmp_path / "out"
+    build.build(repo, "HEAD", out)
+    cached = sorted((out / "blobs" / build.PARSER_VERSION).glob("*-java.json"))
+    assert cached
+    cached[0].write_text('{"lang": "java", "status": "ok", "refs": "nope"}')
+    cached[1].write_text("[1, 2]")
+    cached[2].write_text(
+        json.dumps(
+            {
+                "lang": "java",
+                "status": "ok",
+                "package": "",
+                "imports": [],
+                "types": [{"name": 1}],
+                "refs": [],
+                "entries": [],
+                "tables": [],
+                "settings": [],
+                "consts": [],
+            }
+        )
+    )
+    again = []
+    first = digest(out)
+    build.build(repo, "HEAD", out, again)
+    assert len(again) == 3
+    assert digest(out) == first
+
+
+def test_replacement_objects_are_not_used(repo, tmp_path):
+    """KI-26"""
+    blob = git(repo, "rev-parse", "HEAD:tools/sync.py").stdout.decode().strip()
+    other = (
+        subprocess.run(
+            ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+            input=b"def hijacked():\n    pass\n",
+            capture_output=True,
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    git(repo, "replace", blob, other)
+    out = tmp_path / "out"
+    ki.build_index(repo, "HEAD", out)
+    assert ("http", "POST /sync") in entries(out)
