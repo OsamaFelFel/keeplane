@@ -1,6 +1,6 @@
 """Extension question tools added by an installed package.
 
-Cases: tests/unit/knowledge-tools-cases.md (KNX-01 to KNX-10). The test-only
+Cases: tests/unit/knowledge-tools-cases.md (KNX-01 to KNX-13). The test-only
 extension is tests/support/sample_tool_ext/; its `.dist-info` folder registers
 `kb_echo`, and tests write more `.dist-info` folders for the other cases.
 """
@@ -115,7 +115,8 @@ def test_knx_01_the_tool_is_listed_and_answered(base, index, installed):
     assert echo["annotations"]["readOnlyHint"] is True
     assert echo["inputSchema"]["required"] == ["text"]
     assert echo["inputSchema"]["additionalProperties"] is False
-    assert echo["description"].startswith("Echoes the question.")
+    # The ask-first line belongs to the built-in tools only.
+    assert echo["description"] == "Echoes the question."
     assert call(base, index, "kb_echo", text="hello") == (
         False,
         "echo: hello (index index)",
@@ -137,7 +138,6 @@ def test_knx_02_the_note_has_a_line_for_each_extension_tool(base, installed):
         knowledge_access.ASK_FIRST, line + knowledge_access.ASK_FIRST
     )
     assert len(plain) <= 1200
-    assert knowledge_access.extension_tool_names() == ("keeplane_kb_echo",)
     # Not in the note without the tools.
     assert "kb_echo" not in knowledge_access.note(base, tools=False)
 
@@ -278,7 +278,11 @@ def test_knx_09_an_unknown_tool_is_still_a_protocol_error(base, index):
 # KNX-10 Both entry-point forms are read (Python 3.9 gives a dict).
 def test_knx_10_the_dict_form_of_python_3_9_is_read(installed, monkeypatch):
     real = metadata.entry_points()
-    chosen = list(real.select(group="keeplane.knowledge_tools"))
+    chosen = list(
+        real.select(group="keeplane.knowledge_tools")
+        if hasattr(real, "select")
+        else real.get("keeplane.knowledge_tools", ())
+    )
     assert chosen
     monkeypatch.setattr(
         knowledge_tools.metadata,
@@ -345,3 +349,60 @@ def test_knx_12_a_real_process_serves_the_extension(base, index):
     assert done.returncode == 0 and done.stderr == b""
     [reply] = [json.loads(line) for line in done.stdout.splitlines()]
     assert reply["result"]["content"][0]["text"] == "echo: hi (index index)"
+
+
+# KNX-13 Nothing an extension writes to standard output reaches the channel.
+def test_knx_13_output_at_import_and_in_a_handler_stays_off_the_channel(
+    tmp_path, base, index
+):
+    info = tmp_path / "site" / "noisy_ext-0.0.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: noisy-ext\nVersion: 0.0.0\n"
+    )
+    (info / "entry_points.txt").write_text(
+        "[keeplane.knowledge_tools]\nnoisy = sample_tool_ext_noisy:TOOL\n"
+    )
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "kb_noisy", "arguments": {"text": "x"}},
+        },
+        {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+    ]
+    done = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "components/cli/keeplane.py"),
+            "knowledge",
+            "serve",
+            "--knowledge",
+            str(base),
+            "--index",
+            str(index),
+        ],
+        input="".join(json.dumps(r) + "\n" for r in requests).encode(),
+        capture_output=True,
+        env={
+            "PYTHONPATH": os.pathsep.join([str(EXT), str(tmp_path / "site")]),
+            "PATH": os.environ["PATH"],
+        },
+        timeout=60,
+    )
+    assert done.returncode == 0
+    replies = [json.loads(line) for line in done.stdout.splitlines()]
+    assert [r["id"] for r in replies] == [1, 2, 3]
+    assert "kb_noisy" in [t["name"] for t in replies[0]["result"]["tools"]]
+    assert replies[1]["result"]["content"][0]["text"] == "quiet"
+    for text in ("NOISE", "RAW WRITE"):
+        assert text.encode() not in done.stdout
+    for text in (
+        b"NOISE AT IMPORT",
+        b"RAW WRITE AT IMPORT",
+        b"NOISE IN HANDLER",
+        b"RAW WRITE IN HANDLER",
+    ):
+        assert text in done.stderr

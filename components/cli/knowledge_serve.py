@@ -53,13 +53,13 @@ OVERVIEW_PARTS = ("overview", "conventions")
 ASK_FIRST = "If the requirement names no files or parts, ask this before searching."
 
 
-def tool(name, argument, description, what, choices=None):
+def tool(name, argument, description, what, choices=None, ask_first=True):
     schema = {"type": "string", "description": what}
     if choices:
         schema["enum"] = list(choices)
     return {
         "name": name,
-        "description": description + " " + ASK_FIRST,
+        "description": description + (" " + ASK_FIRST if ask_first else ""),
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
@@ -186,6 +186,7 @@ class Knowledge:
                 row.argument,
                 row.description,
                 row.argument_description,
+                ask_first=False,  # the ask-first line is for built-in tools only
             )
             for row in self.extensions.values()
         ]
@@ -231,7 +232,12 @@ def load_extensions():
         from . import knowledge_tools
     else:
         import knowledge_tools
-    return knowledge_tools.load(tuple(row["name"] for row in TOOLS))
+    saved = sys.stdout
+    sys.stdout = sys.stderr  # an extension's import-time output stays off the channel
+    try:
+        return knowledge_tools.load(tuple(row["name"] for row in TOOLS))
+    finally:
+        sys.stdout = saved
 
 
 def cut(text, limit=MAX_OUTPUT):
@@ -486,14 +492,38 @@ def lines(stream):
 
 
 def serve(knowledge, index, source=None, sink=None):
-    """Answer requests until the input ends. Returns 0."""
-    server = Knowledge(knowledge, index)
+    """Answer requests until the input ends. Returns 0.
+
+    As a real process (no ``sink`` given) the JSON-RPC writer gets a private copy
+    of file descriptor 1, and descriptor 1 and ``sys.stdout`` point at standard
+    error for the whole run. Whatever an extension prints, at import or in a
+    handler, even by writing to descriptor 1 directly, goes to standard error and
+    never to the channel.
+    """
     source = source if source is not None else sys.stdin.buffer
-    sink = sink if sink is not None else sys.stdout.buffer
+    keep = None
+    if sink is None:
+        sys.stdout.flush()
+        keep = (os.dup(1), sys.stdout)
+        sink = os.fdopen(os.dup(1), "wb")
+        os.dup2(2, 1)
+        sys.stdout = sys.stderr
     try:
-        return talk_on(server, source, sink)
+        server = Knowledge(knowledge, index)
+        try:
+            return talk_on(server, source, sink)
+        finally:
+            server.close()
     finally:
-        server.close()
+        if keep is not None:
+            try:
+                sink.flush()
+            except OSError:
+                pass
+            sink.close()
+            os.dup2(keep[0], 1)
+            os.close(keep[0])
+            sys.stdout = keep[1]
 
 
 def talk_on(server, source, sink):

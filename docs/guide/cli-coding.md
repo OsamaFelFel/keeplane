@@ -351,8 +351,9 @@ only packages you trust. The limits:
 - At most 5 extension tools are used, in the order of their entry-point names.
 - A registration that breaks a rule, or does not load, is skipped with a warning
   on standard error that names it. Keeplane carries on.
-- A handler has 10 seconds. Its standard output goes to standard error, so it can
-  never reach the channel to the runtime. An exception, a timeout or an answer
+- A handler has 10 seconds. Standard output of the tool server goes to standard
+  error from the start, so nothing an extension prints, when it loads or when it
+  runs, reaches the channel to the runtime. An exception, a timeout or an answer
   that is not text becomes an error answer.
 - An answer is neutralised and cut at 8,000 characters like any other.
 

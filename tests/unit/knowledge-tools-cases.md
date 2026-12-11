@@ -20,3 +20,4 @@ the tests put it on the module path.
 | KNX-10 Both Python forms | The entry points are read from the dict form that Python 3.9 gives as well as from the selector form of later versions. |
 | KNX-11 The extensions folder | Files and folders under `extensions/` in the index folder are still there, unchanged, after the index is built again, and a handler reads them through the index folder it is given. |
 | KNX-12 A real process | A started `keeplane knowledge serve` with the extension on its module path answers `kb_echo`, writes only JSON-RPC lines to standard output and nothing to standard error. |
+| KNX-13 Standard output stays off the channel | An extension that prints, or writes straight to standard output, when it is loaded and again in its handler, sends none of it to the runtime: only JSON-RPC lines reach standard output and the text appears on standard error. |

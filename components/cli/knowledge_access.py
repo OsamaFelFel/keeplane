@@ -234,13 +234,6 @@ def extension_lines(extensions):
     )
 
 
-def extension_tool_names(extensions=None):
-    """The runtime's names for the extension tools, as for the built-in ones."""
-    if extensions is None:
-        extensions = loaded_extensions()
-    return tuple(SERVER + "_" + row.name for row in extensions)
-
-
 def loaded_extensions():
     if __package__:
         from . import knowledge_tools
