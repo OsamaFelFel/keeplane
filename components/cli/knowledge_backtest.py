@@ -84,8 +84,8 @@ BODY_LIMIT = 20000  # characters of a fetched pull request description that are 
 MARGIN = Decimal("1.25")  # a case may cost this much more than the dearest so far
 CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
 # What a case is expected to use, for the cost shown before the run: the
-# last measured run's cost per case (ADR 031 section 6), priced as new input at
-# list with no cache reads. They scale with the model's input price.
+# last measured run's cost per case (ADR 031 section 6), turned into tokens at
+# the basis model's new-input price. They scale with the model's input price.
 EXPECTED_COST_WITH = Decimal("0.85")  # US dollars per case at claude-haiku-4-5
 EXPECTED_COST_WITHOUT = Decimal("1.24")
 EXPECTED_BASIS_PRICE = Decimal(1)  # that model's input price per million tokens
@@ -93,6 +93,11 @@ EXPECTED_INPUT_TOKENS = {
     "with": int(EXPECTED_COST_WITH / EXPECTED_BASIS_PRICE * 1_000_000),
     "without": int(EXPECTED_COST_WITHOUT / EXPECTED_BASIS_PRICE * 1_000_000),
 }
+# An assumption from ADR 031 section 7, not a measurement: how those tokens
+# are priced when prompt caching is on. The shares must add up to 1.
+CACHE_READ_SHARE = Decimal("0.85")  # read again, at the row's cache read rate
+CACHE_WRITE_SHARE = Decimal("0.10")  # stored for reuse, at the cache write rate
+NEW_INPUT_SHARE = Decimal("0.05")  # new input, at the new input rate
 CASE_COUNT = 20
 MAX_TOTAL = Decimal(25)  # the owner's limit; raising it is the owner's call
 REQUIREMENT_LIMIT = 2_000  # characters, cut at a sentence end
@@ -1923,13 +1928,18 @@ def build_usage(before, after, prices):
 def expected_cost(prices, model, cases, condition):
     """Dollars one condition's cases are expected to cost: an estimate.
 
-    The last measured cost per case, priced as new input at list with no cache
-    reads (ADR 031 section 6).
+    The tokens of the last measured cost per case, priced with prompt caching
+    as assumed in ADR 031 section 7: the named shares read again, stored for
+    reuse and new, each at its own rate. A row lacking a cache rate is refused.
     """
-    row = prices.rows.get(model)
-    if row is None:
-        raise BacktestError(f"No list price for {model}.")
-    return row["new"] * EXPECTED_INPUT_TOKENS[condition] * cases / PER_MILLION
+    prices.require_cache_rates(model)
+    row = prices.rows[model]
+    per_token = (
+        row["read"] * CACHE_READ_SHARE
+        + row["write"] * CACHE_WRITE_SHARE
+        + row["new"] * NEW_INPUT_SHARE
+    )
+    return per_token * EXPECTED_INPUT_TOKENS[condition] * cases / PER_MILLION
 
 
 def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):

@@ -131,7 +131,7 @@ jobs:
           {
             echo "## Knowledge base backtest: spending plan"
             echo
-            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json") (an estimate: the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, priced as new input at the shipped list price with no cache reads)."
+            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json") (an estimate: the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new, each at its own shipped list rate). The projection stop after each case uses the real cost."
             echo "- Spending limit for the whole run: \$$(jq -r .limit "$RUNNER_TEMP/plan.json")."
             echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
             echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. A case cannot be stopped mid-run."

@@ -128,10 +128,12 @@ the cases split the rest equally, rounded down to the cent: with the default
 limit the with job and the without job each have $12.25; when the baseline is
 reused the with job keeps its half. The plan prices the expected cost from the
 last measured run: about $0.85 a case with the knowledge base and $1.24 without,
-as new input at list price with no cache reads (the constants
-`EXPECTED_COST_WITH` and `EXPECTED_COST_WITHOUT`, scaled by the model's input
-price). A plan whose expected cost for a condition passes its share is refused
-before anything is paid for. Two rules stop a job early:
+with prompt caching assumed: 85% of the input read again, 10% stored for reuse
+and 5% new, each at its own list rate (the constants `EXPECTED_COST_WITH` and
+`EXPECTED_COST_WITHOUT`, scaled by the model's input price; the shares are an
+assumption from ADR 031 section 7). A model whose price row lacks a cache rate
+is refused. The projection stop after each case uses the real cost. A plan whose expected cost for a condition passes its
+share is refused before anything is paid for. Two rules stop a job early:
 
 - before each case, when what it has spent plus 1.25 times the dearest case so
   far (at least $0.50, which the first case is assumed to cost) would pass its

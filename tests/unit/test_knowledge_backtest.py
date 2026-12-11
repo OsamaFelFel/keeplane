@@ -94,7 +94,7 @@ CASES = {
     "KBT-13": [
         "BudgetTests.test_the_limit_is_split_after_the_build_reserve",
         "BudgetTests.test_a_limit_over_25_or_not_above_the_reserve_is_refused",
-        "BudgetTests.test_the_expected_cost_is_the_last_measured_cost_priced_as_new_input",
+        "BudgetTests.test_the_expected_cost_is_the_last_measured_cost_with_the_cache_shares",
         "BudgetTests.test_the_build_must_stay_in_its_reserve",
         "WorkflowTests.test_the_plan_summary_states_how_the_limit_works",
         "WorkflowTests.test_the_input_text_gives_the_current_build_reserve",
@@ -1776,43 +1776,57 @@ class BudgetTests(unittest.TestCase):
 
     def test_the_limit_is_split_after_the_build_reserve(self):
         with TemporaryDirectory() as tmp:
-            # $0.40 a million: 20 cases cost $6.80 with and $9.92 without.
-            prices = self.prices(tmp, "0.4")
+            # $1 new, $1.25 write, $0.10 read: $0.26 a million tokens, so 20
+            # cases cost $4.42 with and $6.448 without.
+            prices = self.prices(tmp, "1")
             plan = kb.plan_budget("25", False, prices, "claude-test")
             self.assertEqual(plan["job_share"], "12.25")  # (25 - 0.50) / 2, to the cent
             self.assertEqual(plan["conditions"], ["with", "without"])
             self.assertEqual(plan["build_reserve"], "0.50")
             self.assertEqual(
-                plan["expected_per_condition"], {"with": "6.80", "without": "9.92"}
+                plan["expected_per_condition"], {"with": "4.42", "without": "6.45"}
             )
-            self.assertEqual(plan["expected_cost"], "17.22")
+            self.assertEqual(plan["expected_cost"], "11.37")
             reused = kb.plan_budget("25", True, prices, "claude-test")
             self.assertEqual(
                 reused["job_share"], "12.25"
             )  # the with job keeps its half
             self.assertEqual(reused["conditions"], ["with"])
-            self.assertEqual(reused["expected_cost"], "7.30")
+            self.assertEqual(reused["expected_cost"], "4.92")
             odd = kb.plan_budget("17.35", True, prices, "claude-test")
             self.assertEqual(
                 odd["job_share"], "8.42"
             )  # (17.35 - 0.50) / 2, down to the cent
 
-    def test_the_expected_cost_is_the_last_measured_cost_priced_as_new_input(self):
+    def test_the_expected_cost_is_the_last_measured_cost_with_the_cache_shares(self):
         self.assertEqual(kb.EXPECTED_COST_WITH, Decimal("0.85"))
         self.assertEqual(kb.EXPECTED_COST_WITHOUT, Decimal("1.24"))
+        self.assertEqual(
+            kb.CACHE_READ_SHARE + kb.CACHE_WRITE_SHARE + kb.NEW_INPUT_SHARE, 1
+        )
+        self.assertEqual(
+            (kb.CACHE_READ_SHARE, kb.CACHE_WRITE_SHARE, kb.NEW_INPUT_SHARE),
+            (Decimal("0.85"), Decimal("0.10"), Decimal("0.05")),
+        )
+        with TemporaryDirectory() as tmp:
+            # claude-haiku-4-5 rates: $1 new, $1.25 write, $0.10 read.
+            prices = self.prices(tmp, "1")
+            with_kb = kb.expected_cost(prices, "claude-test", 20, "with")
+            without = kb.expected_cost(prices, "claude-test", 20, "without")
+            self.assertEqual(with_kb, Decimal("4.42"))
+            self.assertEqual(without, Decimal("6.448"))
+            # About 20 x (0.85 + 1.24) x 0.26 = $10.87, plus the $0.50 reserve.
+            self.assertEqual(with_kb + without, Decimal("10.868"))
+            plan = kb.plan_budget("25", False, prices, "claude-test")
+            self.assertEqual(plan["expected_cost"], "11.37")
+            self.assertEqual(plan["expected_per_condition"]["with"], "4.42")
+
+    def test_a_limit_of_25_with_20_cases_per_condition_is_accepted(self):
         with TemporaryDirectory() as tmp:
             prices = self.prices(tmp, "1")
-            self.assertEqual(
-                kb.expected_cost(prices, "claude-test", 20, "with"), Decimal(17)
-            )
-            self.assertEqual(
-                kb.expected_cost(prices, "claude-test", 20, "without"), Decimal("24.8")
-            )
-            # At $1 a million these costs do not fit a half of $25: refused first.
-            with self.assertRaises(kb.BacktestError) as caught:
-                kb.plan_budget("25", False, prices, "claude-test")
-            self.assertIn("$17.0000", str(caught.exception))
-            self.assertIn("$12.25", str(caught.exception))
+            plan = kb.plan_budget("25", False, prices, "claude-test", 20)
+            self.assertEqual(plan["job_share"], "12.25")
+            self.assertLess(Decimal(plan["expected_cost"]), Decimal(25))
 
     def test_a_limit_over_25_or_not_above_the_reserve_is_refused(self):
         with TemporaryDirectory() as tmp:
@@ -1821,7 +1835,7 @@ class BudgetTests(unittest.TestCase):
                 with self.assertRaises(kb.BacktestError, msg=bad):
                     kb.plan_budget(bad, False, prices, "claude-test")
             with self.assertRaises(kb.BacktestError):  # one condition can't finish
-                kb.plan_budget("15", False, prices, "claude-test")
+                kb.plan_budget("10", False, self.prices(tmp, "1"), "claude-test")
             with self.assertRaises(kb.BacktestError):
                 kb.plan_budget("25", False, prices, "claude-unknown")
 
@@ -1834,6 +1848,8 @@ class BudgetTests(unittest.TestCase):
                 self.assertIn("cache write and cache read", str(caught.exception))
                 with self.assertRaises(kb.BacktestError):
                     kb.plan_budget("25", False, prices, "claude-test")
+                with self.assertRaises(kb.BacktestError):
+                    kb.expected_cost(prices, "claude-test", 20, "with")
                 usage = kb.Usage(10, 1, 10, 0, 0, 0)
                 self.assertIsNone(prices.cost("claude-test", usage))  # no fallback
 
@@ -2652,7 +2668,8 @@ class WorkflowTests(unittest.TestCase):
             "stops at once",
             "A case cannot be stopped mid-run",
             "about \\$0.85 with the knowledge base and \\$1.24 without",
-            "priced as new input",
+            "assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new",
+            "The projection stop after each case uses the real cost",
         ):
             self.assertIn(text, plan)
 
