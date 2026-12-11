@@ -294,7 +294,10 @@ have checked out, `keeplane code` says so on standard error and tells you how
 to build it, and the task still runs. `keeplane knowledge build --dry-run`
 rebuilds the index and the files that need no model; a plain `keeplane
 knowledge build` also refreshes the overview. An index named with `--index`
-is taken as your choice, so it is only reported when it is missing.
+is taken as your choice, so it is only reported when it is missing. With no
+Git, or outside a Git repo, the task runs with the overview and conventions but
+without the question tools, and says so on standard error. `--index PATH` brings
+the tools back.
 
 The tools come from `keeplane knowledge serve --knowledge PATH --index PATH`, a
 small local server that `code` starts for the runtime on standard input and

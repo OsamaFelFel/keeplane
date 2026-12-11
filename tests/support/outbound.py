@@ -394,7 +394,7 @@ CLI_CALL_SITES = {
     "knowledge_model.py": (
         {"urllib.request"},
         {"gateway"},
-        "`keeplane knowledge build`: one chat request of at most 800 tokens for the overview, to the gateway address saved at sign-in or given with --gateway, with the developer's sign-in and the project header, as a coding turn sends them; no proxy, no redirects (ADR 031)",
+        "`keeplane knowledge build`: one chat request whose answer is at most 800 tokens, for the overview, to the gateway address saved at sign-in or given with --gateway, with the developer's sign-in and the project header, as a coding turn sends them; no proxy, no redirects (ADR 031)",
     ),
     "coding.py": (
         {"socket"},
