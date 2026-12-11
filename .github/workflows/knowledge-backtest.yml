@@ -131,7 +131,7 @@ jobs:
           {
             echo "## Knowledge base backtest: spending plan"
             echo
-            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json") (an estimate: the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new, each at its own shipped list rate). The projection stop after each case uses the real cost."
+            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")$(if [ -n "$BASELINE_RUN" ]; then echo ", for the condition with the knowledge base only"; fi) (an estimate: $(if [ -n "$BASELINE_RUN" ]; then echo "the real cost per case of the kept run with the knowledge base, about \$0.1729"; else echo "the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new, each at its own shipped list rate"; fi)). The projection stop after each case uses the real cost."
             echo "- Spending limit for the whole run: \$$(jq -r .limit "$RUNNER_TEMP/plan.json")."
             echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
             echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. A case cannot be stopped mid-run."
@@ -291,6 +291,8 @@ jobs:
         if: steps.keys.outputs.run == 'true'
         with:
           persist-credentials: false
+          # The kept run's commit must be reachable for the diff check.
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: steps.keys.outputs.run == 'true'
         with:
@@ -333,8 +335,9 @@ jobs:
           esac
           echo "BASE=$base" >> "$GITHUB_ENV"
       # Before anything is paid for: the kept run must match this run exactly
-      # (model, cases, prompt, runtime, settings, limits, harness commit) and
-      # hold all 20 finished cases.
+      # (model, cases, prompt, runtime, settings, limits) and hold all 20
+      # finished cases. The harness commit may differ, but only by docs, tests,
+      # Markdown and the knowledge files (git diff against the kept commit).
       - name: Fetch the kept run
         if: ${{ steps.keys.outputs.run == 'true' && matrix.condition == 'with' && inputs.baseline_run != '' }}
         env:
@@ -352,7 +355,9 @@ jobs:
           run_json=$(gh api "repos/$GH_REPO/actions/runs/$BASELINE_RUN")
           path=$(printf '%s' "$run_json" | jq -r .path)
           [ "$(printf '%s' "$run_json" | jq -r .event)" = workflow_dispatch ] || { echo "::error::The kept run was not started by hand"; exit 1; }
-          [ "$(printf '%s' "$run_json" | jq -r .head_sha)" = "$GITHUB_SHA" ] || { echo "::error::The kept run is for another commit"; exit 1; }
+          # Its commit is not asked to equal this one: the check below diffs the
+          # two and refuses anything but docs, tests and the knowledge files.
+          printf '%s' "$run_json" | jq -r .head_sha | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::The kept run has no commit"; exit 1; }
           [ "$(printf '%s' "$run_json" | jq -r .head_repository.full_name)" = "$GH_REPO" ] || { echo "::error::The kept run is from another repo"; exit 1; }
           case "$path" in
             .github/workflows/knowledge-backtest.yml|.github/workflows/knowledge-backtest.yml@*) ;;
@@ -362,7 +367,8 @@ jobs:
           python3 components/cli/knowledge_backtest.py --check-baseline "$KEPT_DIR" \
             --cases "$INPUTS/cases.md" --model "$MODEL" \
             --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
-            --harness-commit "$GITHUB_SHA" --baseline-run "$BASELINE_RUN"
+            --harness-commit "$GITHUB_SHA" --baseline-run "$BASELINE_RUN" --harness-repo . \
+            --kept-commit "$(printf '%s' "$run_json" | jq -r .head_sha)"
           mkdir -p "$UPLOAD/baseline"
           cp "$KEPT_DIR/results.json" "$KEPT_DIR/baseline-key.json" "$UPLOAD/baseline/"
       - name: Start the Docker preview with real providers

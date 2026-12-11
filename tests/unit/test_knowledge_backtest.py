@@ -1789,14 +1789,16 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(plan["expected_cost"], "11.37")
             reused = kb.plan_budget("25", True, prices, "claude-test")
             self.assertEqual(
-                reused["job_share"], "12.25"
-            )  # the with job keeps its half
+                reused["job_share"], "24.50"
+            )  # the with job gets the whole remainder
             self.assertEqual(reused["conditions"], ["with"])
-            self.assertEqual(reused["expected_cost"], "4.92")
+            self.assertEqual(reused["expected_cost"], "3.96")  # 3.458 + 0.50
+            self.assertEqual(reused["expected_per_condition"], {"with": "3.46"})
+            five = kb.plan_budget("5", True, prices, "claude-test")
+            self.assertEqual(five["job_share"], "4.50")
+            self.assertEqual(five["expected_cost"], "3.96")
             odd = kb.plan_budget("17.35", True, prices, "claude-test")
-            self.assertEqual(
-                odd["job_share"], "8.42"
-            )  # (17.35 - 0.50) / 2, down to the cent
+            self.assertEqual(odd["job_share"], "16.85")  # 17.35 - 0.50
 
     def test_the_expected_cost_is_the_last_measured_cost_with_the_cache_shares(self):
         self.assertEqual(kb.EXPECTED_COST_WITH, Decimal("0.85"))
@@ -1936,16 +1938,71 @@ class BaselineTests(unittest.TestCase):
         self.cases = cases
         self.cases_file = self.root / "cases.md"
         sel.write_cases(self.cases_file, cases, base, cut, drops=drops)
+        self.truth = {
+            c["pr"]: kb.scored_files(repo, c["parent_commit"], c["commit"])
+            for c in cases
+        }
         self.kept = self.root / "kept"
         self.kept.mkdir()
+        self.harness = self.root / "harness"
+        self.harness.mkdir()
+        self.git("init", "-q")
+        (self.root / "prices.json").write_text(
+            json.dumps(
+                {
+                    "date": "d",
+                    "prices": [
+                        {
+                            "provider": "x",
+                            "model": "claude-test-2026",
+                            "input_per_million": "1000",
+                            "output_per_million": "0",
+                            "cache_write_per_million": "0",
+                            "cache_read_per_million": "0",
+                        }
+                    ],
+                }
+            )
+        )
+        self.commit_files({"components/cli/coding.py": "a = 1\n"})
+        self.first = self.git("rev-parse", "HEAD")
+
+    def git(self, *args):
+        done = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.harness),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    def commit_files(self, files):
+        for name, text in files.items():
+            path = self.harness / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
 
     def options(self, **over):
         values = {
+            "harness_repo": self.harness,
+            "kept_commit": self.first,
+            "price_list": str(self.root / "prices.json"),
             "cases": self.cases_file,
             "model": "claude-test",
             "runtime_version": "2.0.27",
             "runtime_sha256": "r" * 64,
-            "harness_commit": "h" * 40,
+            "harness_commit": self.first,
             "timeout": 300,
             "write_key": self.kept / "baseline-key.json",
             "out": self.kept,
@@ -1961,12 +2018,25 @@ class BaselineTests(unittest.TestCase):
             run_record(c["pr"], "without", 0.4, models=["claude-test-2026"])
             for c in self.cases
         ]
+        truth = self.truth
+        (self.kept / "logs").mkdir(exist_ok=True)
+        for r in runs:
+            r["files"] = truth.get(r["pr"], ["a"])[:1]
+            r["f1"], r["recall"], r["precision"] = kb.score(
+                r["files"], truth.get(r["pr"], [])
+            )
+            (self.kept / "logs" / f"pr-{r['pr']}--without.log").write_text(
+                json.dumps({"files": r["files"]})
+            )
         document = {
             "conditions": ["without"],
             "stopped": None,
             "case_count": len(self.cases),
             "runs": runs,
             "model": "claude-test",
+            "cases": [
+                {"pr": c["pr"], "scored_files": self.truth[c["pr"]]} for c in self.cases
+            ],
             "cases_sha256": kb.file_sha256(self.cases_file),
             "base_commit": kb.read_cases(self.cases_file)["base_commit"],
             "timeout": 300,
@@ -2001,7 +2071,6 @@ class BaselineTests(unittest.TestCase):
             {"model": "claude-other"},
             {"runtime_version": "2.0.28"},
             {"runtime_sha256": "s" * 64},
-            {"harness_commit": "i" * 40},
             {"timeout": 200},
         ):
             with self.assertRaises(kb.BacktestError, msg=str(over)):
@@ -2016,6 +2085,139 @@ class BaselineTests(unittest.TestCase):
         (self.kept / "baseline-key.json").write_text(json.dumps(saved))
         with self.assertRaises(kb.BacktestError):
             kb.check_baseline(self.options())
+
+    def test_a_diff_of_allowed_files_only_is_accepted(self):
+        self.keep()
+        self.commit_files(
+            {
+                "components/cli/knowledge_index.py": "x = 1\n",
+                "docs/guide/a.md": "a\n",
+                "docs/notes.txt": "a\n",
+                "tests/unit/test_x.py": "x = 1\n",
+                "README.md": "a\n",
+                "sub/NOTES.md": "a\n",
+                ".github/workflows/knowledge-backtest.yml": "a: 1\n",
+            }
+        )
+        self.assertIn("matches", kb.check_baseline(self.options()))
+
+    def test_a_changed_file_outside_the_allowed_set_is_refused(self):
+        self.keep()
+        for name in (
+            "components/cli/coding.py",
+            "components/control-plane/app.py",
+            "components/cli/knowledge_x/deep.py",
+            ".github/workflows/other.yml",
+        ):
+            self.commit_files({"docs/ok.md": name, name: name + "\n"})
+            with self.assertRaises(kb.BacktestError, msg=name) as caught:
+                kb.check_baseline(self.options())
+            self.assertIn(name, str(caught.exception))
+            self.assertIn("run without baseline_run", str(caught.exception))
+            self.assertNotIn("docs/ok.md", str(caught.exception))
+
+    def test_keeplane_py_may_only_gain_lines(self):
+        self.keep()
+        self.commit_files({"components/cli/keeplane.py": "a = 1\nb = 2\n"})
+        self.git("update-ref", "refs/kept", "HEAD")
+        kept = self.git("rev-parse", "HEAD")
+        self.commit_files({"components/cli/keeplane.py": "a = 1\nb = 2\nc = 3\n"})
+        options = self.options(kept_commit=kept)
+        saved = json.loads((self.kept / "baseline-key.json").read_text())
+        saved["key"]["harness_commit"] = kept
+        (self.kept / "baseline-key.json").write_text(json.dumps(saved))
+        self.assertIn("matches", kb.check_baseline(options))
+        self.commit_files({"components/cli/keeplane.py": "a = 1\nc = 3\n"})
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(options)
+        self.assertIn("components/cli/keeplane.py", str(caught.exception))
+
+    def test_a_rename_is_a_delete_and_an_add(self):
+        self.keep()
+        (self.harness / "docs").mkdir()
+        self.git("mv", "components/cli/coding.py", "docs/coding.md")
+        self.git("commit", "-q", "-m", "move")
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(self.options())
+        self.assertIn("components/cli/coding.py", str(caught.exception))
+
+    def test_the_kept_commit_comes_from_the_run_and_must_match_the_key(self):
+        self.keep()
+        self.commit_files({"docs/a.md": "a\n"})
+        later = self.git("rev-parse", "HEAD")
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options(kept_commit=later))
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options(kept_commit=None))
+
+    def test_a_case_that_scores_prices_or_parses_differently_is_refused(self):
+        self.keep()
+        results = json.loads((self.kept / "results.json").read_text())
+        original = json.dumps(results)
+        log = self.kept / "logs" / f"pr-{self.cases[0]['pr']}--without.log"
+        saved_log = log.read_text()
+        for change in (
+            lambda r: r["runs"][0].update(f1=0.99),
+            lambda r: r["runs"][0].update(cost_usd="123"),
+            lambda r: r["runs"][0].update(models=["unpriced"]),
+            lambda r: r["runs"][0].update(output_tokens=None),
+        ):
+            changed = json.loads(original)
+            change(changed)
+            (self.kept / "results.json").write_text(json.dumps(changed))
+            with self.assertRaises(kb.BacktestError):
+                kb.check_baseline(self.options())
+        (self.kept / "results.json").write_text(original)
+        log.write_text('{"files": ["other/File.java"]}')
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options())
+        log.unlink()
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options())
+        log.write_text(saved_log)
+        self.assertIn("matches", kb.check_baseline(self.options()))
+
+    def test_the_knowledge_base_finder_finds_nothing_in_a_case_folder(self):
+        from components.cli import knowledge_access
+
+        (self.root / "other").mkdir()
+        repo, _ = make_history(self.root / "other")
+        parent = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        work = self.root / "case"
+        kb.make_case_folder(repo, parent, work)
+        self.assertIsNone(knowledge_access.find(work))
+
+    def test_the_refusal_names_only_the_first_few_paths(self):
+        self.keep()
+        self.commit_files({f"components/x/f{i}.py": "x\n" for i in range(8)})
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(self.options())
+        self.assertIn("and 3 more", str(caught.exception))
+
+    def test_an_unknown_kept_commit_is_refused(self):
+        self.keep()
+        saved = json.loads((self.kept / "baseline-key.json").read_text())
+        for commit in ("f" * 40, None, "--output=x", "HEAD"):
+            saved["key"]["harness_commit"] = commit
+            (self.kept / "baseline-key.json").write_text(json.dumps(saved))
+            with self.assertRaises(kb.BacktestError, msg=str(commit)):
+                kb.check_baseline(self.options())
+
+    def test_a_key_of_the_current_format_is_read_for_its_commit(self):
+        self.keep()
+        saved = json.loads((self.kept / "baseline-key.json").read_text())
+        self.assertEqual(saved["key"]["format"], 2)
+        self.assertEqual(saved["key"]["harness_commit"], self.first)
+        self.commit_files({"docs/a.md": "a\n"})
+        # This run's own commit no longer has to be the kept one.
+        self.assertIn(
+            "matches", kb.check_baseline(self.options(harness_commit="e" * 40))
+        )
 
     def test_an_incomplete_baseline_is_refused(self):
         full = [run_record(c["pr"], "without", 0.4, models=["m"]) for c in self.cases]
@@ -2539,7 +2741,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("--filter", clone)
         self.assertNotIn("blob:none", self.TEXT)
         self.assertIn("/root/target:ro", job)
-        self.assertNotIn("fetch-depth: 0", self.TEXT)
+        self.assertNotIn("fetch-depth", clone)
+        self.assertIn("fetch-depth: 0", self.TEXT)  # the checkout that diffs
         self.assertNotIn(
             "GITHUB_TOKEN: ${{ github.token }}\n          CUTOFF", self.TEXT
         )
@@ -2608,7 +2811,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('actions/runs/$BASELINE_RUN"', fetch)
         for text in (
             "workflow_dispatch",
-            '.head_sha)" = "$GITHUB_SHA"',
+            "--kept-commit",
             "head_repository.full_name",
             ".github/workflows/knowledge-backtest.yml",
         ):

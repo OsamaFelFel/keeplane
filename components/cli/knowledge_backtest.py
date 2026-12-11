@@ -69,6 +69,8 @@ GRACE = 30
 LOG_LIMIT = 200_000
 CONDITIONS = ("with", "without")
 KNOWLEDGE_TOOLS = (
+    "kb_locate",
+    "kb_overview",
     "kb_uses",
     "kb_entry_points",
     "kb_tests_for",
@@ -89,6 +91,10 @@ CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
 # rates (new input, cache write, cache read).
 EXPECTED_COST_WITH = Decimal("0.85")  # US dollars per case at claude-haiku-4-5
 EXPECTED_COST_WITHOUT = Decimal("1.24")
+# When the run without the knowledge base is reused, the with job's cost is
+# rebased on workflow run 48822882056's measured real cost with the knowledge
+# base: $3.4580 for its 20 cases.
+EXPECTED_REUSED_WITH_PER_CASE = Decimal("3.4580") / 20
 EXPECTED_BASIS_PRICE = Decimal(1)  # that model's input price per million tokens
 EXPECTED_INPUT_TOKENS = {
     "with": int(EXPECTED_COST_WITH / EXPECTED_BASIS_PRICE * 1_000_000),
@@ -1949,7 +1955,8 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
     The knowledge base build gets a fixed reserve; the with job and the
     without job split the rest equally (each half rounded down to the cent, so
     the shares never add up to more than the limit). When the baseline is
-    reused the with job keeps its half.
+    reused the with job gets the whole remainder, and its expected cost is the
+    measured real cost of the run it follows.
     """
     try:
         total = Decimal(str(total))
@@ -1968,13 +1975,17 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
         )
     prices.require_cache_rates(model)
     conditions = ["with"] if reuse_baseline else ["with", "without"]
+    # Reused: the one job that spends gets the whole remainder; otherwise two split it.
+    jobs = 1 if reuse_baseline else 2
     share = (
-        ((total - BUILD_RESERVE) / 2 / SHARE_STEP).to_integral_value(
+        ((total - BUILD_RESERVE) / jobs / SHARE_STEP).to_integral_value(
             rounding=ROUND_DOWN
         )
         * SHARE_STEP
     ).quantize(Decimal("0.01"))
     per_condition = {c: expected_cost(prices, model, cases, c) for c in conditions}
+    if reuse_baseline:
+        per_condition["with"] = EXPECTED_REUSED_WITH_PER_CASE * cases
     for condition, cost in per_condition.items():
         if cost > share:
             raise BacktestError(
@@ -2079,6 +2090,154 @@ def write_key(options):
     return f"Wrote the baseline key to {path}."
 
 
+# The harness commit is not part of the equality. Instead the files changed
+# between the kept run's commit and this one must all be of this kind, or the
+# run without the knowledge base may have changed (ADR 031 section 8).
+ALLOWED_CHANGE_PATTERNS = (
+    "components/cli/knowledge_*.py",
+    "docs/*",
+    "tests/*",
+    "*.md",
+    ".github/workflows/knowledge-backtest.yml",
+)
+# Allowed only with lines added and none deleted (the new `knowledge` subcommand).
+ADD_ONLY_PATHS = ("components/cli/keeplane.py",)
+UNEQUAL_FIELDS_NOT_COMPARED = ("harness_commit",)
+RETRY = "run without baseline_run to pay for a new one."
+
+
+def allowed_change(path, deleted=0):
+    if path in ADD_ONLY_PATHS:
+        return deleted == 0
+    if path.startswith("components/cli/knowledge_") and path.count("/") > 2:
+        return False  # only the files in that folder, not below it
+    return any(
+        fnmatch.fnmatchcase(path, pattern) for pattern in ALLOWED_CHANGE_PATTERNS
+    )
+
+
+def changed_files(kept_commit, repo=".", head="HEAD"):
+    """``[(path, added, deleted)]`` between two commits; a binary file has None."""
+    if not isinstance(kept_commit, str) or not re.fullmatch(
+        r"[0-9a-f]{40}", kept_commit
+    ):
+        raise BacktestError(f"The kept run has no commit to compare with; {RETRY}")
+    try:
+        done = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "diff",
+                "--no-renames",
+                "--numstat",
+                "-z",
+                kept_commit,
+                head,
+                "--",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise BacktestError(
+            f"The change since the kept run could not be read; {RETRY}"
+        ) from None
+    if done.returncode != 0:
+        raise BacktestError(
+            f"The kept run's commit {kept_commit[:12]} is not in this checkout, so "
+            f"what changed since cannot be checked; {RETRY}"
+        )
+    rows = []
+    for entry in done.stdout.split("\0"):
+        if not entry:
+            continue
+        added, _, rest = entry.partition("\t")
+        deleted, _, path = rest.partition("\t")
+        number = lambda v: int(v) if v.isdigit() else None
+        rows.append((path, number(added), number(deleted)))
+    return rows
+
+
+def check_harness_diff(kept_commit, repo=".", head="HEAD"):
+    """Refuse the reuse unless only harmless files changed since the kept run."""
+    offending = [
+        path
+        for path, _, deleted in changed_files(kept_commit, repo, head)
+        if not allowed_change(path, 1 if deleted is None else deleted)
+    ]
+    if offending:
+        shown = ", ".join(offending[:5])
+        more = f" and {len(offending) - 5} more" if len(offending) > 5 else ""
+        raise BacktestError(
+            "Files changed since the kept run's commit may change the run without "
+            f"the knowledge base: {shown}{more}; {RETRY}"
+        )
+
+
+def check_same_comparison(results, cases, prices, folder, rule=None):
+    """Score and price every kept case again with this code; it must come out equal.
+
+    Each answer is parsed again from the kept case's log (so a change to the
+    parser is caught), then scored against the stored scored files, and priced
+    from the stored tokens by kind. The F1 and the real cost must be what was stored, so the comparison
+    means the same as when the run was paid for.
+    """
+    truth = {c["pr"]: c["scored_files"] for c in cases}
+    for record in results.get("runs", []):
+        pr = record.get("pr")
+        files, models = record.get("files"), record.get("models")
+        if (
+            pr not in truth
+            or not isinstance(files, list)
+            or not isinstance(models, list)
+            or len(models) != 1
+        ):
+            raise BacktestError(
+                f"The kept case {pr} cannot be scored again (answer files or model "
+                f"missing); {RETRY}"
+            )
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"pr-{pr}--without.log")
+        try:
+            log = (Path(folder) / "logs" / name).read_text(errors="replace")
+        except OSError:
+            raise BacktestError(f"The kept case {pr} has no log; {RETRY}") from None
+        parsed_files, parsed = parse_answer(log)
+        parsed_files = [f for f in parsed_files if is_scored(f, rule)]
+        if (parsed_files, parsed) != (files, record.get("parsed")):
+            raise BacktestError(
+                f"The kept case {pr} is read differently with this code; {RETRY}"
+            )
+        f1, recall, precision = score(files, truth[pr])
+        if (record.get("f1"), record.get("recall"), record.get("precision")) != (
+            f1,
+            recall,
+            precision,
+        ):
+            raise BacktestError(
+                f"The kept case {pr} scores differently with this code; {RETRY}"
+            )
+        usage = Usage(
+            record.get("input_tokens"),
+            record.get("output_tokens"),
+            record.get("new_tokens"),
+            record.get("cache_write_tokens"),
+            record.get("cache_read_tokens"),
+            0,
+        )
+        if any(v is None for v in usage):
+            raise BacktestError(f"The kept case {pr} has no tokens by kind; {RETRY}")
+        parts = prices.cost_parts(models[0], usage)
+        if parts is None or record.get("cost_usd") is None:
+            raise BacktestError(f"The kept case {pr} cannot be priced again; {RETRY}")
+        if sum(parts.values()) != Decimal(record["cost_usd"]):
+            raise BacktestError(
+                f"The kept case {pr} costs differently with this price list; {RETRY}"
+            )
+
+
 def check_baseline(options):
     """Refuse a kept run whose key differs in any field, or that is incomplete."""
     folder = Path(options.check_baseline)
@@ -2108,7 +2267,11 @@ def check_baseline(options):
                 "run without baseline_run to pay for a new one."
             )
     expected = baseline_key(options, kept.get("resolved_models") or [])
-    differing = sorted(k for k in expected if kept.get(k) != expected[k])
+    differing = sorted(
+        k
+        for k in expected
+        if k not in UNEQUAL_FIELDS_NOT_COMPARED and kept.get(k) != expected[k]
+    )
     if differing or not kept.get("resolved_models"):
         raise BacktestError(
             "The kept run does not match this run ("
@@ -2116,6 +2279,19 @@ def check_baseline(options):
             + "); run without baseline_run to pay for a new one."
         )
     complete_baseline(results, read_cases(options.cases)["cases"])
+    # The commit comes from the run API (--kept-commit); the key must agree.
+    if kept.get("harness_commit") != options.kept_commit:
+        raise BacktestError(
+            f"The kept key names another commit than the kept run; {RETRY}"
+        )
+    check_harness_diff(options.kept_commit, options.harness_repo or ".")
+    check_same_comparison(
+        results,
+        results.get("cases", []),
+        Prices(options.price_list),
+        folder,
+        Rule.from_dict(document.get("rule")),
+    )
     return f"The kept run from workflow run {options.baseline_run or '?'} matches."
 
 
@@ -2248,6 +2424,14 @@ def add_arguments(parser):
     parser.add_argument("--runtime-version")
     parser.add_argument("--runtime-sha256")
     parser.add_argument("--harness-commit")
+    parser.add_argument(
+        "--kept-commit",
+        help="--check-baseline: the kept run's commit, from the run API",
+    )
+    parser.add_argument(
+        "--harness-repo",
+        help="--check-baseline: the checkout to diff in (default: here)",
+    )
     parser.add_argument("--run-id", help="This workflow run's ID")
     parser.add_argument(
         "--baseline-run", help="The run whose without results are reused"
@@ -2302,6 +2486,8 @@ DEFAULTS = {
     "runtime_version": None,
     "runtime_sha256": None,
     "harness_commit": None,
+    "harness_repo": None,
+    "kept_commit": None,
     "run_id": None,
     "baseline_run": None,
     "earlier_keys": [],
