@@ -62,7 +62,7 @@ limit you give it (at most $25).
   alike.
 - **The baseline** is the same model, prompt, runtime, folder and per-case
   limit (300 seconds) without the knowledge base. The with condition adds only
-  `keeplane code --knowledge ... --index ...` and the five question tools.
+  `keeplane code --knowledge ... --index ...` and the knowledge tools.
 - **The answer** is a JSON list of at most 15 paths, filtered like the truth. An
   empty, invalid or longer answer scores 0. The truth is read from Git: the
   scored files of the commit against its parent.
@@ -102,8 +102,8 @@ scores, tokens and cost alike. Cases that ran in one condition only are listed
 apart with no totals. The report shows new input, cache write and cache read
 apart, per case and in the totals, with the rate used for each.
 
-The report also shows **questions used**: for each of the five tools
-(`kb_uses`, `kb_entry_points`, `kb_tests_for`, `kb_touches`, `kb_changes_with`)
+The report also shows **questions used**: for each of the tools
+(`kb_locate`, `kb_overview`, `kb_uses`, `kb_entry_points`, `kb_tests_for`, `kb_touches`, `kb_changes_with`)
 how many calls the model made and the characters of the answers, with tokens
 estimated as characters divided by 4 (an estimate). The harness reads these from
 the runtime's event stream after each case.
@@ -126,7 +126,7 @@ is paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one
 call of at most 800 tokens) and is stopped if it costs more. The jobs that run
 the cases split the rest equally, rounded down to the cent: with the default
 limit the with job and the without job each have $12.25; when the baseline is
-reused the with job keeps its half. The plan prices the expected cost from the
+reused the with job has the whole remainder. The plan prices the expected cost from the
 last measured run: about $0.85 a case with the knowledge base and $1.24 without,
 with prompt caching assumed: 85% of the input read again, 10% stored for reuse
 and 5% new, each at its own list rate (the constants `EXPECTED_COST_WITH` and
@@ -153,13 +153,31 @@ reported, the cases file's hash, the prompt's hash, the runtime version and
 hash, a hash of the code that writes the runtime's settings, the per-case limit,
 the commit of this harness and the cutoff. Start a later run with
 `baseline_run` set to that run's ID and the workflow skips the without job,
-first checks through the API that the run is this workflow, started by hand,
-on this commit of this repo, then downloads the artifact and refuses it unless
-the key (including the run's own ID) matches in every field, the kept results
-name the same model, cases, base commit and time limit, and all 20 cases
-finished with their token kinds. It then pays only for the with run. The report names the
-baseline run and lists earlier paid runs on the same cases, because repeated
-runs tune towards them.
+first checks through the API that the run is this workflow, started by hand, in
+this repo, then downloads the artifact and refuses it unless the key (including
+the run's own ID) matches in every field except the harness commit, the kept
+results name the same model, cases, base commit and time limit, and all 20
+cases finished with their token kinds.
+
+The harness commit does not have to be this one. The kept run's commit comes
+from the run API, and `git diff --no-renames --numstat` between it and this
+commit may change only `components/cli/knowledge_*.py`, anything under `docs/`
+or `tests/`, Markdown files, this workflow file, and `components/cli/keeplane.py`
+with added lines only. Any other path, a kept commit this checkout does not
+hold (the job fetches the full history), or one that is not an ancestor of this
+commit, refuses the reuse, and the message
+names the first few paths and says to run without `baseline_run` to pay for a
+new one. The check also scores and prices every kept case again with the
+current code: each answer is parsed again from its kept log, scored against the
+stored scored files, and priced from the stored tokens by kind. The F1 and the
+real cost must equal what was stored.
+
+On reuse the plan counts only the condition with the knowledge base: the whole
+limit less the $0.50 build reserve is that job's share, and its expected cost
+is the measured real cost of run 48822882056 with the knowledge base ($3.458
+for 20 cases, about $0.1729 a case). The report names the baseline run and
+lists earlier paid runs on the same cases, because repeated runs tune towards
+them.
 
 The runtime and `keeplane code` run as an unprivileged user with no key and no
 Docker socket; the key lives only in the first step, in a private file that is
@@ -169,7 +187,7 @@ a 0700 folder the model's user cannot enter. The build user gets a Git folder
 holding only the base commit and its ancestors.
 
 The workflow needs the second version's `keeplane knowledge build --index`,
-`keeplane code --index`, `keeplane knowledge serve --index` and the five
+`keeplane code --index`, `keeplane knowledge serve --index` and the seven
 question tools; its plan job checks the three `--help` texts first and no paid
 job starts if one is missing. The plan job also clones DolphinScheduler, chooses
 the cases and fetches each candidate pull request's text (with `contents: read`
@@ -215,7 +233,7 @@ machine it runs as you, so the model could read the cases file.
 - **The with condition is proven before it is paid for.** Before any case it
   checks that `keeplane code` offers `--knowledge` and `--index` and that
   `keeplane knowledge serve` answers MCP `initialize` and `tools/list` with
-  exactly the five tools.
+  exactly the seven tools.
 - **Failed runs give no verdict.** Each case's exit status is in the per-case
   table; any failed or timed-out case in either condition means no verdict.
 - **Only the model's final text is read for the answer,** never a tool's output.

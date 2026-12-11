@@ -25,6 +25,8 @@ TOOLS = [
     "kb_tests_for",
     "kb_touches",
     "kb_changes_with",
+    "kb_locate",
+    "kb_overview",
 ]
 
 
