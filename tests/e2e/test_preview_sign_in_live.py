@@ -513,9 +513,12 @@ def run_cases():
                 == {
                     model: {
                         "input_tokens": 2,
+                        "cache_write_tokens": 0,
+                        "cache_read_tokens": 0,
                         "output_tokens": 2,
                         "requests": 1,
                         "requests_without_usage": 0,
+                        "requests_without_kinds": 0,
                     }
                 }
                 and warning == ""
@@ -523,9 +526,12 @@ def run_cases():
                     added[period]
                     == {
                         "input_tokens": 2,
+                        "cache_write_tokens": 0,
+                        "cache_read_tokens": 0,
                         "output_tokens": 2,
                         "requests": 1,
                         "requests_without_usage": 0,
+                        "requests_without_kinds": 0,
                     }
                     for period in added
                 )
