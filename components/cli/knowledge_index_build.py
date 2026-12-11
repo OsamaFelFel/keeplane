@@ -25,6 +25,7 @@ if __package__:
         knowledge_java,
         knowledge_map,
         knowledge_python,
+        knowledge_terms,
     )
 else:
     import knowledge_config
@@ -34,6 +35,7 @@ else:
     import knowledge_java
     import knowledge_map
     import knowledge_python
+    import knowledge_terms
 
 PARSER_VERSION = "p1"
 CHUNK = 300
@@ -884,6 +886,36 @@ class Assembly:
                 )
 
 
+def term_table(files, facts, subjects, docs):
+    """The ``terms`` records for ``kb_locate`` (ADR 031 section 8): for each file the
+    words of its path and of the subjects of the commits that changed it, for each
+    named part the words of its name and of the first line of its comment or
+    docstring, and for each component the words of the documents that cover it.
+    Reads the parsers' facts: Java ``types`` items and Python ``defs`` name the parts,
+    and their first comment line is the item's ``comment`` (Java) or the file's
+    ``comments`` map (Python)."""
+    parts, covering = {}, {}
+    for path in sorted(files):
+        found = facts.get(path)
+        if knowledge_map.secret_named(path):
+            continue
+        parts[path] = []
+        if not found or "skip" in found:
+            continue
+        if files[path] == "python":
+            said = found.get("comments") or {}
+            for name, line in sorted(found.get("defs", {}).items()):
+                parts[path].append((name, line, str(said.get(name, ""))))
+        elif files[path] == "java":
+            for item in found.get("types", ()):
+                parts[path].append(
+                    (item["name"], item["line"], str(item.get("comment", "")))
+                )
+    for record in docs:
+        covering.setdefault(record["component"], set()).add(record["doc"])
+    return knowledge_terms.rows_of(parts, subjects, covering, set(parts))
+
+
 def git_folder(repo):
     """The clone's Git folder: where the index lives, so a link on the way to it, inside
     that folder, is refused."""
@@ -929,6 +961,9 @@ def build(repo, commit="HEAD", out_dir=None, parse_log=None):
     assembly.tests()
     assembly.history()
     assembly.documents()
+    assembly.records["terms"] = term_table(
+        files, facts, history[2]["subjects"], assembly.records["docs"]
+    )
     coverage = {}
     for lang in COVERED:
         listed = [p for p, f in files.items() if f == lang]

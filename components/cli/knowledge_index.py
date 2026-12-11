@@ -113,6 +113,18 @@ SCHEMA = {
         },
         ("doc", "component"),
     ),
+    # Words for `kb_locate` (ADR 031 section 8); see knowledge_terms.py. A file's
+    # record has part ""; a docs record has file "" and the component as part.
+    "terms": (
+        {
+            "file": "str",
+            "part": "str",
+            "line": "int",
+            "field": ("names", "comments", "history", "docs"),
+            "words": "str",
+        },
+        ("file", "part", "field", "line"),
+    ),
 }
 KINDS = tuple(SCHEMA)
 MANIFEST_FIELDS = ("format", "commit", "tree", "parser", "counts")
@@ -564,6 +576,28 @@ class Index:
                 )
             )
         return self._answer(scored, limit)
+
+    def locate(self, text, limit=DEFAULT_LIMIT):
+        """The named parts (or files without any) that best match a requirement's
+        words, ranked (see knowledge_terms.py); None when the index has no term table."""
+        if "terms" not in (self.manifest.get("counts") or {}):
+            return None
+        if "table" not in self._cache:
+            if __package__:
+                from . import knowledge_terms
+            else:
+                import knowledge_terms
+            self._cache["table"] = knowledge_terms.Table(self.rows("terms"))
+        found, total, query = self._cache["table"].locate(text, clamp(limit))
+        matches = [
+            Match(
+                neutralise(file),
+                line,
+                neutralise("%s matched %s" % (part or "file", ", ".join(fields))),
+            )
+            for file, part, line, fields in found
+        ]
+        return Result(matches, total, {"query": query})
 
     def changes_with(self, path, limit=DEFAULT_LIMIT):
         """What changes together with a file, and each file's last change."""

@@ -28,8 +28,8 @@ pages the second version withdrew, so none of them is named here.
 | K2 | Rebuild after the code changes | Not proven yet: the index is task 013-06, which is not merged. |
 | K2 | Languages | Not proven yet: the index is task 013-06, which is not merged. |
 | K3 | A task in a repo with a knowledge base | Not proven yet: `keeplane code` with the index is task 013-07, which is not merged. |
-| K3 | The model asks before it searches | KNS-20 in tests/unit/knowledge-serve-cases.md, run by the `test_kns_20_*` tests in tests/unit/test_knowledge_serve.py |
-| K3 | The questions it can ask | Not proven yet: the five question tools are task 013-07, which is not merged. |
+| K3 | The model asks before it searches | KNS-12 and KNS-20 in tests/unit/knowledge-serve-cases.md, run by the `test_kns_12_*` and `test_kns_20_*` tests in tests/unit/test_knowledge_serve.py |
+| K3 | The questions it can ask | KNS-02, KNS-21, KNS-22, KNS-23 and KNS-24 in tests/unit/knowledge-serve-cases.md, run by the `test_kns_*` tests in tests/unit/test_knowledge_serve.py and tests/unit/test_knowledge_terms.py |
 | K3 | Answers stay short | Not proven yet: the five question tools are task 013-07, which is not merged. |
 | K3 | The index is older than the code | Not proven yet: the warning is task 013-07, which is not merged. |
 | K3 | A repo with no knowledge base | Not proven yet: the unchanged start without a knowledge base is task 013-07, which is not merged. |
@@ -48,4 +48,4 @@ pages the second version withdrew, so none of them is named here.
 The paid run itself (the `Knowledge base backtest` workflow, started by hand)
 is not a check: it produces the report the owner reads. It cannot pass until
 tasks 013-06 and 013-07 are merged, because it needs `keeplane knowledge build
---index`, `keeplane code --index` and the five question tools.
+--index`, `keeplane code --index` and the question tools.

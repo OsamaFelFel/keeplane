@@ -10,6 +10,7 @@ from pathlib import Path
 
 import tests.unit.test_knowledge_backtest as backtest_tests
 import tests.unit.test_knowledge_serve as serve_tests
+import tests.unit.test_knowledge_terms as terms_tests
 from tests.unit.test_knowledge_backtest import CASES
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -52,7 +53,7 @@ CATALOGS = {
     "KBT": TESTS / "unit/knowledge-backtest-cases.md",
     "KNS": TESTS / "unit/knowledge-serve-cases.md",
 }
-SERVE_PROVEN = {"The model asks before it searches"}
+SERVE_PROVEN = {"The model asks before it searches", "The questions it can ask"}
 
 
 def rows():
@@ -90,7 +91,9 @@ def test_every_named_case_is_in_its_own_catalog_and_has_tests():
             )
             if prefix == "KNS":
                 stem = f"test_kns_{case.rsplit('-', 1)[1]}_"
-                assert any(n.startswith(stem) for n in dir(serve_tests)), (name, case)
+                assert any(
+                    n.startswith(stem) for n in dir(serve_tests) + dir(terms_tests)
+                ), (name, case)
             if prefix == "KBT":
                 assert CASES.get(case), (name, case)
                 for test in CASES[case]:
