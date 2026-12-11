@@ -314,6 +314,17 @@ SHAPES = {
                 for r in v
             )
         ),
+        "listeners": lambda v: (
+            _list(v)
+            and all(
+                isinstance(r, dict)
+                and isinstance(r.get("name"), str)
+                and isinstance(r.get("line"), int)
+                and isinstance(r.get("part"), str)
+                for r in v
+            )
+        ),
+        "dynamic": _count_ok,
         "servlets": lambda v: (
             _list(v)
             and all(
@@ -518,7 +529,7 @@ class Assembly:
                             return val
                 return value if value is not None else "<%s>" % match.group(1)
 
-            return re.sub(r"/{2,}", "/", REF.sub(one, text))
+            return re.sub(r"(?<!:)/{2,}", "/", REF.sub(one, text))
 
         self.fill = fill
 
@@ -781,12 +792,20 @@ class Assembly:
                     continue
                 self.not_literal += facts["dynamic"]
                 for item in facts["interfaces"]:
-                    name = item["name"]
+                    name, target = item["name"], item["target"]
                     if lang == "java":
+                        # constants are resolved only now, so a name is checked again
                         name = self.fill(name, path)
-                        if "<" in name:
+                        if "<" in name or "${" in name or "#{" in name:
                             self.not_literal += 1
                             continue
+                        if item["kind"] == "http":
+                            method, _, rest = name.partition(" ")
+                            found, host = knowledge_java.Reader.split_url(rest)
+                            if found is None:
+                                self.not_literal += 1
+                                continue
+                            name, target = "%s %s" % (method, found), target or host
                     name = ki.interface_name(item["kind"], name)
                     if name:
                         records.append(
@@ -798,9 +817,27 @@ class Assembly:
                                 "line": item["line"],
                                 "part": item["part"],
                                 "access": "",
-                                "target": item["target"],
+                                "target": target,
                             }
                         )
+        for path in self.of("xml"):
+            if is_test_file(path):
+                continue
+            facts = self.facts[path]
+            self.not_literal += facts["dynamic"]
+            for item in facts["listeners"]:
+                records.append(
+                    {
+                        "role": "offer",
+                        "kind": "message",
+                        "name": item["name"],
+                        "file": path,
+                        "line": item["line"],
+                        "part": item["part"],
+                        "access": "",
+                        "target": "",
+                    }
+                )
         # A table: writing it offers its contents, reading it is a call on it.
         for table in self.records["tables"]:
             role = {"write": "offer", "read": "call"}.get(table["access"])

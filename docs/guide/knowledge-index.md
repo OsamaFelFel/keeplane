@@ -65,9 +65,20 @@ tables also have `access`; a call may have a `target`.
   calls on a session or client object whose URL is a path), Kafka producers (`send`,
   `produce`), `KafkaConsumer` and `subscribe`. Tables are the `tables.jsonl` records
   with access `write` and `read`; an entity that only declares a table is neither.
-- **Left out on purpose.** Test files; routes set with a router prefix in code;
-  listeners in XML; names the reader cannot see (a client built elsewhere, a base URL
-  joined in code).
+  Spring XML is read for listener declarations: `<jms:listener destination>`,
+  `<rabbit:listener queue-names>` or `queues`, `<... topics>` on a listener, and a
+  `topics` property of a bean whose class is a listener container. Each literal
+  destination is an offer; a placeholder or an expression is counted as not literal.
+- **Constants.** A string constant of the repo used as a path, URL or topic is
+  followed. It is then read as if it had been written in place, so a constant that
+  holds a full URL gives the path and the host as `target`, and one that holds a
+  placeholder is left out and counted.
+- **Calls with a method.** `exchange` and `method(...)` give a call only when the
+  method is written as `HttpMethod.GET` and the like; any other expression is counted
+  as not literal. A Feign client's `url` is kept as a path prefix.
+- **Left out on purpose.** Test files; routes set with a router prefix in code; names
+  the reader cannot see (a client built elsewhere, a base URL joined in code); a Python
+  f-string with a variable inside a path segment (`/b{s}`).
 
 `keeplane knowledge interfaces --json` prints them from the index, with the commit it
 was built from:
