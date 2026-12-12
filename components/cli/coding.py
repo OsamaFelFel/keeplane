@@ -10,6 +10,8 @@ if __package__:
     from . import (
         knowledge_access,
         knowledge_map,
+        knowledge_turn_notes,
+        knowledge_turn_record,
         opencode_adapter,
         project_identity,
         provider_keys,
@@ -35,6 +37,8 @@ if __package__:
 else:
     import knowledge_access
     import knowledge_map
+    import knowledge_turn_notes
+    import knowledge_turn_record
     import opencode_adapter
     import project_identity
     import provider_keys
@@ -606,6 +610,21 @@ def problem_message(problem, model, alternatives):
     return message + SWITCH[problem] + ": " + ", ".join(alternatives) + "."
 
 
+def turn_notes(base, index_path, prompt, notify):
+    """The closing notes of installed packages for a turn that ended, or "".
+
+    Only with a knowledge base and an index folder (where the turn's record is
+    kept). A warning goes to ``notify``; nothing here fails a turn.
+    """
+    if base is None or index_path is None:
+        return ""
+    text, warnings = knowledge_turn_notes.collect(base, index_path, prompt)
+    for warning in warnings:
+        if notify:
+            notify(warning)
+    return text
+
+
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
         notify=None, knowledge=None, index=None):
@@ -697,6 +716,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             # right now keeps its own message.
             raise ConnectionError(
                 start_outage(error, gateway, actor is not None)) from None
+        if index_path is not None:
+            knowledge_turn_record.clear(index_path)
         try:
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
@@ -707,6 +728,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                  "project_id": project_id},
                 **({} if base is None else {"knowledge": base, "index": index_path}),
             )
+        except opencode_adapter.subprocess.TimeoutExpired as expired:
+            # The turn timed out: its closing note still goes to the developer.
+            expired.keeplane_notes = turn_notes(base, index_path, prompt, notify)
+            raise
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
         except ValueError as error:
@@ -714,6 +739,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             if str(error).startswith("This prototype requires OpenCode V2"):
                 raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
             raise
+        # ADR 032: what installed packages add after the turn, whatever its outcome.
+        notes = turn_notes(base, index_path, prompt, notify)
+        if notes:
+            result.stdout = knowledge_turn_notes.add_to_answer(result.stdout, notes)
         # ST11: a 401 or 403 on the developer's own key has the server recheck it
         # first. The server only answers a sign-in that still works, so a 401
         # it confirms as a refused key isn't an expired sign-in.

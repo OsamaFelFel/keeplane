@@ -484,7 +484,10 @@ def main():
             knowledge_build.BuildError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
+        notes = getattr(expired, "keeplane_notes", "")
+        if notes:
+            print(notes)
         print("Coding turn timed out; review any edits before retrying.", file=sys.stderr)
         return 124
     except opencode_adapter.Cancelled:

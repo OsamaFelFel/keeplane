@@ -3,7 +3,8 @@
 Spec 013 K3, ADR 031 section 3. It speaks JSON-RPC 2.0 over standard input and
 output, one message per line, which is how the coding runtime (OpenCode 2.0.27)
 talks to a local MCP server: `initialize`, `notifications/initialized`,
-`tools/list`, `tools/call`. No sockets, no processes, nothing written anywhere.
+`tools/list`, `tools/call`. No sockets, no processes; the only thing it writes is a short record of the
+questions asked, in the index folder (``knowledge_turn_record``).
 
 Seven tools. Six questions are answered from the index (``knowledge_index.Index``):
 ``kb_uses``, ``kb_entry_points``, ``kb_tests_for``, ``kb_touches``,
@@ -28,9 +29,10 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import knowledge_text, substitution
+    from . import knowledge_text, knowledge_turn_record, substitution
 else:
     import knowledge_text
+    import knowledge_turn_record
     import substitution
 
 SERVER_NAME = "keeplane-knowledge"
@@ -373,6 +375,8 @@ def ask(server, name, arguments):
             % (name, key, MAX_REQUIREMENT if name == "kb_locate" else MAX_QUERY)
         )
     value = value.strip()
+    # The turn's record of what was asked (read by the CLI when the turn ends).
+    knowledge_turn_record.write_call(server.index_path, name, value)
     if name in server.extensions:
         return run_extension(server, server.extensions[name], value)
     if name == "kb_overview":

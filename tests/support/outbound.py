@@ -391,6 +391,11 @@ CLI_CALL_SITES = {
         set(),
         "`keeplane knowledge build` and the fact index (knowledge_index_build, knowledge_history and the other index modules call this one for Git): runs `git ls-tree`, `git cat-file`, `git log` and `git rev-parse` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, so it never fetches; connects nowhere. `keeplane code` also runs `git rev-parse` here, when a knowledge base exists, to find the clone's Git folder and commit",
     ),
+    "knowledge_turn_notes.py": (
+        {"subprocess"},
+        set(),
+        "`keeplane code` after a turn with a knowledge base: runs each installed closing-note handler (entry-point group `keeplane.turn_notes`, trusted code) in its own Python process with the current interpreter and a fixed argument list, no shell, 10 seconds at most, then kills it; Keeplane itself connects nowhere here",
+    ),
     "knowledge_model.py": (
         {"urllib.request"},
         {"gateway"},
