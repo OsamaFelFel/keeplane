@@ -122,18 +122,20 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without) |
 | `trimming` | `off` | `on` passes `--trim` to every case (trimming is on by default in the CLI, by provider); `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
-| `result_cache` | `off` | `on` gives every case its own tool-result cache; `off` gives none |
+| `result_cache` | `off` | `on` keeps the answers of read, search and question tools in each case's own cache (needs `trimming` on); `off` keeps none |
+| `cases` | empty | Optional PR numbers to run instead of all 20, space- or comma-separated, digits only, at most 20, none twice, each one the normal choice picks at the cutoff; they run in this order |
 | `conditions` | `both` | `without` runs only the condition without the knowledge base: no build, no with job, and the whole limit goes to the one job |
 | `compare_run` | empty | The ID of a kept earlier run whose result without the knowledge base the report is compared with (report only) |
 
-**Measuring trimming and the result cache** (ADR 034 section 11). `trimming` and
-`result_cache` are both on or both off: the CLI keeps one switch for them
-(`--trim` and `--no-trim`), because old output is trimmed only when its full text can be
-recalled from the cache, so a mix is refused by the plan job before anything is
-paid for. With `result_cache` on, each case gets its own cache folder beside its
-repo checkout (mode 0700, owned by the unprivileged user, removed with the case),
-never inside the checkout and never shared between cases. With it off no cache
-folder is given and none is inherited. The run's results and key record both
+**Measuring trimming and the result cache** (ADR 034 section 11). `trimming` on with
+`result_cache` off is allowed: the case gets `keeplane code --no-result-cache`, so
+old output is still trimmed and can be recalled, but the answers of read, search
+and question tools are not kept. The cache on with trimming off is refused by the
+plan job before anything is paid for, because the CLI has no switch for it
+(`--no-trim` turns both off). With `trimming` on, each case gets its own folder
+beside its repo checkout for recall entries (mode 0700, owned by the unprivileged
+user, removed with the case), never inside the checkout and never shared between
+cases. With it off no folder is given and none is inherited. The run's results and key record both
 switches, which conditions ran, the sandbox and a hash of the relay and tool-server
 code, so a later `baseline_run` refuses a kept run made with other switches or
 another relay. The per-case record also keeps the totals of recalls and result cache
@@ -141,7 +143,11 @@ hits and misses the tool server counted (whole numbers only; the file is written
 the model's user, so nothing else is read from it, and a pipe or link in its place
 reads as zeros), the change in `keeplane usage --json` requests, and, with trimming
 on, whether the case ran trimmed (a case whose CLI could not use its cache runs
-untrimmed, with a notice, and is not counted).
+untrimmed, with a notice, and is not counted). Each case also records
+`trimmed_results` and `trimmed_chars` from the trimming line of the usage answer
+(0 when none or when the answer has none; the characters are the saved tokens times
+four, so they are exact to the nearest four), and the per-case table shows the
+trimmed results.
 
 With `conditions` without, the plan has no build reserve and the one job has the
 whole limit. Its expected cost is rebased on run 48822882056's measured real
@@ -169,6 +175,27 @@ count), and a table of F1 per case with the change, joined on the pull request
 number. A kept case with a pull request number that is not whole, a score that is
 not a number or a cost that is not a decimal string is refused. The cases hash may
 honestly differ if a pull request's text was edited since.
+
+Only the cases both runs have are totalled: the pull requests with a result without
+the knowledge base in both, whether this run ran all its cases or the limit stopped
+it. The section says "Compared on N cases both runs have (this run X, kept run Y)",
+lists the cases only one run has, and gives cost by kind, real cost, mean F1,
+timeouts, seconds, requests and trimmed results for both on the shared cases. With
+no shared case it says there is nothing to compare and gives no verdict. One line
+ends it: "Real cost on the shared cases: this run $A, kept run $B: not above / above"
+(exact decimals; equal is not above). It is report only and does not fail the job.
+There is no verdict when a shared case has no real cost, was priced by a charge, or
+has another requirement or scored files in the two runs.
+
+**Named cases.** With `cases` set, the plan job checks the list (digits, spaces and
+commas; no leading zero; at most 20; none twice), chooses the cases as usual at the
+cutoff, and refuses a number the normal choice does not pick, naming it. The cases
+file stays the normal choice, so its hash is the whole set's and the key field
+"Cases hash" still matches a kept run of all 20; the list goes to the runner
+separately and is rechecked in the case jobs. Only those cases run, in that order.
+The expected cost and the shares use the number named. The results and the key
+record the list, and a run of named cases is refused as a `baseline_run` (it does
+not hold every case).
 
 **Cost.** The plan job prints the expected cost and the limit before anything
 is paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one

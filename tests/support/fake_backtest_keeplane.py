@@ -54,6 +54,7 @@ def period(counts):
 
 
 def show(state):
+    trim = state.pop("__trim__", None)
     models = [
         {
             "model": name,
@@ -72,6 +73,22 @@ def show(state):
                 "kinds_reported": not os.environ.get("FAKE_NO_KINDS"),
                 "price_list": None,
                 "models": models,
+                **(
+                    {}
+                    if trim is None
+                    else {
+                        "savings": [
+                            {
+                                "provider": "anthropic",
+                                "model": "claude-test",
+                                "today": {},
+                                "this_month": {
+                                    "trimming": {"used": trim[0], "tokens_saved": trim[1]}
+                                },
+                            }
+                        ]
+                    }
+                ),
             }
         )
     )
@@ -170,6 +187,12 @@ def main(argv):
             os.environ["FAKE_SILENT"] = "1"
         os.environ["FAKE_EXIT"] = "124"
         os.environ["FAKE_TIMEOUT_NOTE"] = "1"
+    if os.environ.get("FAKE_TRIM"):
+        # "results,tokens" trimmed by each `code` call, reported as savings.
+        more = [int(v) for v in os.environ["FAKE_TRIM"].split(",")]
+        old_trim = state.get("__trim__", [0, 0])
+        state["__trim__"] = [old_trim[0] + more[0], old_trim[1] + more[1]]
+        state_file.write_text(json.dumps(state))
     if not os.environ.get("FAKE_SILENT"):
         tokens = (tokens + [0, 0])[:4]
         old = state.get(model, [0, 0, 0, 0, 0])

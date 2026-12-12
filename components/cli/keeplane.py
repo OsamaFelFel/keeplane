@@ -290,6 +290,9 @@ def main():
         "Keep no tool results and trim no old output (also KEEPLANE_TRIM=0)"))
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
+    code.add_argument("--no-result-cache", action="store_true", help=(
+        "Keep trimming and recall of trimmed output, but not the answers of "
+        "read, search and question tools (the tool-result cache)"))
     code.add_argument("prompt")
     caching = commands.add_parser(
         "caching", help="Show the caching switches for this repo",
@@ -495,6 +498,7 @@ def main():
                         cancelled=cancelled, instructions=args.instructions,
                         state_dir=args.state_dir, session=args.session,
                         use_case=args.use_case, stored_answers=args.stored_answers,
+                        **({"tool_result_cache": False} if args.no_result_cache else {}),
                         notify=lambda message: print(message, file=sys.stderr),
                         **coding_knowledge(args),
                         **({"trim": False} if args.no_trim else {"trim": True} if args.trim else {}),
