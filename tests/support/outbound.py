@@ -391,6 +391,11 @@ CLI_CALL_SITES = {
         set(),
         "`keeplane knowledge build` and the fact index (knowledge_index_build, knowledge_history and the other index modules call this one for Git): runs `git ls-tree`, `git cat-file`, `git log` and `git rev-parse` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, so it never fetches; connects nowhere. `keeplane code` also runs `git rev-parse` here, when a knowledge base exists, to find the clone's Git folder and commit",
     ),
+    "answer_store.py": (
+        {"subprocess"},
+        set(),
+        "`keeplane code --use-case ci` with stored answers on: runs `git rev-parse` and `git status` with a fixed argument list, no shell, the user's and system's Git configuration off, to key each stored answer by commit and working-tree changes; connects nowhere, and the answers it keeps stay in the folder named by KEEPLANE_ANSWER_STORE",
+    ),
     "knowledge_turn_notes.py": (
         {"subprocess"},
         set(),

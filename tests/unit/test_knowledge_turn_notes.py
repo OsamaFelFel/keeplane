@@ -351,6 +351,9 @@ def drive(monkeypatch, tmp_path, base, index, turn):
     monkeypatch.setattr(coding, "models", lambda *a: {"models": [{"id": "coder"}]})
     monkeypatch.setattr(coding, "chosen_model", lambda i, p, m, c, r: m)
     monkeypatch.setattr(coding, "turn_prompt_caching", lambda *a: False)
+    monkeypatch.setattr(
+        coding, "server_caching_settings", lambda *a: {"ceilings": {}, "organisation": None}
+    )
     monkeypatch.setattr(coding.usage, "report_turn", lambda *a: "")
     monkeypatch.setattr(
         coding.project_identity,
