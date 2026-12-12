@@ -336,7 +336,7 @@ ADDRESS_LITERALS = {
 # only to addresses the developer gives it; it has no address of its own.
 CLI_DESTINATIONS = {
     "keeplane-server": {
-        "what": "The Keeplane server the developer signs in to: sign-in, refresh, account, projects, models, keys, sign-out",
+        "what": "The Keeplane server the developer signs in to: sign-in, refresh, account, projects, models, keys, sign-out, and, when a result store is installed, calls to an installed server app under /api/ext/ (sent through the usage relay)",
         "guide": "`keeplane login --server`",
     },
     "sign-in-callback": {
@@ -352,7 +352,7 @@ CLI_DESTINATIONS = {
         "guide": "Coding runtime",
     },
     "usage-relay": {
-        "what": "The CLI's own listener on 127.0.0.1 for one turn: the runtime's only provider address, sent on to the gateway unchanged except, when the project's data class allows it, prompt-cache breakpoints added to chat requests (ADR 029, D108)",
+        "what": "The CLI's own listener on 127.0.0.1 for one turn: the runtime's only provider address, sent on to the gateway unchanged except, when the project's data class allows it, prompt-cache breakpoints added to chat requests (ADR 029, D108); and, when a result store is installed, the /keeplane-server route that sends its calls under /api/ext/ on to the signed-in Keeplane server",
         "guide": "Usage relay",
     },
     "gateway": {
@@ -429,7 +429,9 @@ CLI_CALL_SITES = {
 # Every full address written in CLI code. None: never contacted as written.
 CLI_ADDRESS_LITERALS = {
     "http://127.0.0.1:": None,  # start of the loopback sign-in redirect
-    # The relay's own address, given to the tool server when a result store is installed.
+    # The relay's own address, given to the tool server when a result store is installed;
+    # result_store.configure_relay accepts only this loopback address, with a port and the
+    # /keeplane-server route, and a token.
     "http://127.0.0.1:%d%s": "usage-relay",
     # The backtest's case folders name this remote only to be one project; never contacted.
     "https://git.example.test/keeplane-backtest/repo.git": None,
