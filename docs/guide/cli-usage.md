@@ -77,23 +77,40 @@ openai     local   Provider cache                5           300  not priced
 ```
 
 - **Provider cache**: the tokens read from the provider's cache, saved at the
-  difference between the input price and the cache-read price. A model whose
-  price row has no cache-read rate shows **not priced**: the tokens count, the
-  cost is never guessed. A provider that sends no cache field in its answers
-  shows **not reported**.
+  difference between the input price and the cache-read price. **Used** is the
+  number of requests whose answer carried a cache report (even a report of zero),
+  counted only over the hours that recorded it. A model whose price row has no
+  cache-read rate shows **not priced**: the tokens count, the cost is never
+  guessed. A provider that sends no cache field in its answers shows **not
+  reported**.
 - **Trimming**: the characters the relay trimmed from old tool output, counted at
-  four characters a token, on each request that carried them. It is always an
-  **estimate**, priced at the input price.
+  four characters a token, on each request that carried them. Its cost is an
+  **estimate** at the input price, or **not priced** when the model has no price.
 - **Recall** and **Tool-result cache**: how often they were used (and, for the
   cache, missed). A count is not tokens saved, so the cost shows **not measured**.
 - **Stored answers** (CI): the usage a replayed answer first cost, priced at the
-  model's input and output prices.
+  model's input and output prices. Replays with no saved tokens recorded show
+  **not recorded**, not a saving of 0.
 - **Knowledge layers**: **not reported**, because the CLI does not count their
   calls yet.
 - **not recorded** is a layer that was used before it was counted, or by a CLI that
   does not report it. It is not the same as none. The provider is the kind the
   server named for the model (`anthropic`, `openai`, `openai_compatible` or
   `other`), or "not recorded" for usage from before it was kept.
+
+Known limits:
+
+- Usage from before Keeplane recorded a model's provider is not priced, as in the
+  model's own cost: its tokens count, its cost is left out and `cost_partial` is
+  true in `--json`.
+- The turn's tool-server counts (recalls, tool-result cache hits and misses) are not
+  split by model. They are recorded with the model that made the most requests in
+  the turn.
+- The provider kind kept for an hour is the latest report's; a model that changes
+  provider within an hour shows under the later kind.
+- Trimming is counted on each request that carried a trimmed result, so a long turn
+  counts the same trimmed output once per step, as ADR 034 says; it is an estimate
+  of tokens, not of what the provider billed.
 
 ## What the cost means
 

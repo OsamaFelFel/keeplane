@@ -166,7 +166,7 @@ provider kind and model, each with `today` and `this_month`, and in them the lay
 `provider_cache`, `trimming`, `recall`, `tool_result_cache`, `stored_answers` and
 `knowledge_layers`. A layer has `used`, `tokens_saved`, `cost_saved` (a string in US
 dollars, or null) and a `status`: `priced`, `estimate`, `not_priced`,
-`not_reported`, `not_recorded`, `not_measured` or `none`. Cost is worked out when read,
+`not_reported`, `not_recorded`, `not_measured` or `none`; and `cost_partial`, true when some of the usage came before the model's provider was recorded and is left out of the cost (the same cut-off as the model's own cost). A count of stored answers with no saved tokens recorded is `not_recorded`. A turn answered wholly from stored answers has no request: the server accepts a report with `requests` 0 only when `stored_answer_hits` is above 0. Cost is worked out when read,
 from the shipped price list (provider cache: cache-read tokens times the input rate
 minus the cache-read rate; trimming: characters / 4 times the input rate, an
 estimate; stored answers: saved tokens at the input and output rates). Where a rate

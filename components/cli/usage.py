@@ -60,6 +60,9 @@ SAVINGS_COUNTS = (
     "saved_input_tokens",
     "saved_output_tokens",
 )
+TRIM_FIELDS = ("trimmed_chars", "trimmed_results")
+STORED_FIELDS = ("stored_answer_hits", "saved_input_tokens", "saved_output_tokens")
+PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
 SAVINGS_LAYERS = (
     ("provider_cache", "Provider cache"),
     ("trimming", "Trimming"),
@@ -149,7 +152,7 @@ def tool_counts(stats):
 
 
 def report_turn(issuer, project_id, credential, counts, timed_out=False,
-                provider_kind=None, tool_stats=None):
+                provider_kind=None, tool_stats=None, trimming=False, stored=False):
     """Send one report per model the turn used; return a warning line or "".
 
     A turn that timed out is reported the same way, marked as timed out.
@@ -182,6 +185,11 @@ def report_turn(issuer, project_id, credential, counts, timed_out=False,
             payload["provider_kind"] = provider_kind
         # Left out when the turn didn't count them: the server reads that as not recorded.
         payload.update({n: row[n] for n in SAVINGS_COUNTS if n in row})
+        # A layer that was on but did nothing is a recorded zero, not "not recorded".
+        for on, names in ((trimming, TRIM_FIELDS), (stored, STORED_FIELDS)):
+            if on:
+                for name in names:
+                    payload.setdefault(name, 0)
         if model == busiest:
             payload.update(tools)
         if timed_out:
@@ -283,18 +291,22 @@ def valid_period(period, status):
 
 
 def valid_layer(item):
-    if not isinstance(item, dict) or not {"used", "tokens_saved", "cost_saved", "status"} <= set(item):
-        return False
-    if set(item) - {"used", "tokens_saved", "cost_saved", "status", "misses"}:
+    keys = {"used", "tokens_saved", "cost_saved", "status", "cost_partial"}
+    if not isinstance(item, dict) or not keys <= set(item) <= keys | {"misses"}:
         return False
     for name in ("used", "tokens_saved", "misses"):
         value = item.get(name)
         if value is not None and (type(value) is not int or value < 0):
             return False
-    cost = item["cost_saved"]
-    if cost is not None and not (isinstance(cost, str) and COST.fullmatch(cost)):
+    if type(item["cost_partial"]) is not bool:
         return False
-    return item["status"] in SAVINGS_STATUSES
+    status, cost = item["status"], item["cost_saved"]
+    if not isinstance(status, str) or status not in SAVINGS_STATUSES:
+        return False
+    # A cost goes with a priced or estimated saving, and only with one.
+    if status in ("priced", "estimate"):
+        return isinstance(cost, str) and COST.fullmatch(cost) is not None
+    return cost is None
 
 
 def valid_savings(rows):
@@ -306,7 +318,7 @@ def valid_savings(rows):
         if (
             not isinstance(row, dict)
             or set(row) != {"provider", "model", "today", "this_month"}
-            or not (row["provider"] is None or isinstance(row["provider"], str))
+            or not (row["provider"] is None or row["provider"] in PROVIDER_KINDS)
             or not isinstance(row["model"], str)
             or not 0 < len(row["model"]) <= 256
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in row["model"])

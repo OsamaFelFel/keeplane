@@ -231,9 +231,7 @@ def test_du_u8_cache_unreported_is_not_recorded_unless_sent_and_is_capped():
 
 
 def test_savings_counts_are_optional_whole_numbers_and_the_kind_is_known():
-    kept = totals.capped(
-        report(trimmed_chars=400, recalls=0, provider_kind="openai")
-    )
+    kept = totals.capped(report(trimmed_chars=400, recalls=0, provider_kind="openai"))
     assert (kept["trimmed_chars"], kept["recalls"]) == (400, 0)
     assert kept["tool_cache_hits"] is None and kept["provider_kind"] == "openai"
     # A kind Keeplane doesn't know counts as "other", not as an error.
@@ -242,3 +240,17 @@ def test_savings_counts_are_optional_whole_numbers_and_the_kind_is_known():
         with pytest.raises(totals.UsageError):
             totals.capped(report(stored_answer_hits=bad))
     assert totals.capped(report(recalls=10**15))["recalls"] == totals.MAX_SAVINGS_COUNT
+
+
+def test_a_report_with_no_requests_needs_stored_answers():
+    assert (
+        totals.capped(
+            report(requests=0, input_tokens=0, output_tokens=0, stored_answer_hits=2)
+        )["requests"]
+        == 0
+    )
+    for hits in (0, True, None, -1):
+        with pytest.raises(totals.UsageError):
+            totals.capped(report(requests=0, stored_answer_hits=hits))
+    with pytest.raises(totals.UsageError):
+        totals.capped(report(requests=0))

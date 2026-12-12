@@ -797,6 +797,9 @@ def test_use_11_keeplane_code_reports_and_keeps_the_turn(server, coding, capsys)
             "requests_without_kinds": 0,
             "requests_cache_unreported": 0,
             "provider_kind": "other",
+            # Trimming was on and trimmed nothing: recorded zeros, not missing.
+            "trimmed_chars": 0,
+            "trimmed_results": 0,
             # The turn's tool server ran: its counts are recorded, at zero.
             "recalls": 0,
             "tool_cache_hits": 0,
@@ -1252,7 +1255,9 @@ def test_use_14_json_output(server, monkeypatch, capsys):
     monkeypatch.setenv("TZ", "Europe/Berlin")
     assert keeplane_usage(monkeypatch, server, "--json") == 0
     out = capsys.readouterr().out
-    expected = json.loads(json.dumps({**ANSWER, "savings": None, "kinds_reported": True}))
+    expected = json.loads(
+        json.dumps({**ANSWER, "savings": None, "kinds_reported": True})
+    )
     for row in expected["models"]:
         for period in ("today", "this_month"):
             row[period]["timed_out_turns"] = 0  # task 013-22: none from this server
@@ -1410,7 +1415,13 @@ def test_use_14_reserved_headers_are_refused(name):
         )
 
 
-SAVING = {"used": None, "tokens_saved": None, "cost_saved": None, "status": "none"}
+SAVING = {
+    "used": None,
+    "tokens_saved": None,
+    "cost_saved": None,
+    "status": "none",
+    "cost_partial": False,
+}
 
 
 def layers(**changes):
@@ -1430,11 +1441,15 @@ SAVINGS_ROWS = [
         "today": layers(),
         "this_month": layers(
             provider_cache={
-                "used": 40, "tokens_saved": 900000, "cost_saved": "0.810000",
+                "used": 40,
+                "tokens_saved": 900000,
+                "cost_saved": "0.810000",
                 "status": "priced",
             },
             trimming={
-                "used": 12, "tokens_saved": 25000, "cost_saved": "0.025000",
+                "used": 12,
+                "tokens_saved": 25000,
+                "cost_saved": "0.025000",
                 "status": "estimate",
             },
             recall={"used": 3, "status": "not_measured"},
@@ -1451,7 +1466,9 @@ SAVINGS_ROWS = [
             provider_cache={"used": 5, "tokens_saved": 300, "status": "not_priced"},
             trimming={"status": "not_recorded"},
             stored_answers={
-                "used": 2, "tokens_saved": 1200, "cost_saved": "0.002000",
+                "used": 2,
+                "tokens_saved": 1200,
+                "cost_saved": "0.002000",
                 "status": "priced",
             },
         ),
@@ -1464,6 +1481,7 @@ SAVINGS_ROWS = [
     },
 ]
 
+
 # USE-16 (task 015-08) `keeplane usage` shows savings per layer, by provider and
 # model, with "not priced", "not reported", "not recorded" and "estimate" shown.
 def test_use_16_the_savings_section(server, monkeypatch, capsys):
@@ -1471,7 +1489,7 @@ def test_use_16_the_savings_section(server, monkeypatch, capsys):
     monkeypatch.setenv("TZ", "Europe/Berlin")
     assert keeplane_usage(monkeypatch, server) == 0
     out = capsys.readouterr().out
-    section = out[out.index("Savings this month"):]
+    section = out[out.index("Savings this month") :]
     lines = section.splitlines()
     assert lines[0] == "Savings this month, by provider and model."
     flat = [" ".join(line.split()) for line in lines[2:]]
@@ -1524,6 +1542,16 @@ def test_use_16_an_older_server_has_no_savings_section(server, monkeypatch, caps
         lambda rows: rows[0]["this_month"].pop("recall"),
         lambda rows: rows[0].update(extra=1),
         lambda rows: rows[0].update(model=""),
+        # A cost goes with a priced or estimated saving, and only with one.
+        lambda rows: rows[0]["this_month"]["trimming"].update(cost_saved=None),
+        lambda rows: rows[0]["this_month"]["recall"].update(cost_saved="0.100000"),
+        lambda rows: rows[0]["this_month"]["trimming"].update(cost_saved=["1"]),
+        lambda rows: rows[0]["this_month"]["trimming"].update(cost_saved=1.5),
+        lambda rows: rows[0]["this_month"]["trimming"].update(status=["estimate"]),
+        lambda rows: rows[0]["this_month"]["trimming"].update(cost_partial="no"),
+        lambda rows: rows[0].update(provider="mystery"),
+        lambda rows: rows[0].update(provider=["anthropic"]),
+        lambda rows: rows[0].update(model="a\x00b"),
     ],
 )
 def test_use_16_a_malformed_savings_list_is_refused(change):
@@ -1536,20 +1564,40 @@ def test_use_16_a_malformed_savings_list_is_refused(change):
 def test_use_16_the_savings_counts_go_with_the_report(server):
     project = str(uuid.uuid4())
     counts = {
-        "big": {**NO_COUNTS, "requests": 5, "trimmed_chars": 4000, "trimmed_results": 3},
+        "big": {
+            **NO_COUNTS,
+            "requests": 5,
+            "trimmed_chars": 4000,
+            "trimmed_results": 3,
+        },
         "small": {**NO_COUNTS, "requests": 1},
     }
-    stats = {"recalls": 2, "cache_hits": {"read": 3, "search": 1}, "cache_misses": {"read": 4}}
-    assert usage.report_turn(
-        server.issuer, project, server.access, counts,
-        provider_kind="anthropic", tool_stats=stats,
-    ) == ""
+    stats = {
+        "recalls": 2,
+        "cache_hits": {"read": 3, "search": 1},
+        "cache_misses": {"read": 4},
+    }
+    assert (
+        usage.report_turn(
+            server.issuer,
+            project,
+            server.access,
+            counts,
+            provider_kind="anthropic",
+            tool_stats=stats,
+        )
+        == ""
+    )
     big, small = (row[2] for row in server.calls)
     assert big["model"] == "big" and small["model"] == "small"
     assert big["provider_kind"] == small["provider_kind"] == "anthropic"
     assert (big["trimmed_chars"], big["trimmed_results"]) == (4000, 3)
     # The turn's tool counts go once, with the model that made most requests.
-    assert (big["recalls"], big["tool_cache_hits"], big["tool_cache_misses"]) == (2, 4, 4)
+    assert (big["recalls"], big["tool_cache_hits"], big["tool_cache_misses"]) == (
+        2,
+        4,
+        4,
+    )
     assert not {"recalls", "trimmed_chars"} & set(small)
 
 
@@ -1563,7 +1611,63 @@ def test_use_16_a_turn_answered_from_stored_answers_is_reported(server):
         },
         "idle": dict(NO_COUNTS),
     }
-    assert usage.report_turn(server.issuer, str(uuid.uuid4()), server.access, counts) == ""
+    assert (
+        usage.report_turn(server.issuer, str(uuid.uuid4()), server.access, counts) == ""
+    )
     (sent,) = (row[2] for row in server.calls)
     assert sent["model"] == "coder" and sent["requests"] == 0
-    assert (sent["stored_answer_hits"], sent["saved_input_tokens"], sent["saved_output_tokens"]) == (2, 900, 40)
+    assert (
+        sent["stored_answer_hits"],
+        sent["saved_input_tokens"],
+        sent["saved_output_tokens"],
+    ) == (2, 900, 40)
+
+
+def test_use_16_a_layer_that_was_on_and_did_nothing_is_a_recorded_zero(server):
+    counts = {"coder": {**NO_COUNTS, "requests": 2}}
+    kwargs = dict(provider_kind="anthropic")
+    usage.report_turn(server.issuer, "p", server.access, counts, **kwargs)
+    plain = server.calls[-1][2]
+    assert not {"trimmed_chars", "stored_answer_hits", "recalls"} & set(plain)
+    usage.report_turn(
+        server.issuer, "p", server.access, counts, trimming=True, stored=True, **kwargs
+    )
+    sent = server.calls[-1][2]
+    assert (sent["trimmed_chars"], sent["trimmed_results"]) == (0, 0)
+    assert (sent["stored_answer_hits"], sent["saved_input_tokens"]) == (0, 0)
+    # A count the relay made is kept, not reset.
+    counts["coder"]["trimmed_chars"] = 40
+    usage.report_turn(server.issuer, "p", server.access, counts, trimming=True)
+    assert server.calls[-1][2]["trimmed_chars"] == 40
+
+
+def test_use_16_unreadable_tool_stats_send_no_tool_counts(server):
+    counts = {"coder": {**NO_COUNTS, "requests": 2}}
+    usage.report_turn(server.issuer, "p", server.access, counts, tool_stats=None)
+    assert "recalls" not in server.calls[-1][2]
+    empty = {"recalls": 0, "cache_hits": {}, "cache_misses": {}}
+    usage.report_turn(server.issuer, "p", server.access, counts, tool_stats=empty)
+    assert server.calls[-1][2]["recalls"] == 0
+
+
+def test_use_16_a_stored_answer_end_to_end(server, tmp_path):
+    """The relay's replay counts reach the report, even with no model request."""
+    from components.cli import usage_relay
+
+    relay = usage_relay.Relay.__new__(usage_relay.Relay)
+    import threading
+
+    relay.lock = threading.Condition()
+    relay.counts, relay.trims, relay.stored = {}, {}, {}
+    relay.record_stored("coder", {"input_tokens": 900, "output_tokens": 40})
+    relay.record_stored("coder", {"input_tokens": 100, "output_tokens": 10})
+    rows = relay.usage()
+    assert rows["coder"]["requests"] == 0
+    assert usage.report_turn(server.issuer, "p", server.access, rows, stored=True) == ""
+    sent = server.calls[-1][2]
+    assert sent["requests"] == 0
+    assert (
+        sent["stored_answer_hits"],
+        sent["saved_input_tokens"],
+        sent["saved_output_tokens"],
+    ) == (2, 1000, 50)

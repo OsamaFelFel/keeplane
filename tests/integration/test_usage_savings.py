@@ -23,7 +23,7 @@ from tests.integration.test_usage_cost import (  # noqa: F401
 )
 
 
-def used(priced, model, kind, **counts):  # noqa: F811
+def used(priced, model, kind, at=None, **counts):  # noqa: F811
     body = {
         "input_tokens": 1000,
         "output_tokens": 10,
@@ -34,12 +34,15 @@ def used(priced, model, kind, **counts):  # noqa: F811
         **counts,
     }
     totals.add(
-        priced.developer.id, model, totals.capped(body), now=NOW + timedelta(minutes=5)
+        priced.developer.id,
+        model,
+        totals.capped(body),
+        now=at or NOW + timedelta(minutes=5),
     )
 
 
 def savings(priced, period="today", headers=True):  # noqa: F811
-    priced.clock.now = NOW + timedelta(minutes=30)
+    priced.clock.now = max(priced.clock.now, NOW + timedelta(minutes=30))
     extra = {"HTTP_KEEPLANE_USAGE_SAVINGS": "1"} if headers else {}
     response = priced.client.get(
         PATH + "?tz=UTC",
@@ -79,6 +82,7 @@ def test_sv_1_each_layer_with_two_providers(priced):  # noqa: F811
         "tokens_saved": 400,
         "cost_saved": "0.000360",
         "status": "priced",
+        "cost_partial": False,
     }
     # OpenAI's test row has no cache rate: counted, never priced.
     assert gpt["provider_cache"] == {
@@ -86,6 +90,7 @@ def test_sv_1_each_layer_with_two_providers(priced):  # noqa: F811
         "tokens_saved": 400,
         "cost_saved": None,
         "status": "not_priced",
+        "cost_partial": False,
     }
     # Trimming: four characters a token, an estimate at the input rate.
     assert claude["trimming"] == {
@@ -93,6 +98,7 @@ def test_sv_1_each_layer_with_two_providers(priced):  # noqa: F811
         "tokens_saved": 1000,
         "cost_saved": "0.001000",
         "status": "estimate",
+        "cost_partial": False,
     }
     assert gpt["trimming"]["cost_saved"] == "0.003000"
     # A count of recalls or of tool cache hits is not tokens saved.
@@ -101,6 +107,7 @@ def test_sv_1_each_layer_with_two_providers(priced):  # noqa: F811
         "tokens_saved": None,
         "cost_saved": None,
         "status": "not_measured",
+        "cost_partial": False,
     }
     assert claude["tool_result_cache"]["used"] == 7
     assert claude["tool_result_cache"]["misses"] == 3
@@ -110,6 +117,7 @@ def test_sv_1_each_layer_with_two_providers(priced):  # noqa: F811
         "tokens_saved": 1200,
         "cost_saved": "0.002000",
         "status": "priced",
+        "cost_partial": False,
     }
     assert gpt["stored_answers"]["cost_saved"] == "0.006000"
     # The CLI doesn't count knowledge tool calls yet.
@@ -176,6 +184,7 @@ def test_sv_5_an_unpriced_model_has_no_cost(priced):  # noqa: F811
         "tokens_saved": 100,
         "cost_saved": None,
         "status": "not_priced",
+        "cost_partial": False,
     }
 
 
@@ -225,3 +234,77 @@ def test_sv_7_a_replay_only_report_is_accepted(priced):  # noqa: F811
     assert answers["used"] == 2 and answers["cost_saved"] == "0.002000"
     with pytest.raises(totals.UsageError):
         totals.capped(report(requests=0))
+
+
+# SV-8 A count of stored answers with no saved tokens recorded is not a saving of 0.
+def test_sv_8_stored_hits_without_saved_tokens_are_not_recorded(priced):  # noqa: F811
+    add_cloud(priced, "claude", "anthropic", "test-claude")
+    used(priced, "claude", "anthropic", stored_answer_hits=3)
+    answers = savings(priced)[("anthropic", "claude")]["stored_answers"]
+    assert answers == {
+        "used": 3,
+        "tokens_saved": None,
+        "cost_saved": None,
+        "status": "not_recorded",
+        "cost_partial": False,
+    }
+    # One of the two missing is as bad as both.
+    used(priced, "claude", "anthropic", saved_input_tokens=100)
+    answers = savings(priced)[("anthropic", "claude")]["stored_answers"]
+    assert answers["status"] == "not_recorded" and answers["cost_saved"] is None
+
+
+# SV-9 Usage from before the model's provider was recorded is not priced, as in the
+# model's own cost: its tokens count, its cost is left out and the layer says so.
+def test_sv_9_usage_before_the_origin_is_not_priced(priced):  # noqa: F811
+    early = NOW + timedelta(minutes=5)
+    later = NOW + timedelta(hours=2)
+    # Usage under a name that Keeplane doesn't yet know as a priced cloud model.
+    used(priced, "claude", "anthropic", at=early, cache_read_tokens=400)
+    priced.clock.now = later
+    add_cloud(priced, "claude", "anthropic", "test-claude")
+    used(
+        priced,
+        "claude",
+        "anthropic",
+        at=later + timedelta(minutes=5),
+        cache_read_tokens=100,
+    )
+    cache = savings(priced)[("anthropic", "claude")]["provider_cache"]
+    # All 500 read tokens count; only the 100 after the origin are priced (0.9 each).
+    assert cache["tokens_saved"] == 500
+    assert cache["cost_saved"] == "0.000090"
+    assert cache["cost_partial"] is True
+
+
+def test_sv_9_all_usage_before_the_origin_is_not_priced(priced):  # noqa: F811
+    used(priced, "claude", "anthropic", cache_read_tokens=400)
+    priced.clock.now = NOW + timedelta(hours=2)
+    add_cloud(priced, "claude", "anthropic", "test-claude")
+    cache = savings(priced)[("anthropic", "claude")]["provider_cache"]
+    assert cache["tokens_saved"] == 400 and cache["cost_saved"] is None
+    assert cache["status"] == "not_priced" and cache["cost_partial"] is True
+
+
+# SV-10 Rows from before the report count was kept don't count as reported requests.
+def test_sv_10_mixed_old_and_new_rows(priced):  # noqa: F811
+    add_cloud(priced, "claude", "anthropic", "test-claude")
+    old = totals.capped(
+        {
+            "input_tokens": 100,
+            "output_tokens": 1,
+            "requests": 50,
+            "requests_without_usage": 0,
+        }
+    )
+    totals.add(priced.developer.id, "claude", old, now=NOW - timedelta(hours=1))
+    used(
+        priced,
+        "claude",
+        "anthropic",
+        requests=4,
+        requests_cache_unreported=1,
+        cache_read_tokens=400,
+    )
+    cache = savings(priced, "this_month")[("anthropic", "claude")]["provider_cache"]
+    assert cache["used"] == 3  # not 53: the 50 old requests have no cache report
