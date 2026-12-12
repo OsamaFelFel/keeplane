@@ -50,8 +50,9 @@ are published together from one commit.
 
 A patch release on the 0.1 line. Settings and chart values are kept: none was
 removed or renamed, and the chart is unchanged. Upgrade from 0.1.1 with
-`helm upgrade`; the server applies three small database additions (a column on
-data classes and two on the usage totals) when it starts.
+`helm upgrade`; the server applies four small database migrations when it
+starts: a column on data classes and new columns on the usage totals, all
+nullable. Existing rows read as not recorded.
 
 **Caching and context cost.** `keeplane code` now has several ways to lower the
 cost of a long task, each with a switch (see
@@ -67,7 +68,7 @@ cost of a long task, each with a switch (see
   your computer. When a provider cache is in use (an Anthropic model with prompt
   caching on, or an OpenAI model), trimming waits until a request nears the
   model's limit, so the cache is not written again. For any other model it starts
-  when older tool output passes 24,000 characters, as before the provider rule.
+  when older tool output passes 24,000 characters.
 - **Tool-result cache.** Reads and searches are kept by commit, so a repeat on
   the same code is not run again.
 - **Stored answers for CI.** In the `ci` use case, an admin can allow a CI job to
@@ -90,8 +91,11 @@ cost of a long task, each with a switch (see
 of tool results (`keeplane.result_stores`), apps for the server under
 `/api/ext/` (`keeplane.server_apps`) and settings layers
 (`keeplane.settings_layers`). A question tool can name the sources of its answer.
-In a `keeplane code` turn, a result store gets the turn's server address and a
-token that is good only for that turn; the sign-in itself is never handed to it.
+In a `keeplane code` turn, a result store gets the turn's own relay on the
+loopback address. The relay forwards only server-app calls under `/api/ext/`,
+with a token that is good only for that turn; the sign-in itself is never handed
+to it. This applies only when the tool-result cache is on and one store is
+installed.
 Installed settings layers are applied to the organisation level of the caching
 settings. With nothing installed, nothing changes. See
 [server extensions](server-extensions.md) and the
