@@ -34,7 +34,8 @@ a model call whose answer gave parts larger than the whole.
 `keeplane usage --json` prints the same answer as JSON, for scripts, instead of
 the table. Every period holds `input_tokens` (all input), `cache_write_tokens`,
 `cache_read_tokens`, `output_tokens`, `requests`, `requests_without_usage`,
-`requests_without_kinds`, `timed_out_turns`, `estimated_cost` and `cost_partial`; new input is
+`requests_without_kinds`, `requests_cache_unreported`, `cache_read_not_priced`,
+`timed_out_turns`, `estimated_cost` and `cost_partial`; new input is
 `input_tokens` less the two cache counts. A server that is older than this gives
 0 for the three kind fields, and the top-level `kinds_reported` is then `false`
 (it is `true` when the server gave them, and `false` when you have no models).
@@ -42,6 +43,18 @@ the table. Every period holds `input_tokens` (all input), `cache_write_tokens`,
 ```sh
 keeplane usage --json
 ```
+
+`requests_cache_unreported` counts the requests whose answer had token counts
+but no cache field at all, because the provider or server in front of the model
+does not report its cache. Their input is counted as new input, so the cache
+read you see for such a model is **not reported**, not zero. A field of 0 counts
+as reported. It is `null` where it was not recorded: usage from before Keeplane
+counted it, or from an older server or CLI. A period that mixes recorded and
+unrecorded hours counts only the recorded ones.
+
+`cache_read_not_priced` is `true` for a period with cache reads whose model has
+no cache rate in the price list: those tokens are priced at the input rate, and
+no saving is worked out for them.
 
 ## What the cost means
 
@@ -52,7 +65,8 @@ keeplane usage --json
   cache read at their own rates (the provider's published 5-minute cache write
   and cache read prices), and output at the output price; reasoning tokens
   are priced as output. A model whose price row has no cache rates prices cached
-  input at its input price. It is never a bill. Amounts under $1 show to the millionth of a
+  input at its input price, and its saving is **not priced** (never guessed).
+  It is never a bill. Amounts under $1 show to the millionth of a
   dollar; from $1 they are rounded to the cent.
 - **—** is a model your admin added from a local runner. It has no cost.
 - **no list price** is a cloud model Keeplane has no price for. Its tokens

@@ -244,29 +244,46 @@ def models(server, project_id, credential):
     return {"project_id": project_id, "models": [{"id": value} for value in sorted(ids)]}
 
 
-def prompt_caching(server, project_id, model_id, credential):
-    """Whether the turn's model may get prompt-cache markers (D108).
+PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
+PROVIDER_KIND_HEADER = {"Keeplane-Provider-Kind": "1"}
 
-    True only for an exact, current answer for this project and model that says
-    so; the server says yes only for a model on the anthropic provider whose
-    project class allows caching. An older server has no such route and a
-    changed or unclear answer is not trusted: both mean off, so the relay adds
-    nothing and the turn runs without caching.
+
+def prompt_caching_answer(server, project_id, model_id, credential):
+    """``(markers allowed, provider kind)`` for the turn's model (D108, ADR 034).
+
+    Markers are allowed only for an exact, current answer for this project and
+    model that says so; the server says yes only for a model on the anthropic
+    provider whose project class allows caching. The kind is one of
+    ``PROVIDER_KINDS``. An older server has no such route, or leaves the kind
+    out, and a changed or unclear answer is not trusted: the markers are off,
+    the kind is ``other``, and the turn runs as it always did.
     """
     try:
         project_id = str(uuid.UUID(str(project_id)))
     except (ValueError, TypeError, AttributeError):
         raise ConnectionError("Use a valid project UUID.") from None
     body = request(server, "/api/runtime/projects/" + project_id + "/prompt-caching",
-                   credential, query={"model_id": model_id})
+                   credential, query={"model_id": model_id},
+                   headers=PROVIDER_KIND_HEADER)
     try:
         data = json.loads(body)
-        return (isinstance(data, dict)
-                and set(data) == {"project_id", "model_id", "prompt_caching"}
+        base = {"project_id", "model_id", "prompt_caching"}
+        if not (isinstance(data, dict) and set(data) in (base, base | {"provider_kind"})
                 and data["project_id"] == project_id and data["model_id"] == model_id
-                and data["prompt_caching"] is True)
-    except (ValueError, UnicodeError, RecursionError):
-        return False
+                and data["prompt_caching"] in (True, False)
+                and type(data["prompt_caching"]) is bool):
+            return False, "other"
+        kind = data.get("provider_kind", "other")
+        if kind not in PROVIDER_KINDS:
+            kind = "other"
+        return data["prompt_caching"], kind
+    except (ValueError, UnicodeError, RecursionError, TypeError):
+        return False, "other"
+
+
+def prompt_caching(server, project_id, model_id, credential):
+    """Whether the turn's model may get prompt-cache markers (D108); see above."""
+    return prompt_caching_answer(server, project_id, model_id, credential)[0]
 
 
 def model_choice(server, project_id, model_id, credential):

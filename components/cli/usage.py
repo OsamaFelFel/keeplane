@@ -31,19 +31,32 @@ COUNTS = (
     "requests",
     "requests_without_usage",
     "requests_without_kinds",
+    "requests_cache_unreported",
 )
 # An older server's answer has none of these: they read as none, and all of
 # its input as new input. The server adds them only when asked with this header
 # (an older CLI refuses an answer with fields it doesn't know).
 KIND_COUNTS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
+# ADR 034 section 3: requests whose answer had usage but no cache field, and
+# whether the period's cache reads had no cache rate in the price list. Both
+# come only when asked for with a header; an older server sends neither. The
+# count is null for usage recorded before it existed ("not recorded").
+UNREPORTED = "requests_cache_unreported"
+NOT_PRICED = "cache_read_not_priced"
 # A turn that timed out is reported with one more count, and shown in its own
 # line (task 013-22). An older server ignores the count and the header; an older
 # CLI never sends the header, so it never gets the field.
 TIMED_OUT = "timed_out_turns"
-KINDS_HEADER = {"Keeplane-Usage-Kinds": "1", "Keeplane-Usage-Timeouts": "1"}
-OLD_COUNTS = tuple(name for name in COUNTS if name not in KIND_COUNTS)
+KINDS_HEADER = {
+    "Keeplane-Usage-Kinds": "1",
+    "Keeplane-Usage-Timeouts": "1",
+    "Keeplane-Usage-Cache-Reports": "1",
+}
+OLD_COUNTS = tuple(
+    name for name in COUNTS if name not in KIND_COUNTS and name != UNREPORTED
+)
 PERIOD_FIELDS = frozenset(OLD_COUNTS) | {"estimated_cost", "cost_partial"}
-OPTIONAL_FIELDS = frozenset(KIND_COUNTS) | {TIMED_OUT}
+OPTIONAL_FIELDS = frozenset(KIND_COUNTS) | {TIMED_OUT, UNREPORTED, NOT_PRICED}
 STATUSES = ("estimate", "local", "no_list_price")
 MAX_MODELS = 1000
 # The same zone names the server takes.
@@ -173,8 +186,16 @@ def valid_period(period, status):
         return False
     if not all(
         type(period[name]) is int and period[name] >= 0
-        for name in given & (set(COUNTS) | {TIMED_OUT})
+        for name in given & (set(COUNTS) | {TIMED_OUT}) - {UNREPORTED}
     ):
+        return False
+    unreported = period.get(UNREPORTED)
+    if unreported is not None and (
+        type(unreported) is not int
+        or not 0 <= unreported <= period["requests"] - period["requests_without_usage"]
+    ):
+        return False
+    if NOT_PRICED in given and type(period[NOT_PRICED]) is not bool:
         return False
     if (
         period.get("cache_write_tokens", 0) + period.get("cache_read_tokens", 0)
@@ -393,6 +414,10 @@ def with_kinds(data):
             for count in KIND_COUNTS:
                 row[name].setdefault(count, 0)
             row[name].setdefault(TIMED_OUT, 0)
+            # Null: not recorded (an older server, or usage from before it
+            # was counted), which is not the same as 0.
+            row[name].setdefault(UNREPORTED, None)
+            row[name].setdefault(NOT_PRICED, False)
     return data
 
 
@@ -401,7 +426,9 @@ def show(profile_path, zone=None, as_json=False):
 
     With ``as_json`` the checked answer as JSON instead (``--json``), every
     period holding ``cache_write_tokens``, ``cache_read_tokens`` and
-    ``requests_without_kinds``; ``input_tokens`` is all input. The top-level
+    ``requests_without_kinds``; ``input_tokens`` is all input. Each also has
+    ``requests_cache_unreported`` (null where it was not recorded) and
+    ``cache_read_not_priced`` (ADR 034 section 3). The top-level
     ``kinds_reported`` is false when the server was older and the kind counts
     are 0 only because it doesn't give them.
     """

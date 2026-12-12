@@ -35,6 +35,8 @@ def test_du_u1_a_valid_report_keeps_its_counts():
         "requests": 2,
         "requests_without_usage": 0,
         "timed_out_turns": 0,
+        # ADR 034: an older CLI doesn't count them, so it is not recorded.
+        "requests_cache_unreported": None,
     }
     # Task 013-22: a report may mark a turn that timed out.
     assert totals.capped(report(timed_out_turns=1))["timed_out_turns"] == 1
@@ -209,3 +211,17 @@ def test_du_u7_cache_counts_are_parts_of_the_input():
         report(requests=2, requests_without_usage=1, requests_without_kinds=9)
     )
     assert capped["requests_without_kinds"] == 1
+
+
+def test_du_u8_cache_unreported_is_not_recorded_unless_sent_and_is_capped():
+    assert totals.capped(report())["requests_cache_unreported"] is None
+    kept = totals.capped(report(requests_cache_unreported=0))
+    assert kept["requests_cache_unreported"] == 0
+    # Capped like requests_without_kinds: no more than the requests with usage.
+    capped = totals.capped(
+        report(requests=2, requests_without_usage=1, requests_cache_unreported=9)
+    )
+    assert capped["requests_cache_unreported"] == 1
+    for bad in (-1, 1.5, "7", True):
+        with pytest.raises(totals.UsageError):
+            totals.capped(report(requests_cache_unreported=bad))

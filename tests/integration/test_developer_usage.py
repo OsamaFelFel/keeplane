@@ -98,11 +98,15 @@ def post(usage, body, token=None, project=None):
     )
 
 
-def get(usage, query="?tz=UTC", token=None, kinds=False, timeouts=False):
-    """Read usage; ``kinds`` and ``timeouts`` send the headers a current CLI sends."""
+def get(
+    usage, query="?tz=UTC", token=None, kinds=False, timeouts=False, cache_reports=False
+):
+    """Read usage; the flags send the headers a current CLI sends."""
     extra = {"HTTP_KEEPLANE_USAGE_KINDS": "1"} if kinds else {}
     if timeouts:
         extra["HTTP_KEEPLANE_USAGE_TIMEOUTS"] = "1"
+    if cache_reports:
+        extra["HTTP_KEEPLANE_USAGE_CACHE_REPORTS"] = "1"
     return usage.client.get(
         PATH + query,
         HTTP_AUTHORIZATION="Bearer " + (token or usage.developer.token),
@@ -351,6 +355,7 @@ def test_du_08_no_prompt_answer_or_path_is_stored(usage):
         "requests",
         "requests_without_usage",
         "requests_without_kinds",
+        "requests_cache_unreported",
         "timed_out_turns",
     }
     assert secret not in json.dumps(row, default=str)

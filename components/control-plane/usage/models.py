@@ -24,6 +24,9 @@ class UsageTotal(models.Model):
     # Requests whose answer's cache kinds could not be told apart; their input
     # is counted as new input (ADR 031).
     requests_without_kinds = models.BigIntegerField(default=0, db_default=0)
+    # Requests whose answer had usage but no cache field at all (ADR 034). Null
+    # for hours recorded before this was counted: "not recorded", not 0.
+    requests_cache_unreported = models.BigIntegerField(null=True, blank=True)
     # Turns that timed out; their requests are counted above like any others
     # (task 013-22).
     timed_out_turns = models.BigIntegerField(default=0, db_default=0)

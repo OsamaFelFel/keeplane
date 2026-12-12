@@ -9,15 +9,18 @@ The relay listens on 127.0.0.1 only, on a port the system picks. It sends each
 request on to the gateway as it came, with the runtime's own headers, and
 nothing added but the turn's grant in place of the runtime's own one-turn
 token (the runtime never holds the grant) and, when the server allowed it for
-the project, the prompt-cache breakpoints of `with_breakpoints` (D108). It only
+the project, the prompt-cache breakpoints of `with_breakpoints` (D108) and, for
+a self-hosted OpenAI-compatible model only, the session header of ADR 034. It only
 asks for an uncompressed answer, so it can read it. It passes each answer back
 as it arrives, streamed or not, and reads the ``usage`` object from it. It
 keeps nothing else: no prompt, answer or header.
 """
 
+import hashlib
 import hmac
 import http.client
 import json
+import secrets
 import socket
 import socketserver
 import ssl
@@ -51,9 +54,14 @@ MAX_ANSWER = 16 * 1024 * 1024
 # A streamed event line longer than this is passed on but not read.
 MAX_LINE = 1024 * 1024
 CHUNK = 64 * 1024
+# ADR 034 section 3: the provider kinds the server can name. Anything else is "other".
+PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
+SESSION_HEADER = "x-keeplane-session"
 # ``input_tokens`` is the sum of new input, cache write and cache read.
 # ``requests_without_kinds`` stays in the CLI: answers whose cache kinds were
-# not reported count all their input as new.
+# not reported count all their input as new. ``requests_cache_unreported`` counts
+# answers with usage but no cache field at all (ADR 034 section 3); their input
+# is all new input too.
 COUNTS = (
     "input_tokens",
     "cache_write_tokens",
@@ -62,6 +70,7 @@ COUNTS = (
     "requests",
     "requests_without_usage",
     "requests_without_kinds",
+    "requests_cache_unreported",
 )
 GATEWAY_UNREACHABLE = (
     b'{"error":{"message":"Keeplane could not reach the gateway.",'
@@ -146,13 +155,54 @@ def tokens(usage):
     return found[0] + found[1] + found[2], found[3]
 
 
-def usage_in(event):
+def usage_of(event):
+    """The ``usage`` object of an answer or stream event, or None."""
     if not isinstance(event, dict):
         return None
-    found = kinds(event.get("usage"))
-    if found is None and isinstance(event.get("response"), dict):
-        found = kinds(event["response"].get("usage"))  # Responses API stream
-    return found
+    if kinds(event.get("usage")) is not None:
+        return event["usage"]
+    if isinstance(event.get("response"), dict):  # Responses API stream
+        if kinds(event["response"].get("usage")) is not None:
+            return event["response"]["usage"]
+    return None
+
+
+def usage_in(event):
+    found = usage_of(event)
+    return None if found is None else kinds(found)
+
+
+# Where an answer carries cache counts (ADR 034 section 3): ``anthropic`` answers
+# have the cache read and write counts (the gateway shapes them like OpenAI's
+# ``prompt_tokens_details``, and Anthropic's own spelling is read too);
+# ``openai`` and ``openai_compatible`` answers have ``cached_tokens``; for
+# ``other`` both are tried. Every spelling is read whatever the kind, so one
+# provider changing its spelling still counts, and the kind decides only what
+# the relay adds to a request.
+CACHE_FIELDS = (
+    ("prompt_tokens_details", "cached_tokens"),
+    ("prompt_tokens_details", "cache_write_tokens"),
+    ("input_tokens_details", "cached_tokens"),
+    (None, "cache_read_input_tokens"),
+    (None, "cache_creation_input_tokens"),
+)
+
+
+def cache_reported(usage):
+    """True when the ``usage`` object carries a cache count.
+
+    A count of 0 is a report; a missing field, or one that isn't a count (null),
+    is not: that request's input is all counted as new input.
+    """
+    if not isinstance(usage, dict):
+        return False
+    for holder, name in CACHE_FIELDS:
+        source = usage if holder is None else usage.get(holder)
+        if isinstance(source, dict):
+            value = source.get(name)
+            if type(value) is int and value >= 0:
+                return True
+    return False
 
 
 class Reader:
@@ -163,6 +213,8 @@ class Reader:
         self.buffer = bytearray()
         self.skipping = False
         self.found = None
+        # Whether the usage that counts carried a cache field (ADR 034).
+        self.reported = False
 
     def feed(self, data):
         if not self.streamed:
@@ -197,11 +249,12 @@ class Reader:
             event = json.loads(payload)
         except (ValueError, RecursionError):
             return
-        found = usage_in(event)
+        found = usage_of(event)
         if found is not None:
             # A provider that repeats usage in later chunks sends running
             # totals, so the last one counts.
-            self.found = found
+            self.found = kinds(found)
+            self.reported = cache_reported(found)
 
     def finish(self):
         if self.streamed:
@@ -209,9 +262,12 @@ class Reader:
                 self.line(bytes(self.buffer))
         elif not self.skipping and self.buffer:
             try:
-                self.found = usage_in(json.loads(bytes(self.buffer)))
+                found = usage_of(json.loads(bytes(self.buffer)))
             except (ValueError, RecursionError):
-                pass
+                found = None
+            if found is not None:
+                self.found = kinds(found)
+                self.reported = cache_reported(found)
         self.buffer.clear()
         return self.found
 
@@ -252,7 +308,17 @@ class Relay:
     counts per model, keyed by the model each request named.
     """
 
-    def __init__(self, gateway, timeout=300, *, grant, token=None, prompt_cache=False):
+    def __init__(
+        self,
+        gateway,
+        timeout=300,
+        *,
+        grant,
+        token=None,
+        prompt_cache=False,
+        provider_kind=None,
+        turn_id=None,
+    ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
         if token is not None and (not isinstance(token, str) or not token):
@@ -261,7 +327,24 @@ class Relay:
         # given) and the gateway receives the grant.
         self.authorization = ("Bearer " + (token or grant)).encode("utf-8")
         self.upstream_authorization = "Bearer " + grant
-        self.prompt_cache = prompt_cache is True
+        # The provider kind the server named for the turn's model (ADR 034
+        # section 3); anything unknown is "other". None (not given) keeps the
+        # older rule: markers follow ``prompt_cache`` alone.
+        if provider_kind is not None and provider_kind not in PROVIDER_KINDS:
+            provider_kind = "other"
+        self.provider_kind = provider_kind
+        # Markers only for an anthropic model that the server allowed them for.
+        self.prompt_cache = prompt_cache is True and provider_kind in (
+            None,
+            "anthropic",
+        )
+        # A self-hosted model server may route by session (ADR 034 section 9):
+        # a header of 32 hex characters of the hashed turn, for that kind only.
+        self.session = None
+        if provider_kind == "openai_compatible":
+            turn = turn_id if isinstance(turn_id, str) and turn_id else None
+            turn = turn or secrets.token_hex(16)
+            self.session = hashlib.sha256(turn.encode("utf-8")).hexdigest()[:32]
         url = urlsplit(gateway)
         if (
             url.scheme not in ("http", "https")
@@ -327,7 +410,8 @@ class Relay:
         with self.lock:
             return {model: dict(row) for model, row in self.counts.items()}
 
-    def record(self, model, found):
+    def record(self, model, found, reported=True):
+        """Count one request. ``reported``: its answer carried a cache field."""
         with self.lock:
             row = self.counts.setdefault(model, dict.fromkeys(COUNTS, 0))
             row["requests"] += 1
@@ -341,6 +425,8 @@ class Relay:
                 row["output_tokens"] += out
                 if not known:
                     row["requests_without_kinds"] += 1
+                if not reported:
+                    row["requests_cache_unreported"] += 1
 
     def connection(self):
         if self.scheme == "https":
@@ -410,8 +496,12 @@ class Relay:
             for name, value in client.headers.items():
                 if name.lower() == "authorization":
                     value = self.upstream_authorization
+                if name.lower() == SESSION_HEADER:
+                    continue  # only Keeplane names the session
                 if name.lower() not in HOP_BY_HOP:
                     upstream.putheader(name, value)
+            if self.session is not None:
+                upstream.putheader(SESSION_HEADER, self.session)
             upstream.putheader("Accept-Encoding", "identity")
             if body is not None:
                 upstream.putheader("Content-Length", str(len(body)))
@@ -461,7 +551,7 @@ class Relay:
             client.close_connection = True
         finally:
             if counted:
-                self.record(model, reader.finish())
+                self.record(model, reader.finish(), reader.reported)
 
 
 # D108: Anthropic allows four cache breakpoints; Keeplane uses three.
@@ -478,9 +568,11 @@ def with_breakpoints(path, body):
     assistant message holding text before it. In a tool loop the last message
     is a tool result, so the third marker stays on the conversation's text and
     the cached prefix keeps growing. The gateway turns them into the
-    provider's cache markers. Anything that isn't a JSON chat-completions
-    request, one that already carries a breakpoint (spelled out or escaped),
-    or a body with nothing to mark is returned byte for byte.
+    provider's cache markers. Every message with text content becomes a
+    one-part list, marked or not, so that it looks the same in every step.
+    Anything that isn't a JSON chat-completions request, one that already
+    carries a breakpoint (spelled out or escaped), or a body with nothing to
+    mark is returned byte for byte.
     """
     if not body or path.split("?")[0].rstrip("/").split("/")[-2:] != [
         "chat",
@@ -515,6 +607,14 @@ def with_breakpoints(path, body):
                 marked.append(message)
     if not marked:
         return body
+    # A message's form must not depend on where the markers are this step (ADR
+    # 034 section 2): the first user message is marked in one step and not the
+    # next, and its text would otherwise change between a string and a part
+    # list, changing the bytes of the start the provider has cached.
+    for message in rows:
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            message["content"] = [{"type": "text", "text": content}]
     return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 

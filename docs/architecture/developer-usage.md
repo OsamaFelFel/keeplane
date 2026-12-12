@@ -122,6 +122,16 @@ refuses an answer with fields it doesn't know, so without the header the server
 answers exactly as before. An older server ignores the header, and the current
 CLI reads its answer as all new input.
 
+A report also carries `requests_cache_unreported` (ADR 034 section 3): the calls
+whose answer had token counts but no cache field. They count all their input as
+new input, and a field of 0 is a report, not a miss. The hourly total keeps the
+count in a column that is null for hours recorded before it existed, which read
+as "not recorded"; a report without it (an older CLI) leaves the hour as it is,
+and a report with it adds to it. It and `cache_read_not_priced` (a period's cache
+reads with no cache rate in the price list, so priced at the input rate and with
+no saving worked out) are in each period only when the request carries
+`Keeplane-Usage-Cache-Reports: 1`; the count is `null` where nothing was recorded.
+
 A turn that timed out is reported like any other, with `timed_out_turns` 1 (task
 013-22): the hourly total keeps that count beside the tokens, which add up as
 usual. It is in each period only when the request carries
