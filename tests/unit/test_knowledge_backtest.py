@@ -5,6 +5,8 @@ the runner is driven with a stand-in `keeplane` command on a synthetic Git repo.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -190,6 +192,22 @@ CASES = {
     ],
     "KBT-30": [
         "BaselineTests.test_the_knowledge_base_finder_finds_nothing_in_a_case_folder",
+    ],
+    "KBT-31": [
+        "TimeoutTests.test_a_timed_out_case_is_priced_from_the_usage_it_recorded",
+        "TimeoutTests.test_a_timed_out_case_with_no_usage_is_charged_the_dearest_case_so_far",
+        "TimeoutTests.test_a_timed_out_first_case_is_charged_the_expected_cost_per_case",
+        "TimeoutTests.test_a_case_stopped_by_the_harness_is_priced_the_same_way",
+    ],
+    "KBT-32": [
+        "TimeoutTests.test_the_projection_stop_counts_the_charge",
+        "TimeoutTests.test_the_job_carries_on_after_a_timeout_and_scores_no_files",
+        "TimeoutTests.test_the_report_lists_a_timed_out_case_and_how_it_was_priced",
+        "TimeoutTests.test_a_priced_timeout_does_not_remove_the_verdict_but_other_failures_do",
+    ],
+    "KBT-33": [
+        "BaselineTests.test_a_kept_case_with_no_readable_answer_is_reused_as_stored",
+        "BaselineTests.test_a_kept_run_with_a_timed_out_case_is_still_refused",
     ],
 }
 
@@ -1643,8 +1661,6 @@ class RunTests(unittest.TestCase):
         self.assertFalse(r.log.exists())
 
     def test_the_run_says_its_expected_cost_and_limit_first(self):
-        import contextlib
-        import io
 
         r = self.rehearse()
         out = io.StringIO()
@@ -1776,6 +1792,172 @@ class RunTests(unittest.TestCase):
         r.options.keep_privileges = False
         with self.assertRaises(kb.BacktestError):
             r.run()
+
+
+class TimeoutTests(unittest.TestCase):
+    """ADR 031 section 9: a case that times out is priced and the job goes on."""
+
+    def rehearse(self, **kw):
+        r = Rehearsal(self, {"with": [], "without": []}, **kw)
+        r.options.condition = "with"
+        return r
+
+    def expected_per_case(self, r):
+        return kb.expected_cost(kb.Prices(r.prices), "claude-test", 1, "with")
+
+    def test_a_timed_out_case_is_priced_from_the_usage_it_recorded(self):
+        r = self.rehearse(tokens="1000,200")
+        r.env["FAKE_TIMEOUT_CALLS"] = "2"
+        r.env["FAKE_TIMEOUT_RECORDS"] = "500000,1000"
+        r.run()
+        timed = next(x for x in r.results["runs"] if x.get("timed_out"))
+        # $1 per million for input and for output.
+        self.assertEqual(Decimal(timed["cost_usd"]), Decimal("0.501"))
+        self.assertEqual(timed["priced_as"], kb.PRICED_USAGE)
+        self.assertNotIn("charged", timed)
+        self.assertEqual(timed["exit_status"], 124)
+
+    def test_a_timed_out_case_with_no_usage_is_charged_the_dearest_case_so_far(self):
+        # Each case that finishes costs $1; the third records nothing.
+        r = self.rehearse(tokens="1000000,0")
+        r.env["FAKE_TIMEOUT_CALLS"] = "3"
+        r.run()
+        first, _, third = r.results["runs"]
+        self.assertEqual(Decimal(third["cost_usd"]), Decimal(first["cost_usd"]))
+        self.assertEqual(Decimal(third["cost_usd"]), Decimal(1))
+        self.assertEqual(third["priced_as"], kb.PRICED_DEAREST)
+        self.assertTrue(third["charged"])
+        self.assertEqual(third["cost_note"], "charged: " + kb.PRICED_DEAREST)
+        # The dearest is the dearest of the cases that really cost something.
+        r = self.rehearse(tokens="1000000,0")
+        r.env["FAKE_TIMEOUT_CALLS"] = "1,3"
+        r.run()
+        self.assertEqual(
+            [x["priced_as"] for x in r.results["runs"] if x.get("timed_out")],
+            [kb.PRICED_EXPECTED, kb.PRICED_DEAREST],
+        )
+        self.assertEqual(Decimal(r.results["runs"][2]["cost_usd"]), Decimal(1))
+
+    def test_a_timed_out_first_case_is_charged_the_expected_cost_per_case(self):
+        r = self.rehearse()
+        r.env["FAKE_TIMEOUT_CALLS"] = "1"
+        r.run()
+        first = r.results["runs"][0]
+        self.assertEqual(first["priced_as"], kb.PRICED_EXPECTED)
+        self.assertEqual(Decimal(first["cost_usd"]), self.expected_per_case(r))
+        self.assertGreater(Decimal(first["cost_usd"]), 0)
+        # The same share the plan job states: the whole expected cost over the cases.
+        self.assertEqual(
+            self.expected_per_case(r) * 3,
+            kb.expected_cost(kb.Prices(r.prices), "claude-test", 3, "with"),
+        )
+
+    def test_a_case_stopped_by_the_harness_is_priced_the_same_way(self):
+        r = self.rehearse()
+        runner = kb.Runner(
+            r.options, kb.Prices(r.prices), None, None, kb.DOLPHINSCHEDULER
+        )
+        record = {
+            "pr": 1,
+            "condition": "with",
+            "exit_status": "timeout",
+            "cost_usd": None,
+            "cost_note": "no tokens recorded",
+        }
+        earlier = {"pr": 2, "condition": "with", "exit_status": 0, "cost_usd": "0.4"}
+        runner.price_timeout(record, [earlier])
+        self.assertEqual(Decimal(record["cost_usd"]), Decimal("0.4"))
+        self.assertTrue(record["timed_out"] and record["charged"])
+        done = {"pr": 3, "condition": "with", "exit_status": 0, "cost_usd": "0.2"}
+        runner.price_timeout(done, [earlier])  # a finished case is left alone
+        self.assertEqual(done, {**done, "cost_usd": "0.2"})
+        self.assertNotIn("timed_out", done)
+
+    def test_the_projection_stop_counts_the_charge(self):
+        r = self.rehearse()
+        charge = self.expected_per_case(r)
+        r.env["FAKE_TIMEOUT_CALLS"] = "1"
+        # After one case the charge is all that was spent: it projects to three
+        # times the charge, which is over a limit a cent under that.
+        r.options.max_cost = (charge * 3 - Decimal("0.01")).quantize(Decimal("0.01"))
+        r.run()
+        self.assertEqual(len(r.results["runs"]), 1)
+        self.assertIn("can't finish inside the limit", r.results["stopped"])
+        self.assertIn(kb.dollars(charge) + " spent over 1 cases", r.results["stopped"])
+        self.assertEqual(
+            kb.spent(r.results["runs"]), Decimal(r.results["runs"][0]["cost_usd"])
+        )
+
+    def test_the_job_carries_on_after_a_timeout_and_scores_no_files(self):
+        r = self.rehearse()
+        r.env["FAKE_TIMEOUT_CALLS"] = "2"
+        r.env["FAKE_ANSWERS"] = json.dumps({"with": [M + "Seven.java"], "without": []})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            r.run()
+        runs = r.results["runs"]
+        self.assertEqual(len(runs), 3)
+        self.assertIsNone(r.results["stopped"])
+        timed = runs[1]
+        self.assertEqual(
+            (timed["files"], timed["parsed"], timed["f1"], timed["recall"]),
+            ([], False, 0.0, 0.0),
+        )
+        self.assertEqual([x.get("timed_out") for x in runs], [None, True, None])
+        self.assertTrue(all(x["exit_status"] == 0 for x in (runs[0], runs[2])))
+        self.assertIn("Timed out: scored as an answer with no files", out.getvalue())
+        self.assertIn("carrying on", out.getvalue())
+
+    def test_the_report_lists_a_timed_out_case_and_how_it_was_priced(self):
+        r = self.rehearse(tokens="1000000,0")
+        r.env["FAKE_TIMEOUT_CALLS"] = "3"
+        r.run()
+        report = (r.out / "report.md").read_text()
+        timed = r.results["runs"][2]
+        self.assertIn("## Cases that timed out", report)
+        self.assertIn(
+            f"| #{timed['pr']} | with | 124 | {timed['seconds']} | $1.0000 "
+            f"| {kb.PRICED_DEAREST} |",
+            report,
+        )
+        self.assertIn("no files (timed out)", report)
+        self.assertIn("$1.0000 (charged)", report)
+        self.assertIn(
+            "the totals and the spending limit count it", report.replace("\n", " ")
+        )
+        # A report with no timeout has no such section.
+        r = self.rehearse()
+        r.run()
+        self.assertNotIn("timed out", (r.out / "report.md").read_text())
+
+    def test_a_priced_timeout_does_not_remove_the_verdict_but_other_failures_do(self):
+        good_with = cohort("with", [0.5, 0.5])
+        without = cohort("without", [0.4, 0.4])
+        timed = run_record(
+            0,
+            "with",
+            0.0,
+            1000,
+            exit_status=124,
+            timed_out=True,
+            charged=True,
+            input_tokens=None,
+            new_tokens=None,
+            cost_usd="0.0020",
+            priced_as=kb.PRICED_DEAREST,
+        )
+        passed, text = kb.pass_mark([timed, good_with[1]], without, 2)
+        self.assertIsNotNone(passed, text)
+        self.assertIn("1 timed-out case was scored as an answer with no files", text)
+        # The same record without the marks is an ordinary failed run.
+        plain = {k: v for k, v in timed.items() if k not in ("timed_out", "charged")}
+        passed, text = kb.pass_mark([plain, good_with[1]], without, 2)
+        self.assertIsNone(passed)
+        self.assertIn("1 run failed or timed out", text)
+        # A timeout that could not be priced is not a case.
+        timed["cost_usd"] = None
+        passed, _ = kb.pass_mark([timed, good_with[1]], without, 2)
+        self.assertIsNone(passed)
 
 
 class BudgetTests(unittest.TestCase):
@@ -2213,6 +2395,34 @@ class BaselineTests(unittest.TestCase):
             (self.kept / "results.json").write_text(json.dumps(changed))
             with self.assertRaises(kb.BacktestError, msg=f"{field}={value!r}"):
                 kb.check_baseline(self.options())
+
+    def test_a_kept_case_with_no_readable_answer_is_reused_as_stored(self):
+        # DolphinScheduler #18827 in the kept run finished (exit 0, 183 seconds) with
+        # no answer the parser could read: no files, F1 0, and real tokens and cost.
+        self.keep()
+        results = json.loads((self.kept / "results.json").read_text())
+        record = results["runs"][0]
+        record.update(files=[], parsed=False, f1=0.0, recall=0.0, precision=0.0)
+        (self.kept / "results.json").write_text(json.dumps(results))
+        (self.kept / "logs" / f"pr-{record['pr']}--without.log").write_text(
+            "I looked at the code.\nAnswered by claude-test.\n"
+        )
+        self.assertIn("matches", kb.check_baseline(self.options()))
+
+    def test_a_kept_run_with_a_timed_out_case_is_still_refused(self):
+        # Its stored cost would be a charge, not a measured cost: never reused.
+        cases = self.cases
+        runs = [
+            run_record(c["pr"], "without", 0.4, models=["claude-test-2026"])
+            for c in cases
+        ]
+        runs[0].update(
+            exit_status=124, timed_out=True, charged=True, cost_note="charged"
+        )
+        self.keep(runs=runs)
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(self.options())
+        self.assertIn("failed or timed-out", str(caught.exception))
 
     def test_a_kept_commit_that_is_not_an_ancestor_is_refused(self):
         self.keep()

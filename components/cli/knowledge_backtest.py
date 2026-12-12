@@ -85,6 +85,12 @@ TITLE_LIMIT = 300  # characters of a fetched pull request title that are kept
 BODY_LIMIT = 20000  # characters of a fetched pull request description that are kept
 MARGIN = Decimal("1.25")  # a case may cost this much more than the dearest so far
 CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
+# `keeplane code` exits 124 when its own limit is reached; the harness records
+# "timeout" when it had to stop the command itself.
+TIMED_OUT = (124, "timeout")
+PRICED_USAGE = "from the usage it recorded before it was stopped"
+PRICED_DEAREST = "the dearest case so far in the job"
+PRICED_EXPECTED = "the expected cost per case"
 # What a case is expected to use, for the cost shown before the run: the
 # last measured run's cost per case (ADR 031 section 6), turned into tokens at
 # the basis model's new-input price. They are priced with the model's three
@@ -1094,6 +1100,10 @@ def serve_check(command, env, drop, timeout=30):
         )
 
 
+def timed_out_run(record):
+    return record.get("exit_status") in TIMED_OUT
+
+
 def dollars(value):
     return "$" + format(Decimal(value).quantize(Decimal("0.0001")), "f")
 
@@ -1212,7 +1222,12 @@ class Runner:
         record["knowledge_calls"] = sum(
             v["calls"] for v in record["questions"].values()
         )
-        files, parsed = parse_answer(out)
+        if timed_out_run(record):
+            # ADR 031 section 9: a case that timed out is an answer with no files.
+            files, parsed = [], False
+            record["timed_out"] = True
+        else:
+            files, parsed = parse_answer(out)
         # The same rule as the truth: tests, docs and the like don't count.
         files = [f for f in files if is_scored(f, self.rule)]
         record["files"], record["parsed"] = files, parsed
@@ -1224,6 +1239,34 @@ class Runner:
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"pr-{case['pr']}--{condition}.log")
         (logs / name).write_text(scrub(out, os.environ))
         return record
+
+    def price_timeout(self, record, runs):
+        """Price a case that timed out (ADR 031 section 9); ``runs`` are the earlier ones.
+
+        From the usage it recorded before it was stopped. With none (or none
+        that can be priced by kind), the dearest case so far in this job; for
+        the first case, the plan's expected cost per case. A charge counts
+        towards the spending and the projection stop like any cost.
+        """
+        if not timed_out_run(record):
+            return
+        record["timed_out"] = True
+        if record["cost_usd"] is not None:
+            record["priced_as"] = PRICED_USAGE
+            return
+        real = [r for r in runs if not r.get("charged")]
+        worst = dearest(real)
+        if worst > 0:
+            charge, basis = worst, PRICED_DEAREST
+        else:
+            charge = expected_cost(
+                self.prices, self.options.model, 1, record["condition"]
+            )
+            basis = PRICED_EXPECTED
+        record["cost_usd"] = str(charge)
+        record["cost_note"] = "charged: " + basis
+        record["priced_as"] = basis
+        record["charged"] = True
 
     def add_tokens(self, record, delta):
         if delta is None:
@@ -1410,6 +1453,7 @@ def run_backtest(options):
             for condition in conditions:
                 print(f"== PR #{case['pr']} {condition} knowledge base", flush=True)
                 record = runner.run_case(case, condition)
+                runner.price_timeout(record, results["runs"])
                 results["runs"].append(record)
                 write_results(options.out, results)
                 print(
@@ -1417,6 +1461,13 @@ def run_backtest(options):
                     f"exit {record['exit_status']}",
                     flush=True,
                 )
+                if record.get("timed_out"):
+                    print(
+                        f"   Timed out: scored as an answer with no files, "
+                        f"priced {dollars(record['cost_usd'])} "
+                        f"({record['priced_as']}); carrying on.",
+                        flush=True,
+                    )
                 if record["cost_usd"] is None:
                     # Fails closed: without an estimate the limit can't be kept.
                     results["stopped"] = (
@@ -1479,16 +1530,24 @@ def pass_mark(with_runs, without_runs, case_count):
     both mean F1 values are below 0.10.
     """
     runs = [*with_runs, *without_runs]
-    failed = [r for r in runs if r.get("exit_status") != 0]
+    # A case that timed out and was priced (ADR 031 section 9) is a scored case
+    # with no files; any other failed run gives no verdict.
+    priced_timeouts = [
+        r for r in runs if r.get("timed_out") and r.get("cost_usd") is not None
+    ]
+    failed = [r for r in runs if r.get("exit_status") != 0 and r not in priced_timeouts]
     if failed:
         word = "run" if len(failed) == 1 else "runs"
         return (
             None,
             f"{len(failed)} {word} failed or timed out, so there is no verdict.",
         )
-    if any(r.get("input_tokens") is None for r in runs):
+    measured = [r for r in runs if not r.get("charged")]
+    if any(r.get("input_tokens") is None for r in measured):
         return None, "Some runs have no token count, so there is no verdict."
-    if any(r.get("new_tokens") is None or r.get("cost_usd") is None for r in runs):
+    if any(r.get("new_tokens") is None for r in measured) or any(
+        r.get("cost_usd") is None for r in runs
+    ):
         return None, (
             "Some runs have no token kinds (new input, cache write, cache read), "
             "so their real cost is unknown and there is no verdict."
@@ -1512,6 +1571,12 @@ def pass_mark(with_runs, without_runs, case_count):
     scores = f"mean F1 {f1_with:.3f} with, {f1_without:.3f} without"
     costs = f"real cost {dollars(cost_with)} with, {dollars(cost_without)} without"
     proof = NOT_PROOF.format(n=case_count)
+    if priced_timeouts:
+        proof = (
+            f"{len(priced_timeouts)} timed-out "
+            f"{'case was' if len(priced_timeouts) == 1 else 'cases were'} scored "
+            "as an answer with no files and priced as listed below. " + proof
+        )
     if cheaper and no_worse:
         return True, (
             f"Pass: the knowledge base cost {percent(cost_with, cost_without)} "
@@ -1841,13 +1906,17 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     counts = {c["pr"]: len(c["scored_files"]) for c in document.get("cases", [])}
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
     for r in ordered:
-        if r["cost_usd"] is not None:
+        if r.get("charged"):
+            cost = f"{dollars(r['cost_usd'])} (charged)"
+        elif r["cost_usd"] is not None:
             cost = dollars(r["cost_usd"])
         else:
             cost = r.get("cost_note") or "n/a"
         answer = (
             f"{len(r['files'])} files" if r["parsed"] else "no answer in the output"
         )
+        if r.get("timed_out"):
+            answer = "no files (timed out)"
         lines.append(
             f"| #{r['pr']} | {counts.get(r['pr'], '')} | {r['condition']} "
             f"| {r['f1']:.2f} | {r['recall']:.2f} | {r['precision']:.2f} "
@@ -1858,6 +1927,27 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             f"| {cost} | {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
             f"| {answer} |"
         )
+    timed = [r for r in ordered if r.get("timed_out")]
+    if timed:
+        lines += [
+            "",
+            "## Cases that timed out",
+            "",
+            (
+                "Each scored as an answer with no files, and the job went on to the "
+                "next case. Its cost is what it is priced at below, and the totals and "
+                "the spending limit count it."
+            ),
+            "",
+            "| PR | Condition | Exit | Seconds | Priced at | How it was priced |",
+            "| ---: | --- | --- | ---: | ---: | --- |",
+        ]
+        for r in timed:
+            priced = dollars(r["cost_usd"]) if r.get("cost_usd") is not None else "n/a"
+            lines.append(
+                f"| #{r['pr']} | {r['condition']} | {r.get('exit_status')} "
+                f"| {r.get('seconds')} | {priced} | {r.get('priced_as') or 'n/a'} |"
+            )
     lines += ["", "## Requirements", ""]
     lines += [
         (

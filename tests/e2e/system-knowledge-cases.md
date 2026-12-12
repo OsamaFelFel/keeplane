@@ -38,9 +38,9 @@ pages the second version withdrew, so none of them is named here.
 | K4 | The pass mark is real cost at the same score | KBT-11, KBT-23, KBT-25 |
 | K4 | Input is counted by kind | KBT-24 |
 | K4 | History comes only through the knowledge base | KBT-05, KBT-06, KBT-07, KBT-16, KBT-19, KBT-20 |
-| K4 | The run without the knowledge base is kept | KBT-15, KBT-21, KBT-22 |
+| K4 | The run without the knowledge base is kept | KBT-15, KBT-21, KBT-22, KBT-33 |
 | K4 | Which parts were used | KBT-12 |
-| K4 | The cost is known before it is spent | KBT-13, KBT-14, KBT-18 |
+| K4 | The cost is known before it is spent | KBT-13, KBT-14, KBT-18, KBT-31, KBT-32 |
 | K5 | The standard layout | Not proven yet: the standard layout is task 013-07, which is not merged. |
 | K6 | Code is the first source | Not proven yet: the sources file is task 013-07, which is not merged. |
 | K6 | Other sources are named, not built | Not proven yet: the sources file is task 013-07, which is not merged. |

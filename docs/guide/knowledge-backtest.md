@@ -93,7 +93,8 @@ report says one of:
 
 Both end with "A difference this small over 20 cases from one run is not
 proof." There is **no verdict** when both mean F1 values are below 0.10, when
-any case in either condition errored or hit its time limit, when a token count
+any case in either condition errored (a case that hit its time limit and was
+priced as below still counts, as an answer with no files), when a token count
 or a token kind is missing, when fewer cases ran in both conditions than were
 chosen, or when the spending limit stopped the run.
 
@@ -143,9 +144,10 @@ its share is refused before anything is paid for. Two rules stop a job early:
   times the cases left would pass its share: it stops at once with "can't finish
   inside the limit".
 
-Either way, and also when a case's cost cannot be estimated, there is no
-verdict. A case cannot be stopped mid-run (its 300 second limit bounds it). The
-cost shown is always an estimate from the shipped list rates, never a bill.
+Either way, and also when a case's cost cannot be estimated, the run stops
+and there is no verdict. A case cannot be stopped mid-run (its 300 second limit
+bounds it). The cost shown is always an estimate from the shipped list rates,
+never a bill.
 
 **The kept baseline.** The without job uploads its results as an artifact with
 90-day retention, with a key: the model and the model ID the usage table
@@ -235,7 +237,20 @@ machine it runs as you, so the model could read the cases file.
   `keeplane knowledge serve` answers MCP `initialize` and `tools/list` with
   exactly the seven tools.
 - **Failed runs give no verdict.** Each case's exit status is in the per-case
-  table; any failed or timed-out case in either condition means no verdict.
+  table; any failed case in either condition means no verdict. A case that
+  timed out is the one exception (see below).
+- **A case that times out is priced, scored as no files, and the job goes on.**
+  `keeplane code` stops a case after its limit (300 seconds, the same in both
+  conditions) and exits 124, and the runtime's output is lost with it. The case
+  scores as an answer with no files (F1 0). Its cost is, in this order: the
+  usage it recorded before it was stopped; else the dearest case so far in that
+  job; else, for the first case, the plan's expected cost per case. The charge
+  counts towards the job's spending and the projection stop like any cost, and
+  the report lists the case under "Cases that timed out" with the amount and
+  how it was priced. A charge is not a measured cost, so a run with a timed-out
+  case is never kept as the run without the knowledge base: reuse refuses it.
+  A kept case that finished with no answer the parser could read is not a
+  timeout; it is reused as stored (no files, F1 0, its real tokens and cost).
 - **Only the model's final text is read for the answer,** never a tool's output.
 - **The requirement text** has `{env:` and `{file:` neutralised, so it can't use
   the runtime's expansion, and is printed inert in the report.
@@ -256,6 +271,9 @@ machine it runs as you, so the model could read the cases file.
   at a time and nobody else should use the account meanwhile.
 - A job's spending limit can't stop a case that is already running; the 300
   second limit per case bounds it, and the 25% margin covers the usual spread.
+- A case that times out usually records no usage (the turn's counts are reported
+  when it ends normally), so it is charged by the rule above and the real
+  spend may differ from the charge.
 - With prompt caching assumed, a $25 run of 20 cases per condition on
   `claude-haiku-4-5` is expected to cost about $4.42 with the knowledge base and
   $6.45 without, $11.37 with the $0.50 build reserve, so the plan accepts it. A
