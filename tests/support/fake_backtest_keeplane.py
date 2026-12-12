@@ -7,7 +7,10 @@ found, the environment's names) in a log file, adds tokens to the model's total
 and answers with the JSON in ``FAKE_ANSWERS``: ``{"with": [...], "without":
 [...]}``, chosen by whether ``--knowledge`` was passed. ``FAKE_COUNTS`` is
 "input,output[,cache_write,cache_read]" per run (input is all kinds);
-``FAKE_MISSING_KINDS`` adds that many requests without kinds. No network, no model.
+``FAKE_MISSING_KINDS`` adds that many requests without kinds. ``FAKE_TIMEOUT_CALLS``
+("1,3") makes those ``code`` calls (counted from 1) hit their time limit as the real
+command does: no answer, "Coding turn timed out", exit 124, and no usage recorded
+unless ``FAKE_TIMEOUT_RECORDS`` is "input,output". No network, no model.
 """
 
 import json
@@ -158,6 +161,15 @@ def main(argv):
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps(seen) + "\n")
     tokens = [int(v) for v in os.environ.get("FAKE_COUNTS", "1000,200").split(",")]
+    call = len(Path(os.environ["FAKE_LOG"]).read_text().splitlines())
+    if str(call) in os.environ.get("FAKE_TIMEOUT_CALLS", "").split(","):
+        recorded = os.environ.get("FAKE_TIMEOUT_RECORDS")
+        if recorded:
+            tokens = [int(v) for v in recorded.split(",")]
+        else:
+            os.environ["FAKE_SILENT"] = "1"
+        os.environ["FAKE_EXIT"] = "124"
+        os.environ["FAKE_TIMEOUT_NOTE"] = "1"
     if not os.environ.get("FAKE_SILENT"):
         tokens = (tokens + [0, 0])[:4]
         old = state.get(model, [0, 0, 0, 0, 0])
@@ -170,6 +182,10 @@ def main(argv):
             old[4] + missing,
         ]
         state_file.write_text(json.dumps(state))
+    if os.environ.get("FAKE_TIMEOUT_NOTE"):
+        print(
+            "Coding turn timed out; review any edits before retrying.", file=sys.stderr
+        )
     if os.environ.get("FAKE_EXIT"):
         return int(os.environ["FAKE_EXIT"])
     answers = json.loads(os.environ["FAKE_ANSWERS"])
