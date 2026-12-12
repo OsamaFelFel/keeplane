@@ -589,7 +589,7 @@ def test_tr_35_settings_check(tmp_path, cache):
         opencode_adapter.check_settings(config, relay, None, tools=other)
 
 
-# TR-36 `keeplane code` turns trimming on unless told not to; a path the runtime would expand turns it off.
+# TR-36 `keeplane code` keeps tool results unless told not to (trimming is off by default, see the settings); a path the runtime would expand turns it off.
 def test_tr_36_default_on_and_switches(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     monkeypatch.delenv("KEEPLANE_RESULT_CACHE", raising=False)

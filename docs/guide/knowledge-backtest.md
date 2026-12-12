@@ -121,14 +121,14 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without) |
-| `trimming` | `off` | `on` trims old tool output in every case; `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
+| `trimming` | `off` | `on` passes `--trim` to every case (trimming is off by default in the CLI); `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
 | `result_cache` | `off` | `on` gives every case its own tool-result cache; `off` gives none |
 | `conditions` | `both` | `without` runs only the condition without the knowledge base: no build, no with job, and the whole limit goes to the one job |
 | `compare_run` | empty | The ID of a kept earlier run whose result without the knowledge base the report is compared with (report only) |
 
 **Measuring trimming and the result cache** (ADR 034 section 11). `trimming` and
 `result_cache` are both on or both off: the CLI keeps one switch for them
-(`--no-trim`), because old output is trimmed only when its full text can be
+(`--trim` and `--no-trim`), because old output is trimmed only when its full text can be
 recalled from the cache, so a mix is refused by the plan job before anything is
 paid for. With `result_cache` on, each case gets its own cache folder beside its
 repo checkout (mode 0700, owned by the unprivileged user, removed with the case),

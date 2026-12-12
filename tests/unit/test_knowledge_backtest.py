@@ -2979,6 +2979,7 @@ class SwitchTests(unittest.TestCase):
         self.assertGreaterEqual(len(seen), 3)
         for command, env in seen:
             self.assertIn("--no-trim", command)
+            self.assertNotIn("--trim", command)
             self.assertFalse("KEEPLANE_RESULT_CACHE" in env)
         self.assertEqual(r.results["trimming"], "off")
         self.assertEqual(r.results["result_cache"], "off")
@@ -3004,6 +3005,7 @@ class SwitchTests(unittest.TestCase):
         with unittest.mock.patch.object(kb, "run_process", spy):
             r.run()
         for command, _ in seen:
+            self.assertIn("--trim", command)
             self.assertNotIn("--no-trim", command)
         for record in r.results["runs"]:
             self.assertEqual(
@@ -3767,6 +3769,7 @@ class WorkflowTests(unittest.TestCase):
             "      - name:"
         )[0]
         self.assertIn("--no-trim", check)
+        self.assertIn("--trim'", check)
         step = plan.split("- name: Check the inputs and plan the spending")[1].split(
             "      - name:"
         )[0]

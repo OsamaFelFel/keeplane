@@ -41,21 +41,23 @@ USE_CASES = ("coding", "ci", "chat")
 FILE = Path(".keeplane") / "caching.json"
 MAX_FILE = 64 * 1024
 
-# ADR 034 section 7: (allowed, on) for each switch and use case.
+# ADR 034 section 7: (allowed, on) for each switch and use case. Trimming is
+# allowed but off until trimming by provider is built; a project, the
+# organisation or `keeplane code --trim` can turn it on.
 _ALL = (True, True)
 _NOT = (False, False)
 _OFF = (True, False)
 DEFAULTS = {
     "coding": {
-        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
+        "provider_caching": _ALL, "trimming": _OFF, "tool_result_cache": _ALL,
         "stored_answers": _NOT, "similar_answers": _NOT, "knowledge_layers": _ALL,
     },
     "ci": {
-        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
+        "provider_caching": _ALL, "trimming": _OFF, "tool_result_cache": _ALL,
         "stored_answers": _OFF, "similar_answers": _NOT, "knowledge_layers": _ALL,
     },
     "chat": {
-        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
+        "provider_caching": _ALL, "trimming": _OFF, "tool_result_cache": _ALL,
         "stored_answers": _NOT, "similar_answers": _OFF, "knowledge_layers": _ALL,
     },
 }

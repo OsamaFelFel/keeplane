@@ -159,8 +159,10 @@ You haven't used any models this month.
 
 ## Old tool output and kept tool results
 
-`keeplane code` keeps a long task cheap in two ways. Both are on by default and
-work with any model provider.
+`keeplane code` keeps a long task cheap in two ways. Keeping tool results is on by
+default. Trimming is allowed but off by default, until trimming is chosen by model
+provider; turn it on with `keeplane code --trim`, or with `"trimming": true` for a use
+case in the project's `.keeplane/caching.json`. Both work with any model provider.
 
 - **Trimming.** When the tool results early in a task add up to more than 24,000
   characters, the relay replaces the text of the older ones with one line:
@@ -196,8 +198,10 @@ recently used first. It holds tool output from your repo, so treat it like the
 repo; it is never sent to Keeplane or the gateway except as the model's own
 conversation, as before.
 
-To turn it off, run `keeplane code --no-trim` or set `KEEPLANE_TRIM=0`. Then the
-requests are exactly as they were and the extra tools are not offered. The relay
+To turn everything here off, run `keeplane code --no-trim` or set `KEEPLANE_TRIM=0`.
+Then the requests are exactly as they were and the extra tools are not offered.
+Without `--trim`, requests are also unchanged, but the tool server still keeps tool
+results. The relay
 counts the trimmed characters and results of each model's requests (and the
 tool server counts recalls, kept-answer hits and misses) locally for the turn.
 

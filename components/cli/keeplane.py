@@ -282,8 +282,13 @@ def main():
                         help="CI only: replay stored answers for exact repeats "
                              "(needs KEEPLANE_ANSWER_STORE)")
     stored.add_argument("--no-stored-answers", dest="stored_answers", action="store_false")
-    code.add_argument("--no-trim", action="store_true", help=(
-        "Don't trim old tool output or keep tool results (also KEEPLANE_TRIM=0)"))
+    trim = code.add_mutually_exclusive_group()
+    trim.add_argument("--trim", action="store_true", help=(
+        "Trim old tool output (off by default; only where the project and "
+        "organisation allow it)"))
+    trim.add_argument("--no-trim", action="store_true", help=(
+        "Keep no tool results (also KEEPLANE_TRIM=0); old output is not trimmed "
+        "unless --trim is given"))
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("prompt")
@@ -493,7 +498,7 @@ def main():
                         use_case=args.use_case, stored_answers=args.stored_answers,
                         notify=lambda message: print(message, file=sys.stderr),
                         **coding_knowledge(args),
-                        **({"trim": False} if args.no_trim else {}),
+                        **({"trim": False} if args.no_trim else {"trim": True} if args.trim else {}),
                     )
 
             try:
