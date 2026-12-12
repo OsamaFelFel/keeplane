@@ -213,6 +213,9 @@ CASES = {
         "SwitchTests.test_with_both_on_each_case_gets_a_cache_and_the_counts_are_kept_as_totals",
         "SwitchTests.test_the_counts_a_model_could_forge_are_kept_as_whole_numbers_only",
         "SwitchTests.test_trimming_and_the_cache_go_together_and_the_results_say_which",
+        "SwitchTests.test_a_pipe_in_place_of_the_stats_file_does_not_hang_the_run",
+        "SwitchTests.test_a_case_that_could_not_trim_is_not_counted_as_trimmed",
+        "SwitchTests.test_the_requests_of_a_case_are_the_change_in_the_usage_answer",
     ],
     "KBT-35": [
         "SwitchTests.test_the_condition_without_alone_gets_the_whole_limit_and_no_build",
@@ -227,6 +230,8 @@ CASES = {
         "CompareTests.test_the_comparison_is_report_only_and_prints_inert_text",
         "CompareTests.test_the_report_command_adds_the_section_from_a_kept_artifact",
         "WorkflowTests.test_the_report_job_checks_the_run_it_compares_with",
+        "CompareTests.test_what_an_older_key_lacks_is_worked_out_from_its_commit_and_labelled",
+        "CompareTests.test_a_kept_run_with_a_case_that_cannot_be_read_is_refused",
     ],
     "KBT-37": [
         "BaselineTests.test_a_kept_run_with_other_switches_or_relay_is_refused",
@@ -3029,6 +3034,52 @@ class SwitchTests(unittest.TestCase):
                 {"recalls": 0, "cache_hits": 0, "cache_misses": 0},
             )
 
+    def test_a_pipe_in_place_of_the_stats_file_does_not_hang_the_run(self):
+        from components.cli import result_cache
+
+        zero = {"recalls": 0, "cache_hits": 0, "cache_misses": 0}
+        with TemporaryDirectory() as tmp:
+            os.mkfifo(Path(tmp) / "turn-stats.jsonl")
+            self.assertEqual(kb.tool_stats_of(tmp), zero)
+            # The cache's own reader refuses it too (it opens without blocking).
+            self.assertEqual(
+                result_cache.read_stats(tmp),
+                {"recalls": 0, "cache_hits": {}, "cache_misses": {}},
+            )
+
+    def test_a_case_that_could_not_trim_is_not_counted_as_trimmed(self):
+        r = self.rehearse(trimming="on", result_cache="on")
+        real = kb.run_process
+        calls = []
+
+        def spy(command, cwd, env, timeout, drop=False):
+            code, out, timed_out = real(command, cwd, env, timeout, drop)
+            if "code" in command and "--timeout" in command:
+                calls.append(1)
+                if len(calls) == 2:
+                    out += "Keeplane " + kb.TRIM_UNAVAILABLE + " here.\n"
+            return code, out, timed_out
+
+        with unittest.mock.patch.object(kb, "run_process", spy):
+            r.run()
+        flags = [x["trimmed"] for x in r.results["runs"]]
+        self.assertEqual(flags, [True, False, True])
+        off = self.rehearse()
+        off.run()
+        self.assertTrue(all("trimmed" not in x for x in off.results["runs"]))
+
+    def test_the_requests_of_a_case_are_the_change_in_the_usage_answer(self):
+        def answer(n):
+            return json.dumps(
+                {"models": [{"model": "m", "this_month": {"requests": n}}, {"model": "k", "this_month": {"requests": 2}}]}
+            )
+
+        self.assertEqual(kb.requests_total(answer(5)), 7)
+        self.assertIsNone(kb.requests_total("nope"))
+        self.assertIsNone(
+            kb.requests_total(json.dumps({"models": [{"model": "m", "this_month": {}}]}))
+        )
+
     def test_trimming_and_the_cache_go_together_and_the_results_say_which(self):
         for trimming, cache in (("on", "off"), ("off", "on")):
             with self.assertRaises(kb.BacktestError):
@@ -3163,13 +3214,106 @@ class CompareTests(unittest.TestCase):
         self.assertIn("| Recalls | 3 | not recorded |", text)
         self.assertIn("| Result cache hits | 4 | not recorded |", text)
         self.assertIn("| Requests | not recorded | not recorded |", text)
-        self.assertIn("| Trimmed characters | not recorded | not recorded |", text)
+        self.assertNotIn("Trimmed characters", text)
+        self.assertIn("| Cases that ran trimmed | not recorded | not recorded |", text)
         self.assertIn("| #1 | 1.00 | 0.50 | +0.50 |", text)
         self.assertIn("| #2 | 0.50 | 0.50 | +0.00 |", text)
         self.assertIn("| #3 | not run | 1.00 | not in both |", text)
         self.assertIn("| #4 | 0.20 | not run | not in both |", text)
         for kind in ("Cache write", "Cache read", "Output"):
             self.assertIn(kind, text)
+
+    def git_repo(self, tmp):
+        repo = Path(tmp) / "kept"
+        repo.mkdir()
+        env = {**GIT_ENV}
+
+        def git(*args):
+            subprocess.run(
+                ["git", "-C", str(repo), *args], check=True, capture_output=True, env=env
+            )
+
+        git("init", "-q")
+        flow = repo / ".github/workflows"
+        flow.mkdir(parents=True)
+        cli = repo / "components/cli"
+        cli.mkdir(parents=True)
+        (flow / "knowledge-backtest.yml").write_text(
+            "iptables -I OUTPUT -m owner --uid-owner 65534 ! -o lo -j REJECT\n"
+            "docker run --user 65534:65534 x\n"
+        )
+        (cli / "usage_relay.py").write_text("old relay\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "old")
+        old = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
+        (cli / "result_trim.py").write_text("trim\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "new")
+        new = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
+        return repo, old, new
+
+    def test_what_an_older_key_lacks_is_worked_out_from_its_commit_and_labelled(self):
+        with TemporaryDirectory() as tmp:
+            repo, old, new = self.git_repo(tmp)
+            derived = kb.derive_commit_fields(old, repo)
+            self.assertEqual(derived["sandbox"], kb.SANDBOX)
+            self.assertEqual(
+                (derived["trimming"], derived["result_cache"]), ("off", "off")
+            )
+            later = kb.derive_commit_fields(new, repo)
+            self.assertNotIn("trimming", later)  # the file exists there
+            self.assertNotEqual(later["relay_sha256"], derived["relay_sha256"])
+            # A commit that is not there, or not a hash, gives nothing.
+            self.assertEqual(kb.derive_commit_fields("0" * 40, repo), {})
+            self.assertEqual(kb.derive_commit_fields("HEAD; x", repo), {})
+            old_key = self.key()
+            del old_key["sandbox"]
+            this_key = self.key(
+                relay_sha256=kb.relay_hash(), trimming="on", result_cache="on"
+            )
+            text = "\n".join(
+                kb.comparison_section(
+                    self.results({1: 1.0}, trimming="on", result_cache="on"),
+                    this_key,
+                    self.results({1: 1.0}),
+                    old_key,
+                    "48822882056",
+                    derived,
+                )
+            )
+        self.assertRegex(
+            text, r"\| Sandbox \|[^\n]*\(derived from the kept commit\) \| matches \|"
+        )
+        self.assertRegex(text, r"\| Relay and tool server \|[^\n]*\(derived[^\n]*\| differs \(")
+        self.assertRegex(text, r"\| Trimming \| on \| off \(derived[^\n]*\| differs \(on vs off\) \|")
+        self.assertRegex(text, r"\| Result cache \| on \| off \(derived[^\n]*\| differs")
+
+    def test_a_kept_run_with_a_case_that_cannot_be_read_is_refused(self):
+        good = run_record(1, "without", 0.5)
+        self.assertTrue(kb.valid_kept_record(good))
+        for bad in (
+            {**good, "pr": "1"},
+            {**good, "pr": True},
+            {**good, "f1": "high"},
+            {**good, "cost_usd": 1.5},
+            {**good, "cost_usd": "NaN"},
+            {**good, "cost_parts": {"new": "x", "write": "0", "read": "0", "output": "0"}},
+            {**good, "cost_parts": {"new": "1"}},
+            {**good, "output_tokens": "10"},
+            {**good, "condition": "other"},
+            "text",
+        ):
+            self.assertFalse(kb.valid_kept_record(bad), msg=str(bad))
+        with TemporaryDirectory() as tmp:
+            (Path(tmp) / "results.json").write_text(
+                json.dumps(self.results({1: 0.5}) | {"runs": [{**good, "pr": "x"}]})
+            )
+            with self.assertRaises(kb.BacktestError):
+                kb.read_kept_for_comparison(tmp)
 
     def test_the_comparison_is_report_only_and_prints_inert_text(self):
         this = self.results({1: 1.0})
@@ -3359,9 +3503,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_plan_job_fetches_each_pull_requests_text_with_its_own_token(self):
         plan = self.job("plan")
-        self.assertIn("permissions:\n      contents: read\n    outputs:", plan)
+        self.assertIn(
+            "permissions:\n      contents: read\n      actions: read\n    outputs:", plan
+        )
         self.assertNotIn("secrets.", plan)
-        self.assertNotIn("actions: read", plan)
         choose = plan.split("- name: Choose the cases and fetch")[1].split(
             "      - uses:"
         )[0]
@@ -3635,6 +3780,12 @@ class WorkflowTests(unittest.TestCase):
             '--trimming "$TRIMMING" --result-cache "$RESULT_CACHE"',
             "There is no build and no job with the knowledge base",
             "kept run 48822882056 without it, about \\$0.1685",
+            "compare_run and baseline_run are two different kept runs",
+            "actions/runs/$COMPARE_RUN\"",
+            "workflow_dispatch",
+            "head_repository.full_name",
+            "backtest-without-$COMPARE_RUN",
+            "(.expired | not)",
         ):
             self.assertIn(text, step)
         self.assertIn("trimming=$TRIMMING", step)
@@ -3652,6 +3803,7 @@ class WorkflowTests(unittest.TestCase):
             'backtest-without-$COMPARE_RUN',
             "--compare-dir",
             "--this-key",
+            "--compare-commit",
         ):
             self.assertIn(text, step)
         self.assertLess(
@@ -3659,6 +3811,7 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertLess(step.index("actions/runs"), step.index("gh run download"))
         self.assertNotIn("secrets.", report)
+        self.assertIn("fetch-depth: 0", report.split("- name: Write the report")[0])
 
     def test_models_are_always_removed_before_the_preview_stops(self):
         body = self.job("backtest")

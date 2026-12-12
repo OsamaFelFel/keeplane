@@ -134,32 +134,41 @@ paid for. With `result_cache` on, each case gets its own cache folder beside its
 repo checkout (mode 0700, owned by the unprivileged user, removed with the case),
 never inside the checkout and never shared between cases. With it off no cache
 folder is given and none is inherited. The run's results and key record both
-switches, the conditions and a hash of the relay and tool-server code, so a later
-`baseline_run` refuses a kept run made with other switches or another relay. The
-per-case record also keeps the totals of recalls and result cache hits and misses
-the tool server counted (whole numbers only; the file is written by the model's
-user, so nothing else is read from it).
+switches, which conditions ran, the sandbox and a hash of the relay and tool-server
+code, so a later `baseline_run` refuses a kept run made with other switches or
+another relay. The per-case record also keeps the totals of recalls and result cache
+hits and misses the tool server counted (whole numbers only; the file is written by
+the model's user, so nothing else is read from it, and a pipe or link in its place
+reads as zeros), the change in `keeplane usage --json` requests, and, with trimming
+on, whether the case ran trimmed (a case whose CLI could not use its cache runs
+untrimmed, with a notice, and is not counted).
 
 With `conditions` without, the plan has no build reserve and the one job has the
 whole limit. Its expected cost is rebased on run 48822882056's measured real
-cost without the knowledge base ($3.37 for 20 cases, about $0.1685 a case); trimming and
-the cache are expected to lower it. The key of the run is uploaded as
+cost without the knowledge base ($3.37 for 20 cases, about $0.1685 a case); trimming
+and the cache are expected to lower it. The key of the run is uploaded as
 `backtest-key-<run id>` from that job, so the run is listed among the earlier paid
 runs.
 
-**The comparison.** With `compare_run` set, the report job checks through the API
-that the run is this workflow, started by hand, in this repo, downloads its
-`backtest-without-<id>` artifact and adds a section to the report. It never
-reuses a result and never skips a paid job. The section has a table of key fields
-(model, cases hash, cutoff, sandbox, runtime version, runtime settings, relay and
-tool server, prompt, per-case limit, trimming, result cache), each `matches`,
-`differs (a vs b)` or `not recorded` (a run made before a field was kept never
-shows as matching); then, for both runs, cost and tokens by kind (new input, cache
-write, cache read, output), the real cost, mean F1, timeouts, requests, trimmed
-characters, recalls and result cache hits (`not recorded` where a run has no such
-count: the trimmed characters and requests are not recorded by the backtest yet),
-and a table of F1 per case with the change, joined on the pull request number.
-The cases hash may honestly differ if a pull request's text was edited since.
+**The comparison.** With `compare_run` set, the plan job checks through the API,
+before anything is paid for, that the run is this workflow, started by hand, in this
+repo, and that its kept `backtest-without-<id>` artifact has not expired; it refuses
+`compare_run` together with `baseline_run`. The report job checks the run again,
+downloads the artifact and adds a section to the report. It never reuses a result
+and never skips a paid job. The section has a table of key fields (model, cases
+hash, cutoff, sandbox, runtime version, runtime settings, relay and tool server,
+prompt, per-case limit, trimming, result cache), each `matches`, `differs (a vs b)`
+or `not recorded`. What an older key lacks (relay, sandbox, trimming and cache) is
+worked out from the files of the kept run's commit and marked derived: the relay
+hash over the relay files at that commit (a missing file is a fixed marker), the
+sandbox from that commit's workflow, and both switches off when trimming did not
+exist there. Then, for both runs: cost and tokens by kind (new input, cache write,
+cache read, output), the real cost, mean F1, timeouts, how many cases ran trimmed,
+requests, recalls and result cache hits (`not recorded` where a run has no such
+count), and a table of F1 per case with the change, joined on the pull request
+number. A kept case with a pull request number that is not whole, a score that is
+not a number or a cost that is not a decimal string is refused. The cases hash may
+honestly differ if a pull request's text was edited since.
 
 **Cost.** The plan job prints the expected cost and the limit before anything
 is paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one

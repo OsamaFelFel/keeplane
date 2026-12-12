@@ -43,6 +43,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -122,6 +123,8 @@ NEW_INPUT_SHARE = Decimal("0.05")  # new input, at the new input rate
 EXPECTED_WITHOUT_ONLY_PER_CASE = Decimal("3.37") / 20
 ON_OFF = ("off", "on")
 SANDBOX = "uid 65534, loopback only"
+TRIM_UNAVAILABLE = "couldn't use its tool-result cache"
+MISSING_FILE = b"\0missing"
 # The relay and the tool server that trimming and the result cache add to a turn.
 RELAY_FILES = (
     "usage_relay.py",
@@ -703,6 +706,21 @@ def parse_usage(text):
     return totals
 
 
+def requests_total(text):
+    """The requests `keeplane usage --json` counted this month, over models; None if unreadable."""
+    try:
+        rows = json.loads(text)["models"]
+        total = 0
+        for row in rows:
+            count = count_of(row["this_month"].get("requests"))
+            if count is None:
+                return None
+            total += count
+        return total
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def usage_delta(before, after):
     """``{model: Usage}`` used between two readings; None if unreadable.
 
@@ -923,6 +941,12 @@ def tool_stats_of(folder):
     folder = Path(folder)
     zero = {"recalls": 0, "cache_hits": 0, "cache_misses": 0}
     if folder.is_symlink() or not folder.is_dir():
+        return zero
+    try:
+        # A pipe the model's user made in its place would block the read.
+        if not stat.S_ISREG(os.lstat(result_cache.stats_path(folder)).st_mode):
+            return zero
+    except OSError:
         return zero
     try:
         counts = result_cache.read_stats(folder)
@@ -1191,12 +1215,14 @@ class Runner:
         )
         self.env = cli_environment(options.developer_home)
         self.profile = ["--profile", options.profile] if options.profile else []
+        self.requests_seen = None
 
     def read_usage(self, cwd):
         command = [*self.options.keeplane, "usage", "--json", *self.profile]
         code, out, timed_out = run_process(command, cwd, self.env, 60, self.drop)
         if timed_out or code != 0:
             raise UsageUnavailable("`keeplane usage` failed")
+        self.requests_seen = requests_total(out)
         return parse_usage(out)
 
     def preflight(self):
@@ -1275,6 +1301,7 @@ class Runner:
                 before = self.read_usage(work)
             except UsageUnavailable:
                 before = None
+            requests_before = self.requests_seen if before is not None else None
             command = [
                 *options.keeplane,
                 "code",
@@ -1300,6 +1327,13 @@ class Runner:
                 after = self.read_usage(work)
             except UsageUnavailable:
                 after = None
+            requests_after = self.requests_seen if after is not None else None
+            if requests_before is not None and requests_after is not None:
+                record["requests"] = requests_after - requests_before
+            if options.trimming == "on":
+                # Trimming and its tool server are dropped, with a notice, when the
+                # cache can't be made: such a case did not run trimmed.
+                record["trimmed"] = TRIM_UNAVAILABLE not in out
             if self.drop:
                 kill_user()
             if options.result_cache == "on":
@@ -2239,16 +2273,68 @@ def settings_hash(cli_dir=None):
     return digest.hexdigest()
 
 
-def relay_hash(cli_dir=None):
-    """A hash of the code of the relay and the tool server (trimming, the cache)."""
+def relay_hash(cli_dir=None, read=None):
+    """A hash of the code of the relay and the tool server (trimming, the cache).
+
+    ``read(name)`` gives a file's bytes, or None when the file is missing (a commit
+    from before the file existed); a missing file counts as a fixed marker there,
+    and is an error when reading this checkout.
+    """
     cli_dir = Path(cli_dir or Path(__file__).resolve().parent)
     digest = hashlib.sha256()
     for name in RELAY_FILES:
-        try:
-            digest.update(name.encode() + b"\0" + (cli_dir / name).read_bytes())
-        except OSError:
-            raise BacktestError(f"Could not read {name} for the relay hash.") from None
+        if read is not None:
+            data = read(name)
+            data = MISSING_FILE if data is None else data
+        else:
+            try:
+                data = (cli_dir / name).read_bytes()
+            except OSError:
+                raise BacktestError(
+                    f"Could not read {name} for the relay hash."
+                ) from None
+        digest.update(name.encode() + b"\0" + data)
     return digest.hexdigest()
+
+
+def derive_commit_fields(commit, repo="."):
+    """What a kept run's key does not say, worked out from its commit's files.
+
+    The relay hash over the relay files at that commit (a missing file is a fixed
+    marker), the sandbox from the workflow at that commit (the same uid owner rule
+    and the same unprivileged container user), and trimming and the result cache
+    "off" when trimming did not exist there. {} when the commit can't be read.
+    """
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return {}
+
+    def show(path):
+        done = subprocess.run(
+            ["git", "-c", "safe.directory=*", "-C", str(repo), "show", f"{commit}:{path}"],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+        return done.stdout if done.returncode == 0 else None
+
+    try:
+        workflow = show(".github/workflows/knowledge-backtest.yml")
+        if workflow is None or show("components/cli/usage_relay.py") is None:
+            return {}
+        fields = {"relay_sha256": relay_hash(read=lambda n: show(f"components/cli/{n}"))}
+        text = workflow.decode("utf-8", "replace")
+        fields["sandbox"] = (
+            SANDBOX
+            if "--uid-owner 65534 ! -o lo -j REJECT" in text
+            and "--user 65534:65534" in text
+            else "other"
+        )
+        if show("components/cli/result_trim.py") is None:
+            fields["trimming"] = fields["result_cache"] = "off"
+        return fields
+    except (OSError, subprocess.SubprocessError):
+        return {}
 
 
 def prompt_hash(rule=None):
@@ -2638,7 +2724,7 @@ def number_cell(value):
     return NOT_RECORDED if value is None else format(value, ",")
 
 
-def comparison_section(this, this_key, kept, kept_key, kept_run):
+def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
     """The Markdown section that compares this run's without condition with a kept run's.
 
     Report only: nothing here reuses a result or skips a paid job. A field a run did
@@ -2647,6 +2733,12 @@ def comparison_section(this, this_key, kept, kept_key, kept_run):
     mine = [r for r in this.get("runs", []) if r.get("condition") == "without"]
     theirs = [r for r in kept.get("runs", []) if r.get("condition") == "without"]
     a, b = key_fields(this, this_key), key_fields(kept, kept_key)
+    # What the kept key lacks, worked out from the kept commit's files: labelled.
+    derived_names = set()
+    for name, value in (derived or {}).items():
+        if b.get(name) is None:
+            b[name] = value
+            derived_names.add(name)
     lines = [
         f"## Comparison with run {cell(kept_run)} without the knowledge base",
         "",
@@ -2665,7 +2757,8 @@ def comparison_section(this, this_key, kept, kept_key, kept_run):
             result = "matches"
         else:
             result = f"differs ({cell(x, 24)} vs {cell(y, 24)})"
-        lines.append(f"| {label} | {cell(x)} | {cell(y)} | {result} |")
+        mark = " (derived from the kept commit)" if name in derived_names else ""
+        lines.append(f"| {label} | {cell(x)} | {cell(y)}{mark} | {result} |")
     lines += ["", "### Cost by kind, F1 and timeouts", ""]
     lines += [
         "| | This run | Kept run |",
@@ -2696,7 +2789,13 @@ def comparison_section(this, this_key, kept, kept_key, kept_run):
         + " | ".join(str(sum(1 for r in runs if r.get("timed_out"))) for runs in (mine, theirs))
         + " |"
     )
-    for label, name in (("Requests", "requests"), ("Trimmed characters", "trimmed_chars")):
+    row = ["Cases that ran trimmed"]
+    for runs in (mine, theirs):
+        flags = [r.get("trimmed") for r in runs]
+        known = [f for f in flags if isinstance(f, bool)]
+        row.append(f"{sum(known)} of {len(runs)}" if known else NOT_RECORDED)
+    lines.append("| " + " | ".join(row) + " |")
+    for label, name in (("Requests", "requests"),):
         lines.append(
             f"| {label} | "
             + " | ".join(number_cell(stat_total(runs, name)) for runs in (mine, theirs))
@@ -2727,6 +2826,42 @@ def comparison_section(this, this_key, kept, kept_key, kept_run):
     return lines
 
 
+def valid_kept_record(record):
+    """A kept case with a whole pull request number, numeric scores and decimal costs."""
+
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def decimal(value):
+        try:
+            return Decimal(value).is_finite()
+        except (InvalidOperation, TypeError, ValueError):
+            return False
+
+    if not isinstance(record, dict):
+        return False
+    if not isinstance(record.get("pr"), int) or isinstance(record.get("pr"), bool):
+        return False
+    if record.get("condition") not in CONDITIONS or not number(record.get("f1")):
+        return False
+    if record.get("cost_usd") is not None and not (
+        isinstance(record["cost_usd"], str) and decimal(record["cost_usd"])
+    ):
+        return False
+    parts = record.get("cost_parts")
+    if parts is not None and not (
+        isinstance(parts, dict)
+        and all(isinstance(v, str) and decimal(v) for v in parts.values())
+        and {"new", "write", "read", "output"} <= set(parts)
+    ):
+        return False
+    for name in ("new_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "requests"):
+        value = record.get(name)
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+            return False
+    return True
+
+
 def read_kept_for_comparison(folder):
     """``(results, key)`` of a downloaded kept run; the key may be missing."""
     folder = Path(folder)
@@ -2736,6 +2871,9 @@ def read_kept_for_comparison(folder):
         raise BacktestError("The kept run for the comparison has no readable results.") from None
     if not isinstance(results, dict) or not isinstance(results.get("runs"), list):
         raise BacktestError("The kept run for the comparison has no readable results.")
+    for record in results["runs"]:
+        if not valid_kept_record(record):
+            raise BacktestError("The kept run for the comparison holds a case that can't be read.")
     try:
         key = json.loads((folder / "baseline-key.json").read_text()).get("key")
     except (OSError, ValueError, AttributeError):
@@ -2791,8 +2929,13 @@ def run_report(options):
                 this_key = json.loads(Path(options.this_key).read_text()).get("key")
             except (OSError, ValueError, AttributeError):
                 this_key = None
+        derived = derive_commit_fields(
+            options.compare_commit, options.harness_repo or "."
+        )
         text += "\n" + "\n".join(
-            comparison_section(merged, this_key, kept, kept_key, options.compare_run)
+            comparison_section(
+                merged, this_key, kept, kept_key, options.compare_run, derived
+            )
         )
     (out / "report.md").write_text(text)
     return text
@@ -2871,6 +3014,11 @@ def add_arguments(parser):
     )
     parser.add_argument(
         "--compare-run", help="--report: the ID of the kept run in --compare-dir"
+    )
+    parser.add_argument(
+        "--compare-commit",
+        help="--report: the kept run's commit, from the run API (its relay, sandbox "
+        "and switches are worked out from that commit's files when its key lacks them)",
     )
     parser.add_argument(
         "--this-key",
@@ -2960,6 +3108,7 @@ DEFAULTS = {
     "compare_dir": None,
     "compare_run": None,
     "this_key": None,
+    "compare_commit": None,
     "max_total_usd": None,
     "reuse_baseline": False,
     "case_count": CASE_COUNT,

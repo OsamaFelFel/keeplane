@@ -103,6 +103,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     outputs:
       conditions: ${{ steps.plan.outputs.conditions }}
       trimming: ${{ steps.plan.outputs.trimming }}
@@ -140,6 +141,8 @@ jobs:
           RESULT_CACHE: ${{ inputs.result_cache }}
           CONDITIONS_INPUT: ${{ inputs.conditions }}
           COMPARE_RUN: ${{ inputs.compare_run }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -eu
           case "$REQUESTED_MODEL" in
@@ -164,6 +167,24 @@ jobs:
           case "$COMPARE_RUN" in
             *[!0-9]*) echo "::error::compare_run is a run ID: digits only"; exit 1 ;;
           esac
+          if [ -n "$COMPARE_RUN" ] && [ -n "$BASELINE_RUN" ]; then
+            echo "::error::compare_run and baseline_run are two different kept runs for two different jobs: give one"
+            exit 1
+          fi
+          # The run to compare with is checked now, before anything is paid for: this
+          # workflow, started by hand, in this repo, with its kept result not expired.
+          if [ -n "$COMPARE_RUN" ]; then
+            run_json=$(gh api "repos/$GH_REPO/actions/runs/$COMPARE_RUN") || { echo "::error::The run to compare with was not found"; exit 1; }
+            [ "$(printf '%s' "$run_json" | jq -r .event)" = workflow_dispatch ] || { echo "::error::The run to compare with was not started by hand"; exit 1; }
+            [ "$(printf '%s' "$run_json" | jq -r .head_repository.full_name)" = "$GH_REPO" ] || { echo "::error::The run to compare with is from another repo"; exit 1; }
+            case "$(printf '%s' "$run_json" | jq -r .path)" in
+              .github/workflows/knowledge-backtest.yml|.github/workflows/knowledge-backtest.yml@*) ;;
+              *) echo "::error::The run to compare with is of another workflow"; exit 1 ;;
+            esac
+            printf '%s' "$run_json" | jq -r .head_sha | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::The run to compare with has no commit"; exit 1; }
+            kept=$(gh api "repos/$GH_REPO/actions/runs/$COMPARE_RUN/artifacts" --jq "[.artifacts[] | select(.name == \"backtest-without-$COMPARE_RUN\" and (.expired | not))] | length")
+            [ "$kept" = 1 ] || { echo "::error::The run to compare with has no kept result without the knowledge base (it may have expired)"; exit 1; }
+          fi
           if [ "$CONDITIONS_INPUT" = without ] && [ -n "$BASELINE_RUN" ]; then
             echo "::error::baseline_run reuses a result without the knowledge base, and conditions without runs only that condition: leave one of them out"
             exit 1
@@ -352,7 +373,7 @@ jobs:
           {
             echo "## Spending: $CONDITION job"
             echo
-            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE (the build is held to \$$RESERVE). The limit is enforced before each case with a 25% margin over the dearest case and after each case by a projection of the cases left; a case cannot be stopped mid-run."
+            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE$(if [ "$RESERVE" != 0.00 ]; then echo " (the build is held to \$$RESERVE)"; fi). The limit is enforced before each case with a 25% margin over the dearest case and after each case by a projection of the cases left; a case cannot be stopped mid-run."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -z "$LIVE_ANTHROPIC_API_KEY" ]; then
             echo "::notice title=Knowledge base backtest skipped::No LIVE_ANTHROPIC_API_KEY secret is set, so no model was called."
@@ -733,6 +754,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # The kept run's commit must be reachable: the comparison works out its relay,
+          # sandbox and switches from that commit's files.
+          fetch-depth: 0
       - name: Write the report
         env:
           GH_TOKEN: ${{ github.token }}
@@ -804,7 +828,9 @@ jobs:
               exit 1
             fi
             gh run download "$COMPARE_RUN" -n "backtest-without-$COMPARE_RUN" -D "$parts/compare"
-            extra="$extra --compare-run $COMPARE_RUN --compare-dir $parts/compare --this-key $parts/without/baseline-key.json"
+            kept_commit=$(printf '%s' "$run_json" | jq -r .head_sha)
+            printf '%s' "$kept_commit" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::The run to compare with has no commit"; exit 1; }
+            extra="$extra --compare-run $COMPARE_RUN --compare-dir $parts/compare --this-key $parts/without/baseline-key.json --compare-commit $kept_commit --harness-repo ."
           fi
           earlier=$(find "$keys" -name baseline-key.json | sort)
           usage=""
