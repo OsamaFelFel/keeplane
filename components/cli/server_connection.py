@@ -269,6 +269,44 @@ def prompt_caching(server, project_id, model_id, credential):
         return False
 
 
+def caching_settings(server, project_id, credential):
+    """The server's levels of a project's caching settings (ADR 034 section 7).
+
+    ``{"ceilings": {...}, "organisation": {...} or None}``. An older server
+    has no such route (404): then the data class sets no ceiling beyond today's
+    prompt caching, and there is no organisation level. Any other answer the
+    CLI can't use is an error, because ignoring a ceiling would widen.
+    An older server can't say whether the project's data class allows stored
+    answers, so they are not allowed (ADR 034 section 7: not allowed unless the
+    class allows them); the other ceilings are today's.
+    """
+    try:
+        project_id = str(uuid.UUID(str(project_id)))
+    except (ValueError, TypeError, AttributeError):
+        raise ConnectionError("Use a valid project UUID.") from None
+    try:
+        body = request(server, "/api/runtime/projects/" + project_id + "/caching-settings",
+                       credential)
+    except ConnectionError as error:
+        if error.status == 404:
+            return {"ceilings": {"stored_answers": False}, "organisation": None}
+        raise
+    try:
+        data = json.loads(body)
+        ceilings = data["ceilings"]
+        if (not isinstance(data, dict)
+                or set(data) != {"project_id", "ceilings", "organisation"}
+                or data["project_id"] != project_id
+                or not isinstance(ceilings, dict)
+                or set(ceilings) - {"provider_caching", "stored_answers"}
+                or any(type(value) is not bool for value in ceilings.values())
+                or not (data["organisation"] is None or isinstance(data["organisation"], dict))):
+            raise ValueError
+    except (ValueError, KeyError, TypeError, UnicodeError, RecursionError):
+        raise ConnectionError("The server returned invalid caching settings.") from None
+    return {"ceilings": ceilings, "organisation": data["organisation"]}
+
+
 def model_choice(server, project_id, model_id, credential):
     """Ask which allowed model a task should use; the gateway still checks it."""
     try:

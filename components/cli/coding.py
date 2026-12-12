@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 if __package__:
     from . import (
+        answer_store,
+        caching_settings,
         knowledge_access,
         knowledge_map,
         knowledge_turn_notes,
@@ -30,11 +32,14 @@ if __package__:
         gateway_endpoint,
         model_alternatives,
         model_choice,
+        caching_settings as server_caching_settings,
         models,
         prompt_caching,
         request,
     )
 else:
+    import answer_store
+    import caching_settings
     import knowledge_access
     import knowledge_map
     import knowledge_turn_notes
@@ -56,6 +61,7 @@ else:
         gateway_endpoint,
         model_alternatives,
         model_choice,
+        caching_settings as server_caching_settings,
         models,
         prompt_caching,
         request,
@@ -273,6 +279,60 @@ def turn_prompt_caching(issuer, project_id, model, credential):
         raise
     except (ConnectionError, Unreachable, KeeplaneUnavailable):
         return False
+
+
+def turn_caching_settings(issuer, project_id, credential, directory, use_case, requested):
+    """The resolved switches for this turn, with what the server holds (ADR 034 section 7).
+
+    An older server has no organisation level and can't say whether a data class
+    allows stored answers, so they are not allowed. Caching is an optimisation,
+    so a server that can't answer now never stops the turn: the ceilings the CLI
+    can't read are treated as not allowed (never widened) and the turn goes on.
+    A sign-in that expired still stops it.
+    """
+    try:
+        held = server_caching_settings(issuer, project_id, credential)
+    except SignInExpired:
+        raise
+    except (ConnectionError, Unreachable, KeeplaneUnavailable):
+        held = {"ceilings": {"provider_caching": False, "stored_answers": False},
+                "organisation": None, "unreadable": True}
+    try:
+        resolved = caching_settings.load(directory, use_case, ceilings=held["ceilings"],
+                                         organisation=held["organisation"],
+                                         requested=requested)
+    except caching_settings.SettingsError as error:
+        raise ConnectionError(str(error)) from None
+    if held.get("unreadable"):
+        resolved.warnings.append(
+            "The server's caching settings could not be read, so provider caching "
+            "and stored answers are off for this task.")
+    return resolved
+
+
+def show_caching(profile_path, signed_in, project_id, directory, use_case, notify=None):
+    """The resolved caching switches and where each value came from (``keeplane caching show``).
+
+    Signed in, the server's levels (the data class ceilings, the organisation)
+    are included; signed out, only the built-in defaults, the project file and
+    the use case are, and the output says so.
+    """
+    directory = Path(directory).expanduser().resolve(strict=True)
+    ceilings = organisation = None
+    note = "Signed out: the server's levels (data class, organisation) are not included."
+    try:
+        if signed_in:
+            with opened(profile_path) as profile:
+                credential = profile.load()
+                held = server_caching_settings(credential.issuer, project_id,
+                                               credential.access_token)
+            ceilings, organisation = held["ceilings"], held["organisation"]
+            note = "Includes the server's levels for this project."
+        resolved = caching_settings.load(directory, use_case, ceilings=ceilings,
+                                         organisation=organisation)
+    except caching_settings.SettingsError as error:
+        raise ConnectionError(str(error)) from None
+    return "\n".join([resolved.table(), note] + resolved.warnings)
 
 
 def chosen_model(issuer, project_id, model, credential, notify, *, switched=False):
@@ -627,7 +687,8 @@ def turn_notes(base, index_path, prompt, notify):
 
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
-        notify=None, knowledge=None, index=None):
+        notify=None, knowledge=None, index=None, use_case="coding",
+        stored_answers=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
     The project comes from the repo, the gateway from the profile, the model
@@ -640,10 +701,18 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     directory = Path(directory).expanduser().resolve(strict=True)
     if not directory.is_dir():
         raise ValueError("Choose a working repository directory.")
+    # ADR 034 section 7: the project's own file and the use case, before anything
+    # is sent; the server's levels are added once the project is known to it.
+    requested = {} if stored_answers is None else {"stored_answers": stored_answers}
+    try:
+        early = caching_settings.load(directory, use_case, requested=requested)
+    except caching_settings.SettingsError as error:
+        raise ConnectionError(str(error)) from None
     # Spec 013 K3: the repo's knowledge base, if it has one; a path given with
     # --knowledge that holds none is refused before anything is sent.
     try:
-        base = knowledge_access.find(directory, knowledge)
+        base = (knowledge_access.find(directory, knowledge)
+                if early.on("knowledge") else None)
     except ValueError as error:
         raise ConnectionError(str(error)) from None
     index_path = None
@@ -707,8 +776,23 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                      credential.access_token, report)
                 if model not in allowed:
                     raise ConnectionError(NOT_ALLOWED)
-            cache = turn_prompt_caching(credential.issuer, project_id, model,
-                                        credential.access_token)
+            settings = turn_caching_settings(credential.issuer, project_id,
+                                             credential.access_token, directory,
+                                             use_case, requested)
+            for warning in settings.warnings:
+                report("Caching settings: " + warning)
+            cache = (settings.on("provider_caching")
+                     and turn_prompt_caching(credential.issuer, project_id, model,
+                                             credential.access_token))
+            if base is not None and not settings.on("knowledge"):
+                base, index_path = None, None  # a level above turned it off
+            answers = None
+            if settings.on("stored_answers"):
+                # ADR 034 section 6: the folder is required, checked before the turn.
+                try:
+                    answers = answer_store.open_store(use_case, project_id, directory)
+                except answer_store.StoreError as error:
+                    raise ConnectionError(str(error)) from None
         except SignInExpired:
             raise
         except (Unreachable, KeeplaneUnavailable) as error:
@@ -726,6 +810,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 state_dir=state_dir, session=session,
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},
+                **({} if answers is None else {"answers": answers}),
                 **({} if base is None else {"knowledge": base, "index": index_path}),
             )
         except (FileNotFoundError, PermissionError):
@@ -794,6 +879,14 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         result.stderr += usage.report_turn(credential.issuer, project_id,
                                            credential.access_token,
                                            getattr(result, "usage", None))
+        if answers is not None:
+            hits = sum(row.get("stored_answer_hits", 0)
+                       for row in (getattr(result, "usage", None) or {}).values())
+            if hits:
+                result.stderr += ("{} answer{} replayed from the stored answers; no model "
+                                  "was called for {}.\n".format(
+                                      hits, "" if hits == 1 else "s",
+                                      "it" if hits == 1 else "them"))
         # After the checks above have read the runtime's output, before redaction.
         if notes:
             result.stdout = knowledge_turn_notes.add_to_answer(result.stdout, notes)

@@ -13,6 +13,10 @@ the project, the prompt-cache breakpoints of `with_breakpoints` (D108). It only
 asks for an uncompressed answer, so it can read it. It passes each answer back
 as it arrives, streamed or not, and reads the ``usage`` object from it. It
 keeps nothing else: no prompt, answer or header.
+
+For a CI turn with stored answers on (ADR 034 section 6, ``answer_store``) it
+also keeps each successful answer in the CI job's folder and, for an exact
+repeat of a request, replays it without calling a model.
 """
 
 import hmac
@@ -51,6 +55,8 @@ MAX_ANSWER = 16 * 1024 * 1024
 # A streamed event line longer than this is passed on but not read.
 MAX_LINE = 1024 * 1024
 CHUNK = 64 * 1024
+# A stored answer is kept up to this size.
+MAX_STORED = 16 * 1024 * 1024
 # ``input_tokens`` is the sum of new input, cache write and cache read.
 # ``requests_without_kinds`` stays in the CLI: answers whose cache kinds were
 # not reported count all their input as new.
@@ -63,6 +69,9 @@ COUNTS = (
     "requests_without_usage",
     "requests_without_kinds",
 )
+# Added to a model's row by ``Relay.usage`` once an answer was replayed: the
+# replays, and the usage those answers first cost (no new tokens are counted).
+STORED_COUNTS = ("stored_answer_hits", "saved_input_tokens", "saved_output_tokens")
 GATEWAY_UNREACHABLE = (
     b'{"error":{"message":"Keeplane could not reach the gateway.",'
     b'"type":"keeplane_relay"}}'
@@ -252,7 +261,7 @@ class Relay:
     counts per model, keyed by the model each request named.
     """
 
-    def __init__(self, gateway, timeout=300, *, grant, token=None, prompt_cache=False):
+    def __init__(self, gateway, timeout=300, *, grant, token=None, prompt_cache=False, answers=None):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
         if token is not None and (not isinstance(token, str) or not token):
@@ -262,6 +271,9 @@ class Relay:
         self.authorization = ("Bearer " + (token or grant)).encode("utf-8")
         self.upstream_authorization = "Bearer " + grant
         self.prompt_cache = prompt_cache is True
+        # An ``answer_store.Store`` for a CI turn with stored answers on, or None.
+        self.answers = answers
+        self.stored = {}  # model -> STORED_COUNTS
         url = urlsplit(gateway)
         if (
             url.scheme not in ("http", "https")
@@ -325,7 +337,18 @@ class Relay:
 
     def usage(self):
         with self.lock:
-            return {model: dict(row) for model, row in self.counts.items()}
+            rows = {model: dict(row) for model, row in self.counts.items()}
+            for model, extra in self.stored.items():
+                rows.setdefault(model, dict.fromkeys(COUNTS, 0)).update(extra)
+            return rows
+
+    def record_stored(self, model, meta):
+        """A replayed answer: no request, no new tokens; what it first cost is saved."""
+        with self.lock:
+            row = self.stored.setdefault(model, dict.fromkeys(STORED_COUNTS, 0))
+            row["stored_answer_hits"] += 1
+            row["saved_input_tokens"] += meta["input_tokens"]
+            row["saved_output_tokens"] += meta["output_tokens"]
 
     def record(self, model, found):
         with self.lock:
@@ -387,6 +410,14 @@ class Relay:
             model = None
         if self.prompt_cache and client.command == "POST":
             body = with_breakpoints(path, body)
+        key = None
+        if self.answers is not None and client.command == "POST" and body and model:
+            # ADR 034 section 6: the request as it is sent to the gateway.
+            key = self.answers.key_for(model, path, body)
+            found = self.answers.get(key) if key else None
+            if found is not None:
+                self.replay(client, model, found)
+                return
         upstream = self.connection()
         with self.lock:
             self.active.add(upstream)
@@ -394,14 +425,14 @@ class Relay:
                 (self.host, self.port or (443 if self.scheme == "https" else 80))
             )
         try:
-            self.exchange(client, upstream, body, model)
+            self.exchange(client, upstream, body, model, key)
         finally:
             upstream.close()
             with self.lock:
                 self.active.discard(upstream)
                 self.lock.notify_all()
 
-    def exchange(self, client, upstream, body, model):
+    def exchange(self, client, upstream, body, model, key=None):
         try:
             upstream.putrequest(
                 client.command, client.path, skip_host=True, skip_accept_encoding=True
@@ -429,6 +460,9 @@ class Relay:
             .startswith("text/event-stream")
         )
         reader = Reader(streamed)
+        # An answer to keep: whole 200 answers up to the store's size limit.
+        keep = bytearray() if key and answer.status == 200 and counted else None
+        finished = False
         try:
             client.send_response_only(answer.status, answer.reason)
             for name, value in answer.getheaders():
@@ -450,6 +484,10 @@ class Relay:
                     break
                 if counted:
                     reader.feed(data)
+                if keep is not None:
+                    keep += data
+                    if len(keep) > MAX_STORED:
+                        keep = None
                 client.wfile.write(
                     data if whole else b"%x\r\n%s\r\n" % (len(data), data)
                 )
@@ -457,11 +495,47 @@ class Relay:
             if not empty and not whole:
                 client.wfile.write(b"0\r\n\r\n")
                 client.wfile.flush()
+            finished = True
         except (OSError, http.client.HTTPException):
             client.close_connection = True
         finally:
+            found = reader.finish() if counted else None
             if counted:
-                self.record(model, reader.finish())
+                self.record(model, found)
+            if finished and keep:
+                # Only an answer that arrived whole is kept, byte for byte.
+                saved = found[0] + found[1] + found[2] if found else 0
+                self.answers.put(
+                    key,
+                    bytes(keep),
+                    answer.getheader("Content-Type") or "application/json",
+                    saved,
+                    found[3] if found else 0,
+                )
+
+    def replay(self, client, model, found):
+        """Answer from the store: the same bytes and content type, no model called."""
+        meta, data = found
+        self.record_stored(model, meta)
+        try:
+            client.send_response_only(200, "OK")
+            client.send_header("Content-Type", meta["content_type"])
+            streamed = meta["content_type"].lower().startswith("text/event-stream")
+            if streamed:
+                client.send_header("Transfer-Encoding", "chunked")
+            else:
+                client.send_header("Content-Length", str(len(data)))
+            client.end_headers()
+            for start in range(0, len(data), CHUNK):
+                piece = data[start : start + CHUNK]
+                client.wfile.write(
+                    b"%x\r\n%s\r\n" % (len(piece), piece) if streamed else piece
+                )
+            if streamed:
+                client.wfile.write(b"0\r\n\r\n")
+            client.wfile.flush()
+        except OSError:
+            client.close_connection = True
 
 
 # D108: Anthropic allows four cache breakpoints; Keeplane uses three.

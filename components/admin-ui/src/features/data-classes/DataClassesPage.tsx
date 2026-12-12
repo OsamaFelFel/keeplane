@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
-type DataClass = { id: string; name: string; approved_model_ids: string[]; project_count: number; prompt_caching?: boolean }
+type DataClass = { id: string; name: string; approved_model_ids: string[]; project_count: number; prompt_caching?: boolean; stored_answers_allowed?: boolean }
 type Detection = { enabled: boolean; class_id: string | null; available?: boolean }
 type ClassListing = { enabled: boolean; classes: DataClass[]; detection?: Detection }
 type Model = { id: string; approved: boolean }
@@ -23,6 +23,7 @@ export function DataClassesPage() {
   const [notice, setNotice] = useState('')
   const [removing, setRemoving] = useState<DataClass | null>(null)
   const [caching, setCaching] = useState(true)
+  const [stored, setStored] = useState(false)
 
   const refresh = useCallback(async () => {
     try { setListing(await api<ClassListing>('/api/data-classes')); setError('') }
@@ -64,6 +65,7 @@ export function DataClassesPage() {
     setName(item === 'new' ? '' : item.name)
     setApproved(item === 'new' ? [] : item.approved_model_ids)
     setCaching(item === 'new' ? true : item.prompt_caching !== false)
+    setStored(item === 'new' ? false : item.stored_answers_allowed === true)
     try {
       const result = await api<{ models: Model[] }>('/api/models')
       setModels(result.models.filter(model => model.approved))
@@ -76,7 +78,7 @@ export function DataClassesPage() {
     setBusy(true); setDialogError('')
     try {
       const path = editing === 'new' ? '/api/data-classes' : `/api/data-classes/${encodeURIComponent(editing.id)}`
-      await action(path, editing === 'new' ? 'POST' : 'PUT', { name, approved_model_ids: approved, prompt_caching: caching })
+      await action(path, editing === 'new' ? 'POST' : 'PUT', { name, approved_model_ids: approved, prompt_caching: caching, stored_answers_allowed: stored })
       setEditing(null); setNotice(editing === 'new' ? `Added ${name}.` : `Saved ${name}.`)
       await refresh()
     } catch (cause) { setDialogError((cause as Error).message) }
@@ -152,6 +154,12 @@ export function DataClassesPage() {
               <input type="checkbox" role="switch" checked={caching} onChange={event => setCaching(event.target.checked)} aria-describedby="class-caching-help" />Provider prompt caching
             </label>
             <p id="class-caching-help" className="pl-6 text-[14px] leading-5 text-muted-foreground">On by default. Turn it off to stop Keeplane marking this class's requests so the provider can cache them (less cost, but the provider keeps the prompt for a short time).</p>
+          </div>
+          <div>
+            <label className="flex min-h-9 items-center gap-2 text-[15px]">
+              <input type="checkbox" role="switch" checked={stored} onChange={event => setStored(event.target.checked)} aria-describedby="class-stored-help" />Stored answers in CI
+            </label>
+            <p id="class-stored-help" className="pl-6 text-[14px] leading-5 text-muted-foreground">Off by default. Turn it on to let a CI job keep this class's answers in its own folder and replay them for the exact same request on the same code. Projects with no class are not held back.</p>
           </div>
           {dialogError && <p role="alert" className="text-[15px]">{dialogError}</p>}
           <div className="flex flex-wrap justify-end gap-3">

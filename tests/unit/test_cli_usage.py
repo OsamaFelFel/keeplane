@@ -358,6 +358,9 @@ class Server(BaseHTTPRequestHandler):
                 {"id": state.actor, "username": "developer", "role": "developer"},
             )
             return
+        if url.path.endswith("/caching-settings"):
+            self.respond(404, {"error": "Not found"})  # an older server
+            return
         zone = parse_qs(url.query).get("tz", [None])[0]
         if state.status != 200:
             self.respond(state.status, {"error": "x"})

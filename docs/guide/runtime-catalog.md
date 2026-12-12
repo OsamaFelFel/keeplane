@@ -45,6 +45,14 @@ the Anthropic provider, and false when data classes are on and the project's
 class turned provider prompt caching off. An
 older server has no such route, and `keeplane code` then adds no cache markers.
 
+`GET /api/runtime/projects/{project_id}/caching-settings` answers
+`{"project_id": "...", "ceilings": {"provider_caching": true, "stored_answers": false}, "organisation": null}`
+with the same 401, 403 and 503 meanings. The ceilings follow the project's data
+class (a project with no class, or data classes turned off, allows both), and
+`organisation` is null unless a settings layer is installed. An older server has
+no such route, and `keeplane code` then applies no data class ceilings. See
+[caching switches](cli-caching.md).
+
 Responses are not cached. The credential currently resolves through Django's
 database session support. No provider key is returned, and this endpoint sends
 no model traffic. Final gateway enforcement remains separate work.

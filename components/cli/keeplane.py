@@ -268,9 +268,26 @@ def main():
                       help="Default: docs/knowledge in the repo, when it has one")
     code.add_argument("--index", type=Path, metavar="PATH",
                       help="Default: keeplane/index in the clone's Git folder")
+    code.add_argument("--use-case", choices=("coding", "ci"), default="coding",
+                      help="Which caching defaults apply. Default: coding")
+    stored = code.add_mutually_exclusive_group()
+    stored.add_argument("--stored-answers", dest="stored_answers", action="store_true",
+                        default=None,
+                        help="CI only: replay stored answers for exact repeats "
+                             "(needs KEEPLANE_ANSWER_STORE)")
+    stored.add_argument("--no-stored-answers", dest="stored_answers", action="store_false")
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("prompt")
+    caching = commands.add_parser(
+        "caching", help="Show the caching switches for this repo",
+        description="Show which caching switches are allowed and on for a use case, "
+                    "and which level set each one.")
+    caching.add_argument("caching_action", choices=("show",))
+    caching.add_argument("--use-case", choices=("coding", "ci", "chat"), default="coding")
+    caching.add_argument("--profile", help="Default: ~/.config/keeplane/account")
+    caching.add_argument("--project", help="Default: worked out from the repo")
+    caching.add_argument("--directory", type=Path, default=Path.cwd())
     knowledge = commands.add_parser(
         "knowledge", help="Build and keep a knowledge base for this repo",
         description="Reviewed knowledge in Git, and an index of facts the model can ask.")
@@ -431,6 +448,13 @@ def main():
                 output = AUTO
             else:
                 output = use_model(args.profile, project_id, args.model, name)
+        elif args.command == "caching":
+            signed = sign_in_again.signed_in(args.profile)
+            project_id = (project_identity.resolve(
+                args.directory.expanduser().resolve(), args.project, None).id
+                          if signed else None)
+            output = coding.show_caching(args.profile, signed, project_id,
+                                         args.directory, args.use_case)
         elif args.command == "usage":
             output = usage.show(args.profile, as_json=args.json)
         elif args.command == "knowledge":
@@ -451,6 +475,7 @@ def main():
                         args.directory, args.gateway, args.prompt, args.timeout,
                         cancelled=cancelled, instructions=args.instructions,
                         state_dir=args.state_dir, session=args.session,
+                        use_case=args.use_case, stored_answers=args.stored_answers,
                         notify=lambda message: print(message, file=sys.stderr),
                         **coding_knowledge(args),
                     )

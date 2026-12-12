@@ -21,6 +21,7 @@ from common.api import DATA_CLASSES, IDENTITY, MODEL_GATEWAY
 from common.errors import StorageUnavailable
 from projects.access import organization_project_access
 from projects.services import DjangoProjectStore, ProjectError
+from . import caching_settings
 from .policy import (
     GATEWAY_UNREACHABLE,
     DjangoModelPolicy,
@@ -102,6 +103,41 @@ def project_prompt_caching(request, project_id):
     return Response(
         {"project_id": project_id, "model_id": model_id, "prompt_caching": allowed}
     )
+
+
+@never_cache
+@runtime_bearer_only
+@api_view(["GET"])
+@authentication_classes([RuntimeSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def project_caching_settings(request, project_id):
+    """The levels of a project's caching settings that the server holds (ADR 034 section 7).
+
+    ``ceilings`` come from the project's data class: provider caching, and
+    stored answers for CI (a project with no class is not held back by either).
+    ``organisation`` is what an installed settings layer says, or null. The
+    CLI adds the project's own file and the use case, and each level only narrows.
+    """
+    if request.body or request.query_params:
+        return Response({"error": "Send no request details"}, status=400)
+    try:
+        project_id = str(uuid.UUID(project_id))
+    except (ValueError, TypeError, AttributeError):
+        return Response({"error": "This project is unavailable"}, status=403)
+    if not organization_project_access(str(request.user.pk), project_id):
+        return Response({"error": "This project is unavailable"}, status=403)
+    try:
+        ceilings = {
+            "provider_caching": DATA_CLASSES.prompt_caching_allowed(project_id),
+            "stored_answers": DATA_CLASSES.stored_answers_allowed(project_id),
+        }
+    except (ModelPolicyUnavailable, StorageUnavailable):
+        return Response({"error": "Caching settings are unavailable"}, status=503)
+    return Response({
+        "project_id": project_id,
+        "ceilings": ceilings,
+        "organisation": caching_settings.organisation_settings(project_id),
+    })
 
 
 @never_cache

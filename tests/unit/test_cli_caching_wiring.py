@@ -1,0 +1,163 @@
+"""Task 015-06: the resolved switches reach `keeplane code`, and `keeplane caching show`."""
+
+import json
+import subprocess
+import uuid
+
+import pytest
+
+from components.cli import coding, opencode_adapter
+from tests.unit.test_cli_project_profile import (  # noqa: F401
+    code,
+    command,
+    connected,
+    runtime,
+)
+
+CEILINGS = {"provider_caching": True, "stored_answers": True}
+
+
+@pytest.fixture
+def adapter(monkeypatch):
+    """The adapter's arguments, with no runtime started."""
+    seen = []
+
+    def run(*args, **kwargs):
+        seen.append(kwargs)
+        return subprocess.CompletedProcess(args, 0, "Done.\n", "")
+
+    monkeypatch.setattr(opencode_adapter, "run", run)
+    return seen
+
+
+def server_says(connected, ceilings=CEILINGS, organisation=None):
+    connected.caching_status = 200
+    connected.caching_reply = {"ceilings": ceilings, "organisation": organisation}
+
+
+def write_project(directory, data):
+    (directory / ".keeplane").mkdir()
+    (directory / ".keeplane" / "caching.json").write_text(json.dumps(data))
+
+
+def test_an_older_server_leaves_todays_behaviour(connected, runtime, adapter, monkeypatch, tmp_path):  # noqa: F811
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0]["prompt_cache"] is False  # the stub's prompt-caching answer is not "true"
+    assert any(row[1].endswith("/caching-settings") for row in connected.calls)
+
+
+def test_a_project_file_with_an_unknown_key_stops_before_anything_is_sent(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path, capsys
+):
+    write_project(tmp_path, {"version": 1, "turbo": True})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    assert "unknown key 'turbo'" in capsys.readouterr().err
+    assert connected.calls == [] and adapter == []
+
+
+def test_similar_answers_outside_chat_is_refused_before_anything_is_sent(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path, capsys
+):
+    write_project(tmp_path, {"version": 1, "use_cases": {"ci": {"similar_answers": True}}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    assert "Answers for similar questions are for chat only." in capsys.readouterr().err
+    assert connected.calls == []
+
+
+def test_stored_answers_for_coding_is_refused(connected, runtime, adapter, monkeypatch, tmp_path, capsys):  # noqa: F811
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path, "--stored-answers") == 1
+    assert "CI use case only" in capsys.readouterr().err
+    assert connected.calls == []
+
+
+def test_the_use_case_flag_only_takes_coding_or_ci(connected, runtime, monkeypatch, tmp_path):  # noqa: F811
+    with pytest.raises(SystemExit):
+        code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path, "--use-case", "chat")
+
+
+def test_a_project_can_turn_provider_caching_off(connected, runtime, adapter, monkeypatch, tmp_path):  # noqa: F811
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"provider_caching": False}}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0]["prompt_cache"] is False
+    # The server was not even asked whether the model takes markers.
+    assert not any("/prompt-caching" in row[1] for row in connected.calls)
+
+
+def test_a_project_can_turn_knowledge_off_even_with_a_knowledge_base(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path
+):
+    # The runtime fixture replaces subprocess.run, so Git isn't asked here.
+    monkeypatch.setattr(coding.knowledge_access, "index_folder", lambda *a: tmp_path / "idx")
+    monkeypatch.setattr(coding.knowledge_access, "freshness", lambda *a: "")
+    knowledge = tmp_path / "docs" / "knowledge"
+    knowledge.mkdir(parents=True)
+    (knowledge / "README.md").write_text("# Overview\n")
+    (knowledge / "index.json").write_text("{}")
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert "knowledge" in adapter[0]
+    adapter.clear()
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"knowledge": False}}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert "knowledge" not in adapter[0]
+
+
+def test_caching_show_prints_the_table_signed_out(connected, monkeypatch, tmp_path, capsys):  # noqa: F811
+    write_project(tmp_path, {"version": 1, "allow": {"trimming": False}})
+    assert command(monkeypatch, connected, "caching", "show", "--use-case", "ci",
+                   "--directory", str(tmp_path)) == 0
+    output = capsys.readouterr().out
+    assert "Use case: ci" in output and "project file" in output
+    assert "stored answers" in output and "allowed" in output.lower()
+
+
+def test_a_data_class_ceiling_from_the_server_narrows_the_turn(connected, runtime, adapter, monkeypatch, tmp_path, capsys):  # noqa: F811
+    server_says(connected, {"provider_caching": False, "stored_answers": False})
+    project = str(uuid.uuid4())
+    assert code(monkeypatch, connected, runtime, project, tmp_path, "--use-case", "ci") == 0
+    assert adapter[0]["prompt_cache"] is False
+    assert command(monkeypatch, connected, "caching", "show", "--project", project,
+                   "--use-case", "ci", "--directory", str(tmp_path)) == 0
+    output = capsys.readouterr().out
+    assert "data class" in output and "Includes the server's levels" in output
+
+
+def test_an_answer_the_cli_cannot_use_never_widens_and_never_stops_the_turn(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setenv("KEEPLANE_ANSWER_STORE", str(tmp_path / "answers"))
+    server_says(connected, {"stored_answers": "yes"})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
+                "--use-case", "ci", "--stored-answers") == 0
+    assert "answers" not in adapter[0] and adapter[0]["prompt_cache"] is False
+    error = capsys.readouterr().err
+    assert "could not be read" in error and "cannot be turned on" in error
+
+
+def test_an_older_server_cannot_say_a_data_class_allows_stored_answers(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path, capsys
+):
+    # No caching-settings route (the stub's default): stored answers are not allowed.
+    monkeypatch.setenv("KEEPLANE_ANSWER_STORE", str(tmp_path / "answers"))
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
+                "--use-case", "ci", "--stored-answers") == 0
+    assert "answers" not in adapter[0]
+    assert "cannot be turned on" in capsys.readouterr().err
+    assert not (tmp_path / "answers").exists()
+
+
+def test_caching_show_names_the_repo_it_is_given(connected, monkeypatch, tmp_path, capsys):  # noqa: F811
+    project = str(uuid.uuid4())
+    repo = tmp_path / "elsewhere"
+    repo.mkdir()
+    assert command(monkeypatch, connected, "caching", "show", "--project", project,
+                   "--directory", str(repo)) == 0
+    assert any(row[1] == f"/api/runtime/projects/{project}/caching-settings"
+               for row in connected.calls)
+
+
+def test_caching_show_with_an_expired_sign_in_says_so(connected, monkeypatch, tmp_path, capsys):  # noqa: F811
+    connected.status = 401
+    connected.caching_status = 401
+    assert command(monkeypatch, connected, "caching", "show", "--project", str(uuid.uuid4()),
+                   "--directory", str(tmp_path)) == 1
+    assert "sign-in has expired" in capsys.readouterr().err

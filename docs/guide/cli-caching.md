@@ -1,0 +1,108 @@
+# Caching switches, use cases and stored answers
+
+`keeplane code` has switches for the ways it can lower the cost of a task. Each
+switch has two parts: whether it is *allowed* (a ceiling) and whether it is *on*
+(the choice within that ceiling).
+
+## The switches
+
+| Switch | `coding` (default) | `ci` |
+| --- | --- | --- |
+| Provider caching | allowed, on | allowed, on |
+| Trimming old tool output | allowed, on | allowed, on |
+| Tool-result cache | allowed, on | allowed, on |
+| Stored answers | not allowed | allowed, **off** |
+| Answers for similar questions | not allowed | not allowed |
+| Knowledge layers | allowed, on | allowed, on |
+
+Choose the use case with `keeplane code --use-case coding|ci`. `chat` is known to
+the settings only (answers for similar questions are allowed but off there, and
+are not built). Turning answers for similar questions on for any other use case is
+refused with "Answers for similar questions are for chat only."
+
+Knowledge layers off means the task gets no knowledge note and no knowledge
+tools, even when `docs/knowledge` exists. Provider caching off means Keeplane
+adds no cache markers.
+
+## Levels
+
+The levels, in order, are: the built-in defaults above, the organisation (whatever
+the server returns for the project; an installed settings layer can supply it, and
+a server with none returns nothing), the project (its file and its data class),
+and the use case. Each level can narrow what is allowed but never widen it. A
+switch is on only if every level allows it and the last level that sets it turns
+it on; otherwise it takes the built-in default within what is allowed.
+
+The **data class** sets two ceilings: provider caching (its existing setting), and
+stored answers, which is not allowed unless an admin turns on *Stored answers in
+CI* for the class on the Data classes page. A project with no data class (or with
+data classes turned off) is not held back by either.
+
+A choice that a level above does not allow is ignored, and the CLI says so on
+standard error.
+
+## The project file
+
+`.keeplane/caching.json` in the repo root:
+
+```json
+{
+  "version": 1,
+  "allow": {"stored_answers": false},
+  "use_cases": {"coding": {"trimming": false}, "ci": {"stored_answers": true}},
+  "trimming": {"keep": 10, "characters": 48000, "batch": 16}
+}
+```
+
+- `allow` can only turn a switch's ceiling off, for every use case.
+- `use_cases` chooses on or off inside the ceiling, for one use case.
+- `trimming` can only make trimming change the prompt less: `keep`, how many of
+  the last tool results are never trimmed (6 to 50, default 6); `characters`,
+  how much older tool output there must be before trimming starts (24000 to
+  400000, default 24000); `batch`, how many results the trimmed start grows by at
+  a time (8 to 64, default 8).
+- Switch names: `provider_caching`, `trimming`, `tool_results`, `stored_answers`,
+  `similar_answers`, `knowledge`.
+
+The file is checked strictly. An unknown key, a wrong type, a number outside its
+range, a link instead of a file, or a bad use case stops `keeplane code` before
+anything is sent, with a message that names the problem.
+
+## See the result
+
+`keeplane caching show [--use-case coding|ci|chat]` prints each switch as allowed
+or not, on or off, and which level set the value. Signed in, it includes the
+server's levels for the repo's project; signed out, it says it does not.
+
+## Stored answers for CI
+
+In the CI use case only, and only when turned on within what every level allows,
+the relay keeps each successful answer and replays it for an exact repeat, calling
+no model.
+
+- Turn it on with `keeplane code --use-case ci --stored-answers`, or with
+  `"use_cases": {"ci": {"stored_answers": true}}` in the project file.
+- `KEEPLANE_ANSWER_STORE` must name a folder your CI job keeps between runs (for
+  example with its CI cache). If it is missing, `keeplane code` stops before the
+  task with a message that says so. The folder is created with mode 0700 and its
+  files with mode 0600. Keeplane never sends it anywhere.
+- The key is the SHA-256 of the project, the HEAD commit, a digest of the working
+  tree's changes (`git status` and the content hash of each changed file), the
+  model, the route and the whole request body. Any difference, one changed
+  character of the prompt, a new commit or an edited file, calls the model. With no
+  Git commit to name, nothing is stored.
+- Only successful answers are kept, streamed or whole, byte for byte with their
+  content type. An entry lasts 30 days from when it was stored.
+- A replayed answer counts as a stored answer, with no new tokens. What it first
+  cost is shown as the saving on the turn's usage rows (`stored_answer_hits`,
+  `saved_input_tokens` and `saved_output_tokens`), and the CLI prints how many
+  answers were replayed.
+- Stored answers never apply to `coding` or `chat`: `--stored-answers` with them
+  is refused ("Stored answers are for the CI use case only.").
+
+## The server's answer
+
+`GET /api/runtime/projects/{id}/caching-settings` returns the data class ceilings
+(`provider_caching`, `stored_answers`) and `organisation` (null unless a settings
+layer is installed). An older server has no such route: the CLI then treats the
+project as having no data class ceilings.
