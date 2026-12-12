@@ -247,7 +247,7 @@ def test_the_no_result_cache_flag_keeps_recall_but_not_answers(  # noqa: F811
     connected, runtime, adapter, monkeypatch, tmp_path
 ):
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
-                "--no-result-cache") == 0
+                "--trim", "--no-result-cache") == 0
     assert adapter[0].get("trimming") is not None
     assert adapter[0]["tools"].get("no_cache") is True
     adapter.clear()

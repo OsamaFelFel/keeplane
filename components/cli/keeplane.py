@@ -291,8 +291,9 @@ def main():
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("--no-result-cache", action="store_true", help=(
-        "Keep trimming and recall of trimmed output, but not the answers of "
-        "read, search and question tools (the tool-result cache)"))
+        "Don't keep the answers of read, search and question tools (the "
+        "tool-result cache); trimming, where it is on, and recall of trimmed "
+        "output are not changed"))
     code.add_argument("prompt")
     caching = commands.add_parser(
         "caching", help="Show the caching switches for this repo",

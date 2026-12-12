@@ -215,9 +215,9 @@ the tool-result cache off and trimming allowed, the tool server offers only
 counts the trimmed characters and results of each model's requests (and the
 tool server counts recalls, kept-answer hits and misses) locally for the turn.
 
-To keep trimming and recall but not the kept answers of read, search and question
-tools, run `keeplane code --no-result-cache`. Old output is still trimmed and can be
-recalled, and the tool server offers recall only. `--no-trim` turns both off.
+To not keep the answers of read, search and question tools, run `keeplane code
+--no-result-cache`. Trimming, where it is on, and recall of trimmed output are not
+changed, and the tool server offers recall only. `--no-trim` turns trimming off.
 
 ## Where the numbers come from
 

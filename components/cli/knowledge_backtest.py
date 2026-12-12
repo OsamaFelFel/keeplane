@@ -737,8 +737,8 @@ def trim_delta(before, after):
 def result_cache_flags(options):
     """The `keeplane code` flags that keep the tool-result cache off.
 
-    Only with trimming on and the result cache off (`--no-trim` already turns both
-    off). The CLI then still trims and keeps recall entries, and does not keep the
+    Only with trimming on and the result cache off (`--no-trim` turns both off).
+    The CLI then still trims and keeps recall entries, and does not keep the
     answers of read, search and question tools.
     """
     if options.trimming == "on" and options.result_cache != "on":
@@ -952,20 +952,20 @@ def kill_user(uid=UNPRIVILEGED, seconds=15):
 def check_switches(trimming, result_cache_switch, condition="both", reuse_baseline=False):
     """Refuse a combination of the measurement switches the CLI can't express.
 
-    Trimming on with the result cache off is allowed: `keeplane code
-    --no-result-cache` keeps trimming and the recall of trimmed output but not the
-    cached answers of read, search and question tools. The CLI has no switch for
-    the other way round (the cache on and trimming off): `--no-trim` turns both
-    off, and trimming alone can only be set by a file in the checkout, which the
-    backtest never writes. So that combination is refused.
+    Trimming on with the result cache off is allowed: `keeplane code --trim
+    --no-result-cache` trims and recalls as usual but does not keep the cached
+    answers of read, search and question tools. The CLI has no switch for the other
+    way round (the cache on and trimming off): `--no-trim` turns both off, and
+    trimming alone can only be set by a file in the checkout, which the backtest
+    never writes. So that combination is refused.
     """
     if trimming not in ON_OFF or result_cache_switch not in ON_OFF:
         raise BacktestError("Trimming and the result cache are each on or off.")
     if trimming == "off" and result_cache_switch == "on":
         raise BacktestError(
             "The result cache on with trimming off can't be set from the command "
-            "line (--no-trim turns both off): leave the result cache off, or turn "
-            "trimming on."
+            "line (--no-trim turns both off, and there is no switch for the cache "
+            "alone): leave the result cache off, or turn trimming on."
         )
     if condition not in ("both", "without"):
         raise BacktestError("The conditions input is both or without.")

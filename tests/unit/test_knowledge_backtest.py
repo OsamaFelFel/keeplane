@@ -4096,6 +4096,7 @@ class SwitchCombinationTests(unittest.TestCase):
             self.assertTrue(seen)
             for command, env in seen:
                 self.assertEqual("--no-trim" in command, no_trim, (trimming, cache))
+                self.assertEqual("--trim" in command, not no_trim, (trimming, cache))
                 self.assertEqual("--no-result-cache" in command, no_cache, (trimming, cache))
                 self.assertEqual("KEEPLANE_RESULT_CACHE" in env, folder, (trimming, cache))
 
