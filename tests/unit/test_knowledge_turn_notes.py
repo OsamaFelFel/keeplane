@@ -406,16 +406,52 @@ def test_ktn_12_a_failed_turn_gets_the_note_too(
     assert "## Note from sample-note-ext" in result.stdout
 
 
-def test_ktn_12_a_timed_out_turn_keeps_the_note(
-    tmp_path, monkeypatch, base, index, installed, capsys
+def test_ktn_12_a_timed_out_turn_gets_the_usage_report_and_the_note(
+    tmp_path, monkeypatch, base, index, installed
 ):
-    def turn(*args, **kwargs):
-        raise subprocess.TimeoutExpired("runtime", 1)
+    reports = []
 
-    _notices, start = drive(monkeypatch, tmp_path, base, index, turn)
+    def turn(*args, **kwargs):
+        error = subprocess.TimeoutExpired("runtime", 1)
+        error.output = "partial tok-a events\n"
+        error.usage = {"coder": {"requests": 2}}
+        raise error
+
+    notices, start = drive(monkeypatch, tmp_path, base, index, turn)
+
+    def report(issuer, project, token, counts, timed_out=False):
+        reports.append((counts, timed_out))
+        return "usage may be low\n"
+
+    monkeypatch.setattr(coding.usage, "report_turn", report)
     with pytest.raises(subprocess.TimeoutExpired) as caught:
         start()
+    assert reports == [({"coder": {"requests": 2}}, True)]
+    assert "usage may be low" in notices
+    assert caught.value.output == "partial [redacted] events\n"
     assert "## Note from sample-note-ext" in caught.value.keeplane_notes
+
+
+def test_ktn_12_main_prints_output_then_notes_then_the_message(monkeypatch, capsys):
+    from components.cli import keeplane
+
+    error = subprocess.TimeoutExpired("runtime", 1)
+    error.output = "PARTIAL\n"
+    error.keeplane_notes = "NOTE"
+    monkeypatch.setattr(
+        keeplane.coding, "run", lambda *a, **k: (_ for _ in ()).throw(error)
+    )
+    monkeypatch.setattr(
+        keeplane, "repo_project", lambda *a, **k: ("p", "n"), raising=False
+    )
+    monkeypatch.setattr(keeplane.sign_in_again, "signed_in", lambda profile: True)
+    monkeypatch.setattr(keeplane, "profile_path", lambda *a, **k: "profile")
+    monkeypatch.setattr(keeplane.sys, "argv", ["keeplane", "code", "do it"])
+    status = keeplane.main()
+    captured = capsys.readouterr()
+    assert status == 124
+    assert captured.out == "PARTIAL\nNOTE\n"
+    assert "timed out" in captured.err
 
 
 def test_ktn_12_a_broken_handler_never_fails_the_turn(

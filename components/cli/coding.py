@@ -728,12 +728,27 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                  "project_id": project_id},
                 **({} if base is None else {"knowledge": base, "index": index_path}),
             )
-        except opencode_adapter.subprocess.TimeoutExpired as expired:
-            # The turn timed out: its closing note still goes to the developer.
-            expired.keeplane_notes = turn_notes(base, index_path, prompt, notify)
-            raise
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
+        except (opencode_adapter.TimedOut, KeyboardInterrupt) as stopped:
+            # Task 013-22: a turn that was stopped still used the model calls
+            # the relay saw. Report them (a timeout is marked as one), keep the
+            # partial event stream, and stop exactly as before.
+            warning = usage.report_turn(
+                credential.issuer, project_id, credential.access_token,
+                getattr(stopped, "usage", None),
+                timed_out=isinstance(stopped, opencode_adapter.TimedOut))
+            if warning and notify:
+                notify(warning.rstrip("\n"))
+            if isinstance(stopped, opencode_adapter.TimedOut):
+                # The closing note of installed packages still goes to the developer.
+                notes = turn_notes(base, index_path, prompt, notify)
+                for secret in (credential.access_token, credential.refresh_token):
+                    stopped.output = opencode_adapter.redacted(
+                        stopped.output or "", secret)
+                    notes = notes.replace(secret, "[redacted]")
+                stopped.keeplane_notes = notes
+            raise
         except ValueError as error:
             # The adapter's exact-version check; other ValueErrors stay generic.
             if str(error).startswith("This prototype requires OpenCode V2"):

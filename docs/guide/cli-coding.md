@@ -702,7 +702,9 @@ directory instead. History contains conversation and tool results; protect it
 like repository contents.
 
 Ctrl-C cancels the owned turn and returns 130. A timeout returns 124; termination
-returns 143. Cleanup covers the owned runtime process group; detached tools and
+returns 143. The model calls a stopped turn made are still counted in
+[`keeplane usage`](cli-usage.md#a-turn-that-times-out-or-is-cancelled), and a
+timed-out turn's partial output is printed before the message. Cleanup covers the owned runtime process group; detached tools and
 safe resume of an unfinished turn are not guaranteed. Review file edits before
 retrying: cancellation does not undo them. Finish or cancel the active command
 before using its account profile elsewhere.

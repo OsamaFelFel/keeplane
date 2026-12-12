@@ -34,7 +34,7 @@ a model call whose answer gave parts larger than the whole.
 `keeplane usage --json` prints the same answer as JSON, for scripts, instead of
 the table. Every period holds `input_tokens` (all input), `cache_write_tokens`,
 `cache_read_tokens`, `output_tokens`, `requests`, `requests_without_usage`,
-`requests_without_kinds`, `estimated_cost` and `cost_partial`; new input is
+`requests_without_kinds`, `timed_out_turns`, `estimated_cost` and `cost_partial`; new input is
 `input_tokens` less the two cache counts. A server that is older than this gives
 0 for the three kind fields, and the top-level `kinds_reported` is then `false`
 (it is `true` when the server gave them, and `false` when you have no models).
@@ -131,8 +131,28 @@ expired during the turn), the turn still finishes as usual and `code` adds:
 Keeplane couldn't record this task's usage of cloud, so `keeplane usage` may show less than you used.
 ```
 
-That turn's usage is then missing: usage can undercount. A turn you cancel
-(Ctrl-C), that times out, or that stops because your sign-in expired is not
+That turn's usage is then missing: usage can undercount. A turn that stops
+because your sign-in expired is not reported.
+
+## A turn that times out or is cancelled
+
+A turn that reaches its time limit (`--timeout`, 300 seconds unless you set it)
+is stopped, and the model calls it made before then are still counted and
+reported, so `keeplane usage` and any spending limit that reads it include
+them. The exit status (124) and the message
+("Coding turn timed out; review any edits before retrying.") are the same as
+before. What the coding tool had written to its output before it was stopped is
+printed first, so the partial event stream is not lost.
+
+`keeplane usage` marks the model when it has such turns this month:
+
+```text
+cloud: 2 turns timed out; the usage they recorded is included.
+```
+
+With `--json`, every period also holds `timed_out_turns` (0 from a server that
+doesn't give it). A turn you cancel (Ctrl-C) or that is terminated is reported
+the same way, without the mark. If the turn made no model call, nothing is
 reported.
 
 ## When you're signed out or your sign-in has expired

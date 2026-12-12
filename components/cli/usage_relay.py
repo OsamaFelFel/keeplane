@@ -298,7 +298,8 @@ class Relay:
         return self
 
     def __exit__(self, kind, *args):
-        # A turn that was cancelled or failed isn't reported: don't wait.
+        # A turn that was cancelled or failed: don't wait; its counts so far are
+        # still read (task 013-22).
         self.close(wait=0 if kind else 5.0)
 
     def close(self, wait=5.0):

@@ -24,6 +24,9 @@ class UsageTotal(models.Model):
     # Requests whose answer's cache kinds could not be told apart; their input
     # is counted as new input (ADR 031).
     requests_without_kinds = models.BigIntegerField(default=0, db_default=0)
+    # Turns that timed out; their requests are counted above like any others
+    # (task 013-22).
+    timed_out_turns = models.BigIntegerField(default=0, db_default=0)
 
     class Meta:
         constraints = [

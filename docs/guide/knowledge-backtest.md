@@ -271,9 +271,10 @@ machine it runs as you, so the model could read the cases file.
   at a time and nobody else should use the account meanwhile.
 - A job's spending limit can't stop a case that is already running; the 300
   second limit per case bounds it, and the 25% margin covers the usual spread.
-- A case that times out usually records no usage (the turn's counts are reported
-  when it ends normally), so it is charged by the rule above and the real
-  spend may differ from the charge.
+- A case that times out now has its model calls reported, so the before and after
+  reading shows them and it is priced from that usage. Only when it made no
+  model call, or the report couldn't be sent, is it charged by the rule above,
+  and then the real spend may differ from the charge.
 - With prompt caching assumed, a $25 run of 20 cases per condition on
   `claude-haiku-4-5` is expected to cost about $4.42 with the knowledge base and
   $6.45 without, $11.37 with the $0.50 build reserve, so the plan accepts it. A

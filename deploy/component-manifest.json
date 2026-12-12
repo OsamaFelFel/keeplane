@@ -109,7 +109,7 @@
       "gateway_publications": "0002_definitionpublication",
       "model_registry": "0011_model_origin_hour",
       "projects": "0001_initial",
-      "usage": "0002_cache_tokens"
+      "usage": "0003_timed_out_turns"
     },
     "postgres_server": {
       "supported_versions": [],

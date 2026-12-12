@@ -36,9 +36,14 @@ COUNTS = (
 # its input as new input. The server adds them only when asked with this header
 # (an older CLI refuses an answer with fields it doesn't know).
 KIND_COUNTS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
-KINDS_HEADER = {"Keeplane-Usage-Kinds": "1"}
+# A turn that timed out is reported with one more count, and shown in its own
+# line (task 013-22). An older server ignores the count and the header; an older
+# CLI never sends the header, so it never gets the field.
+TIMED_OUT = "timed_out_turns"
+KINDS_HEADER = {"Keeplane-Usage-Kinds": "1", "Keeplane-Usage-Timeouts": "1"}
 OLD_COUNTS = tuple(name for name in COUNTS if name not in KIND_COUNTS)
 PERIOD_FIELDS = frozenset(OLD_COUNTS) | {"estimated_cost", "cost_partial"}
+OPTIONAL_FIELDS = frozenset(KIND_COUNTS) | {TIMED_OUT}
 STATUSES = ("estimate", "local", "no_list_price")
 MAX_MODELS = 1000
 # The same zone names the server takes.
@@ -69,6 +74,10 @@ LOCAL_COST = "—"
 NO_TOKENS = "{model}: {count} requests didn't report tokens, so its totals may be low."
 NO_TOKENS_ONE = "{model}: 1 request didn't report tokens, so its totals may be low."
 # Product questions for the associate product owner (task 009-10).
+TIMED_OUT_NOTE = (
+    "{model}: {count} turns timed out; the usage they recorded is included."
+)
+TIMED_OUT_NOTE_ONE = "{model}: 1 turn timed out; the usage it recorded is included."
 PARTIAL_COST = "{model}: some of its tokens couldn't be priced, so its cost may be low."
 HEADING = "Your usage for today, {today}, and this month, {month}{utc}."
 NOTHING_YET = "You haven't used any models this month."
@@ -81,8 +90,10 @@ NO_USAGE_ROUTE = (
 )
 
 
-def report_turn(issuer, project_id, credential, counts):
+def report_turn(issuer, project_id, credential, counts, timed_out=False):
     """Send one report per model the turn used; return a warning line or "".
+
+    A turn that timed out is reported the same way, marked as timed out.
 
     A report that fails never fails the turn: the developer is told that
     their usage may be low (ADR 029).
@@ -94,6 +105,8 @@ def report_turn(issuer, project_id, credential, counts):
             continue
         payload = {"project_id": project_id, "model": model}
         payload.update({name: row.get(name, 0) for name in COUNTS})
+        if timed_out:
+            payload[TIMED_OUT] = 1
         try:
             request(
                 issuer, ROUTE, credential, method="POST", expected=204, payload=payload
@@ -153,10 +166,14 @@ def valid_period(period, status):
     if not isinstance(period, dict):
         return False
     given = set(period)
-    if given != PERIOD_FIELDS and given != PERIOD_FIELDS | set(KIND_COUNTS):
+    # The kind counts come together; the timed-out count may come without them.
+    if not PERIOD_FIELDS <= given <= PERIOD_FIELDS | OPTIONAL_FIELDS or len(
+        given & set(KIND_COUNTS)
+    ) not in (0, len(KIND_COUNTS)):
         return False
     if not all(
-        type(period[name]) is int and period[name] >= 0 for name in given & set(COUNTS)
+        type(period[name]) is int and period[name] >= 0
+        for name in given & (set(COUNTS) | {TIMED_OUT})
     ):
         return False
     if (
@@ -165,6 +182,8 @@ def valid_period(period, status):
     ):
         return False
     if period["requests_without_usage"] > period["requests"]:
+        return False
+    if period.get(TIMED_OUT, 0) > period["requests"]:
         return False
     if period.get("requests_without_kinds", 0) > period["requests"]:
         return False
@@ -342,6 +361,13 @@ def table(data, utc=False):
             notes.append(
                 NO_TOKENS.format(model=row["model"], count=format(missing, ","))
             )
+        stopped = row["this_month"].get(TIMED_OUT, 0)
+        if stopped == 1:
+            notes.append(TIMED_OUT_NOTE_ONE.format(model=row["model"]))
+        elif stopped:
+            notes.append(
+                TIMED_OUT_NOTE.format(model=row["model"], count=format(stopped, ","))
+            )
         if row["today"]["cost_partial"] or row["this_month"]["cost_partial"]:
             notes.append(PARTIAL_COST.format(model=row["model"]))
     text = heading + "\n\n" + "\n".join(lines)
@@ -366,6 +392,7 @@ def with_kinds(data):
         for name in ("today", "this_month"):
             for count in KIND_COUNTS:
                 row[name].setdefault(count, 0)
+            row[name].setdefault(TIMED_OUT, 0)
     return data
 
 
