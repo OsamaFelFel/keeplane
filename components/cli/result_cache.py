@@ -274,8 +274,12 @@ def read_stats(folder):
     """``{"recalls": n, "cache_hits": {tool: n}, "cache_misses": {tool: n}}``."""
     counts = {"recalls": 0, "cache_hits": {}, "cache_misses": {}}
     try:
-        handle = os.open(stats_path(folder), os.O_RDONLY | NOFOLLOW)
+        handle = os.open(
+            stats_path(folder), os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+        )
         with os.fdopen(handle, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return counts
             raw = stream.read(MAX_STATS + 1024)
     except (OSError, ValueError):
         return counts
