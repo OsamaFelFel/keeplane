@@ -3915,12 +3915,13 @@ class SharedCaseTests(unittest.TestCase):
         self.assertIn("this run $1.0000, kept run $1.0000: not above", text)
 
     def test_a_stopped_run_has_no_verdict(self):
-        reviewer = Path("/tmp/claude-0/s/351435178246/scratchpad/rv331/stopped.json")
-        this = json.loads(reviewer.read_text()) if reviewer.is_file() else None
-        if this is None:  # the reviewer's file, or the same shape: 5 planned, 3 ran
-            this = self.results({18800: "1", 18845: "1", 18866: "1"})
-            this.update(case_count=5, named_cases=[18800, 18845, 18866, 18843, 18827],
-                        stopped="Stopped after PR #18866: test")
+        # A run planned for five cases that the limit stopped after three.
+        this = self.results({18800: "1", 18845: "1", 18866: "1"})
+        this.update(
+            case_count=5,
+            named_cases=[18800, 18845, 18866, 18843, 18827],
+            stopped="Stopped after PR #18866: test",
+        )
         kept = self.results({pr: "1" for pr in (18800, 18845, 18866, 18843, 18827)})
         text = self.section(this, kept)
         self.assertIn("Compared on 3 cases both runs have", text)
