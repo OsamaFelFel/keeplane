@@ -1,0 +1,19 @@
+# Result stores and sources
+
+An installed package adds one result store under the entry-point group
+`keeplane.result_stores`. No network, no model; run
+`python -m pytest tests/unit/test_result_store.py`. The test-only package is
+`tests/support/sample_store_ext/`; the tests register it in their own `.dist-info`
+folders.
+
+| Case | Expected result |
+| --- | --- |
+| RST-01 Nothing installed | No store is loaded, nothing is asked or sent, and nothing is written to standard error. |
+| RST-02 Get and put | A store given as a factory, a class or an object is asked with the key and project id and given the answer text and sources, which come back unchanged. |
+| RST-03 Never for recall | Only `keeplane_read`, `keeplane_search` and question tools reach a store. A recall id, a recall tool name, a stored-answer name, a key that is not 64 hex characters or a bad project id is refused before the store is called. |
+| RST-04 Failure is a miss | An exception, a store that takes more than 2 seconds and an answer of the wrong shape are each a miss (or a skipped write) with one warning line that does not carry the error's message. What the store prints stays off standard output. |
+| RST-05 Broken registration | A factory that raises, an object that is not a store and an entry point that does not load give no store and a warning. |
+| RST-06 One store | With two stores installed none is used, with a warning. |
+| RST-07 Both Python forms | The entry points are read from the dict form and the selector form. |
+| RST-08 Sources | Text, or text with at most 20 labels of at most 120 characters, is accepted; bad labels are dropped and the text kept; labels are made safe; Keeplane's own answers have the source `repo`. |
+| RST-09 Tool server | An extension question tool that returns text with sources is answered with its text; bad sources keep the text; a dict without text is an error answer. |

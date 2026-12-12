@@ -17,6 +17,7 @@ from common.api import (
     trusted_origin,
     action_error,
 )
+from common.extensions import listing as server_app_listing
 
 
 @api_view(["GET"])
@@ -145,3 +146,12 @@ def sign_out(request):
     response.delete_cookie("keeplane_session", path="/", samesite="Strict")
     response["Cache-Control"] = "no-store"
     return response
+
+
+@api_view(["GET"])
+def installed_extensions(request):
+    """The server apps an installed package added, for the Editions page."""
+    user, denied = admin(request)
+    if denied:
+        return denied
+    return Response({"server_apps": server_app_listing()})

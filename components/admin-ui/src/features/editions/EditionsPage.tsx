@@ -14,6 +14,11 @@ export function EditionsPage() {
   const [busy, setBusy] = useState(true)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [installed, setInstalled] = useState<{ label: string; path: string }[]>([])
+  useEffect(() => {
+    api<{ server_apps: { label: string; path: string }[] }>('/api/installed-extensions')
+      .then(result => setInstalled(result.server_apps)).catch(() => setInstalled([]))
+  }, [])
   useEffect(() => {
     api<{ enabled: boolean }>('/api/edition-note').then(result => setEnabled(result.enabled))
       .catch(cause => setError(cause.message)).finally(() => setBusy(false))
@@ -39,6 +44,9 @@ export function EditionsPage() {
     {[{ title: 'Open Source includes', items: community }, { title: 'Enterprise adds', items: enterprise }].map(section =>
       <Card key={section.title}><CardHeader><h2 className="text-lg font-semibold">{section.title}</h2></CardHeader>
         <CardContent><ul className="list-disc space-y-1 pl-5">{section.items.map(item => <li key={item}>{item}</li>)}</ul></CardContent></Card>)}
+    {installed.length > 0 && <Card><CardHeader><h2 className="text-lg font-semibold">Installed extensions</h2></CardHeader>
+      <CardContent><ul className="list-disc space-y-1 pl-5">{installed.map(item =>
+        <li key={item.label}>{item.label} <span className="text-sm text-muted-foreground">({item.path})</span></li>)}</ul></CardContent></Card>}
     <Card><CardHeader><h2 className="text-lg font-semibold">Notes in the web UI</h2></CardHeader><CardContent>
       <label className="flex min-h-11 items-center gap-3"><input type="checkbox" role="switch" checked={enabled}
         disabled={busy} onChange={event => change(event.target.checked)} />Show a note where a feature is part of Enterprise</label>

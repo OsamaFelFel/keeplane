@@ -12,7 +12,7 @@ uses Django accounts, password hashing, database sessions and ORM storage.
 | `personal_data/` | Optional personal-data detection for gateway request checks ([notices](licenses/personal-data-detection.md)) |
 | `audit/` | Mandatory sign-in and optional event records |
 | `integrations/` | Gateway and runner API adapters |
-| `common/` | Shared request protection, storage boundaries and service assembly |
+| `common/` | Shared request protection, storage boundaries and service assembly, and the loaders for installed [server extensions](../../docs/guide/server-extensions.md) |
 
 Each domain owns its models, migrations, services, views and URLs. Keep business
 rules in services and external component requests in adapters.

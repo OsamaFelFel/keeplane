@@ -29,10 +29,11 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import knowledge_text, knowledge_turn_record, substitution
+    from . import knowledge_text, knowledge_turn_record, result_store, substitution
 else:
     import knowledge_text
     import knowledge_turn_record
+    import result_store
     import substitution
 
 SERVER_NAME = "keeplane-knowledge"
@@ -180,6 +181,7 @@ class Knowledge:
         self.index_path = Path(index).expanduser().resolve()
         self.knowledge_path = resolved
         self.index = None
+        self.last_sources = []  # source labels of the last extension answer
         # Extension tools from installed packages (trusted code, see knowledge_tools).
         self.extensions = {row.name: row for row in load_extensions()}
         self.listing = list(TOOLS) + [
@@ -354,9 +356,13 @@ def run_extension(server, row, value):
         raise Refused(
             "%s failed (%s). Search the code directly." % (row.name, box["error"])
         )
-    if not isinstance(box.get("text"), str):
+    text, sources = result_store.split_answer(box.get("text"))
+    if text is None:
         raise Refused("%s gave no text answer. Search the code directly." % row.name)
-    return box["text"]
+    # The labels go to a result store, if one is installed (see result_store); here
+    # they are only kept beside the answer.
+    server.last_sources = sources
+    return text
 
 
 def ask(server, name, arguments):
