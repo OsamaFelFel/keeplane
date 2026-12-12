@@ -126,6 +126,7 @@ MIDDLEWARE = [
     "common.middleware.PublicSchemeMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "common.middleware.BrowserCsrfMiddleware",
+    "common.extension_access.ExtensionAccessMiddleware",
 ]
 AUTH_USER_MODEL = "accounts.User"
 SESSION_ENGINE = "django.contrib.sessions.backends.db"

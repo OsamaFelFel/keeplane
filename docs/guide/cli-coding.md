@@ -396,27 +396,42 @@ With no such package installed nothing changes.
 
 A question tool's handler may return its text as before, or a dict
 `{"text": "...", "sources": ["label", ...]}`. The sources are opaque labels for
-where the answer came from: at most 20, each at most 120 characters, with `{env:`
-and `{file:` broken up. Keeplane passes them to an installed result store
-(below) unchanged and gives them no meaning. Labels that break a rule are dropped
-with a warning and the text is kept. The answers of Keeplane's own tools have the
-single source `repo`.
+where the answer came from: at most 20, each one line of at most 120 characters.
+Keeplane passes them to an installed result store (below) as they are and gives
+them no meaning. A list with a label that breaks a rule is not accepted at all:
+the text is kept and the sources are dropped, with a warning. The answers of
+Keeplane's own tools have the single source `repo`.
 
 #### Adding a result store from an installed package
 
-A Python package installed beside Keeplane can add a store of results that the
-tool-result cache asks when it has no answer of its own. It registers one object
-under the entry-point group `keeplane.result_stores`. The entry point loads an
-object with `get(key, project_id)` and `put(key, project_id, answer_text,
-sources)`, or a class or function that returns one when called with no arguments.
-`get` returns the answer's text, or `{"text": ..., "sources": [...]}`, or `None`
-when it has nothing; `put` returns nothing.
+A Python package installed beside Keeplane can add a store of results for the
+tool-result cache to ask when it has no answer of its own. It registers one
+object under the entry-point group `keeplane.result_stores`. The entry point
+loads an object with `get(key, project_id)` and `put(key, project_id,
+answer_text, sources)`, or a class or function that returns one. A factory that
+takes one argument is given the store context; one that takes none is called
+without it.
 
-Keeplane asks the store after a local miss and writes to it after a local write,
-for `keeplane_read`, `keeplane_search` and question-tool answers only. Recall
-entries of trimmed output and stored answers for exact repeats are never given to
-a store. The key is the 64-character key of the answer, which holds the commit and
-what was read.
+- `get` returns the answer's text, or `{"text": ..., "sources": [...]}`, or
+  `None` when it has nothing. `put` returns nothing.
+- The key is the 64-character key of the answer, which holds the commit and what
+  was read.
+- **The store context** has `server_url`, the base address of the Keeplane server
+  the developer is signed in to, and `token()`, which returns a current bearer
+  token for that sign-in (or `None`). With them a store can call the server, for
+  example the routes of an installed server app under `/api/ext/` (see
+  [server extensions](server-extensions.md)). The token is only returned by that
+  call: it is not in any argument, environment variable or log line, and a store
+  should not keep it. The program that owns the sign-in supplies the context with
+  `result_store.configure(server_url, token)`.
+
+`result_store.fetch(tool, key, project_id)` (after a local miss) and
+`result_store.send(tool, key, project_id, text, sources)` (after a local write)
+are the functions the tool-result cache calls. They only accept answers of
+`keeplane_read`, `keeplane_search` and question tools. Recall entries of trimmed
+output and stored answers for exact repeats are refused there, whatever the
+caller passes. A hit is made safe like any tool answer (`{env:` and `{file:`
+broken up) and cut at 8,000 characters.
 
 An installed store is trusted code, run as you. The limits:
 
@@ -424,6 +439,7 @@ An installed store is trusted code, run as you. The limits:
   says so.
 - Each call has 2 seconds. A failure, a timeout or an answer of the wrong shape
   counts as a miss (or a skipped write) and gives one line on standard error.
+  After the first timeout the store is not asked again until the process restarts.
 - What the store prints goes to standard error, not to the runtime.
 
 With no store installed nothing is asked and nothing is sent.

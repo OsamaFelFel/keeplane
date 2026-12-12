@@ -169,3 +169,35 @@ def test_sly_08_at_most_three_layers(register, caplog):
         names = [name for name, _ in settings_layers.load()]
     assert names == ["a", "b", "c"]
     assert "at most 3" in caplog.text
+
+
+# SLY-09 A layer that timed out is not asked again; one deadline for all layers.
+def test_sly_09_a_slow_layer_is_not_asked_again(register, monkeypatch, caplog):
+    register({"a": "SLOW"})
+    monkeypatch.setattr(settings_layers, "TIMEOUT", 0.2)
+    with caplog.at_level(logging.WARNING):
+        assert apply() == BASE
+        caplog.clear()
+        assert apply() == BASE
+    assert caplog.text == ""
+
+
+def test_sly_09_all_layers_share_one_deadline(register, monkeypatch):
+    import time
+
+    register({"a": "SLOW", "b": "SLOW_TOO", "c": "NARROWING"})
+    monkeypatch.setattr(settings_layers, "TIMEOUT", 0.3)
+    start = time.monotonic()
+    result = apply()
+    assert time.monotonic() - start < 1.0
+    # The third layer found the time up and was left out.
+    assert result == BASE
+
+
+def test_sly_10_startup_loads_the_layers_once(register, monkeypatch):
+    register({"a": "NARROWING"})
+    settings_layers.startup()
+    seen = []
+    monkeypatch.setattr(settings_layers, "load", lambda: seen.append(1) or [])
+    apply()
+    assert seen == []

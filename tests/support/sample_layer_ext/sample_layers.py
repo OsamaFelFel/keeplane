@@ -29,6 +29,11 @@ def slow(context, use_case):
     return {"ceilings": {"trimming": False}}
 
 
+def slow_too(context, use_case):
+    time.sleep(3)
+    return {}
+
+
 def not_a_dict(context, use_case):
     return ["trimming"]
 
@@ -54,6 +59,7 @@ NARROWING = narrowing
 WIDENING = widening
 RAISING = raising
 SLOW = slow
+SLOW_TOO = slow_too
 NOT_A_DICT = not_a_dict
 JUNK = junk
 MUTATING = mutating

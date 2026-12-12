@@ -12,23 +12,27 @@ function, called as `layer(context, use_case)`:
 A layer can only narrow. A ceiling it gives can turn a switch's allowance off,
 never on; a choice it gives is clamped to what is allowed, so a switch that is
 not allowed is off whatever the choice. Unknown switches, and values that are not
-true or false, are ignored. A layer that raises, takes longer than ``TIMEOUT``
-seconds or returns something else changes nothing and gives one warning in the
-server's log. At most ``MAX_LAYERS`` layers are used, in the order of their
+true or false, are ignored. A layer that raises or returns something else
+changes nothing and gives one warning in the server's log. All layers together
+have ``TIMEOUT`` seconds for one call; a layer still running when the time is up
+is left out, and is not asked again in this process (its call may still be
+running). At most ``MAX_LAYERS`` layers are used, in the order of their
 entry-point names, each seeing what the one before left.
 
-``apply`` is what the route that gives a project its caching settings calls,
-between the built-in defaults and the project's own levels. With no layer
+``apply`` is the function for the route that gives a project its caching
+settings to call, between the built-in defaults and the project's own levels.
+``startup`` loads the layers when the server starts. With no layer
 installed it returns what it was given.
 """
 
 import copy
 import logging
 import threading
+import time
 from importlib import metadata
 
 GROUP = "keeplane.settings_layers"
-TIMEOUT = 2
+TIMEOUT = 2  # seconds for all layers together, for one call to ``apply``
 MAX_LAYERS = 3
 USE_CASES = ("coding", "ci", "chat")
 SWITCHES = (
@@ -91,7 +95,12 @@ def reset():
     _cache.clear()
 
 
-def call(name, function, context, use_case):
+def startup():
+    """Load the installed layers now, so that the first request does not."""
+    installed()
+
+
+def call(name, function, context, use_case, deadline):
     """The layer's answer, or None after a warning."""
     box = {}
 
@@ -103,9 +112,10 @@ def call(name, function, context, use_case):
 
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
-    thread.join(TIMEOUT)
+    thread.join(max(deadline - time.monotonic(), 0))
     if thread.is_alive():
         log.warning("settings layer %s was ignored (timed out)", name)
+        _cache.setdefault("disabled", set()).add(name)
         return None
     if "error" in box:
         log.warning("settings layer %s was ignored (%s)", name, box["error"])
@@ -152,8 +162,14 @@ def apply(settings, context, use_case):
     }
     if use_case not in USE_CASES:
         return current
+    deadline = time.monotonic() + TIMEOUT
     for name, function in installed():
-        answer = call(name, function, context, use_case)
+        if name in _cache.get("disabled", ()):
+            continue
+        if time.monotonic() >= deadline:
+            log.warning("settings layer %s was ignored (no time left)", name)
+            continue
+        answer = call(name, function, context, use_case, deadline)
         if answer is not None:
             current = narrow(current, answer)
     return current

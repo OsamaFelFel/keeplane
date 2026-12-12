@@ -3,7 +3,16 @@
 A package installed beside Keeplane may register one store under the
 entry-point group `keeplane.result_stores`. The entry point loads an object with
 `get(key, project_id)` and `put(key, project_id, answer_text, sources)`, or a
-class or function that returns one when called with no arguments.
+class or function that returns one. A factory that takes one argument is given a
+``StoreContext``; one that takes none is called without it.
+
+The context holds `server_url`, the base address of the Keeplane server the
+developer is signed in to, and `token()`, which returns a current bearer token
+for that sign-in (or None), so that a store can call the server's own routes
+(for example an installed server app's, under `/api/ext/`). The token is only
+ever returned by that call; it is not in the arguments, the environment or any
+log line, and a store should not keep it. The program that owns the sign-in
+gives the context to ``configure``.
 
 - `get` returns an entry, or None when it has nothing. An entry is the answer's
   text, or a dict `{"text": str, "sources": [str, ...]}`.
@@ -16,32 +25,41 @@ class or function that returns one when called with no arguments.
   warning (a choice between them would be a guess).
 - Every call is limited to ``TIMEOUT`` seconds. A failure of any kind, a timeout
   or an answer of the wrong shape counts as a miss (or a skipped write) and
-  gives one warning line on standard error. Nothing here raises.
+  gives one warning line on standard error. After the first timeout the store is
+  not asked again in this process, since its call may still be running. The
+  functions here catch what the store raises and do not raise themselves.
+- A hit is made safe like any tool answer (`{env:` and `{file:` broken up) and cut
+  at ``OUTPUT_LIMIT`` characters.
 - `sources` is a list of at most ``MAX_SOURCES`` opaque labels of at most
-  ``MAX_LABEL`` characters. Keeplane passes the list on unchanged and gives it no
-  meaning, apart from making each label safe text. Keeplane's own answers have
-  ``REPO_SOURCES``.
+  ``MAX_LABEL`` characters, single lines of text. Keeplane passes the list on
+  unchanged and gives it no meaning. A list with a label that breaks a rule is not
+  accepted as a whole (the answer is kept without sources, or the write is skipped).
+  Keeplane's own answers have ``REPO_SOURCES``.
 
 An installed store is trusted code. Keeplane only keeps a broken one from harming
 the turn.
 
-With no store installed nothing is asked and nothing is sent.
+With no store installed nothing is asked and nothing is sent. ``fetch`` and
+``send`` are the hooks for the tool-result cache; they do nothing by themselves.
 """
 
 import re
 import sys
 import threading
 
+import inspect
+
 if __package__:
-    from . import knowledge_text
+    from . import substitution
 else:
-    import knowledge_text
+    import substitution
 
 GROUP = "keeplane.result_stores"
 TIMEOUT = 2  # seconds one call to the store may take
 MAX_SOURCES = 20
 MAX_LABEL = 120
-MAX_TEXT = 8 * 1024 * 1024  # characters of one answer
+MAX_TEXT = 8 * 1024 * 1024  # characters of one answer written to a store
+OUTPUT_LIMIT = 8000  # characters of an answer given back (the tool server's limit)
 REPO_SOURCES = ["repo"]
 KEY = re.compile(r"[0-9a-f]{64}")
 PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -51,6 +69,36 @@ SEARCH_TOOLS = ("keeplane_read", "keeplane_search")
 QUESTION_TOOL = re.compile(r"^(?:keeplane_)?kb_[a-z0-9_]{1,40}$")
 
 _loaded = {}
+_context = {}
+
+
+class StoreContext:
+    """What a store may use to reach the developer's Keeplane server."""
+
+    def __init__(self, server_url, token):
+        self.server_url = server_url
+        self._token = token
+
+    def token(self):
+        """A current bearer token for the developer's sign-in, or None."""
+        try:
+            value = self._token()
+        except Exception:  # a failed refresh is no token, never an error here
+            return None
+        return value if isinstance(value, str) and value else None
+
+    def __repr__(self):
+        return "StoreContext(%r)" % self.server_url
+
+
+def configure(server_url, token):
+    """Give stores their context: the server's base URL and a callable returning a
+    current bearer token. Forgets a store loaded earlier."""
+    _loaded.clear()
+    if isinstance(server_url, str) and callable(token):
+        _context["value"] = StoreContext(server_url.rstrip("/"), token)
+    else:
+        _context.pop("value", None)
 
 
 def warn(reason):
@@ -75,6 +123,17 @@ def entry_points():
     return sorted(chosen, key=lambda point: (point.name, point.value))
 
 
+def takes_context(factory):
+    try:
+        parameters = inspect.signature(factory).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
+        for p in parameters
+    )
+
+
 def make(loaded):
     """The store object for what an entry point loaded."""
     if (
@@ -84,12 +143,17 @@ def make(loaded):
     ):
         return loaded
     if callable(loaded):
+        if takes_context(loaded):
+            return loaded(_context.get("value"))
         return loaded()
     raise TypeError("neither a store nor a factory")
 
 
 def load():
-    """The one installed store, or None; never raises. The result is kept for the process."""
+    """The one installed store, or None; never raises. The result is kept for the process,
+    and is None for the rest of it once a call has timed out."""
+    if _loaded.get("timed_out"):
+        return None
     if "store" in _loaded:
         return _loaded["store"]
     _loaded["store"] = find()
@@ -97,8 +161,9 @@ def load():
 
 
 def reset():
-    """Forget the loaded store (for tests)."""
+    """Forget the loaded store, its context and any timeout (for tests)."""
     _loaded.clear()
+    _context.clear()
 
 
 def find():
@@ -151,23 +216,28 @@ def guarded(function):
         if not thread.is_alive():
             sys.stdout = saved
     if thread.is_alive():
+        _loaded["timed_out"] = True  # its call may still be running: ask no more
         return {"error": "timed out after %d seconds" % TIMEOUT}
     return box
 
 
 def sources_of(value):
-    """The list of labels, made safe, or None when it is not a valid list."""
+    """The labels as given (a new list), or None when any label breaks a rule.
+
+    A label is text of 1 to ``MAX_LABEL`` characters on one line (no control
+    characters) that is not blank. Labels are never rewritten.
+    """
     if not isinstance(value, (list, tuple)) or len(value) > MAX_SOURCES:
         return None
-    labels = []
     for label in value:
-        if not isinstance(label, str):
+        if (
+            not isinstance(label, str)
+            or not label.strip()
+            or len(label) > MAX_LABEL
+            or any(ord(c) < 32 or ord(c) == 127 for c in label)
+        ):
             return None
-        text = knowledge_text.neutral(" ".join(label.split()), 10 * MAX_LABEL)
-        if not text or len(text) > MAX_LABEL:
-            return None
-        labels.append(text)
-    return labels
+    return list(value)
 
 
 def split_answer(value):
@@ -230,6 +300,15 @@ def fetch(tool, key, project_id):
     entry = entry_of(box["value"])
     if entry is None:
         warn("a read was treated as a miss (the entry was not valid)")
+        return None
+    # A hit is an answer like any other: expansion sequences broken up, then cut.
+    text = substitution.neutralise(entry["text"])
+    if len(text) > OUTPUT_LIMIT:
+        text = (
+            text[:OUTPUT_LIMIT].rstrip()
+            + "\n[answer cut at %d characters]" % OUTPUT_LIMIT
+        )
+    entry["text"] = text
     return entry
 
 

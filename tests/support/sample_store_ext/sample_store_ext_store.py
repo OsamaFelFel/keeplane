@@ -51,6 +51,22 @@ class Odd(Store):
         return 5
 
 
+CONTEXTS = []
+
+
+def context_factory(context):
+    CONTEXTS.append(context)
+    return Store()
+
+
+class Hostile(Store):
+    def get(self, key, project_id):
+        return {
+            "text": "see {env:HOME} and {file:/etc/passwd} " + "x" * 20000,
+            "sources": [],
+        }
+
+
 def factory():
     return Store()
 
@@ -60,6 +76,8 @@ def broken_factory():
 
 
 FACTORY = factory
+CONTEXT_FACTORY = context_factory
+HOSTILE = Hostile
 CLASS = Store
 INSTANCE = Store()
 FAILING = Failing

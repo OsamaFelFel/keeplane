@@ -7,7 +7,7 @@ nothing installed, nothing changes.
 
 ## Server apps
 
-A package registers entry points under the group `keeplane.server_apps`. Each
+A package registers an entry point under the group `keeplane.server_apps`. It
 loads an object with:
 
 - `label`: the name of a Django app that can be imported, matching
@@ -15,12 +15,41 @@ loads an object with:
   tables and migrations are used like any other app's.
 - `urls`: the dotted name of the app's URL module.
 
-The server mounts the URLs under `/api/ext/<label>/`. A label that is already
-taken (by the server's own apps or another extension), an app or URL module that
-cannot be imported, or any other broken registration is skipped with a warning on
-standard error. At most 3 apps are used, in the order of their entry-point names.
+The server mounts the URLs under `/api/ext/<label>/`.
+
+**Rules.** A registration that breaks one is skipped, with a warning on standard
+error. The server carries on.
+
+- One app for each installed package: the first entry point by name is used.
+  At most 3 apps in all.
+- The label is not one of the server's own packages or Django's.
+- Before serving, the server starts each app in a child process (Django set up
+  with the app, its URL module imported) and stops it after 60 seconds. An app that
+  fails or hangs there is not used, so a broken package cannot stop the server.
+  A URL module that fails to import later is skipped.
+
 An admin sees the installed apps on the Editions page, which reads
 `GET /api/installed-extensions`.
+
+### Sign-in
+
+The server checks the sign-in before an app's view runs; the app does not have
+to. An anonymous request gets 401 and never reaches a view. Two credentials are
+accepted, and are never mixed:
+
+- **A bearer token** (`Authorization: Bearer ...`), the credential the CLI uses for
+  its runtime routes. When the header is present the cookie is ignored, and a bad
+  token is 401. No CSRF token is needed.
+- **The browser session**, as for the admin pages. POST, PUT, PATCH and DELETE then
+  need the same CSRF token the admin pages send.
+
+A view receives, on the request:
+
+- `request.keeplane_user`: `{"id": <account id>, "role": "admin" or "developer"}`.
+- `request.keeplane_can_use_project(project_id)`: True when that account may use
+  the project (the same check as the CLI's runtime routes), otherwise False.
+
+Nothing else about the sign-in is passed on.
 
 ## Settings layers
 
@@ -32,14 +61,17 @@ loads a function, or an object with a `layer` function, called as
 for the switches `provider_caching`, `trimming`, `tool_result_cache`,
 `stored_answers`, `similar_answers` and `knowledge_layers`.
 
-The server applies the layers (`common.settings_layers.apply`) where it works out a
-project's caching settings, between the built-in defaults and the project's own
-levels. A layer can only narrow:
+`common.settings_layers.apply(settings, context, use_case)` runs the installed
+layers; it is the function for the route that works out a project's caching
+settings to call, between the built-in defaults and the project's own levels. The
+layers are loaded when the server starts. A layer can only narrow:
 
 - A ceiling can turn what is allowed off, never turn it on.
 - A choice is limited to what is allowed: a switch that is not allowed is off,
   whatever the layer chooses.
 - Unknown switches and values that are not true or false are ignored.
-- A layer that raises, takes more than 2 seconds or returns something else changes
-  nothing, and the server logs one warning.
+- A layer that raises or returns something else changes nothing, and the server
+  logs one warning.
+- All layers together have 2 seconds for one call. A layer still running when the
+  time is up is left out, and is not asked again until the server restarts.
 - At most 3 layers are used, in the order of their entry-point names.

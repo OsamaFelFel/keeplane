@@ -395,14 +395,17 @@ def run_extension(server, row, value):
     text, sources = result_store.split_answer(box.get("text"))
     if text is None:
         raise Refused("%s gave no text answer. Search the code directly." % row.name)
-    # The labels go to a result store, if one is installed (see result_store); here
-    # they are only kept beside the answer.
-    server.last_sources = sources
-    return text
+    return text, sources
 
 
 def ask(server, name, arguments):
     """The text answer to one question."""
+    return ask_with_sources(server, name, arguments)[0]
+
+
+def ask_with_sources(server, name, arguments):
+    """``(text, sources)`` for one question: an extension tool's own labels, or
+    ``REPO_SOURCES`` for Keeplane's answers (what a result store is given)."""
     key = ARGUMENT[name] if name in ARGUMENT else server.extensions[name].argument
     value = arguments.get(key)
     if (
@@ -431,6 +434,11 @@ def answer_question(server, name, value):
     """The answer to one knowledge or extension question, not yet kept."""
     if name in server.extensions:
         return run_extension(server, server.extensions[name], value)
+    return builtin_answer(server, name, value), list(result_store.REPO_SOURCES)
+
+
+def builtin_answer(server, name, value):
+    """The text answer of one of Keeplane's own question tools."""
     if name == "kb_overview":
         return overview(server, value)
     index = server.reader()

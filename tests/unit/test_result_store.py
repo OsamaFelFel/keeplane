@@ -152,9 +152,11 @@ def test_rst_04_a_slow_store_is_a_miss_after_the_timeout(only, monkeypatch, caps
     only("SLOW")
     monkeypatch.setattr(result_store, "TIMEOUT", 0.2)
     assert result_store.fetch("keeplane_read", KEY, PROJECT) is None
+    assert "timed out" in capsys.readouterr().err
+    # The call may still be running, so the store is not asked again in this process.
     assert result_store.send("keeplane_read", KEY, PROJECT, "x", []) is False
-    err = capsys.readouterr().err
-    assert err.count("timed out") == 2
+    assert result_store.load() is None
+    assert capsys.readouterr().err == ""
 
 
 def test_rst_04_the_timeout_is_two_seconds():
@@ -237,9 +239,11 @@ def test_rst_08_bad_sources_are_dropped_and_the_text_kept(capsys):
     assert result_store.split_answer({"text": "t", "sources": ["x" * 120]})[1]
 
 
-def test_rst_08_labels_are_made_safe():
-    _, labels = result_store.split_answer({"text": "t", "sources": ["a {env:HOME}"]})
-    assert "{env:" not in labels[0]
+def test_rst_08_labels_are_validated_and_never_rewritten():
+    labels = ["a {env:HOME}", "b c"]
+    assert result_store.split_answer({"text": "t", "sources": labels}) == ("t", labels)
+    for bad in (["a\nb"], ["a\x00"], ["  "], [""]):
+        assert result_store.split_answer({"text": "t", "sources": bad}) == ("t", [])
 
 
 def test_rst_08_the_repo_is_the_source_of_keeplanes_own_answers():
@@ -292,13 +296,19 @@ def test_rst_09_the_tool_server_takes_text_with_sources(knowledge, monkeypatch):
     assert (error, text) == (False, "sourced: q")
     server = knowledge_serve.Knowledge(base, index)
     try:
+        both = ("sourced: q", ["alpha", "beta {env:HOME}"])
         assert (
             knowledge_serve.run_extension(server, server.extensions["kb_sourced"], "q")
-            == "sourced: q"
+            == both
         )
-        assert len(server.last_sources) == 2
-        assert server.last_sources[0] == "alpha"
-        assert "{env:" not in server.last_sources[1]
+        assert (
+            knowledge_serve.ask_with_sources(server, "kb_sourced", {"text": "q"})
+            == both
+        )
+        text, sources = knowledge_serve.ask_with_sources(
+            server, "kb_overview", {"part": "overview"}
+        )
+        assert sources == ["repo"] and text
     finally:
         server.close()
 
@@ -308,3 +318,45 @@ def test_rst_09_bad_sources_keep_the_text_and_no_text_is_an_error(knowledge):
     assert call(base, index, "kb_bad_sources", text="q") == (False, "kept text")
     error, text = call(base, index, "kb_no_text", text="q")
     assert error and "gave no text answer" in text
+
+
+# RST-10 The context a factory is given: the server's address and a token callable.
+def test_rst_10_a_factory_gets_the_server_and_a_token_callable(only):
+    only("CONTEXT_FACTORY")
+    tokens = iter(["first", "second"])
+    result_store.configure("https://keeplane.example/", lambda: next(tokens))
+    assert result_store.send("keeplane_read", KEY, PROJECT, "x", [])
+    context = importlib.import_module("sample_store_ext_store").CONTEXTS[-1]
+    assert context.server_url == "https://keeplane.example"
+    assert (context.token(), context.token()) == ("first", "second")
+    assert "first" not in repr(context) and "second" not in repr(context)
+
+
+def test_rst_10_a_failed_token_is_none_and_a_factory_without_one_still_works(only):
+    only("FACTORY")
+    result_store.configure("https://keeplane.example", lambda: 1 / 0)
+    assert result_store.send("keeplane_read", KEY, PROJECT, "x", [])
+    context = result_store.StoreContext("https://k", lambda: 1 / 0)
+    assert context.token() is None
+    assert result_store.StoreContext("https://k", lambda: "").token() is None
+
+
+def test_rst_10_with_no_context_configured_a_factory_gets_none(only):
+    only("CONTEXT_FACTORY")
+    assert result_store.send("keeplane_read", KEY, PROJECT, "x", [])
+    assert importlib.import_module("sample_store_ext_store").CONTEXTS[-1] is None
+
+
+# RST-11 A hit is neutralised and cut like any tool answer.
+def test_rst_11_a_hit_is_made_safe_and_cut(only):
+    only("HOSTILE")
+    entry = result_store.fetch("keeplane_read", KEY, PROJECT)
+    assert "{env:" not in entry["text"] and "{file:" not in entry["text"].lower()
+    assert len(entry["text"]) <= result_store.OUTPUT_LIMIT + 60
+    assert entry["text"].endswith(
+        "[answer cut at %d characters]" % result_store.OUTPUT_LIMIT
+    )
+
+
+def test_rst_11_the_limit_is_the_tool_servers():
+    assert result_store.OUTPUT_LIMIT == knowledge_serve.MAX_OUTPUT
