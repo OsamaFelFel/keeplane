@@ -302,11 +302,11 @@ def test_rst_09_the_tool_server_takes_text_with_sources(knowledge, monkeypatch):
             == both
         )
         assert (
-            knowledge_serve.ask_with_sources(server, "kb_sourced", {"text": "q"})
+            knowledge_serve.answer_question(server, "kb_sourced", "q")
             == both
         )
-        text, sources = knowledge_serve.ask_with_sources(
-            server, "kb_overview", {"part": "overview"}
+        text, sources = knowledge_serve.answer_question(
+            server, "kb_overview", "overview"
         )
         assert sources == ["repo"] and text
     finally:
@@ -360,3 +360,91 @@ def test_rst_11_a_hit_is_made_safe_and_cut(only):
 
 def test_rst_11_the_limit_is_the_tool_servers():
     assert result_store.OUTPUT_LIMIT == knowledge_serve.MAX_OUTPUT
+
+
+# RST-12 The tool-result cache asks and feeds the store (read, search, question tools).
+from tests.unit.test_cli_trim_and_recall import repo, serve  # noqa: E402,F401
+from components.cli import result_cache  # noqa: E402
+
+PROJECT_ID = "22222222-2222-2222-2222-222222222222"
+
+
+class Recorder:
+    def __init__(self, rows=None):
+        self.rows = rows or {}
+        self.calls = []
+
+    def get(self, key, project_id):
+        self.calls.append(("get", project_id))
+        return self.rows.get(key)
+
+    def put(self, key, project_id, answer_text, sources):
+        self.calls.append(("put", project_id, answer_text, sources))
+
+
+@pytest.fixture
+def results(tmp_path):
+    return tmp_path / "home" / "keeplane" / "results" / PROJECT_ID
+
+
+@pytest.fixture
+def recorder():
+    store = Recorder()
+    result_store._loaded["store"] = store
+    return store
+
+
+def test_rst_12_a_miss_asks_the_store_and_a_local_write_feeds_it(repo, results, recorder):
+    [(error, first)] = serve(repo, results, ("read", {"path": "a.py"}))
+    assert not error
+    assert recorder.calls == [("get", PROJECT_ID), ("put", PROJECT_ID, first, ["repo"])]
+    recorder.calls.clear()
+    serve(repo, results, ("read", {"path": "a.py"}))
+    assert recorder.calls == []  # a local hit asks no one
+    [(_, found)] = serve(repo, results, ("search", {"pattern": "needle"}))
+    assert [c[0] for c in recorder.calls] == ["get", "put"] and "needle" in found
+
+
+def test_rst_12_a_store_hit_is_given_and_kept_locally(repo, results, recorder, tmp_path):
+    serve(repo, results, ("read", {"path": "a.py"}))
+    key = next(iter((results / "answers").iterdir())).name
+    other = tmp_path / "home2" / "keeplane" / "results" / PROJECT_ID
+    recorder.rows[key] = {"text": "from the store {env:HOME}", "sources": ["x"]}
+    recorder.calls.clear()
+    [(error, text)] = serve(repo, other, ("read", {"path": "a.py"}))
+    assert not error and "from the store" in text and "{env:" not in text
+    assert recorder.calls == [("get", PROJECT_ID)]  # nothing sent back
+    assert (other / "answers" / key).exists()
+
+
+def test_rst_12_recall_entries_never_reach_the_store(repo, results, recorder):
+    cache = result_cache.Cache(results)
+    name = cache.put_recall("old output")
+    [(error, text)] = serve(repo, results, ("recall", {"id": name}))
+    assert not error and "old output" in text
+    assert recorder.calls == []
+
+
+def test_rst_12_a_folder_that_is_not_a_projects_uses_no_store(repo, tmp_path, recorder):
+    serve(repo, tmp_path / "cache" / "results" / "p1", ("read", {"path": "a.py"}))
+    serve(repo, tmp_path / "keeplane" / "results" / "local", ("read", {"path": "a.py"}))
+    assert recorder.calls == []
+
+
+def test_rst_12_an_extension_answer_is_sent_with_its_own_sources(
+    repo, results, recorder, knowledge
+):
+    base, index = knowledge
+    [(error, text)] = serve(repo, results, ("kb_sourced", {"text": "q"}), base=base, index=index)
+    assert not error and text == "sourced: q"
+    assert recorder.calls[-1] == ("put", PROJECT_ID, "sourced: q", ["alpha", "beta {env:HOME}"])
+    [(_, builtin)] = serve(
+        repo, results, ("kb_overview", {"part": "overview"}), base=base, index=index
+    )
+    assert recorder.calls[-1][3] == ["repo"]
+
+
+def test_rst_12_a_broken_store_changes_nothing_for_the_model(repo, results, only):
+    only("FAILING")
+    [(error, text)] = serve(repo, results, ("read", {"path": "a.py"}))
+    assert not error and "alpha = 1" in text

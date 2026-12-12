@@ -400,12 +400,6 @@ def run_extension(server, row, value):
 
 def ask(server, name, arguments):
     """The text answer to one question."""
-    return ask_with_sources(server, name, arguments)[0]
-
-
-def ask_with_sources(server, name, arguments):
-    """``(text, sources)`` for one question: an extension tool's own labels, or
-    ``REPO_SOURCES`` for Keeplane's answers (what a result store is given)."""
     key = ARGUMENT[name] if name in ARGUMENT else server.extensions[name].argument
     value = arguments.get(key)
     if (
@@ -427,11 +421,13 @@ def ask_with_sources(server, name, arguments):
         return server.tools.cached(
             name, value, server.index_path, lambda: answer_question(server, name, value)
         )
-    return answer_question(server, name, value)
+    return answer_question(server, name, value)[0]
 
 
 def answer_question(server, name, value):
-    """The answer to one knowledge or extension question, not yet kept."""
+    """``(text, sources)`` for one knowledge or extension question, not yet kept: an
+    extension tool's own labels, or ``REPO_SOURCES`` for Keeplane's answers (what a
+    result store is given)."""
     if name in server.extensions:
         return run_extension(server, server.extensions[name], value)
     return builtin_answer(server, name, value), list(result_store.REPO_SOURCES)
