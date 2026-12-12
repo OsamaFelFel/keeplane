@@ -95,3 +95,12 @@ def test_rel_12_the_existing_version_check_fails_closed_and_can_resume():
     # The hand-over must hold exactly the tested manifest before it is pushed.
     assert publish.index('["manifests"]') < publish.index("crane push")
     assert 'print(m[0]["digest"])' in publish and '= "$DIGEST"' in publish
+
+
+def test_rel_14_helm_pull_destinations_exist_first():
+    # helm pull does not create its destination folder.
+    for name in ("build-test", "publish"):
+        block = job(name)
+        for pull in re.findall(r"helm pull .*--destination \"([^\"]+)\"", block):
+            assert f'mkdir -p "{pull}"' in block, pull
+    assert 'mkdir -p "$RUNNER_TEMP/previous"' in job("build-test")

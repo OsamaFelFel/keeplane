@@ -177,6 +177,7 @@ jobs:
           # Read-only login (packages: read), token on stdin, logged out below.
           printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           printf '%s' "$GITHUB_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p "$RUNNER_TEMP/previous"
           helm pull "oci://ghcr.io/$OWNER/charts/keeplane" --version "$PREVIOUS" --destination "$RUNNER_TEMP/previous"
           previous_chart="$RUNNER_TEMP/previous/keeplane-$PREVIOUS.tgz"
           previous_image=$(python3 deploy/release_tools.py chart-image "$previous_chart")
@@ -330,6 +331,7 @@ jobs:
           fi
           push_chart=yes
           if [ "$chart_state" != absent ]; then
+            mkdir -p "$RUNNER_TEMP/existing"
             helm pull "oci://ghcr.io/$owner/charts/keeplane" --version "$VERSION" --destination "$RUNNER_TEMP/existing"
             if [ "$(sha256sum "$RUNNER_TEMP/existing/keeplane-$VERSION.tgz" | cut -d' ' -f1)" != "$(cat handoff/CHART_SHA256)" ]; then
               echo "Chart keeplane $VERSION exists with other content. The owner must delete that package version, then run this workflow again." >&2
