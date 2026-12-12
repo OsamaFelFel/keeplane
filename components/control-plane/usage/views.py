@@ -84,6 +84,7 @@ def read(request):
                 zone,
                 kinds=request.headers.get(totals.KINDS_HEADER) == "1",
                 timeouts=request.headers.get(totals.TIMEOUTS_HEADER) == "1",
+                cache_reports=request.headers.get(totals.CACHE_REPORTS_HEADER) == "1",
             )
     except STORAGE:
         return storage_unavailable()

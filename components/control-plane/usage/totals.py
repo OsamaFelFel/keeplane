@@ -15,7 +15,7 @@ from datetime import timezone as dt_timezone
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q, Sum
-from django.db.models.functions import Least
+from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
 from . import costs, origin_hour
@@ -40,6 +40,12 @@ KINDS_HEADER = "Keeplane-Usage-Kinds"
 # count only for a CLI that asks, so an older CLI never meets a field it doesn't know.
 TIMED_OUT = "timed_out_turns"
 TIMEOUTS_HEADER = "Keeplane-Usage-Timeouts"
+# Requests whose answer had usage but no cache field (ADR 034 section 3), and
+# whether a period's cache reads had no cache rate to price them. Both are in
+# the answer only for a CLI that asks. The count is null in a period whose hours
+# were all recorded before it was counted ("not recorded").
+UNREPORTED = "requests_cache_unreported"
+CACHE_REPORTS_HEADER = "Keeplane-Usage-Cache-Reports"
 # Caps for one report (one turn, one model). Larger numbers are lowered to these.
 MAX_REQUESTS = 10_000
 MAX_TOKENS_PER_REQUEST = 10_000_000
@@ -82,6 +88,10 @@ def capped(report):
         raise UsageError(
             "Send cache write and cache read tokens that fit in input_tokens"
         )
+    # An older CLI doesn't send the count: it is then not recorded, never 0.
+    unreported = report.get(UNREPORTED)
+    if unreported is not None and (type(unreported) is not int or unreported < 0):
+        raise UsageError(f"Send {UNREPORTED} as a whole number, 0 or more")
     stopped = report.get(TIMED_OUT, 0)
     if type(stopped) is not int or not 0 <= stopped <= 1:
         raise UsageError(f"Send {TIMED_OUT} as 0 or 1")
@@ -102,6 +112,11 @@ def capped(report):
             values["requests_without_kinds"], requests - without
         ),
         TIMED_OUT: stopped,
+        UNREPORTED: (
+            None
+            if unreported is None
+            else min(unreported, requests - without)
+        ),
     }
 
 
@@ -134,6 +149,12 @@ def add(user_id, model_id, counts, now=None):
         name: Least(F(name) + counts.get(name, 0), MAX_TOTAL)
         for name in (*COUNTS, TIMED_OUT)
     }
+    if counts.get(UNREPORTED) is not None:
+        # Hours recorded before this was counted stay as they are until the
+        # first report that has it; that hour then counts from this report on.
+        increase[UNREPORTED] = Least(
+            Coalesce(F(UNREPORTED), 0) + counts[UNREPORTED], MAX_TOTAL
+        )
     # The cache parts of a total never pass its input, whatever the caps did.
     whole = increase["input_tokens"]
     increase["cache_write_tokens"] = Least(
@@ -187,11 +208,13 @@ def periods(zone, now=None):
     return local, nearest_hour(day), nearest_hour(month)
 
 
-def own_usage(user_id, zone, now=None, kinds=False, timeouts=False):
+def own_usage(user_id, zone, now=None, kinds=False, timeouts=False, cache_reports=False):
     """The developer's totals and estimated cost per model, today and this month.
 
     The two cache counts and ``requests_without_kinds`` are in each period only
     when ``kinds`` is true, and ``timed_out_turns`` only when ``timeouts`` is.
+    ``requests_cache_unreported`` (and the price flag added by ``costs``) only
+    when ``cache_reports`` is; the count is null where nothing was recorded.
     """
     local, day_start, month_start = periods(zone, now)
     today = Q(hour__gte=day_start)
@@ -199,6 +222,9 @@ def own_usage(user_id, zone, now=None, kinds=False, timeouts=False):
     for name in (*COUNTS, TIMED_OUT):
         sums["month_" + name] = Sum(name)
         sums["today_" + name] = Sum(name, filter=today, default=0)
+    # Sum of nothing but nulls is null: "not recorded".
+    sums["month_" + UNREPORTED] = Sum(UNREPORTED)
+    sums["today_" + UNREPORTED] = Sum(UNREPORTED, filter=today)
     rows = (
         UsageTotal.objects.filter(user_id=user_id, hour__gte=month_start)
         .values("model_id")
@@ -212,9 +238,11 @@ def own_usage(user_id, zone, now=None, kinds=False, timeouts=False):
         "models": [
             {
                 "model": row["model_id"],
-                "today": {name: row["today_" + name] for name in (*COUNTS, TIMED_OUT)},
+                "today": {
+                    name: row["today_" + name] for name in (*COUNTS, TIMED_OUT, UNREPORTED)
+                },
                 "this_month": {
-                    name: row["month_" + name] for name in (*COUNTS, TIMED_OUT)
+                    name: row["month_" + name] for name in (*COUNTS, TIMED_OUT, UNREPORTED)
                 },
             }
             for row in rows
@@ -227,4 +255,7 @@ def own_usage(user_id, zone, now=None, kinds=False, timeouts=False):
                 del item[period][name]
             if not timeouts:
                 del item[period][TIMED_OUT]
+            if not cache_reports:
+                del item[period][UNREPORTED]
+                del item[period][costs.NOT_PRICED]
     return usage

@@ -34,6 +34,9 @@ from .models import UsageTotal
 ESTIMATE = "estimate"
 LOCAL = "local"
 NO_LIST_PRICE = "no_list_price"
+# A period's cache reads are priced at the input rate because the price list
+# has no cache rate for the model; their saving is "not priced" (ADR 034).
+NOT_PRICED = "cache_read_not_priced"
 
 # The token counts that are priced: all input, its two cache parts, and output.
 KINDS = ("input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens")
@@ -127,6 +130,7 @@ def add_estimates(user_id, usage, day_start, month_start):
             for period in ("today", "this_month"):
                 item[period]["estimated_cost"] = None
                 item[period]["cost_partial"] = False
+                item[period][NOT_PRICED] = False
             continue
         priced = priced_tokens(
             user_id,
@@ -146,4 +150,5 @@ def add_estimates(user_id, usage, day_start, month_start):
             # Some of this period's tokens predate the recorded origin, so the
             # cost leaves them out.
             counts["cost_partial"] = tokens != tuple(counts[name] for name in KINDS)
+            counts[NOT_PRICED] = read > 0 and price.cache_read_per_million is None
     return usage

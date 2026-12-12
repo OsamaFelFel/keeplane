@@ -82,8 +82,8 @@ def test_a_project_can_turn_provider_caching_off(connected, runtime, adapter, mo
     write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"provider_caching": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert adapter[0]["prompt_cache"] is False
-    # The server was not even asked whether the model takes markers.
-    assert not any("/prompt-caching" in row[1] for row in connected.calls)
+    # The server is still asked (it also names the provider kind); the project's choice wins.
+    assert any("/prompt-caching" in row[1] for row in connected.calls)
 
 
 def test_a_project_can_turn_knowledge_off_even_with_a_knowledge_base(  # noqa: F811
