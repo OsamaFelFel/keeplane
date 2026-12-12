@@ -132,6 +132,23 @@ def test_rsc_03_no_store_no_change(connected, runtime, monkeypatch, tmp_path):  
     assert store_url_of(seen[0])[0] is None
 
 
+# RSC-03b With a store installed and the tool-result cache off, the tool server gets no store
+# address: it keeps no answers, so it never asks a store.
+def test_rsc_03b_store_installed_cache_off_no_address(connected, runtime, monkeypatch, tmp_path):  # noqa: F811
+    monkeypatch.setattr(coding, "store_installed", lambda: True)
+    seen = []
+
+    def turn(command, **options):
+        seen.append((command, options))
+        return opencode_adapter.subprocess.CompletedProcess(command, 0, "done\n", "")
+
+    monkeypatch.setattr(opencode_adapter, "coding_turn", turn)
+    directory = tmp_path / "repository"
+    directory.mkdir()
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), directory, "--no-result-cache") == 0
+    assert store_url_of(seen[0])[0] is None
+
+
 # RSC-04 Signed out: no turn runs, the runtime is never started, no runtime setting holds the
 # relay address argument, and nothing is configured.
 def test_rsc_04_signed_out_configures_nothing(connected, runtime, monkeypatch, tmp_path):  # noqa: F811

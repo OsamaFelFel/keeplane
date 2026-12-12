@@ -94,7 +94,38 @@ them once for each use case. A layer can only narrow:
   installed layers cannot be read at all, every ceiling is turned off.
 - All layers together have 2 seconds for one answer of the route, which asks for all
   three use cases; a layer that fails is not asked again for the other use cases of
-  that answer, so it costs one time limit and one warning. A layer whose earlier
+  that answer, so it costs one time limit and one warning. Because that one 2-second
+  limit covers all three use cases, a layer call should take well under 0.7
+  seconds. A layer whose earlier
   call has run past its time and is still running is not started again; another
   request's call that is still within its time does not stop it.
 - At most 3 layers are used, in the order of their entry-point names.
+
+## Known limits of timeouts
+
+An installed extension is trusted code, and Keeplane cannot stop it. A call that
+runs past its time limit is given up on, but its thread keeps running until the
+call returns, if it ever does. Keeplane tries to avoid starting a second call beside
+a stuck one, but cannot always do so (see the settings layer below). This is how often
+it can happen:
+
+- **A result store** (in the CLI, see [the coding guide](cli-coding.md#adding-a-result-store-from-an-installed-package))
+  has 2 seconds for each call. After one call times out, the store is not asked
+  again, for reads or writes, for the rest of that process (one `keeplane code`
+  turn or one tool server). The next process asks it again. A call that fails
+  without a timeout is a miss for that call only. If loading the store (its entry
+  point, or its factory) raises, the store is off for the rest of the process, with
+  one warning.
+- **A settings layer** has 2 seconds for one call, shared by all layers. A layer
+  that timed out has its call still running, and a later call past its time is not
+  started while that thread is alive, so a call that never returns usually means the
+  layer is not called again in that server process. This is not a guarantee: the
+  server remembers only the latest call of a layer, so under concurrent requests it
+  can forget a stuck thread and call the layer again. Stuck threads can then pile up
+  under load. Meanwhile its last good answer for the project and use
+  case is applied, or, with none, every ceiling is turned off. Restarting the
+  server clears it. A layer whose call finished late is called again on the next
+  request.
+- **A server app** is tried in a child process under one 15-second deadline, and
+  a child still running then is killed with its whole process group, so it
+  leaves nothing behind.

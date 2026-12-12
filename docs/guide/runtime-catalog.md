@@ -42,8 +42,16 @@ unavailable.
 signed-in developer's project and the model a turn uses, with the same 401, 403
 and 503 meanings (400 without exactly one model). It is true only for a model on
 the Anthropic provider, and false when data classes are on and the project's
-class turned provider prompt caching off. An
-older server has no such route, and `keeplane code` then adds no cache markers.
+class turned provider prompt caching off. With the request header
+`Keeplane-Provider-Kind: 1` the answer also has `provider_kind`: `anthropic`,
+`openai`, `openai_compatible` (a custom model served through an OpenAI-compatible
+route) or `other`, taken from the model's gateway provider (an older CLI does not
+send the header, so it never meets the field). An older server has no such route,
+and `keeplane code` then adds no cache markers; a server that does not say the
+kind, or a kind the CLI does not know, means `other`. With the header
+`Keeplane-Context-Window: 1` the answer also has `context_window`, the model's
+context window in tokens from the model catalog, or `null` when it is not known (the
+CLI then uses 128,000). Trimming uses it; see [caching switches](cli-caching.md#provider-kinds).
 
 `GET /api/runtime/projects/{project_id}/caching-settings` answers
 `{"project_id": "...", "ceilings": {"provider_caching": true, "stored_answers": false}, "organisation": null}`
@@ -119,7 +127,10 @@ exceed `input_tokens` returns 400.
 The account comes from the credential; any other field,
 such as an account ID, prompt or path, is ignored and never stored. A model that
 isn't eligible for the project, or a project you can't use, returns 403; counts
-that aren't whole numbers of 0 or more, or zero requests, return 400; an
+that aren't whole numbers of 0 or more, or zero requests (a report that has
+stored answers is the exception, see the
+[savings counters](../architecture/developer-usage.md#savings-counters-task-015-08-adr-034-section-10)),
+return 400; an
 unavailable model policy returns 503. While the gateway is down, Keeplane's own
 model setup and project classes decide, so usage is still recorded. Large
 numbers are capped.

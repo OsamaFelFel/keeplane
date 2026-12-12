@@ -41,6 +41,66 @@ data classes turned off) is not held back by either.
 A choice that a level above does not allow is ignored, and the CLI says so on
 standard error.
 
+## Trimming for one run
+
+`keeplane code --trim` turns trimming on for one run, within what every level
+allows. It overrides the project file's `use_cases` choice (for example the
+`"trimming": false` above), but not `"allow": {"trimming": false}` in the project
+file or the organisation: a level that does not allow trimming still
+wins, and the CLI says so on standard error. An explicit `--trim` also wins over
+`KEEPLANE_TRIM=0`. It also overrides the organisation's own off choice, as it does the
+project file's; only a level's `allow` ceiling stops it. `--no-trim` is the opposite: it turns trimming and the
+tool-result cache off for the run, and cannot be used with `--trim`.
+
+## Provider kinds
+
+For each turn the server says what kind of provider the model uses, and the relay
+adapts to it. An older server that does not say, or a kind the CLI does not know,
+means `other`.
+
+| Kind | What it is | What the relay adds | How its usage is read | Trimming mode |
+| --- | --- | --- | --- | --- |
+| `anthropic` | an Anthropic model | cache markers, when provider caching is on for the turn | cache read and cache write | cache mode with caching on, trim mode with it off |
+| `openai` | an OpenAI model | nothing; the provider caches long prompts on its own | the cached input in the answer | cache mode |
+| `openai_compatible` | a custom or self-hosted model on an OpenAI-compatible route | the `x-keeplane-session` header: 32 hex characters of a hash of a random id for the turn, with no user data | the cached input, when the answer has it | trim mode |
+| `other` | any other provider | nothing | the same cache fields are read as for the other kinds; an answer with none counts all its input as new | trim mode |
+
+The trimming mode is chosen at the start of the turn and does not change within it.
+In **cache mode** old tool output is left as it is, so the provider's cache stays
+valid, until a request is larger than 0.75 of the model's context window (its
+characters divided by three, as tokens). Then the relay trims most of the old output
+at once, and after that moves the boundary in steps of 8 results, or 32 once 32 can
+be trimmed. The window comes from the model catalog through the server, and is
+128,000 tokens when the server does not say (an older server, or no window in the
+catalog). In **trim mode** the numbers of [the project file](#the-project-file) apply:
+trimming starts above 24,000 characters of older output and moves in steps of 8. An
+older server that does not say the kind gives the kind `other`, so trim mode.
+
+Provider caching "on" means: every level and the data class allow it, the server
+says the model takes cache markers, and so the relay adds them. It only does for
+`anthropic`. For the other kinds the switch changes nothing in the request.
+
+Usage is read from the fields the answer carries, whatever the kind: every cache
+spelling is tried for every kind, so a provider that changes its spelling still
+counts. The kind decides only what the relay adds to a request and the trimming mode.
+A request
+whose answer has token counts but no cache field is counted as *cache not
+reported*, and all its input is counted as new input (see
+[`keeplane usage`](cli-usage.md#as-json)). A provider that does no caching at all
+is therefore counted and priced correctly, and costs nothing extra.
+
+## Folders and how long they last
+
+| What | Where | Lasts | Cap |
+| --- | --- | --- | --- |
+| Tool-result cache (kept answers and recalled output) | `$XDG_CACHE_HOME/keeplane/results/<project id>/` (an absolute `$XDG_CACHE_HOME`, else `~/.cache`), or the folder in `KEEPLANE_RESULT_CACHE` | 7 days from last use | 256 MiB, least recently used removed first |
+| Stored answers (CI) | the folder in `KEEPLANE_ANSWER_STORE`, which your CI job keeps | 30 days from when stored | none for the folder; 16 MiB for one answer |
+
+Folders are mode 0700 and files 0600, written whole and then renamed. Both are
+yours alone. Keeplane sends neither anywhere; the only exception is a [result
+store](cli-coding.md#adding-a-result-store-from-an-installed-package) that you
+installed, which is given kept answers (never recalled output or stored answers).
+
 ## The project file
 
 `.keeplane/caching.json` in the repo root:
@@ -68,6 +128,8 @@ standard error.
 - `keeplane code --no-result-cache` turns the `tool_result_cache` switch off for one
   task, on top of the levels above, without a project file: trimming and recall stay,
   and the answers of read, search and question tools are not kept.
+- Trimming is on by default, so `"use_cases": {"coding": {"trimming": false}}`
+  above turns it off for `coding` only.
 - Switch names: `provider_caching`, `trimming`, `tool_result_cache`, `stored_answers`,
   `similar_answers`, `knowledge_layers`.
 
@@ -100,7 +162,10 @@ no model.
   character of the prompt, a new commit or an edited file, calls the model. With no
   Git commit to name, nothing is stored.
 - Only successful answers are kept, streamed or whole, byte for byte with their
-  content type. An entry lasts 30 days from when it was stored.
+  content type, up to 16 MiB each. An entry lasts 30 days from when it was stored
+  (a replay does not extend it), and the folder is cleaned of older entries each
+  time a CI turn opens it. There is no limit on the folder's total size, so keep
+  the CI cache's own limit in mind.
 - A replayed answer counts as a stored answer, with no new tokens. What it first
   cost is shown as the saving on the turn's usage rows (`stored_answer_hits`,
   `saved_input_tokens` and `saved_output_tokens`), and the CLI prints how many
@@ -115,8 +180,6 @@ no model.
   changes its mode. An entry that is not the user's own, or is readable by others,
   is not used.
 - Only an answer that arrived complete and whose token usage was read is kept.
-- Sending a stored answer on to the server is not part of this task; it follows in
-  task 015-08.
 - Stored answers never apply to `coding` or `chat`: `--stored-answers` with them
   is refused ("Stored answers are for the CI use case only.").
 
