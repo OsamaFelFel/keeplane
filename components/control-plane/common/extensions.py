@@ -18,8 +18,9 @@ Rules, each skipping the registration with a warning on standard error:
 - the label is not one of the server's own packages, which includes every
   top-level package in the server's folder and Django's own;
 - the app package and the URL module can be found;
-- the app loads: when the server starts serving (a gunicorn process; not a
-  migration Job or a management command), each app is started in a child
+- the app loads: in every process that sets Django up (the web server, `migrate`,
+  `bootstrap` and any other management command, so a broken app cannot fail a
+  migration Job, an init container or a rollout), each app is started in a child
   process (Django set up with the app, its URL module imported). The children
   run side by side and share one deadline of ``PROBE_TIMEOUT`` seconds in all;
   a child still running then is killed with its whole process group. An app
@@ -164,11 +165,6 @@ importlib.import_module(sys.argv[1])
 """
 
 
-def serving():
-    """Whether this process is the web server (gunicorn), the only place apps are tried."""
-    return os.path.basename(sys.argv[0] if sys.argv else "").startswith("gunicorn")
-
-
 def start_probe(app):
     environment = dict(os.environ)
     environment[PROBE_ENV] = "%s %s" % (app.label, app.urls)
@@ -223,19 +219,17 @@ def probe_all(apps):
     return answers
 
 
-def load(probing=None):
+def load(probing=True):
     """The accepted apps, in a fixed order; never raises.
 
-    ``probing`` says whether to try each app in a child process; by default it
-    does so only in the web server (``serving``).
+    ``probing`` says whether to try each app in a child process. It is on in every
+    process except a probe's own child, which is given the one app to try.
     """
     candidate = os.environ.get(PROBE_ENV)
     if candidate:
         # In a probe's child process: just the one app being tried.
         label, urls = candidate.split(" ", 1)
         return [ServerApp(label, urls)]
-    if probing is None:
-        probing = serving()
     accepted = {}
     seen = set()
     try:

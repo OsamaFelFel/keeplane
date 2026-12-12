@@ -171,7 +171,7 @@ CALL_SITES = {
     "common/extensions.py": (
         {"subprocess"},
         set(),
-        "Before serving, tries each installed server app in a child process (Django set up with the app, its URLs imported); connects nowhere",
+        "When Django is set up (the server and management commands), tries each installed server app in a child process (Django set up with the app, its URLs imported); connects nowhere",
     ),
     "common/certificates.py": (
         {"socket", "ssl"},

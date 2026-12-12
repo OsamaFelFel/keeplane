@@ -23,12 +23,13 @@ error. The server carries on.
 - One app for each installed package: the first entry point by name is used.
   At most 3 apps in all.
 - The label is not one of the server's own packages or Django's.
-- When the web server starts, it tries each app in a child process (Django set up
-  with the app, its URL module imported). The children run side by side under one
-  15-second deadline in all, and a child still running then is killed with its
+- Every process that sets Django up (the web server, `migrate`, `bootstrap` and
+  other management commands) first tries each app in a child process (Django set
+  up with the app, its URL module imported). The children run side by side under
+  one 15-second deadline in all, and a child still running then is killed with its
   whole process group. An app that fails or hangs there is not used, so a broken
-  package cannot stop the server. Migration Jobs and management commands do not
-  try the apps. A URL module that fails to import later is skipped.
+  package can stop neither the server nor a migration. The app's own tables are
+  migrated only when it starts. A URL module that fails to import later is skipped.
 
 An admin sees the installed apps on the Editions page, which reads
 `GET /api/installed-extensions`.

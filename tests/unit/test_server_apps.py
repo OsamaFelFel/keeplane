@@ -35,8 +35,8 @@ def settings_module(monkeypatch):
 
 @pytest.fixture
 def no_probe(monkeypatch):
-    """Not the web server, so apps are not tried in child processes (covered on their own)."""
-    monkeypatch.setattr(extensions, "serving", lambda: False)
+    """Apps are not tried in child processes (that is covered on its own)."""
+    monkeypatch.setattr(extensions, "probe_all", lambda apps: {})
 
 
 @pytest.fixture
@@ -282,16 +282,36 @@ def test_ext_07_hanging_apps_share_one_deadline_and_are_killed(register, monkeyp
     assert capsys.readouterr().err.count("did not start") == 3
 
 
-def test_ext_07_apps_are_only_tried_by_the_web_server(register, monkeypatch, capsys):
+def test_ext_07_every_process_tries_the_apps_not_only_the_web_server(
+    register, monkeypatch, capsys
+):
     register({"broken": "BAD_MODELS"})
-    monkeypatch.setattr(sys, "argv", ["manage.py", "migrate"])
-    assert extensions.serving() is False
-    assert [app.label for app in extensions.load()] == ["sample_bad_models_app"]
-    monkeypatch.setattr(sys, "argv", ["/usr/local/bin/gunicorn", "config.wsgi:application"])
-    assert extensions.serving() is True
-    extensions._cache.clear()
-    assert extensions.load() == []
-    assert "failed to start" in capsys.readouterr().err
+    for argv in (["manage.py", "migrate"], ["gunicorn", "config.wsgi:application"]):
+        monkeypatch.setattr(sys, "argv", argv)
+        extensions._cache.clear()
+        assert extensions.load() == []
+        assert "failed to start" in capsys.readouterr().err
+
+
+def test_ext_07_migrate_succeeds_with_a_broken_app_installed(register, tmp_path):
+    import os
+    import subprocess
+
+    register({"broken": "BAD_MODELS"})
+    environment = dict(os.environ)
+    environment["DJANGO_SETTINGS_MODULE"] = "config.test_settings"
+    environment["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
+    environment.pop(extensions.PROBE_ENV, None)
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "components/control-plane/manage.py"), "migrate", "--noinput"],
+        env=environment,
+        cwd=str(ROOT / "components/control-plane"),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
+    assert "failed to start" in done.stderr
 
 
 # EXT-08 Sign-in for the app's URLs.

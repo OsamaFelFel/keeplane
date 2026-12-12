@@ -14,7 +14,7 @@ The test-only packages are `tests/support/sample_server_app/` and
 | EXT-04 URLs | The URL list gains the mount; with nothing installed it is gone. |
 | EXT-05 One app for each package | A second app from one package is skipped with a warning; a fourth app in all is skipped. |
 | EXT-06 The listing | The admin route lists the apps and refuses everyone else. |
-| EXT-07 A broken app | An app whose models or URLs fail, or that hangs, is dropped when the web server starts; the server starts and `/health` answers; several hanging apps share one deadline and are killed; migration and management commands do not try the apps; a URL module that fails later is skipped. |
+| EXT-07 A broken app | An app whose models or URLs fail, or that hangs, is dropped at start-up; the server starts and `/health` answers; several hanging apps share one deadline and are killed; every process that sets Django up tries the apps, so `manage.py migrate` succeeds with a broken app installed; a URL module that fails later is skipped. |
 | EXT-08 Sign-in | An anonymous request, or a bad bearer token, is 401 and never reaches the view; a browser session reaches it with `request.keeplane_user` and `request.keeplane_can_use_project`; unsafe methods with only a cookie need the CSRF token. |
 | EXT-09 The CLI credential | A bearer token reaches the view with no cookie and no CSRF token; a bad one is not rescued by a cookie; other paths are unchanged. |
 | SLY-01 Nothing installed | The settings come back as given. |
