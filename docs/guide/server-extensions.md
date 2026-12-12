@@ -59,6 +59,14 @@ or from a result store, comes from the developer's machine and is not checked
 by the server. An app that reads or writes anything for a project must call
 `request.keeplane_can_use_project(project_id)` first and refuse when it is False.
 
+A result store (the CLI's `keeplane.result_stores` extension point) calls an app's
+routes from the developer's machine. In a `keeplane code` turn it does so through
+the turn's local relay with a one-turn token, under limits (GET and POST only, no
+admin-change header, plain paths, no redirects, 5 seconds, 10 MiB); see
+[adding a result store](cli-coding.md#adding-a-result-store-from-an-installed-package).
+A route that is meant for admin changes must not rely on that path being closed:
+it should check the role and the admin header itself.
+
 ## Settings layers
 
 A package registers entry points under the group `keeplane.settings_layers`. Each

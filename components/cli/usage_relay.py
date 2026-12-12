@@ -62,6 +62,14 @@ HOP_BY_HOP = frozenset(
     }
 )
 MAX_REQUEST = 64 * 1024 * 1024
+# The one route besides the gateway's: calls of installed server apps, made with the
+# turn's sign-in (see ``Relay.forward_server``).
+SERVER_ROUTE = "/keeplane-server"
+SERVER_PATH = "/api/ext/"
+MAX_SERVER_ANSWER = 10 * 1024 * 1024
+SERVER_METHODS = ("GET", "POST")
+SERVER_REFUSED_HEADER = "x-keeplane-action"
+SERVER_DEADLINE = 5.0  # seconds for the whole call to the server
 # A whole (not streamed) answer is read for its usage up to this size.
 MAX_ANSWER = 16 * 1024 * 1024
 # A streamed event line longer than this is passed on but not read.
@@ -292,6 +300,36 @@ class Reader:
         return self.found
 
 
+class Call:
+    """One call to the server, and whether its deadline has run out."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.expired = False
+        self.connection = None
+
+    def cut(self):
+        """End a call that ran out of time: closing the socket ends any read in progress."""
+        with self.lock:
+            self.expired = True
+            connection = self.connection
+        sock = getattr(connection, "sock", None)
+        try:
+            if sock is not None:
+                sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            if connection is not None:
+                connection.close()
+        except OSError:
+            pass
+
+    def over(self, started):
+        with self.lock:
+            return self.expired or time.monotonic() - started >= SERVER_DEADLINE
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "keeplane-relay"
@@ -341,6 +379,7 @@ class Relay:
         answers=None,
         trimming=None,
         context_window=None,
+        server=None,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -396,6 +435,9 @@ class Relay:
         self.netloc = url.netloc
         self.prefix = url.path.rstrip("/")
         self.timeout = timeout
+        # The Keeplane server's address, for the routes of installed server apps
+        # (``/keeplane-server/api/ext/...``), or None for no such route.
+        self.server_url = self.checked_server(server)
         self.lock = threading.Condition()
         self.counts = {}
         self.active = set()
@@ -500,6 +542,125 @@ class Relay:
             )
         return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
 
+    @staticmethod
+    def checked_server(value):
+        if value is None:
+            return None
+        try:
+            url = urlsplit(value)
+            url.port  # noqa: B018 (raises for a bad port)
+        except (TypeError, ValueError):
+            raise RelayError("The server address must be an HTTP(S) address.") from None
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or url.username
+            or url.password
+            or url.query
+            or url.fragment
+        ):
+            raise RelayError("The server address must be an HTTP(S) address.")
+        return url
+
+    def forward_server(self, client):
+        """A call of an installed server app, made with the turn's sign-in.
+
+        Only paths under ``/api/ext/`` go on, to the sign-in's own server. The
+        sign-in's token is added here and never leaves this process otherwise.
+        """
+        path = client.path[len(SERVER_ROUTE):]
+        if client.command not in SERVER_METHODS:
+            client.send_error(405)
+            return
+        if any(name.lower() == SERVER_REFUSED_HEADER for name in client.headers.keys()):
+            # The header that changes need on the admin routes: never from this route.
+            client.send_error(403)
+            return
+        if (
+            self.server_url is None
+            or not path.startswith(SERVER_PATH)
+            or "?" in path
+            or "#" in path
+            or "//" in path
+            or ".." in path
+            or "%" in path
+            or any(ord(c) < 33 or ord(c) > 126 for c in path)
+        ):
+            client.send_error(404)
+            return
+        try:
+            body = request_body(client)
+        except RelayError:
+            client.send_error(413)
+            client.close_connection = True
+            return
+        url = self.server_url
+        upstream = None
+        started = time.monotonic()
+        stopper = None
+        call = Call()
+        try:
+            if url.scheme == "https":
+                upstream = http.client.HTTPSConnection(
+                    url.hostname, url.port, timeout=SERVER_DEADLINE,
+                    context=ssl.create_default_context())
+            else:
+                upstream = http.client.HTTPConnection(
+                    url.hostname, url.port, timeout=SERVER_DEADLINE)
+            # One deadline for the whole call, not for each read: a slow answer that
+            # drips bytes is cut off when it runs out.
+            call.connection = upstream
+            stopper = threading.Timer(SERVER_DEADLINE, call.cut)
+            stopper.daemon = True
+            stopper.start()
+            # Connect first, with the time that is left, and never reopen a cut
+            # connection: nothing is sent once the deadline has passed.
+            upstream.timeout = max(SERVER_DEADLINE - (time.monotonic() - started), 0.01)
+            upstream.connect()
+            upstream.auto_open = 0
+            if call.over(started):
+                reply(client, 502, GATEWAY_UNREACHABLE)
+                return
+            upstream.putrequest(
+                client.command, url.path.rstrip("/") + path,
+                skip_host=True, skip_accept_encoding=True)
+            upstream.putheader("Host", url.netloc)
+            upstream.putheader("Authorization", self.upstream_authorization)
+            for name in ("Content-Type", "Accept"):
+                if client.headers.get(name):
+                    upstream.putheader(name, client.headers[name])
+            upstream.putheader("Accept-Encoding", "identity")
+            if body is not None:
+                upstream.putheader("Content-Length", str(len(body)))
+            upstream.endheaders(body)
+            answer = upstream.getresponse()
+            data = answer.read(MAX_SERVER_ANSWER + 1)
+        except (OSError, http.client.HTTPException):
+            reply(client, 502, GATEWAY_UNREACHABLE)
+            return
+        finally:
+            if stopper is not None:
+                stopper.cancel()
+            if upstream is not None:
+                upstream.close()
+        if (
+            len(data) > MAX_SERVER_ANSWER
+            or 300 <= answer.status < 400
+            or time.monotonic() - started > SERVER_DEADLINE
+        ):
+            reply(client, 502, GATEWAY_UNREACHABLE)
+            return
+        try:
+            client.send_response_only(answer.status, answer.reason)
+            client.send_header(
+                "Content-Type", answer.getheader("Content-Type") or "application/json")
+            client.send_header("Content-Length", str(len(data)))
+            client.end_headers()
+            client.wfile.write(data)
+            client.wfile.flush()
+        except OSError:
+            client.close_connection = True
+
     def ours(self, client):
         values = client.headers.get_all("Authorization") or []
         return len(values) == 1 and hmac.compare_digest(
@@ -511,6 +672,9 @@ class Relay:
             # Not this turn's runtime: never sent on, never counted.
             client.close_connection = True
             reply(client, 403, NOT_THIS_TURN)
+            return
+        if client.path.startswith(SERVER_ROUTE + SERVER_PATH):
+            self.forward_server(client)
             return
         path = client.path
         if not path.startswith("/") or not (

@@ -6,13 +6,22 @@ entry-point group `keeplane.result_stores`. The entry point loads an object with
 class or function that returns one. A factory that takes one argument is given a
 ``StoreContext``; one that takes none is called without it.
 
-The context holds `server_url`, the base address of the Keeplane server the
-developer is signed in to, and `token()`, which returns a current bearer token
-for that sign-in (or None), so that a store can call the server's own routes
-(for example an installed server app's, under `/api/ext/`). The token is only
-ever returned by that call; it is not in the arguments, the environment or any
-log line, and a store should not keep it. The program that owns the sign-in
-gives the context to ``configure``.
+The context holds `server_url` and `token()`, so that a store can call the server's own
+routes (for example an installed server app's, under `/api/ext/`). A store should not keep
+the token. The program that owns the sign-in gives the context to ``configure``:
+
+- Where the sign-in is held (outside a coding turn), `server_url` is the base address of the
+  Keeplane server the developer is signed in to and `token()` returns a current bearer token
+  for that sign-in (or None). The token is only returned by that call; it is not in the
+  arguments, the environment or any log line.
+- In a `keeplane code` turn, the tool server is a separate process the runtime starts, and it
+  does not hold the sign-in's token. `server_url` is then the turn's own relay on 127.0.0.1
+  (see ``configure_relay``) and `token()` is the turn's one-turn token. That token is in the
+  runtime's environment, so a command the model runs can read it too. The relay accepts it
+  for this turn only, passes on only GET and POST calls under `/api/ext/` (plain paths: no
+  query, `%`, `..` or `//`; never with the header that admin changes carry), adds the
+  sign-in itself, follows no redirect, returns only Content-Type and the body (at most 10
+  MiB) and gives a call 5 seconds in all.
 
 - `get` returns an entry, or None when it has nothing. An entry is the answer's
   text, or a dict `{"text": str, "sources": [str, ...]}`.
@@ -82,7 +91,9 @@ class StoreContext:
         self._token = token
 
     def token(self):
-        """A current bearer token for the developer's sign-in, or None."""
+        """A bearer token for the server, or None. Where the sign-in is held, it is the
+        sign-in's current token. In a coding turn it is the one-turn token of the turn's
+        relay (see the module docstring), which is in the runtime's environment."""
         try:
             value = self._token()
         except Exception:  # a failed refresh is no token, never an error here
@@ -101,6 +112,22 @@ def configure(server_url, token):
         _context["value"] = StoreContext(server_url.rstrip("/"), token)
     else:
         _context.pop("value", None)
+
+
+def configure_relay(url, token):
+    """Give stores a context from the address of the turn's loopback relay and the one-turn
+    token the runtime was started with. Anything else (another address, no token) configures
+    nothing."""
+    head, tail = "http://127.0.0.1:", "/keeplane-server"
+    port = url[len(head) : -len(tail)] if isinstance(url, str) else ""
+    if (
+        isinstance(token, str)
+        and token
+        and port.isdigit()
+        and len(port) <= 5
+        and url == head + port + tail
+    ):
+        configure(url, lambda: token)
 
 
 def warn(reason):

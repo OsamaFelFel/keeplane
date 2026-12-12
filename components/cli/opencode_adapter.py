@@ -207,7 +207,7 @@ def relay_address(value):
             and value == url.geturl())
 
 
-def check_settings(config, relay, instruction_plugin=None, knowledge=None, index=None, note_only=False, tools=None):
+def check_settings(config, relay, instruction_plugin=None, knowledge=None, index=None, note_only=False, tools=None, store_url=None):
     """Refuse runtime settings other than the reviewed gateway-only shape (D185).
 
     Exactly these keys, each with its reviewed value: one provider, `keeplane`,
@@ -232,6 +232,13 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
         raise ValueError("Runtime settings may only add Keeplane's own tool server.")
     if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if served or tools else set()):
         raise ValueError("Runtime settings have a missing or unreviewed key.")
+    if store_url is not None and not (
+        (served or tools)
+        and relay_address(store_url)
+        and store_url.endswith(usage_relay.SERVER_ROUTE)
+        and urlsplit(store_url).netloc == urlsplit(relay).netloc
+    ):
+        raise ValueError("Runtime settings may only point the tool server at the relay.")
     if served or tools:
         mcp = config["mcp"]
         servers = mcp.get("servers") if isinstance(mcp, dict) else None
@@ -241,7 +248,8 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
             or not isinstance(servers, dict)
             or list(servers) != [knowledge_access.SERVER]
             or not knowledge_access.entry_is_reviewed(
-                servers[knowledge_access.SERVER], served, index if served else None, **(tools or {}))
+                servers[knowledge_access.SERVER], served, index if served else None,
+                store_url=store_url, **(tools or {}))
         ):
             raise ValueError("Runtime settings may only add Keeplane's knowledge server.")
         if served:
@@ -321,7 +329,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -333,7 +341,10 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     not given they are read from the CLI settings file's ``models`` section.
     ``knowledge`` is a knowledge base folder and ``index`` its index folder (Spec 013
     K3): the runtime then gets Keeplane's knowledge server and a short note. With none, the settings are
-    exactly what they were before. ``answers`` is a CI turn's ``answer_store.Store``
+    exactly what they were before. ``server`` is the Keeplane server the turn is signed in to:
+    with it (and the tool server), an installed result store reaches that server's own routes
+    through the turn's relay, which adds the sign-in; the tool server is given only the relay's
+    address and the one-turn token the runtime already has. ``answers`` is a CI turn's ``answer_store.Store``
     (ADR 034 section 6): the relay then keeps answers and replays exact repeats.
     """
     if os.name != "posix":
@@ -387,7 +398,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                               prompt_cache=prompt_cache is True,
                               provider_kind=provider_kind, answers=answers,
                               context_window=context_window,
-                              **({} if trimming is None else {"trimming": trimming})) as relay:
+                              **({} if trimming is None else {"trimming": trimming}),
+                              **({} if server is None else {"server": server})) as relay:
         profile = Path(temporary)
         environment = {
             name: value
@@ -428,13 +440,18 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             config["providers"][PROVIDER]["headers"] = {
                 "X-Keeplane-Project-ID": account_context["project_id"],
             }
+        store_url = None
+        if server is not None and tools is not None:
+            store_url = "http://127.0.0.1:%d%s" % (
+                relay.server.server_address[1], usage_relay.SERVER_ROUTE)
         if knowledge is not None or tools is not None:
             # No index folder (no Git here): the note only, with no question tools.
             served = knowledge if knowledge is not None and index is not None else None
             if served is not None or tools is not None:
                 config["mcp"] = {"servers": {
                     knowledge_access.SERVER: knowledge_access.server_entry(
-                        served, index if served is not None else None, **(tools or {}))}}
+                        served, index if served is not None else None,
+                        store_url=store_url, **(tools or {}))}}
         if knowledge is not None:
             # The note rides with the instruction plugin: context text only.
             instruction_snapshot = instruction_snapshot or {"directory": directory, "sources": []}
@@ -451,7 +468,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         check_settings(config, relay.url, instruction_plugin,
                        **({} if knowledge is None else {"knowledge": knowledge, "index": index,
                                           "note_only": index is None}),
-                       **({} if tools is None else {"tools": tools}))
+                       **({} if tools is None else {"tools": tools}),
+                       **({} if store_url is None else {"store_url": store_url}))
         configuration = json.dumps(config, ensure_ascii=False)
         if len(configuration.encode("utf-8")) > 120 * 1024:
             raise ValueError("Serialized runtime configuration exceeds 120 KiB; choose smaller instruction files.")
