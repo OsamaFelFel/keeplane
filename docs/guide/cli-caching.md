@@ -65,6 +65,9 @@ standard error.
   only when the request nears the model's limit; otherwise by the numbers above.
   With a cache in use, `characters` does not apply; `keep` does, and `batch` is the step
   until 32 results can be trimmed (then the step is 32).
+- `keeplane code --no-result-cache` turns the `tool_result_cache` switch off for one
+  task, on top of the levels above, without a project file: trimming and recall stay,
+  and the answers of read, search and question tools are not kept.
 - Switch names: `provider_caching`, `trimming`, `tool_result_cache`, `stored_answers`,
   `similar_answers`, `knowledge_layers`.
 

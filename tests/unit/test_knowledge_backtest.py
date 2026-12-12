@@ -244,6 +244,7 @@ CASES = {
         "SharedCaseTests.test_the_verdict_compares_exact_decimals_not_the_rounded_text",
         "SharedCaseTests.test_a_charged_or_unpriced_shared_case_gives_no_verdict",
         "SharedCaseTests.test_cases_with_other_text_have_no_verdict",
+        "SharedCaseTests.test_a_stopped_run_has_no_verdict",
         "NamedCaseTests.test_the_input_is_checked",
         "NamedCaseTests.test_a_pull_request_the_normal_choice_does_not_pick_is_refused_by_name",
         "NamedCaseTests.test_the_selection_script_refuses_a_pull_request_not_chosen",
@@ -3245,7 +3246,8 @@ class CompareTests(unittest.TestCase):
         self.assertIn("Only the kept run has: #3.", text)
         self.assertNotIn("| #3 |", text)
         self.assertNotIn("| #4 |", text)
-        self.assertIn("Real cost on the shared cases: this run $2.0000, kept run $4.0000: not above", text)
+        # This run planned 3 cases and 2 are shared: no verdict.
+        self.assertIn("Real cost on the shared cases: this run $2.0000, kept run $4.0000: no verdict.", text)
         for kind in ("Cache write", "Cache read", "Output"):
             self.assertIn(kind, text)
 
@@ -3903,7 +3905,35 @@ class SharedCaseTests(unittest.TestCase):
         text = self.section(self.results({1: "1", 5: "9"}), self.results({1: "1", 6: "1"}))
         self.assertIn("Compared on 1 cases both runs have (this run 2, kept run 2)", text)
         self.assertIn("Only this run has: #5.", text)
+        # This run planned 2 cases and only 1 is shared: no verdict.
+        self.assertIn("planned 2 cases and was compared on 1", text)
+        self.assertIn("this run $1.0000, kept run $1.0000: no verdict.", text)
+        # With the planned count met, equal is not above.
+        this = self.results({1: "1", 5: "9"})
+        this["case_count"] = 1
+        text = self.section(this, self.results({1: "1", 6: "1"}))
         self.assertIn("this run $1.0000, kept run $1.0000: not above", text)
+
+    def test_a_stopped_run_has_no_verdict(self):
+        reviewer = Path("/tmp/claude-0/s/351435178246/scratchpad/rv331/stopped.json")
+        this = json.loads(reviewer.read_text()) if reviewer.is_file() else None
+        if this is None:  # the reviewer's file, or the same shape: 5 planned, 3 ran
+            this = self.results({18800: "1", 18845: "1", 18866: "1"})
+            this.update(case_count=5, named_cases=[18800, 18845, 18866, 18843, 18827],
+                        stopped="Stopped after PR #18866: test")
+        kept = self.results({pr: "1" for pr in (18800, 18845, 18866, 18843, 18827)})
+        text = self.section(this, kept)
+        self.assertIn("Compared on 3 cases both runs have", text)
+        self.assertIn("planned 5 cases and was compared on 3", text)
+        self.assertIn(": no verdict.", text)
+        self.assertNotIn(": not above", text)
+        self.assertNotIn(": above", text)
+        # A run that finished, with the same shared cases, still gets one.
+        kept["cases"] = json.loads(json.dumps(this["cases"]))
+        this["stopped"] = None
+        this["case_count"] = 3
+        this["named_cases"] = [18800, 18845, 18866]
+        self.assertIn(": not above", self.section(this, kept))
 
     def test_the_verdict_compares_exact_decimals_not_the_rounded_text(self):
         this, kept = self.results({1: "1"}), self.results({1: "1"})

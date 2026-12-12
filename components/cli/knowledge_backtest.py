@@ -2969,13 +2969,28 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
         x, y = after[pr], before[pr]
         lines.append(f"| #{pr} | {x['f1']:.2f} | {y['f1']:.2f} | {x['f1'] - y['f1']:+.2f} |")
     texts = case_texts_differ(this, kept, both)
+    # ADR 034 section 11: a run the limit stopped, or that was compared on fewer cases
+    # than it planned, has no verdict.
+    planned = (
+        len(this.get("named_cases") or [])
+        or this.get("case_count")
+        or len(this.get("cases", []))
+    )
+    incomplete = bool(this.get("stopped")) or len(both) < planned
+    if incomplete:
+        lines += [
+            "",
+            f"This run planned {planned} cases and was compared on {len(both)}"
+            + (" (it was stopped)" if this.get("stopped") else "")
+            + ", so there is no verdict.",
+        ]
     if texts:
         lines += [
             "",
             f"The requirement or the scored files of {pr_list(texts)} differ between the "
             "two runs, so the cases are not the same and there is no verdict.",
         ]
-    lines += ["", *cost_verdict(mine, theirs, no_verdict=bool(texts)), ""]
+    lines += ["", *cost_verdict(mine, theirs, no_verdict=bool(texts) or incomplete), ""]
     return lines
 
 

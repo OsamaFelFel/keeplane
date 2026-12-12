@@ -357,13 +357,9 @@ jobs:
           EXPECTED: ${{ needs.plan.outputs.expected_cost }}
           RESERVE: ${{ needs.plan.outputs.build_reserve }}
           CONDITION: ${{ matrix.condition }}
-          NAMED: ${{ needs.plan.outputs.named }}
         run: |
           set -eu
           umask 077
-          case "$NAMED" in
-            *[!0-9\ ]*) echo "::error::The plan's named cases hold something that is not a number"; exit 1 ;;
-          esac
           case "$REQUESTED_MODEL" in
             claude*) ;;
             *) echo "::error::Only Anthropic (claude*) models are supported here"; exit 1 ;;
@@ -443,8 +439,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           CUTOFF: ${{ inputs.cutoff }}
+          NAMED: ${{ needs.plan.outputs.named }}
         run: |
           set -eu
+          case "$NAMED" in
+            *[!0-9\ ]*) echo "::error::The plan's named cases hold something that is not a number"; exit 1 ;;
+          esac
           mkdir -p "$INPUTS" "$RESULTS" "$UPLOAD" "$KEYS"
           gh run download "$GITHUB_RUN_ID" -n "backtest-cases-$GITHUB_RUN_ID" -D "$INPUTS"
           [ -f "$INPUTS/cases.md" ]

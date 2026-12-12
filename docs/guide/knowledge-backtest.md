@@ -184,8 +184,10 @@ timeouts, seconds, requests and trimmed results for both on the shared cases. Wi
 no shared case it says there is nothing to compare and gives no verdict. One line
 ends it: "Real cost on the shared cases: this run $A, kept run $B: not above / above"
 (exact decimals; equal is not above). It is report only and does not fail the job.
-There is no verdict when a shared case has no real cost, was priced by a charge, or
-has another requirement or scored files in the two runs.
+There is no verdict when this run was stopped by the limit, when it was compared on
+fewer cases than it planned (the number named, or its case count), when a shared case
+has no real cost or was priced by a charge, or when a shared case has another
+requirement or scored files in the two runs.
 
 **Named cases.** With `cases` set, the plan job checks the list (digits, spaces and
 commas; no leading zero; at most 20; none twice), chooses the cases as usual at the
