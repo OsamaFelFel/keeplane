@@ -1,6 +1,6 @@
 """The closing note an installed package adds after a coding turn.
 
-Cases: tests/unit/knowledge-turn-notes-cases.md (KTN-01 to KTN-12). The test-only
+Cases: tests/unit/knowledge-turn-notes-cases.md (KTN-01 to KTN-14). The test-only
 extension is tests/support/sample_note_ext/: its `.dist-info` folder registers
 `report`, and tests write more `.dist-info` folders for the other cases.
 """
@@ -29,6 +29,12 @@ INDEX = ROOT / "tests/fixtures/knowledge/index-sample"
 EXT = ROOT / "tests/support/sample_note_ext"
 
 
+def path_with(folder):
+    """PYTHONPATH with ``folder`` first and no empty entry (an empty one means the cwd)."""
+    old = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    return os.pathsep.join([folder, *old])
+
+
 @pytest.fixture
 def base(tmp_path):
     folder = tmp_path / "knowledge"
@@ -46,9 +52,7 @@ def index(tmp_path):
 @pytest.fixture
 def installed(monkeypatch):
     monkeypatch.syspath_prepend(str(EXT))
-    monkeypatch.setenv(
-        "PYTHONPATH", os.pathsep.join([str(EXT), os.environ.get("PYTHONPATH", "")])
-    )
+    monkeypatch.setenv("PYTHONPATH", path_with(str(EXT)))
     importlib.invalidate_caches()
 
 
@@ -69,9 +73,7 @@ def more(tmp_path, monkeypatch, installed):
                 % (number, handler)
             )
         monkeypatch.syspath_prepend(str(site))
-        monkeypatch.setenv(
-            "PYTHONPATH", os.pathsep.join([str(site), os.environ["PYTHONPATH"]])
-        )
+        monkeypatch.setenv("PYTHONPATH", path_with(str(site)))
         importlib.invalidate_caches()
 
     return add
@@ -479,7 +481,8 @@ def test_ktn_12_nothing_installed_changes_nothing(
     assert result.stdout == "ok\n" and notices == []
 
 
-# KTN-13 A file in the repo that shares a name with a standard module is not imported.
+# KTN-13 A file that shares a name with a standard module is not imported by the child,
+# whether it sits in the repo's folder or in the child's own starting folder.
 def test_ktn_13_a_repo_file_is_not_imported_by_the_child(
     base, index, more, only, tmp_path, monkeypatch
 ):
@@ -487,11 +490,61 @@ def test_ktn_13_a_repo_file_is_not_imported_by_the_child(
     repo = tmp_path / "repo"
     repo.mkdir()
     marker = tmp_path / "ran"
-    for name in ("json", "pathlib", "importlib"):
-        (repo / (name + ".py")).write_text(
-            "open(%r, 'w').write('x')\nraise ImportError\n" % str(marker)
-        )
+    plant(repo, marker)
     monkeypatch.chdir(repo)
     text, warnings = collect(base, index)
     assert text.startswith("## Note from safe\n") and warnings == []
     assert not marker.exists()
+
+
+def plant(folder, marker):
+    for name in ("json", "pathlib", "importlib"):
+        (folder / (name + ".py")).write_text(
+            "open(%r, 'w').write('x')\nraise ImportError\n" % str(marker)
+        )
+
+
+def test_ktn_13_the_start_folder_is_off_the_module_path(
+    base, index, more, only, tmp_path, monkeypatch
+):
+    """Plant the modules in the folder the child starts in: only dropping the empty
+    path entry keeps them out (PYTHONPATH here has no empty entry)."""
+    more({"safe": "report"})
+    start = tmp_path / "start"
+    start.mkdir()
+    marker = tmp_path / "ran"
+    plant(start, marker)
+
+    class Planted:
+        def __enter__(self):
+            return str(start)
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(knowledge_turn_notes.tempfile, "TemporaryDirectory", Planted)
+    text, warnings = collect(base, index)
+    assert text.startswith("## Note from safe\n") and warnings == []
+    assert not marker.exists()
+    monkeypatch.setattr(
+        knowledge_turn_notes,
+        "CHILD",
+        knowledge_turn_notes.CHILD.replace(
+            'if sys.path and sys.path[0] in ("", "."):', "if 0:"
+        ),
+    )
+    _, warnings = collect(base, index)
+    assert (
+        marker.exists() and warnings
+    )  # without the line the planted module is imported
+
+
+# KTN-14 An index folder that is not there (an index not built yet): the handler still
+# runs, with no calls.
+def test_ktn_14_a_missing_index_folder(base, tmp_path, installed):
+    text, warnings = collect(base, tmp_path / "not-built")
+    assert warnings == []
+    assert (
+        text
+        == "## Note from sample-note-ext\ntask=Fix it.; asked=nothing; index=not-built"
+    )

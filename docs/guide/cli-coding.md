@@ -383,7 +383,7 @@ you, with your files and network, so install only packages you trust. The limits
 - The texts share 6,000 characters. The part over the limit is cut and says how
   many characters were left out. The headings and the cut marker are not counted
   in the 6,000.
-- A handler starts in the index folder, with the current folder off its module
+- A handler starts in a fresh empty folder, with the current folder off its module
   path, so a file in your repo cannot stand in for a standard module.
 - `{env:` and `{file:` are broken up, as in a question tool's answer. The package
   name in the heading is cut to 60 characters.

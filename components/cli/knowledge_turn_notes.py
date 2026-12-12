@@ -80,7 +80,9 @@ def shown_name(name):
 # writes the text to the real standard output. Anything the extension prints
 # meanwhile goes to standard error.
 CHILD = r"""
-import sys; del sys.path[0]
+import sys
+if sys.path and sys.path[0] in ("", "."):
+    del sys.path[0]
 import json
 from pathlib import Path
 from importlib import metadata
@@ -111,7 +113,8 @@ def run_child(point, knowledge, index, task, calls):
             "calls": calls,
         }
     )
-    with tempfile.TemporaryFile() as output:
+    # A fresh empty folder: the index folder may not exist, and nothing of the repo is there.
+    with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as output:
         try:
             process = subprocess.Popen(
                 [sys.executable, "-c", CHILD, GROUP, point.name, point.value],
@@ -119,7 +122,7 @@ def run_child(point, knowledge, index, task, calls):
                 stdout=output,
                 stderr=subprocess.DEVNULL,
                 text=True,
-                cwd=str(index),
+                cwd=work,
                 start_new_session=True,
             )
         except OSError:
