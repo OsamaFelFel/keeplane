@@ -14,6 +14,9 @@ class CommonConfig(AppConfig):
     name = "common"
 
     def ready(self):
+        from . import settings_layers
+
+        settings_layers.startup()
         connection_created.connect(
             configure_connection, dispatch_uid="keeplane-sqlite-collation"
         )

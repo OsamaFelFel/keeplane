@@ -37,10 +37,11 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import knowledge_text, knowledge_turn_record, substitution
+    from . import knowledge_text, knowledge_turn_record, result_store, substitution
 else:
     import knowledge_text
     import knowledge_turn_record
+    import result_store
     import substitution
 
 SERVER_NAME = "keeplane-knowledge"
@@ -391,9 +392,10 @@ def run_extension(server, row, value):
         raise Refused(
             "%s failed (%s). Search the code directly." % (row.name, box["error"])
         )
-    if not isinstance(box.get("text"), str):
+    text, sources = result_store.split_answer(box.get("text"))
+    if text is None:
         raise Refused("%s gave no text answer. Search the code directly." % row.name)
-    return box["text"]
+    return text, sources
 
 
 def ask(server, name, arguments):
@@ -419,13 +421,20 @@ def ask(server, name, arguments):
         return server.tools.cached(
             name, value, server.index_path, lambda: answer_question(server, name, value)
         )
-    return answer_question(server, name, value)
+    return answer_question(server, name, value)[0]
 
 
 def answer_question(server, name, value):
-    """The answer to one knowledge or extension question, not yet kept."""
+    """``(text, sources)`` for one knowledge or extension question, not yet kept: an
+    extension tool's own labels, or ``REPO_SOURCES`` for Keeplane's answers (what a
+    result store is given)."""
     if name in server.extensions:
         return run_extension(server, server.extensions[name], value)
+    return builtin_answer(server, name, value), list(result_store.REPO_SOURCES)
+
+
+def builtin_answer(server, name, value):
+    """The text answer of one of Keeplane's own question tools."""
     if name == "kb_overview":
         return overview(server, value)
     index = server.reader()

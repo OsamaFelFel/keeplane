@@ -67,6 +67,12 @@ class BrowserCsrfMiddleware(CsrfViewMiddleware):
         ):
             # Only the dedicated grant endpoint: cookies never authenticate it.
             return None
+        from .extension_access import has_bearer, is_extension_path
+
+        if is_extension_path(request.path) and has_bearer(request):
+            # An explicit bearer credential, never the cookie: the access
+            # middleware authenticates it (and refuses a bad one).
+            return None
         if getattr(callback, "runtime_bearer_only", False):
             from accounts.authentication import RuntimeSessionAuthentication
             from model_registry.personal_transport import GatewayTransportAuthentication

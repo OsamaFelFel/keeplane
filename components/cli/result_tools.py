@@ -23,11 +23,14 @@ neutralisation as every other answer (``knowledge_serve.call``).
 
 import hashlib
 
+from pathlib import Path
+
 if __package__:
-    from . import repo_files, result_cache
+    from . import repo_files, result_cache, result_store
 else:
     import repo_files
     import result_cache
+    import result_store
 
 NAMES = ("recall", "read", "search")
 MAX_RECALL = 7500  # characters of a recalled output in one answer
@@ -61,6 +64,21 @@ def schema(name, description, properties, required):
     }
 
 
+def project_of(results):
+    """The project id in the standard cache folder (``.../keeplane/results/<id>``), else None.
+
+    A folder somewhere else (the backtest's own, ``KEEPLANE_RESULT_CACHE``) has no
+    project, so no result store is asked or written for it.
+    """
+    if results is None:
+        return None
+    folder = Path(results)
+    if folder.parent.name != "results" or folder.parent.parent.name != "keeplane":
+        return None
+    name = folder.name
+    return name if name != "local" and result_store.PROJECT.fullmatch(name) else None
+
+
 def whole(value, name):
     if value is None:
         return None
@@ -77,6 +95,7 @@ class Tools:
         self.repo = None if repo is None else repo_files.real_root(repo)
         self.cache = None if results is None else result_cache.Cache(results)
         self.folder = results
+        self.project_id = project_of(results)
         # False: recall entries stay, but read, search and question answers are not kept.
         self.cache_answers = cache_answers
         if self.cache is not None:
@@ -196,7 +215,7 @@ class Tools:
     def head(self):
         return repo_files.head(self.repo)
 
-    def keep(self, tool, arguments, parts, compute, exact=True, store=None):
+    def keep(self, tool, arguments, parts, compute, exact=True, store=None, sources=None):
         """The cached answer for this key, or ``compute()`` stored under it.
 
         With ``exact`` the key must follow the commit and the working tree's
@@ -204,6 +223,12 @@ class Tools:
         (``read`` is keyed by the file's own content, so it need not). ``store``,
         if given, is asked after computing: when it says no (a search that stopped
         at its limits, a file Git ignores) the answer is given but not kept.
+
+        After a local miss an installed result store is asked (``result_store.fetch``),
+        and after a local write it is given the answer (``result_store.send``) with
+        ``sources`` (a function giving the labels; Keeplane's own answers have
+        ``REPO_SOURCES``). Only for ``read``, ``search`` and the knowledge and
+        extension tools, never for recall entries.
         """
         head = self.head()
         if self.cache is None or not self.cache_answers or (exact and (head is None or None in parts)):
@@ -213,15 +238,27 @@ class Tools:
         if found is not None:
             self.stat("hit", tool)
             return found
+        store_tool = tool if tool.startswith("kb_") else "keeplane_" + tool
+        remote = result_store.fetch(store_tool, key, self.project_id) if self.project_id else None
+        if remote is not None:
+            self.stat("hit", tool)
+            self.write_answer(key, remote["text"])
+            return remote["text"]
         text = compute()
         self.stat("miss", tool)
         if store is not None and not store():
             return text
+        if self.write_answer(key, text) and self.project_id:
+            labels = sources() if sources is not None else list(result_store.REPO_SOURCES)
+            result_store.send(store_tool, key, self.project_id, text, labels)
+        return text
+
+    def write_answer(self, key, text):
         try:
             self.cache.put_answer(key, text)
         except (OSError, ValueError):
-            pass
-        return text
+            return False
+        return True
 
     def read(self, arguments):
         self.check(arguments, ("path", "start_line", "end_line"), ("path",))
@@ -294,9 +331,10 @@ class Tools:
     # the knowledge and extension tools
 
     def cached(self, name, value, index_path, compute):
-        """``compute()`` for a knowledge or extension tool, kept by commit, index and changes."""
+        """The text of ``compute()`` for a knowledge or extension tool, kept by commit, index and
+        changes. ``compute`` returns ``(text, sources)``."""
         if self.cache is None or not self.cache_answers or self.repo is None:
-            return compute()
+            return compute()[0]
         index = "no-index"
         if index_path is not None:
             try:
@@ -305,6 +343,17 @@ class Tools:
                 ).hexdigest()
             except repo_files.Refused:
                 index = "no-index"
+        labels = []
+
+        def text_of():
+            text, found = compute()
+            labels[:] = found
+            return text
+
         return self.keep(
-            name, {"argument": value}, (index, repo_files.change_digest(self.repo)), compute
+            name,
+            {"argument": value},
+            (index, repo_files.change_digest(self.repo)),
+            text_of,
+            sources=lambda: list(labels),
         )

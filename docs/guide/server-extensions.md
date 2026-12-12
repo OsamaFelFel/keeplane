@@ -1,0 +1,87 @@
+# Server extensions
+
+A Python package installed into the server's environment can add to it in two
+ways. Both are loaded from entry points when the server starts, and both are
+trusted code that runs as the server: install only packages you trust. With
+nothing installed, nothing changes.
+
+## Server apps
+
+A package registers an entry point under the group `keeplane.server_apps`. It
+loads an object with:
+
+- `label`: the name of a Django app that can be imported, matching
+  `^[a-z][a-z0-9_]{1,30}$`. It is added to the server's installed apps, so its
+  tables and migrations are used like any other app's.
+- `urls`: the dotted name of the app's URL module.
+
+The server mounts the URLs under `/api/ext/<label>/`.
+
+**Rules.** A registration that breaks one is skipped, with a warning on standard
+error. The server carries on.
+
+- One app for each installed package: the first entry point by name is used.
+  At most 3 apps in all.
+- The label is not one of the server's own packages or Django's.
+- Every process that sets Django up (the web server, `migrate`, `bootstrap` and
+  other management commands) first tries each app in a child process (Django set
+  up with the app, its URL module imported). The children run side by side under
+  one 15-second deadline in all, and a child still running then is killed with its
+  whole process group. An app that fails or hangs there is not used, so a broken
+  package can stop neither the server nor a migration. The app's own tables are
+  migrated only when it starts. A URL module that fails to import later is skipped.
+
+An admin sees the installed apps on the Editions page, which reads
+`GET /api/installed-extensions`.
+
+### Sign-in
+
+The server checks the sign-in before an app's view runs; the app does not have
+to. An anonymous request gets 401 and never reaches a view. Two credentials are
+accepted, and are never mixed:
+
+- **A bearer token** (`Authorization: Bearer ...`), the credential the CLI uses for
+  its runtime routes. When the header is present the cookie is ignored, and a bad
+  token is 401. No CSRF token is needed.
+- **The browser session**, as for the admin pages. POST, PUT, PATCH and DELETE then
+  need the same CSRF token the admin pages send.
+
+A view receives, on the request:
+
+- `request.keeplane_user`: `{"id": <account id>, "role": "admin" or "developer"}`.
+- `request.keeplane_can_use_project(project_id)`: True when that account may use
+  the project (the same check as the CLI's runtime routes), otherwise False.
+
+Nothing else about the sign-in is passed on.
+
+**Project ids are claims.** A `project_id` that reaches an app, in a URL, a body
+or from a result store, comes from the developer's machine and is not checked
+by the server. An app that reads or writes anything for a project must call
+`request.keeplane_can_use_project(project_id)` first and refuse when it is False.
+
+## Settings layers
+
+A package registers entry points under the group `keeplane.settings_layers`. Each
+loads a function, or an object with a `layer` function, called as
+`layer(context, use_case)`. `context` is a dict with the `project_id`, and
+`use_case` is `coding`, `ci` or `chat`. It returns
+`{"ceilings": {switch: bool}, "choices": {switch: bool}}`, either part optional,
+for the switches `provider_caching`, `trimming`, `tool_result_cache`,
+`stored_answers`, `similar_answers` and `knowledge_layers`.
+
+`common.settings_layers.apply(settings, context, use_case)` runs the installed
+layers; it is the function for the route that works out a project's caching
+settings to call, between the built-in defaults and the project's own levels. The
+layers are loaded when the server starts. A layer can only narrow:
+
+- A ceiling can turn what is allowed off, never turn it on.
+- A choice is limited to what is allowed: a switch that is not allowed is off,
+  whatever the layer chooses.
+- Unknown switches and values that are not true or false are ignored.
+- A layer that raises, returns something else, does not load or runs out of time
+  fails closed for that call: its last good answer for the same project and use
+  case is applied again, or, if it has none, every ceiling is turned off. The
+  server logs one warning, and asks the layer again on the next call.
+- All layers together have 2 seconds for one call. A layer whose earlier call is
+  still running is not started again.
+- At most 3 layers are used, in the order of their entry-point names.

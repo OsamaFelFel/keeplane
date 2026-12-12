@@ -257,3 +257,14 @@ def test_la_12_change_role_shows_the_new_role_and_applies_at_once(identity):
     assert developer.get("/api/identity").status_code == 401
     assert change_role(admin, user_id, "owner").status_code == 400
     assert change_role(admin, str(uuid.uuid4()), "admin").status_code == 404
+
+
+def test_la_13_the_installed_extensions_route_checks_the_admin(identity):
+    path = "/api/installed-extensions"
+    assert Client().get(path).status_code == 401
+    admin = signed_in(identity)
+    create(admin, "dev-ext")
+    assert signed_in(identity, "dev-ext", PASSWORD).get(path).status_code == 403
+    answer = admin.get(path)
+    assert answer.status_code == 200
+    assert answer.json() == {"server_apps": []}

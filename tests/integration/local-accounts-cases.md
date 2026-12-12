@@ -18,6 +18,7 @@ so it runs in every `pytest` run without a preview.
 | LA-10 | Create a duplicate name, Check, then retry with a new name and the same operation ID. | The refusal saves nothing, Check finds nothing, and the retry creates the user. |
 | LA-11 | Create 31 users, page through 25 at a time and search. | Pages don't repeat users; search is case-insensitive and shows only matches; bad page or search values are refused. |
 | LA-12 | Promote a signed-in developer, then demote them. | Users shows each new role; admin access starts at once and demotion ends the session. |
+| LA-13 | An anonymous request, a developer and an admin ask for the installed server extensions. | 401, 403 and 200 (an empty list when nothing is installed). |
 
 `test_local_identity.py` covers ACCT-17, ACCT-21 and ACCT-22 of the
 [account cases](../e2e/accounts-cases.md) at the storage boundary.

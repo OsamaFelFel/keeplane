@@ -168,6 +168,11 @@ CALL_SITES = {
         {"database"},
         "Django's PostgreSQL backend: the app, migration Job and enroller connect here",
     ),
+    "common/extensions.py": (
+        {"subprocess"},
+        set(),
+        "When Django is set up (the server and management commands), tries each installed server app in a child process (Django set up with the app, its URLs imported); connects nowhere",
+    ),
     "common/certificates.py": (
         {"socket", "ssl"},
         {"database", "gateway"},
@@ -273,6 +278,9 @@ CALL_SITE_USERS = {
     },
     "common/management/commands/check_credentials.py": {"common/credential_check.py"},
     "common/web.py": {"common/credential_check.py"},
+    "accounts/views.py": {"common/extensions.py"},
+    "config/settings.py": {"common/extensions.py"},
+    "config/urls.py": {"common/extensions.py"},
     "integrations/gateway/copies.py": {"integrations/gateway/adapter.py"},
     "integrations/gateway/runtime_binding.py": {"integrations/gateway/applied.py"},
     "integrations/gateway/runtime_config.py": {"integrations/gateway/applied.py"},

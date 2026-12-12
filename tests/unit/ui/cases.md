@@ -115,3 +115,11 @@ kind off; the 1280px and 320px looks are in the
 | --- | --- | --- |
 | UI-AUD-01 | Open Audit. | Each record switch reads as `Audit.dc.html` shows it: "Changes to models, routing and data classes" ("Who changed what, and when."), "Requests held back by personal-data detection" ("A reference to the request, whose it was, its project, the class it was handled as and why. The prompt is never stored."), "Which model each request was sent to" ("The model, the developer and the project, when a request is sent. No prompt or answer text.") and "Sign-ins with the break-glass admin" ("When someone signed in with it."). There are no other switches. |
 | UI-AUD-02 | Read the What is recorded section. | Nothing says a model answered or names a task: a Model answers record is written when the request is sent, so a request that later fails still has one (governance issue #36). |
+
+## Editions
+
+| Case | Plain-English action | Expected result |
+| --- | --- | --- |
+| EDN-UI-01 | Open Editions with no server extension installed. | There is no Installed extensions card. |
+| EDN-UI-02 | Open Editions with one server app installed. | The card lists the app's label and its path under `/api/ext/`. |
+| EDN-UI-03 | Open Editions when the extension list cannot be read. | The card is hidden, nothing says there was an error, and the rest of the page works. |

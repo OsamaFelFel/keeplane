@@ -63,3 +63,20 @@ NOT_TEXT = Tool("kb_not_text", not_text)
 BAD_NAME = Tool("KB_Bad-Name", echo)
 CLASH = Tool("kb_uses", echo)
 LONG_DESCRIPTION = Tool("kb_wordy", echo, "d" * 201)
+
+
+def with_sources(knowledge_dir, index_dir, value):
+    return {"text": "sourced: %s" % value, "sources": ["alpha", "beta {env:HOME}"]}
+
+
+def with_bad_sources(knowledge_dir, index_dir, value):
+    return {"text": "kept text", "sources": ["x" * 121]}
+
+
+def without_text(knowledge_dir, index_dir, value):
+    return {"sources": ["alpha"]}
+
+
+SOURCED = Tool("kb_sourced", with_sources)
+BAD_SOURCES = Tool("kb_bad_sources", with_bad_sources)
+NO_TEXT = Tool("kb_no_text", without_text)

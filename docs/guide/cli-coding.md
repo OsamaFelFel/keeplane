@@ -392,6 +392,66 @@ you, with your files and network, so install only packages you trust. The limits
 
 With no such package installed nothing changes.
 
+#### Sources of a question tool's answer
+
+A question tool's handler may return its text as before, or a dict
+`{"text": "...", "sources": ["label", ...]}`. The sources are opaque labels for
+where the answer came from: at most 20, each one line of at most 120 characters.
+Keeplane passes them to an installed result store (below) as they are and gives
+them no meaning. A list with a label that breaks a rule is not accepted at all:
+the text is kept and the sources are dropped, with a warning. The answers of
+Keeplane's own tools have the single source `repo`.
+
+#### Adding a result store from an installed package
+
+A Python package installed beside Keeplane can add a store of results for the
+tool-result cache to ask when it has no answer of its own. It registers one
+object under the entry-point group `keeplane.result_stores`. The entry point
+loads an object with `get(key, project_id)` and `put(key, project_id,
+answer_text, sources)`, or a class or function that returns one. A factory that
+takes one argument is given the store context; one that takes none is called
+without it.
+
+- `get` returns the answer's text, or `{"text": ..., "sources": [...]}`, or
+  `None` when it has nothing. `put` returns nothing.
+- The key is the 64-character key of the answer, which holds the commit and what
+  was read.
+- **The store context** has `server_url`, the base address of the Keeplane server
+  the developer is signed in to, and `token()`, which returns a current bearer
+  token for that sign-in (or `None`). With them a store can call the server, for
+  example the routes of an installed server app under `/api/ext/` (see
+  [server extensions](server-extensions.md)). The token is only returned by that
+  call: it is not in any argument, environment variable or log line, and a store
+  should not keep it. The program that owns the sign-in supplies the context with
+  `result_store.configure(server_url, token)`. Until that has been called, a
+  factory that takes the argument is given `None`, and must fall back (for
+  example by using no server at all).
+- **`project_id` is a claim.** It comes from the developer's machine. A store that
+  keeps results on a server must check, on that server, that the signed-in
+  account may use the project (for a Keeplane server app,
+  `request.keeplane_can_use_project(project_id)`) before it reads or writes.
+
+`result_store.fetch(tool, key, project_id)` (after a local miss) and
+`result_store.send(tool, key, project_id, text, sources)` (after a local write)
+are the functions the tool-result cache calls, and it calls them only for
+`keeplane_read`, `keeplane_search` and question-tool answers. The functions
+themselves check the tool name and the shape of the key (a recall id is not an
+answer key), so a recall call is refused there; whether an entry is a stored
+answer for an exact repeat is not something they can see, and the cache never
+passes one. A hit is made safe like any tool answer (`{env:` and `{file:`
+broken up) and cut at 8,000 characters.
+
+An installed store is trusted code, run as you. The limits:
+
+- At most one store. When more than one is installed, none is used and a warning
+  says so.
+- Each call has 2 seconds. A failure, a timeout or an answer of the wrong shape
+  counts as a miss (or a skipped write) and gives one line on standard error.
+  After the first timeout the store is not asked again until the process restarts.
+- What the store prints goes to standard error, not to the runtime.
+
+With no store installed nothing is asked and nothing is sent.
+
 ### The settings file
 
 Your CLI settings live outside every repo, in
