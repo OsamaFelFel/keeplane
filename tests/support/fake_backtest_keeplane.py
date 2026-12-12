@@ -10,7 +10,7 @@ and answers with the JSON in ``FAKE_ANSWERS``: ``{"with": [...], "without":
 ``FAKE_MISSING_KINDS`` adds that many requests without kinds. ``FAKE_TIMEOUT_CALLS``
 ("1,3") makes those ``code`` calls (counted from 1) hit their time limit as the real
 command does: no answer, "Coding turn timed out", exit 124, and no usage recorded
-unless ``FAKE_TIMEOUT_RECORDS`` is "input,output". No network, no model.
+(a real one reports the calls it made) unless ``FAKE_TIMEOUT_RECORDS`` is "input,output". No network, no model.
 """
 
 import json

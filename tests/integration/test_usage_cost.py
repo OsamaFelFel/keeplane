@@ -625,3 +625,42 @@ def test_du_c13_existing_totals_read_as_all_new_input_after_the_upgrade(usage): 
         ]
     finally:
         MigrationExecutor(connection).migrate(latest)
+
+
+# DU-C14 The migration adds the timed-out count to rows that already exist, as 0;
+# an app copy from before the upgrade can still save a total.
+@pytest.mark.django_db(transaction=True)
+def test_du_c14_existing_totals_have_no_timed_out_turns_after_the_upgrade(usage):  # noqa: F811
+    before = [("usage", "0002_cache_tokens")]
+    after = [("usage", "0003_timed_out_turns")]
+    executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate(before)
+        old_model = executor.loader.project_state(before).apps.get_model(
+            "usage", "UsageTotal"
+        )
+        old_model.objects.create(
+            user_id=usage.developer.id,
+            model_id="earlier",
+            hour=NOW.replace(minute=0),
+            input_tokens=900,
+            requests=3,
+        )
+        upgraded = MigrationExecutor(connection)
+        upgraded.migrate(after)
+        new_model = upgraded.loader.project_state(after).apps.get_model(
+            "usage", "UsageTotal"
+        )
+        old_model.objects.create(
+            user_id=usage.developer.id,
+            model_id="older-copy",
+            hour=NOW.replace(minute=0),
+            input_tokens=5,
+        )
+        rows = new_model.objects.values_list(
+            "model_id", "input_tokens", "timed_out_turns"
+        ).order_by("model_id")
+        assert list(rows) == [("earlier", 900, 0), ("older-copy", 5, 0)]
+    finally:
+        MigrationExecutor(connection).migrate(latest)

@@ -117,7 +117,11 @@ def _keep_partial(error, process):
         # A second call returns everything read so far, not only the rest.
         rest = process.communicate(timeout=1)
         output, errors = _text(rest[0]), _text(rest[1])
-    except (subprocess.TimeoutExpired, ValueError, OSError):
+    except subprocess.TimeoutExpired as again:
+        # Still held open: keep the most this second read got.
+        output = max(output, _text(again.output), key=len)
+        errors = max(errors, _text(again.stderr), key=len)
+    except (ValueError, OSError):
         pass
     error.output, error.stderr = output, errors
 

@@ -74,7 +74,9 @@ LOCAL_COST = "—"
 NO_TOKENS = "{model}: {count} requests didn't report tokens, so its totals may be low."
 NO_TOKENS_ONE = "{model}: 1 request didn't report tokens, so its totals may be low."
 # Product questions for the associate product owner (task 009-10).
-TIMED_OUT_NOTE = "{model}: {count} turns timed out; the usage they recorded is included."
+TIMED_OUT_NOTE = (
+    "{model}: {count} turns timed out; the usage they recorded is included."
+)
 TIMED_OUT_NOTE_ONE = "{model}: 1 turn timed out; the usage it recorded is included."
 PARTIAL_COST = "{model}: some of its tokens couldn't be priced, so its cost may be low."
 HEADING = "Your usage for today, {today}, and this month, {month}{utc}."
@@ -165,10 +167,9 @@ def valid_period(period, status):
         return False
     given = set(period)
     # The kind counts come together; the timed-out count may come without them.
-    if (
-        not PERIOD_FIELDS <= given <= PERIOD_FIELDS | OPTIONAL_FIELDS
-        or len(given & set(KIND_COUNTS)) not in (0, len(KIND_COUNTS))
-    ):
+    if not PERIOD_FIELDS <= given <= PERIOD_FIELDS | OPTIONAL_FIELDS or len(
+        given & set(KIND_COUNTS)
+    ) not in (0, len(KIND_COUNTS)):
         return False
     if not all(
         type(period[name]) is int and period[name] >= 0
