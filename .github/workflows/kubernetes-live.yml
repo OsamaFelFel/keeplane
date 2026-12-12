@@ -196,6 +196,132 @@ jobs:
           path: test-results/kubernetes-live/
           retention-days: 30
 
+  # The release workflow's install path, on every pull request: the app image
+  # pushed to a local registry and read by the node by digest, the chart
+  # stamped with that image and packaged as a .tgz, and the private files made
+  # by `kind_protected.py prepare` (not by kind-up.sh), then the install and an
+  # upgrade and rollback. Mirrors the "Build and test" job of release.yml.
+  release-path:
+    name: Release install path on a kind cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+      KUBECTL_VERSION: v1.37.0
+      KUBECTL_SHA256: 6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f
+      HELM_VERSION: v3.19.0
+      HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+      REGISTRY_IMAGE: registry:3.1.1@sha256:325b4b29b041e82803abeb703e201655e4e23ab83264ec1a7c9ddb0a5b14a6e0
+      IMAGE_TARGET: server
+      IMAGE_NAME: keeplane-server
+      RESULTS: test-results/release-path
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: components/admin-ui/package-lock.json
+      - name: Keep the trial's kubeconfig and credentials in the runner's temporary folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RESULTS" dist
+          {
+            echo "KEEPLANE_KUBECONFIG=$RUNNER_TEMP/keeplane-kind-kubeconfig"
+            echo "KEEPLANE_RUNTIME_DIR=$RUNNER_TEMP/keeplane-kind-runtime"
+            echo "KEEPLANE_HELM_BIN=$RUNNER_TEMP/bin/helm"
+            echo "KEEPLANE_TEST_REPORT_DIR=$GITHUB_WORKSPACE/$RESULTS/reports"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "127.0.0.1 keeplane.kind.test" | sudo tee -a /etc/hosts
+      - name: Install pinned kind, kubectl and Helm and check their checksums
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location -sS --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  bin/kind" | sha256sum --check
+          curl --fail --location -sS --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          echo "$KUBECTL_SHA256  bin/kubectl" | sha256sum --check
+          curl --fail --location -sS --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          echo "$HELM_SHA256  helm.tar.gz" | sha256sum --check
+          tar -xzf helm.tar.gz linux-amd64/helm
+          mv linux-amd64/helm bin/helm
+          chmod 755 bin/kind bin/kubectl bin/helm
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r tests/requirements.txt
+      - name: Build the app image
+        run: |
+          (cd components/admin-ui && npm ci && npm run build)
+          docker build -f components/control-plane/Dockerfile --target "$IMAGE_TARGET" -t keeplane-release:local .
+      - name: Start a kind cluster and a registry its node can pull from
+        run: |
+          kind create cluster --name keeplane --image "$KIND_NODE_IMAGE" \
+            --config deploy/local/kind-protected.yaml --kubeconfig "$KEEPLANE_KUBECONFIG" --wait 120s
+          docker run -d --name keeplane-registry --network kind \
+            -p 127.0.0.1:5001:5000 "$REGISTRY_IMAGE"
+          for attempt in $(seq 1 30); do
+            curl --fail -sS -o /dev/null http://127.0.0.1:5001/v2/ && break
+            [ "$attempt" = 30 ] && exit 1
+            sleep 1
+          done
+          docker exec keeplane-control-plane mkdir -p /etc/containerd/certs.d/keeplane-registry:5000
+          printf '%s\n' 'server = "http://keeplane-registry:5000"' \
+            '[host."http://keeplane-registry:5000"]' '  capabilities = ["pull", "resolve"]' |
+            docker exec -i keeplane-control-plane tee /etc/containerd/certs.d/keeplane-registry:5000/hosts.toml > /dev/null
+      - name: Push the image to the local registry and package the chart with its digest
+        run: |
+          docker tag keeplane-release:local "127.0.0.1:5001/$IMAGE_NAME:pr"
+          docker push "127.0.0.1:5001/$IMAGE_NAME:pr" | tee "$RUNNER_TEMP/push.log"
+          digest=$(grep -o 'digest: sha256:[0-9a-f]\{64\}' "$RUNNER_TEMP/push.log" | tail -n 1 | cut -d' ' -f2)
+          [ -n "$digest" ]
+          published="ghcr.io/osamafelfel/$IMAGE_NAME@$digest"
+          python3 deploy/release_tools.py stamp-chart --image "$published" \
+            --output "$RUNNER_TEMP/stamped/keeplane"
+          helm package "$RUNNER_TEMP/stamped/keeplane" --destination dist
+          chart=$(ls "$GITHUB_WORKSPACE"/dist/keeplane-*.tgz)
+          test "$(python3 deploy/release_tools.py chart-image "$chart")" = "$published"
+          {
+            echo "CHART=$chart"
+            echo "NODE_IMAGE=keeplane-registry:5000/$IMAGE_NAME@$digest"
+          } >> "$GITHUB_ENV"
+      - name: Install the packaged chart as the release workflow does
+        run: |
+          export KEEPLANE_KIND_CHART="$CHART"
+          export KEEPLANE_KIND_APP_IMAGE="$NODE_IMAGE"
+          python3 -B deploy/local/kind_protected.py prepare
+          python3 -B deploy/local/kind_protected.py install
+      - name: Upgrade to the same chart and image, then roll back
+        run: |
+          KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
+            .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_rollback.py \
+            --junitxml="$RESULTS/junit.xml"
+      - name: Record the cluster state
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RESULTS/cluster"
+          mkdir -p "$out"
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" get pods,deployments,statefulsets,services -A -o wide > "$out/resources.txt" 2>&1 || true
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" get events -A --sort-by=.lastTimestamp > "$out/events.txt" 2>&1 || true
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected describe pods > "$out/describe-pods.txt" 2>&1 || true
+          for pod in $(kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected get pods -o name 2>/dev/null); do
+            kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --tail=300 \
+              >> "$out/logs.txt" 2>&1 || true
+            kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=300 \
+              >> "$out/logs-previous.txt" 2>&1 || true
+          done
+          cat "$out/resources.txt"
+          tail -n 40 "$out/events.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: release-path-${{ github.sha }}
+          path: test-results/release-path/
+          retention-days: 30
+
   # A second cluster that enforces NetworkPolicy (Calico) behind an ingress
   # controller: it installs the chart twice while the registry is reachable
   # (the local-trial release, and the protected developer release with

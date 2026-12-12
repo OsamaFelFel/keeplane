@@ -298,6 +298,9 @@ def test_kps_11_a_release_check_installs_from_a_registry(tmp_path, monkeypatch):
     before = {path.name: path.read_text() for path in runtime.iterdir()}
     setup.prepare_runtime(runtime)
     assert before == {path.name: path.read_text() for path in runtime.iterdir()}
+    # The gateway puts this file's text inside its database URL: no newline.
+    password = (runtime / "gateway-db-password").read_bytes()
+    assert password and password == password.strip()
     key = (runtime / "gateway-admin-key").read_text().strip()
     assert (runtime / "gateway-admin-key-hash").read_text().strip() == (
         "sha256:" + __import__("hashlib").sha256(key.encode()).hexdigest()

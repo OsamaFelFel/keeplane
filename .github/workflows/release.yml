@@ -210,6 +210,17 @@ jobs:
           kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" get pods,deployments,statefulsets,services -A -o wide > "$out/resources.txt" 2>&1 || true
           kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" get events -A --sort-by=.lastTimestamp > "$out/events.txt" 2>&1 || true
           helm --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected history keeplane > "$out/history.txt" 2>&1 || true
+          # Every container of every pod, the previous run of a restarted one
+          # included, and why each pod is in its state.
+          for ns in $(kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" get namespaces -o name 2>/dev/null | cut -d/ -f2); do
+            kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n "$ns" describe pods > "$out/$ns-describe-pods.txt" 2>&1 || true
+          done
+          for pod in $(kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected get pods -o name 2>/dev/null); do
+            kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --tail=500 \
+              >> "$out/keeplane-protected-logs.txt" 2>&1 || true
+            kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=500 \
+              >> "$out/keeplane-protected-logs-previous.txt" 2>&1 || true
+          done
           cat "$out/resources.txt"
           tail -n 40 "$out/events.txt"
       - name: Prepare the files to publish
