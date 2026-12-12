@@ -144,6 +144,11 @@ answer holds them and `requests_without_kinds` only when the request carries the
 header `Keeplane-Usage-Kinds: 1`; an older server leaves them out. Costs are
 priced by kind, with cached input at its own rate.
 
+A report may also carry `timed_out_turns` (0 or 1; left out means 0), set to 1
+when the turn hit its time limit; its tokens count like any turn's. The answer
+holds `timed_out_turns` in each period only when the request carries the header
+`Keeplane-Usage-Timeouts: 1`; an older server leaves it out.
+
 `price_list` gives the shipped price list's `date` and `currency` (`USD`). Costs
 are estimates from each provider's public list price; discounts and negotiated
 prices are never applied.

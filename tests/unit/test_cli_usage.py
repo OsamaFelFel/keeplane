@@ -813,35 +813,129 @@ def terminated(command):
 
 
 def timed_out(command):
-    raise subprocess.TimeoutExpired(command, 300)
+    # What the real runner raises: the partial stream is on the exception.
+    raise subprocess.TimeoutExpired(
+        command, 300, output='{"type":"step_start"}\n', stderr="log line\n"
+    )
 
 
-# USE-11 A turn that ends in an expired sign-in, a cancel (Ctrl-C or SIGTERM)
-# or a time-out sends no usage report, even though the relay counted calls.
-@pytest.mark.parametrize(
-    "ending,status",
-    [(expired, 1), (cancelled, 130), (terminated, 143), (timed_out, 124)],
-    ids=["expired", "ctrl-c", "sigterm", "timeout"],
-)
-def test_use_11_no_report_after_an_unfinished_turn(
-    server, coding, monkeypatch, capsys, ending, status
-):
+# USE-11 A turn that ends in an expired sign-in sends no usage report, even
+# though the relay counted calls.
+def test_use_11_no_report_after_an_expired_sign_in(server, coding, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    coding.ending = ending
-    assert coding.code() == status
+    coding.ending = expired
+    assert coding.code() == 1
     assert coding.calls == 2
     assert reports(server) == []
-    assert not any(
-        row[0] == "POST" and row[1] == "/api/runtime/usage" for row in server.calls
+    assert "Your Keeplane sign-in has expired, so nothing more was sent." in (
+        capsys.readouterr().err
     )
-    error = capsys.readouterr().err
-    expected = {
-        expired: "Your Keeplane sign-in has expired, so nothing more was sent.",
-        cancelled: "Cancelled.",
-        terminated: "Coding turn terminated",
-        timed_out: "Coding turn timed out",
-    }[ending]
-    assert expected in error
+
+
+def one_report(coding, **extra):
+    return {
+        "project_id": coding.project,
+        "model": "coder",
+        "input_tokens": 20,
+        "cache_write_tokens": 0,
+        "cache_read_tokens": 8,
+        "output_tokens": 10,
+        "requests": 2,
+        "requests_without_usage": 0,
+        "requests_without_kinds": 0,
+        **extra,
+    }
+
+
+# USE-15 (task 013-22) A turn that times out is reported like a finished one,
+# marked as timed out; its exit status and message stay as before and what the
+# runtime had written is kept.
+def test_use_15_a_timed_out_turn_is_reported_and_marked(server, coding, capsys):
+    coding.ending = timed_out
+    assert coding.code() == 124
+    assert coding.calls == 2
+    assert reports(server) == [one_report(coding, timed_out_turns=1)]
+    captured = capsys.readouterr()
+    assert captured.out == '{"type":"step_start"}\n'
+    assert captured.err == "Coding turn timed out; review any edits before retrying.\n"
+    assert server.access not in captured.out + captured.err
+
+
+def test_use_15_a_timed_out_turn_whose_report_fails_still_stops_the_same_way(
+    server, coding, capsys
+):
+    coding.ending = timed_out
+    server.report_status = 503
+    assert coding.code() == 124
+    err = capsys.readouterr().err
+    assert "Keeplane couldn't record this task's usage of coder" in err
+    assert err.endswith("Coding turn timed out; review any edits before retrying.\n")
+
+
+def test_use_15_a_timed_out_turn_with_no_model_call_sends_no_report(
+    server, coding, monkeypatch, capsys
+):
+    def hangs(command, **options):
+        raise subprocess.TimeoutExpired(command, 300)
+
+    monkeypatch.setattr(opencode_adapter, "coding_turn", hangs)
+    assert coding.code() == 124
+    assert reports(server) == []
+    assert capsys.readouterr().out == ""
+
+
+# USE-15 A turn the developer cancels (Ctrl-C) or that is terminated is
+# reported too, without the timed-out mark.
+@pytest.mark.parametrize(
+    "ending,status",
+    [(cancelled, 130), (terminated, 143)],
+    ids=["ctrl-c", "sigterm"],
+)
+def test_use_15_a_cancelled_turn_is_reported_unmarked(
+    server, coding, capsys, ending, status
+):
+    coding.ending = ending
+    assert coding.code() == status
+    assert reports(server) == [one_report(coding)]
+
+
+# USE-15 The real runner: a runtime that answers through its relay and then
+# hangs is stopped at the time limit, and the adapter hands its usage and its
+# partial output to the caller on the exception.
+def test_use_15_the_adapter_keeps_usage_and_output_when_the_runtime_hangs(
+    gateway, tmp_path
+):
+    script = tmp_path / "hang.py"
+    script.write_text(
+        "import json, os, sys, time, http.client, urllib.parse\n"
+        "if sys.argv[1] == '--version':\n"
+        "    print('opencode v2.0.27'); raise SystemExit\n"
+        "base = json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])"
+        "['providers']['keeplane']['settings']['baseURL']\n"
+        "u = urllib.parse.urlsplit(base)\n"
+        "c = http.client.HTTPConnection(u.hostname, u.port)\n"
+        "c.request('POST', u.path + '/chat/completions', body=b'{\"model\":\"coder\"}',"
+        " headers={'Authorization': 'Bearer ' + os.environ['KEEPLANE_RUNTIME_GRANT'],"
+        " 'Content-Type': 'application/json'})\n"
+        "c.getresponse().read()\n"
+        "print('partial event', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    binary = tmp_path / "runtime"
+    binary.write_text("#!/bin/sh\nexec python3 " + str(script) + ' "$@"\n')
+    binary.chmod(0o755)
+    directory = tmp_path / "repository"
+    directory.mkdir()
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired) as stopped:
+        opencode_adapter.run(
+            str(binary), str(directory), gateway.url, "coder", "Fix it.", GRANT, 3
+        )
+    assert time.monotonic() - started < 30
+    assert stopped.value.usage["coder"]["requests"] == 1
+    assert stopped.value.usage["coder"]["input_tokens"] == 10
+    assert "partial event" in stopped.value.output
+    assert GRANT not in stopped.value.output + stopped.value.stderr
 
 
 # USE-12 The relay sends on only this turn's requests: one without this turn's
@@ -1138,7 +1232,11 @@ def test_use_14_json_output(server, monkeypatch, capsys):
     monkeypatch.setenv("TZ", "Europe/Berlin")
     assert keeplane_usage(monkeypatch, server, "--json") == 0
     out = capsys.readouterr().out
-    assert json.loads(out) == {**ANSWER, "kinds_reported": True}
+    expected = json.loads(json.dumps({**ANSWER, "kinds_reported": True}))
+    for row in expected["models"]:
+        for period in ("today", "this_month"):
+            row[period]["timed_out_turns"] = 0  # task 013-22: none from this server
+    assert json.loads(out) == expected
     assert list(json.loads(out)) == [
         "time_zone",
         "today",
@@ -1156,6 +1254,42 @@ def test_use_14_json_output(server, monkeypatch, capsys):
     assert server.headers == ["1", "1", "1"]
     # A signed-in token never reaches the output.
     assert server.access not in out
+
+
+# USE-15 (task 013-22) An answer with the timed-out count shows a line for the
+# model, in the table and (as the count) in --json; the count is checked.
+def test_use_15_usage_shows_timed_out_turns(server, monkeypatch, capsys):
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    for row in server.answer["models"]:
+        for name in ("today", "this_month"):
+            row[name]["timed_out_turns"] = 0
+    server.answer["models"][0]["today"]["timed_out_turns"] = 1
+    server.answer["models"][0]["this_month"]["timed_out_turns"] = 2
+    assert keeplane_usage(monkeypatch, server) == 0
+    out = capsys.readouterr().out
+    assert "cloud: 2 turns timed out; the usage they recorded is included." in out
+    assert "local: " not in out.split("Costs are estimates")[1]
+    server.answer["models"][0]["this_month"]["timed_out_turns"] = 1
+    assert keeplane_usage(monkeypatch, server) == 0
+    assert "cloud: 1 turn timed out; the usage it recorded is included." in (
+        capsys.readouterr().out
+    )
+    assert keeplane_usage(monkeypatch, server, "--json") == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["models"][0]["this_month"]["timed_out_turns"] == 1
+    assert shown["models"][1]["this_month"]["timed_out_turns"] == 0
+
+
+@pytest.mark.parametrize(
+    "bad", [-1, "1", True, 99], ids=["negative", "text", "bool", "too-many"]
+)
+def test_use_15_a_wrong_timed_out_count_is_an_invalid_answer(
+    server, monkeypatch, capsys, bad
+):
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    server.answer["models"][0]["this_month"]["timed_out_turns"] = bad
+    assert keeplane_usage(monkeypatch, server) == 1
+    assert "The server returned invalid usage." in capsys.readouterr().err
 
 
 # USE-13 `keeplane usage --json` keeps "input_tokens" (all kinds) and

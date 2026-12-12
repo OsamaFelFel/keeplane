@@ -36,6 +36,10 @@ OPTIONAL_COUNTS = ("cache_write_tokens", "cache_read_tokens", "requests_without_
 # refuses an answer with fields it doesn't know.
 KIND_COUNTS = OPTIONAL_COUNTS
 KINDS_HEADER = "Keeplane-Usage-Kinds"
+# Turns that timed out (task 013-22): a report may carry 1; the answer holds the
+# count only for a CLI that asks, so an older CLI never meets a field it doesn't know.
+TIMED_OUT = "timed_out_turns"
+TIMEOUTS_HEADER = "Keeplane-Usage-Timeouts"
 # Caps for one report (one turn, one model). Larger numbers are lowered to these.
 MAX_REQUESTS = 10_000
 MAX_TOKENS_PER_REQUEST = 10_000_000
@@ -78,6 +82,9 @@ def capped(report):
         raise UsageError(
             "Send cache write and cache read tokens that fit in input_tokens"
         )
+    stopped = report.get(TIMED_OUT, 0)
+    if type(stopped) is not int or not 0 <= stopped <= 1:
+        raise UsageError(f"Send {TIMED_OUT} as 0 or 1")
     requests = min(values["requests"], MAX_REQUESTS)
     without = min(values["requests_without_usage"], requests)
     most_tokens = (requests - without) * MAX_TOKENS_PER_REQUEST
@@ -94,6 +101,7 @@ def capped(report):
         "requests_without_kinds": min(
             values["requests_without_kinds"], requests - without
         ),
+        TIMED_OUT: stopped,
     }
 
 
@@ -123,7 +131,8 @@ def delete_old_totals(now=None):
 def add(user_id, model_id, counts, now=None):
     """Add one capped report to the developer's total for this hour and model."""
     increase = {
-        name: Least(F(name) + counts.get(name, 0), MAX_TOTAL) for name in COUNTS
+        name: Least(F(name) + counts.get(name, 0), MAX_TOTAL)
+        for name in (*COUNTS, TIMED_OUT)
     }
     # The cache parts of a total never pass its input, whatever the caps did.
     whole = increase["input_tokens"]
@@ -178,16 +187,16 @@ def periods(zone, now=None):
     return local, nearest_hour(day), nearest_hour(month)
 
 
-def own_usage(user_id, zone, now=None, kinds=False):
+def own_usage(user_id, zone, now=None, kinds=False, timeouts=False):
     """The developer's totals and estimated cost per model, today and this month.
 
     The two cache counts and ``requests_without_kinds`` are in each period only
-    when ``kinds`` is true.
+    when ``kinds`` is true, and ``timed_out_turns`` only when ``timeouts`` is.
     """
     local, day_start, month_start = periods(zone, now)
     today = Q(hour__gte=day_start)
     sums = {}
-    for name in COUNTS:
+    for name in (*COUNTS, TIMED_OUT):
         sums["month_" + name] = Sum(name)
         sums["today_" + name] = Sum(name, filter=today, default=0)
     rows = (
@@ -203,16 +212,19 @@ def own_usage(user_id, zone, now=None, kinds=False):
         "models": [
             {
                 "model": row["model_id"],
-                "today": {name: row["today_" + name] for name in COUNTS},
-                "this_month": {name: row["month_" + name] for name in COUNTS},
+                "today": {name: row["today_" + name] for name in (*COUNTS, TIMED_OUT)},
+                "this_month": {
+                    name: row["month_" + name] for name in (*COUNTS, TIMED_OUT)
+                },
             }
             for row in rows
         ],
     }
     usage = costs.add_estimates(user_id, usage, day_start, month_start)
-    if not kinds:
-        for item in usage["models"]:
-            for period in ("today", "this_month"):
-                for name in KIND_COUNTS:
-                    del item[period][name]
+    for item in usage["models"]:
+        for period in ("today", "this_month"):
+            for name in () if kinds else KIND_COUNTS:
+                del item[period][name]
+            if not timeouts:
+                del item[period][TIMED_OUT]
     return usage

@@ -72,6 +72,10 @@ SIGN_IN_WORDS = ("auth", "login", "apikey", "accesstoken", "refreshtoken", "bear
                  "credential", "subscription", "accountid", "secret", "password")
 
 
+# The error a turn that reaches its time limit raises (for callers that don't run processes).
+TimedOut = subprocess.TimeoutExpired
+
+
 class Cancelled(KeyboardInterrupt):
     """SIGTERM requested termination of the active coding turn."""
 
@@ -96,6 +100,32 @@ def termination_requested():
         signal.signal(signal.SIGTERM, previous)
 
 
+def _text(value):
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value if isinstance(value, str) else ""
+
+
+def _keep_partial(error, process):
+    """Keep what the stopped runtime had written: its event stream and log.
+
+    The runtime is gone, so what is left in its pipes is read without waiting
+    for detached children that may still hold them open.
+    """
+    output, errors = _text(error.output), _text(error.stderr)
+    try:
+        # A second call returns everything read so far, not only the rest.
+        rest = process.communicate(timeout=1)
+        output, errors = _text(rest[0]), _text(rest[1])
+    except subprocess.TimeoutExpired as again:
+        # Still held open: keep the most this second read got.
+        output = max(output, _text(again.output), key=len)
+        errors = max(errors, _text(again.stderr), key=len)
+    except (ValueError, OSError):
+        pass
+    error.output, error.stderr = output, errors
+
+
 def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=()):
     if cancelled is not None and cancelled.requested:
         raise Cancelled
@@ -110,7 +140,7 @@ def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(
                 if cancelled.requested:
                     raise Cancelled
             output, errors = process.communicate(input, timeout=timeout)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             if cancelled is not None:
                 cancelled.active = False
             try:
@@ -133,6 +163,8 @@ def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(
                 process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 pass
+            if isinstance(error, subprocess.TimeoutExpired):
+                _keep_partial(error, process)
             raise
         return subprocess.CompletedProcess(command, process.returncode, output, errors)
     finally:
@@ -140,6 +172,12 @@ def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(
             cancelled.active = False
         for stream in (process.stdin, process.stdout, process.stderr):
             stream.close()
+
+
+def redacted(text, *secrets):
+    for secret in secrets:
+        text = text.replace(secret, "[redacted]")
+    return text
 
 
 def _keys(value, depth=0):
@@ -416,13 +454,24 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         command = [binary, "run", "--standalone", "--format", "json", "--model", PROVIDER + "/" + model]
         if session:
             command += ["--session", session]
-        result = coding_turn(
-            command,
-            input=prompt, env=environment, cwd=directory,
-            timeout=timeout,
-            cancelled=cancelled,
-            pass_fds=(state.lock,) if state else (),
-        )
+        try:
+            result = coding_turn(
+                command,
+                input=prompt, env=environment, cwd=directory,
+                timeout=timeout,
+                cancelled=cancelled,
+                pass_fds=(state.lock,) if state else (),
+            )
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as stopped:
+            # Task 013-22: the runtime is stopped, but the model calls it made
+            # were answered and cost tokens. Count them, and keep the partial
+            # event stream, for the caller to report before it re-raises.
+            relay.close(wait=1)
+            stopped.usage = relay.usage()
+            if isinstance(stopped, subprocess.TimeoutExpired):
+                stopped.output = redacted(_text(stopped.output), grant, token)
+                stopped.stderr = redacted(_text(stopped.stderr), grant, token)
+            raise
         # Counts per model from the gateway's answers (ADR 029), once every
         # answer still on its way has been counted.
         relay.close()
@@ -466,7 +515,8 @@ def main():
                          args.prompt, grant, args.timeout, cancelled=cancelled,
                          instructions=args.instructions, state_dir=args.state_dir,
                          session=args.session)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
+        print(getattr(error, "output", None) or "", end="")
         print("Coding turn timed out; review any edits before retrying.", file=sys.stderr)
         return 124
     except Cancelled:

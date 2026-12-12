@@ -34,12 +34,17 @@ def test_du_u1_a_valid_report_keeps_its_counts():
         "output_tokens": 20,
         "requests": 2,
         "requests_without_usage": 0,
+        "timed_out_turns": 0,
     }
+    # Task 013-22: a report may mark a turn that timed out.
+    assert totals.capped(report(timed_out_turns=1))["timed_out_turns"] == 1
 
 
 @pytest.mark.parametrize(
     "changes",
     [
+        {"timed_out_turns": 2},
+        {"timed_out_turns": True},
         {"input_tokens": -1},
         {"output_tokens": 2.0},
         {"requests": "2"},

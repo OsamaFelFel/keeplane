@@ -98,9 +98,11 @@ def post(usage, body, token=None, project=None):
     )
 
 
-def get(usage, query="?tz=UTC", token=None, kinds=False):
-    """Read usage; ``kinds`` sends the header a current CLI sends (ADR 031)."""
+def get(usage, query="?tz=UTC", token=None, kinds=False, timeouts=False):
+    """Read usage; ``kinds`` and ``timeouts`` send the headers a current CLI sends."""
     extra = {"HTTP_KEEPLANE_USAGE_KINDS": "1"} if kinds else {}
+    if timeouts:
+        extra["HTTP_KEEPLANE_USAGE_TIMEOUTS"] = "1"
     return usage.client.get(
         PATH + query,
         HTTP_AUTHORIZATION="Bearer " + (token or usage.developer.token),
@@ -349,6 +351,7 @@ def test_du_08_no_prompt_answer_or_path_is_stored(usage):
         "requests",
         "requests_without_usage",
         "requests_without_kinds",
+        "timed_out_turns",
     }
     assert secret not in json.dumps(row, default=str)
     assert row["hour"] == NOW.replace(minute=0)
@@ -638,3 +641,26 @@ def test_du_23_the_hourly_limit_keeps_cache_within_input(usage):
     row = UsageTotal.objects.get()
     assert row.input_tokens == totals.MAX_TOTAL
     assert row.cache_write_tokens + row.cache_read_tokens <= row.input_tokens
+
+
+# DU-24 (task 013-22) A report may say the turn timed out. The tokens count like
+# any others; the count of such turns comes back only to a CLI that asks for it.
+def test_du_24_timed_out_turns_are_counted_and_shown_only_when_asked(usage):
+    assert post(usage, report()).status_code == 204
+    assert post(usage, report(timed_out_turns=1)).status_code == 204
+    assert post(usage, report(timed_out_turns=0)).status_code == 204
+    row = UsageTotal.objects.get()
+    assert (row.input_tokens, row.requests, row.timed_out_turns) == (3600, 9, 1)
+    asked = get(usage, kinds=True, timeouts=True).json()["models"][0]
+    assert asked["today"]["timed_out_turns"] == 1
+    assert asked["this_month"]["timed_out_turns"] == 1
+    assert asked["today"]["input_tokens"] == 3600
+    # An older CLI sends neither header and never meets the field.
+    assert "timed_out_turns" not in get(usage).json()["models"][0]["today"]
+    assert "timed_out_turns" not in get(usage, kinds=True).json()["models"][0]["today"]
+
+
+@pytest.mark.parametrize("bad", [2, -1, "1", True, 1.0, None])
+def test_du_24_a_wrong_timed_out_count_is_refused(usage, bad):
+    assert post(usage, report(timed_out_turns=bad)).status_code == 400
+    assert not UsageTotal.objects.exists()

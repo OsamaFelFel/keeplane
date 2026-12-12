@@ -122,6 +122,11 @@ refuses an answer with fields it doesn't know, so without the header the server
 answers exactly as before. An older server ignores the header, and the current
 CLI reads its answer as all new input.
 
+A turn that timed out is reported like any other, with `timed_out_turns` 1 (task
+013-22): the hourly total keeps that count beside the tokens, which add up as
+usual. It is in each period only when the request carries
+`Keeplane-Usage-Timeouts: 1`, for the same reason as the kind fields.
+
 Models are listed by ID and only if used this month. Each model's cost is
 described under [estimated cost](#estimated-cost).
 
