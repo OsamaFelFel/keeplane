@@ -15,8 +15,13 @@ when asked to, old tool output replaced by a reference line (``result_trim``,
 ADR 034; the trimmed text goes to the developer's tool-result cache, nowhere
 else). It only
 asks for an uncompressed answer, so it can read it. It passes each answer back
-as it arrives, streamed or not, and reads the ``usage`` object from it. It
-keeps nothing else: no prompt, answer or header.
+as it arrives, streamed or not, and reads the ``usage`` object from it. Apart
+from the token counts it keeps nothing: no prompt, answer or header, except for
+the one case below.
+
+For a CI turn with stored answers on (ADR 034 section 6, ``answer_store``) it
+also keeps each complete, successful answer in the CI job's folder and, for an
+exact repeat of a request, replays it without calling a model.
 """
 
 import hashlib
@@ -57,6 +62,8 @@ MAX_ANSWER = 16 * 1024 * 1024
 # A streamed event line longer than this is passed on but not read.
 MAX_LINE = 1024 * 1024
 CHUNK = 64 * 1024
+# A stored answer is kept up to this size.
+MAX_STORED = 16 * 1024 * 1024
 # ADR 034 section 3: the provider kinds the server can name. Anything else is "other".
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
 SESSION_HEADER = "x-keeplane-session"
@@ -75,6 +82,9 @@ COUNTS = (
     "requests_without_kinds",
     "requests_cache_unreported",
 )
+# Added to a model's row by ``Relay.usage`` once an answer was replayed: the
+# replays, and the usage those answers first cost (no new tokens are counted).
+STORED_COUNTS = ("stored_answer_hits", "saved_input_tokens", "saved_output_tokens")
 # Added to a model's row by ``Relay.usage`` once a request of the turn was trimmed.
 TRIM_COUNTS = ("trimmed_chars", "trimmed_results")
 GATEWAY_UNREACHABLE = (
@@ -323,6 +333,7 @@ class Relay:
         prompt_cache=False,
         provider_kind=None,
         turn_id=None,
+        answers=None,
         trimming=None,
     ):
         if not isinstance(grant, str) or not grant:
@@ -351,6 +362,9 @@ class Relay:
             turn = turn_id if isinstance(turn_id, str) and turn_id else None
             turn = turn or secrets.token_hex(16)
             self.session = hashlib.sha256(turn.encode("utf-8")).hexdigest()[:32]
+        # An ``answer_store.Store`` for a CI turn with stored answers on, or None.
+        self.answers = answers
+        self.stored = {}  # model -> STORED_COUNTS
         # A ``result_trim.Settings`` (ADR 034 section 4), or None for no trimming.
         self.trimming = trimming
         self.trims = {}  # model -> trimmed_chars, trimmed_results
@@ -422,6 +436,8 @@ class Relay:
             for model, trimmed in self.trims.items():
                 if model in rows:
                     rows[model].update(trimmed)
+            for model, extra in self.stored.items():
+                rows.setdefault(model, dict.fromkeys(COUNTS, 0)).update(extra)
             return rows
 
     def record_trim(self, model, characters, results):
@@ -429,6 +445,14 @@ class Relay:
             row = self.trims.setdefault(model, dict.fromkeys(TRIM_COUNTS, 0))
             row["trimmed_chars"] += characters
             row["trimmed_results"] += results
+
+    def record_stored(self, model, meta):
+        """A replayed answer: no request, no new tokens; what it first cost is saved."""
+        with self.lock:
+            row = self.stored.setdefault(model, dict.fromkeys(STORED_COUNTS, 0))
+            row["stored_answer_hits"] += 1
+            row["saved_input_tokens"] += meta["input_tokens"]
+            row["saved_output_tokens"] += meta["output_tokens"]
 
     def record(self, model, found, reported=True):
         """Count one request. ``reported``: its answer carried a cache field."""
@@ -508,6 +532,14 @@ class Relay:
                 body = with_breakpoints(path, body, trimmed_to)
             except Exception:  # noqa: BLE001
                 pass
+        key = None
+        if self.answers is not None and client.command == "POST" and body and model:
+            # ADR 034 section 6: the request as it is sent to the gateway.
+            key = self.answers.key_for(model, path, body)
+            found = self.answers.get(key) if key else None
+            if found is not None:
+                self.replay(client, model, found)
+                return
         upstream = self.connection()
         with self.lock:
             self.active.add(upstream)
@@ -515,14 +547,14 @@ class Relay:
                 (self.host, self.port or (443 if self.scheme == "https" else 80))
             )
         try:
-            self.exchange(client, upstream, body, model)
+            self.exchange(client, upstream, body, model, key)
         finally:
             upstream.close()
             with self.lock:
                 self.active.discard(upstream)
                 self.lock.notify_all()
 
-    def exchange(self, client, upstream, body, model):
+    def exchange(self, client, upstream, body, model, key=None):
         try:
             upstream.putrequest(
                 client.command, client.path, skip_host=True, skip_accept_encoding=True
@@ -554,6 +586,9 @@ class Relay:
             .startswith("text/event-stream")
         )
         reader = Reader(streamed)
+        # An answer to keep: whole 200 answers up to the store's size limit.
+        keep = bytearray() if key and answer.status == 200 and counted else None
+        finished = False
         try:
             client.send_response_only(answer.status, answer.reason)
             for name, value in answer.getheaders():
@@ -575,6 +610,10 @@ class Relay:
                     break
                 if counted:
                     reader.feed(data)
+                if keep is not None:
+                    keep += data
+                    if len(keep) > MAX_STORED:
+                        keep = None
                 client.wfile.write(
                     data if whole else b"%x\r\n%s\r\n" % (len(data), data)
                 )
@@ -582,11 +621,48 @@ class Relay:
             if not empty and not whole:
                 client.wfile.write(b"0\r\n\r\n")
                 client.wfile.flush()
+            finished = True
         except (OSError, http.client.HTTPException):
             client.close_connection = True
         finally:
+            found = reader.finish() if counted else None
             if counted:
-                self.record(model, reader.finish(), reader.reported)
+                self.record(model, found, reader.reported)
+            if finished and keep and found is not None and (whole or answer.chunked):
+                # Only an answer that arrived complete (a length or the chunked
+                # end, never one ended by the connection closing) and whose
+                # usage was read is kept, byte for byte.
+                self.answers.put(
+                    key,
+                    bytes(keep),
+                    answer.getheader("Content-Type") or "application/json",
+                    found[0] + found[1] + found[2],
+                    found[3],
+                )
+
+    def replay(self, client, model, found):
+        """Answer from the store: the same bytes and content type, no model called."""
+        meta, data = found
+        self.record_stored(model, meta)
+        try:
+            client.send_response_only(200, "OK")
+            client.send_header("Content-Type", meta["content_type"])
+            streamed = meta["content_type"].lower().startswith("text/event-stream")
+            if streamed:
+                client.send_header("Transfer-Encoding", "chunked")
+            else:
+                client.send_header("Content-Length", str(len(data)))
+            client.end_headers()
+            for start in range(0, len(data), CHUNK):
+                piece = data[start : start + CHUNK]
+                client.wfile.write(
+                    b"%x\r\n%s\r\n" % (len(piece), piece) if streamed else piece
+                )
+            if streamed:
+                client.wfile.write(b"0\r\n\r\n")
+            client.wfile.flush()
+        except OSError:
+            client.close_connection = True
 
 
 # D108: Anthropic allows four cache breakpoints; Keeplane uses three.

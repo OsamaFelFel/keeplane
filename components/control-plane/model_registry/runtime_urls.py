@@ -48,6 +48,10 @@ urlpatterns = [
         runtime_views.project_prompt_caching,
     ),
     path(
+        "api/runtime/projects/<str:project_id>/caching-settings",
+        runtime_views.project_caching_settings,
+    ),
+    path(
         "api/runtime/projects/<str:project_id>/model-choice",
         model_choice.project_model_choice,
     ),

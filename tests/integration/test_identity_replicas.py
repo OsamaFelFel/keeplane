@@ -49,6 +49,7 @@ BEARER_ONLY = {
     "/api/runtime/projects/unknown/model-alternatives",
     "/api/runtime/projects/unknown/task-model",
     "/api/runtime/projects/unknown/prompt-caching",
+    "/api/runtime/projects/unknown/caching-settings",
 }
 # With CLI sign-in switched on, the CLI's two grant endpoints skip CSRF too, but
 # only for a form-encoded POST: they read no browser cookie, so a session gives

@@ -228,7 +228,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     if not relay_address(relay):
         raise ValueError("The gateway provider may only use Keeplane's loopback relay.")
     served = knowledge if knowledge and not note_only else None
-    if tools is not None and set(tools) != {"repo", "results"}:
+    if tools is not None and set(tools) - {"no_cache"} != {"repo", "results"}:
         raise ValueError("Runtime settings may only add Keeplane's own tool server.")
     if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if served or tools else set()):
         raise ValueError("Runtime settings have a missing or unreviewed key.")
@@ -249,7 +249,10 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
             if index is not None:
                 knowledge_access.check_path(index, "index path")
         for name, folder in (tools or {}).items():
-            knowledge_access.check_path(folder, name + " path")
+            if name != "no_cache":
+                knowledge_access.check_path(folder, name + " path")
+        if (tools or {}).get("no_cache", True) is not True:
+            raise ValueError("Runtime settings may only add Keeplane's own tool server.")
     providers = config["providers"]
     if not isinstance(providers, dict) or list(providers) != [PROVIDER]:
         raise ValueError("Runtime settings must name only the Keeplane gateway as a provider.")
@@ -318,7 +321,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, trimming=None, tools=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -330,7 +333,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     not given they are read from the CLI settings file's ``models`` section.
     ``knowledge`` is a knowledge base folder and ``index`` its index folder (Spec 013
     K3): the runtime then gets Keeplane's knowledge server and a short note. With none, the settings are
-    exactly what they were before.
+    exactly what they were before. ``answers`` is a CI turn's ``answer_store.Store``
+    (ADR 034 section 6): the relay then keeps answers and replays exact repeats.
     """
     if os.name != "posix":
         raise ValueError("This prototype currently supports macOS and Linux.")
@@ -381,7 +385,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             tempfile.TemporaryDirectory(prefix="keeplane-cli-") as temporary, \
             usage_relay.Relay(gateway, timeout, grant=grant, token=token,
                               prompt_cache=prompt_cache is True,
-                              provider_kind=provider_kind,
+                              provider_kind=provider_kind, answers=answers,
                               **({} if trimming is None else {"trimming": trimming})) as relay:
         profile = Path(temporary)
         environment = {

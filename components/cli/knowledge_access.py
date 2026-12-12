@@ -303,7 +303,7 @@ def note_source(root, tools=True, extensions=None, cached=False):
     }
 
 
-def server_command(root, index=None, repo=None, results=None):
+def server_command(root, index=None, repo=None, results=None, no_cache=False):
     """The command that runs this CLI as `keeplane knowledge serve`.
 
     Always the script by its absolute path (never `-m`, which would put the
@@ -321,19 +321,21 @@ def server_command(root, index=None, repo=None, results=None):
         command += ["--repo", str(Path(repo).resolve())]
     if results is not None:
         command += ["--results", str(Path(results).resolve())]
+        if no_cache:
+            command += ["--no-tool-cache"]
     return command
 
 
-def server_entry(root, index=None, repo=None, results=None):
+def server_entry(root, index=None, repo=None, results=None, no_cache=False):
     """The runtime's setting for the local tool server."""
-    return {"type": "local", "command": server_command(root, index, repo, results),
+    return {"type": "local", "command": server_command(root, index, repo, results, no_cache),
             "codemode": False}
 
 
-def entry_is_reviewed(entry, root, index=None, repo=None, results=None):
+def entry_is_reviewed(entry, root, index=None, repo=None, results=None, no_cache=False):
     """True only for exactly the entry `server_entry` gives for these folders."""
     return (
         isinstance(entry, dict)
         and isinstance(entry.get("command"), list)
-        and entry == server_entry(root, index, repo, results)
+        and entry == server_entry(root, index, repo, results, no_cache)
     )

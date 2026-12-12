@@ -34,6 +34,8 @@ def connected(tmp_path, monkeypatch):
         task_model_status=200,
         task_model_reply=None,
         models_status=200,
+        caching_status=404,  # an older server: no caching-settings route
+        caching_reply=None,
     )
 
     class Handler(BaseHTTPRequestHandler):
@@ -79,6 +81,13 @@ def connected(tmp_path, monkeypatch):
                     **(state.task_model_reply or {}),
                 }
                 status = state.task_model_status
+            elif self.path.endswith("/caching-settings"):
+                value = (
+                    {**state.caching_reply, "project_id": self.path.split("/")[-2]}
+                    if state.caching_reply
+                    else {"error": "Not found"}
+                )
+                status = state.caching_status
             elif "/model-alternatives?" in self.path:
                 value = {
                     "project_id": self.path.split("/")[-2],
@@ -286,6 +295,7 @@ def test_signed_in_coding_registers_checks_catalog_and_passes_project_context(
         ("POST", "/api/runtime/projects"),
         ("GET", f"/api/runtime/projects/{project}/models"),
         ("GET", f"/api/runtime/projects/{project}/model-choice?model_id=coder"),
+        ("GET", f"/api/runtime/projects/{project}/caching-settings"),
         ("GET", f"/api/runtime/projects/{project}/prompt-caching?model_id=coder"),
     ]
     native_command, options = runtime[1][0]

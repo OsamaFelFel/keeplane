@@ -165,7 +165,7 @@ class Refused(Exception):
 class Knowledge:
     """The knowledge base folder, opened once, and the index folder it is paired with."""
 
-    def __init__(self, path, index, repo=None, results=None):
+    def __init__(self, path, index, repo=None, results=None, cache_answers=True):
         self.fd = None
         self.tools = None
         self.index = None
@@ -174,7 +174,7 @@ class Knowledge:
         self.listing = []
         if path is None:
             # No knowledge base: only the tools of ``result_tools``.
-            self.start_tools(repo, results)
+            self.start_tools(repo, results, cache_answers)
             self.offered = set(self.tools.names) if self.tools else set()
             return
         # The folder is opened once, here; everything later is below this
@@ -211,12 +211,12 @@ class Knowledge:
             )
             for row in self.extensions.values()
         ]
-        self.start_tools(repo, results)
+        self.start_tools(repo, results, cache_answers)
         self.offered = set(ARGUMENT) | set(self.extensions)
         if self.tools:
             self.offered |= set(self.tools.names)
 
-    def start_tools(self, repo, results):
+    def start_tools(self, repo, results, cache_answers=True):
         """The recall, read and search tools, only when asked for (ADR 034)."""
         if repo is None and results is None:
             return
@@ -224,7 +224,7 @@ class Knowledge:
             from . import result_tools
         else:
             import result_tools
-        self.tools = result_tools.Tools(Refused, repo, results)
+        self.tools = result_tools.Tools(Refused, repo, results, cache_answers)
         self.listing += self.tools.listing()
 
     def close(self):
@@ -554,7 +554,7 @@ def lines(stream):
         yield raw
 
 
-def serve(knowledge, index, source=None, sink=None, repo=None, results=None):
+def serve(knowledge, index, source=None, sink=None, repo=None, results=None, cache_answers=True):
     """Answer requests until the input ends. Returns 0.
 
     As a real process (no ``sink`` given) the JSON-RPC writer gets a private copy
@@ -572,7 +572,7 @@ def serve(knowledge, index, source=None, sink=None, repo=None, results=None):
         os.dup2(2, 1)
         sys.stdout = sys.stderr
     try:
-        server = Knowledge(knowledge, index, repo, results)
+        server = Knowledge(knowledge, index, repo, results, cache_answers)
         try:
             return talk_on(server, source, sink)
         finally:
@@ -622,12 +622,13 @@ def run(args):
     if args.knowledge is None and args.repo is None and args.results is None:
         print("Cannot serve: give --knowledge and --index, or --repo or --results.", file=sys.stderr)
         return 2
-    return main(args.knowledge, args.index, args.repo, args.results)
+    return main(args.knowledge, args.index, args.repo, args.results,
+                not getattr(args, "no_tool_cache", False))
 
 
-def main(knowledge, index, repo=None, results=None):
+def main(knowledge, index, repo=None, results=None, cache_answers=True):
     try:
-        return serve(knowledge, index, repo=repo, results=results)
+        return serve(knowledge, index, repo=repo, results=results, cache_answers=cache_answers)
     except BrokenPipeError:
         return 0
     except (OSError, ValueError) as error:

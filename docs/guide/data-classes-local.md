@@ -90,8 +90,17 @@ change it; the change is recorded in Audit like other class changes.
   unchanged and its requests are not checked for markers.
 
 How it works: [Prompt caching](../architecture/runtime-authorization.md#provider-prompt-caching).
+
 Cases: [prompt caching](../../tests/integration/prompt-caching-cases.md) and
 [the relay and the CLI](../../tests/unit/prompt-caching-cases.md).
+
+### Stored answers in CI
+
+A class also has *Stored answers in CI*, off by default. Only when it is on may a
+CI job keep this class's answers in its own folder and replay them for the exact
+same request on the same code, so a project in a class that leaves it off never
+stores an answer, whatever else allows it. A project with no class is not held
+back. See [caching switches and stored answers](cli-caching.md).
 
 ## Detect personal data in requests
 
