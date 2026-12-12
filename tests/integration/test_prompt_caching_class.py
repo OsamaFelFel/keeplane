@@ -87,11 +87,13 @@ def test_pc_08_a_held_request_follows_the_class_it_is_handled_as(installed):  # 
     assert store.prompt_caching_allowed(installed.project, "Public") is True
 
 
-def project_answer(f, project=None, model="private"):
+def project_answer(f, project=None, model="private", kind=False):
     query = "" if model is None else "?model_id=" + model
+    extra = {"HTTP_KEEPLANE_PROVIDER_KIND": "1"} if kind else {}
     return f.client.get(
         f"/api/runtime/projects/{project or f.project}/prompt-caching{query}",
         HTTP_AUTHORIZATION="Bearer " + f.token,
+        **extra,
     )
 
 
@@ -120,6 +122,37 @@ def test_pc_09b_only_an_anthropic_model_gets_markers(installed, provider):  # no
     assert project_answer(installed).json()["prompt_caching"] is False
     serve_from(installed, "anthropic")
     assert project_answer(installed).json()["prompt_caching"] is True
+
+
+# ADR 034 section 3: the answer names the provider kind of the model's gateway
+# resource, to a CLI that asks; an older CLI's answer keeps its exact shape.
+@pytest.mark.parametrize(
+    "provider,expected",
+    [
+        ("anthropic", "anthropic"),
+        ("openAI", "openai"),
+        ({"custom": {"formats": [{"type": "completions"}]}}, "openai_compatible"),
+        ("custom", "other"),
+        ("somethingNew", "other"),
+        (None, "other"),
+    ],
+)
+def test_pc_09e_the_answer_names_the_provider_kind(installed, provider, expected):  # noqa: F811
+    serve_from(installed, provider)
+    answer = project_answer(installed, kind=True).json()
+    assert answer["provider_kind"] == expected
+    assert answer["prompt_caching"] is (expected == "anthropic")
+    # A CLI that doesn't ask gets the answer it always got.
+    assert set(project_answer(installed).json()) == {
+        "project_id",
+        "model_id",
+        "prompt_caching",
+    }
+
+
+def test_pc_09f_an_unknown_model_is_kind_other(installed):  # noqa: F811
+    answer = project_answer(installed, model="nothing", kind=True).json()
+    assert (answer["provider_kind"], answer["prompt_caching"]) == ("other", False)
 
 
 def test_pc_09c_an_unknown_model_gets_none_and_the_model_is_required(installed):  # noqa: F811

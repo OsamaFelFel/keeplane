@@ -32,6 +32,7 @@ if __package__:
         model_choice,
         models,
         prompt_caching,
+        prompt_caching_answer,
         request,
     )
 else:
@@ -58,6 +59,7 @@ else:
         model_choice,
         models,
         prompt_caching,
+        prompt_caching_answer,
         request,
     )
 
@@ -273,6 +275,21 @@ def turn_prompt_caching(issuer, project_id, model, credential):
         raise
     except (ConnectionError, Unreachable, KeeplaneUnavailable):
         return False
+
+
+def turn_cache_adapter(issuer, project_id, model, credential):
+    """``(markers, provider kind)`` for this turn's model (ADR 034 section 3).
+
+    The same question as ``turn_prompt_caching``, which also says the kind. An
+    older server, or any answer the CLI can't use, means no markers and the kind
+    ``other``: all input counted as new, nothing added to requests.
+    """
+    try:
+        return prompt_caching_answer(issuer, project_id, model, credential)
+    except SignInExpired:
+        raise
+    except (ConnectionError, Unreachable, KeeplaneUnavailable):
+        return False, "other"
 
 
 def chosen_model(issuer, project_id, model, credential, notify, *, switched=False):
@@ -707,8 +724,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                      credential.access_token, report)
                 if model not in allowed:
                     raise ConnectionError(NOT_ALLOWED)
-            cache = turn_prompt_caching(credential.issuer, project_id, model,
-                                        credential.access_token)
+            cache, kind = turn_cache_adapter(credential.issuer, project_id, model,
+                                             credential.access_token)
         except SignInExpired:
             raise
         except (Unreachable, KeeplaneUnavailable) as error:
@@ -722,7 +739,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
                 timeout, cancelled=cancelled, instructions=instructions,
-                prompt_cache=cache,
+                prompt_cache=cache, provider_kind=kind,
                 state_dir=state_dir, session=session,
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},

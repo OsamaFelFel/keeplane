@@ -158,7 +158,8 @@ def test_pc_33_system_and_the_last_two_messages_get_one_breakpoint_each():
     assert data["messages"][0]["content"] == [
         {"type": "text", "text": "You help.", "prompt_cache_breakpoint": MARK}
     ]
-    assert data["messages"][1]["content"] == "one"  # unmarked stays a string
+    # Unmarked is a one-part list too, so a message looks the same in every step.
+    assert data["messages"][1]["content"] == [{"type": "text", "text": "one"}]
     assert data["model"] == "m"
 
 
@@ -365,10 +366,10 @@ def test_pc_45_keeplane_code_asks_the_server_and_the_relay_follows(
 
     def ask_server(issuer, project_id, model, credential):
         asked.append((project_id, model))
-        return answer
+        return answer, "anthropic" if answer else "other"
 
     if answer is not None:  # None: the stand-in server has no such route
-        monkeypatch.setattr(keeplane.coding, "prompt_caching", ask_server)
+        monkeypatch.setattr(keeplane.coding, "prompt_caching_answer", ask_server)
     Gateway.seen.clear()
     assert coding.code() == 0
     bodies = [json.loads(row["body"]) for row in Gateway.seen]

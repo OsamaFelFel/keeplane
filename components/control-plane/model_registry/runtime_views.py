@@ -61,6 +61,27 @@ def project_models(request, project_id):
     )
 
 
+PROVIDER_KIND_HEADER = "Keeplane-Provider-Kind"
+CUSTOM_COMPLETIONS = {"custom": {"formats": [{"type": "completions"}]}}
+
+
+def provider_kind(value):
+    """The kind of provider a gateway resource's ``provider`` names (ADR 034 section 3).
+
+    ``anthropic`` and ``openai`` for the two cloud providers, ``openai_compatible``
+    for a custom model served through an OpenAI-compatible completions route,
+    and ``other`` for anything else.
+    """
+    provider = value.get("provider") if isinstance(value, dict) else None
+    if provider == "anthropic":
+        return "anthropic"
+    if provider == "openAI":
+        return "openai"
+    if isinstance(provider, dict) and set(provider) == {"custom"}:
+        return "openai_compatible"
+    return "other"
+
+
 @never_cache
 @runtime_bearer_only
 @api_view(["GET"])
@@ -73,6 +94,11 @@ def project_prompt_caching(request, project_id):
     passes the markers on to other providers unchanged, and a strict
     OpenAI-compatible server may refuse them) and the project's data class
     allows caching. The gateway's entry check enforces the class rule too.
+
+    The answer also says the model's ``provider_kind`` (ADR 034 section 3), but
+    only to a CLI that asks with the ``Keeplane-Provider-Kind: 1`` header: an
+    older CLI refuses an answer with a field it doesn't know, and would then
+    turn caching off.
     """
     model_id = request.query_params.get("model_id", "")
     if (
@@ -95,13 +121,16 @@ def project_prompt_caching(request, project_id):
             return gateway_unreachable()
         rows = registry_rows(registry, "resources")
         value = next((row.get("value") for row in rows if row["id"] == model_id), None)
-        anthropic = isinstance(value, dict) and value.get("provider") == "anthropic"
-        allowed = anthropic and DATA_CLASSES.prompt_caching_allowed(project_id)
+        kind = provider_kind(value)
+        allowed = kind == "anthropic" and DATA_CLASSES.prompt_caching_allowed(
+            project_id
+        )
     except (ModelPolicyUnavailable, StorageUnavailable):
         return Response({"error": "Prompt caching setting is unavailable"}, status=503)
-    return Response(
-        {"project_id": project_id, "model_id": model_id, "prompt_caching": allowed}
-    )
+    answer = {"project_id": project_id, "model_id": model_id, "prompt_caching": allowed}
+    if request.headers.get(PROVIDER_KIND_HEADER) == "1":
+        answer["provider_kind"] = kind
+    return Response(answer)
 
 
 @never_cache

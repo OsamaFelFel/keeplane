@@ -800,7 +800,14 @@ ephemeral `cache_control`. So:
    400, so they get none; an unknown model gets none. `keeplane code` calls it
    once per turn with the model it uses; an older server, or any answer that is
    not exactly true for that project and model, means off. It is a separate
-   route, so an older CLI's strict model catalog answer is not changed.
+   route, so an older CLI's strict model catalog answer is not changed. With the
+   header `Keeplane-Provider-Kind: 1` (the current CLI sends it) the answer also
+   has `provider_kind` (ADR 034 section 3), taken from the provider of the model's
+   gateway resource: `anthropic`, `openai`, `openai_compatible` (a custom model
+   served through an OpenAI-compatible completions route) or `other`. Without the
+   header the answer has exactly the fields above, since an older CLI refuses
+   an answer with a field it doesn't know. An older server, a missing value or
+   one the CLI doesn't know means `other`.
 2. When it is true, the CLI's usage relay adds up to three breakpoints to
    chat-completions requests (`with_breakpoints` in `usage_relay.py`): on the
    last system message, the last message, and the last user or assistant
@@ -820,3 +827,34 @@ ephemeral `cache_control`. So:
 
 The setting covers only the markers Keeplane adds. OpenAI caches long prompts
 by itself, with no markers, and this does not affect that.
+
+### An adapter per provider kind
+
+The relay does what the kind of provider takes (ADR 034 section 3):
+
+| Kind | Request | Answer's cache counts |
+| --- | --- | --- |
+| `anthropic` | breakpoints, when the class allows | cache read and write |
+| `openai` | unchanged | `prompt_tokens_details.cached_tokens` |
+| `openai_compatible` | unchanged, plus the header `x-keeplane-session` | `cached_tokens` when reported |
+| `other` (and an older server) | unchanged | tried both ways |
+
+`x-keeplane-session` is the first 32 hex characters of the SHA-256 of a random
+id made for the turn. It is sent only for `openai_compatible` and never carries
+user data; a header of that name from the runtime is dropped.
+
+Each request is counted as one of: *cache reported* (the answer had a cache count,
+even 0), *cache not reported* (it had token counts and no cache field:
+`requests_cache_unreported`; all its input counts as new input) or *no usage*
+(`requests_without_usage`). `requests_without_kinds` keeps its meaning: counts
+whose parts were larger than the whole.
+
+### A stable start
+
+Within one turn the request's start (the system prompt, the tool definitions and
+the first user message) is the same bytes in every step, breakpoints aside.
+Keeplane's own text (the knowledge note, repository instructions) goes into the
+system prompt and is fixed for the turn; nothing is added before the first user
+message that changes between steps. The relay turns every message's text into a
+one-part list when it adds breakpoints, so that a message marked in one step and
+not in the next doesn't change its form.

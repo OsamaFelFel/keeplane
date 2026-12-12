@@ -664,3 +664,77 @@ def test_du_c14_existing_totals_have_no_timed_out_turns_after_the_upgrade(usage)
         assert list(rows) == [("earlier", 900, 0), ("older-copy", 5, 0)]
     finally:
         MigrationExecutor(connection).migrate(latest)
+
+
+# DU-C15 (ADR 034) A period whose cache reads have no cache rate in the price list
+# is priced at the input rate and flagged "not priced"; only for a CLI that asks.
+def test_du_c15_cache_reads_with_no_cache_rate_are_flagged_not_priced(priced):  # noqa: F811
+    add_cloud(priced, "no-rate", "openai", "test-gpt")
+    add_cloud(priced, "with-rate", "anthropic", "test-claude")
+    for model in ("no-rate", "with-rate"):
+        used(priced, model, 1000, 10, read=400, at=NOW + timedelta(minutes=5))
+    priced.clock.now = NOW + timedelta(minutes=30)
+    response = get(priced, kinds=True, cache_reports=True)
+    found = {item["model"]: item for item in response.json()["models"]}
+    flags = {name: found[name]["today"]["cache_read_not_priced"] for name in found}
+    assert flags == {"no-rate": True, "with-rate": False}
+    # The cost still counts the reads, at the input rate (3 per million).
+    assert found["no-rate"]["today"]["estimated_cost"] == "0.003150"
+    older = get(priced, kinds=True).json()["models"][0]["today"]
+    assert "cache_read_not_priced" not in older
+    assert "requests_cache_unreported" not in older
+
+
+# DU-C16 (ADR 034) The migration adds the not-reported count as null on rows that
+# already exist ("not recorded"); a report that carries it counts from then on.
+@pytest.mark.django_db(transaction=True)
+def test_du_c16_old_rows_are_not_recorded_after_the_upgrade(priced):  # noqa: F811
+    before = [("usage", "0003_timed_out_turns")]
+    after = [("usage", "0004_cache_unreported")]
+    executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate(before)
+        old_model = executor.loader.project_state(before).apps.get_model(
+            "usage", "UsageTotal"
+        )
+        old_model.objects.create(
+            user_id=priced.developer.id,
+            model_id="earlier",
+            hour=NOW.replace(minute=0),
+            input_tokens=900,
+            requests=3,
+        )
+        upgraded = MigrationExecutor(connection)
+        upgraded.migrate(after)
+        new_model = upgraded.loader.project_state(after).apps.get_model(
+            "usage", "UsageTotal"
+        )
+        # An app copy from before the upgrade can still save a total.
+        old_model.objects.create(
+            user_id=priced.developer.id,
+            model_id="older-copy",
+            hour=NOW.replace(minute=0),
+            input_tokens=5,
+        )
+        rows = new_model.objects.values_list(
+            "model_id", "input_tokens", "requests_cache_unreported"
+        ).order_by("model_id")
+        assert list(rows) == [("earlier", 900, None), ("older-copy", 5, None)]
+    finally:
+        MigrationExecutor(connection).migrate(latest)
+
+
+def test_du_c17_the_count_reads_null_until_a_report_has_it(usage):  # noqa: F811
+    from tests.integration.test_developer_usage import post, report
+
+    assert post(usage, report()).status_code == 204  # an older CLI's report
+    today = get(usage, cache_reports=True).json()["models"][0]["today"]
+    assert today["requests_cache_unreported"] is None
+    body = report(requests_cache_unreported=2)
+    assert post(usage, body).status_code == 204
+    assert post(usage, body).status_code == 204
+    today = get(usage, cache_reports=True).json()["models"][0]["today"]
+    assert today["requests_cache_unreported"] == 4
+    # The older CLI's answer never has the field.
+    assert "requests_cache_unreported" not in get(usage).json()["models"][0]["today"]
