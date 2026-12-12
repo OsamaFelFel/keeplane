@@ -58,6 +58,11 @@ try:
 except ImportError:  # run as a script, or copied next to its neighbours
     import substitution
 
+try:
+    from . import result_cache
+except ImportError:  # run as a script, or copied next to its neighbours
+    import result_cache
+
 ANSWER_LIMIT = 15
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 # A new, harmless remote so every case folder is one Keeplane project.
@@ -111,6 +116,20 @@ EXPECTED_INPUT_TOKENS = {
 CACHE_READ_SHARE = Decimal("0.85")  # read again, at the row's cache read rate
 CACHE_WRITE_SHARE = Decimal("0.10")  # stored for reuse, at the cache write rate
 NEW_INPUT_SHARE = Decimal("0.05")  # new input, at the new input rate
+# ADR 034 section 11: the run without the knowledge base alone. The expected cost
+# is rebased on workflow run 48822882056's measured real cost without it: $3.37 for
+# its 20 cases (trimming and the result cache are expected to lower it).
+EXPECTED_WITHOUT_ONLY_PER_CASE = Decimal("3.37") / 20
+ON_OFF = ("off", "on")
+SANDBOX = "uid 65534, loopback only"
+# The relay and the tool server that trimming and the result cache add to a turn.
+RELAY_FILES = (
+    "usage_relay.py",
+    "result_trim.py",
+    "result_tools.py",
+    "result_cache.py",
+    "repo_files.py",
+)
 CASE_COUNT = 20
 MAX_TOTAL = Decimal(25)  # the owner's limit; raising it is the owner's call
 REQUIREMENT_LIMIT = 2_000  # characters, cut at a sentence end
@@ -872,6 +891,58 @@ def kill_user(uid=UNPRIVILEGED, seconds=15):
         time.sleep(0.05)
 
 
+def check_switches(trimming, result_cache_switch, condition="both", reuse_baseline=False):
+    """Refuse a combination of the measurement switches the CLI can't express.
+
+    The CLI keeps one switch for trimming and the tool-result cache (`--no-trim`
+    turns both off): old output is trimmed only when the full text can be recalled
+    from the cache. So the two inputs are both on or both off.
+    """
+    if trimming not in ON_OFF or result_cache_switch not in ON_OFF:
+        raise BacktestError("Trimming and the result cache are each on or off.")
+    if trimming != result_cache_switch:
+        raise BacktestError(
+            "Trimming and the result cache go together in the CLI (trimmed output "
+            "is recalled from the cache): set both on or both off."
+        )
+    if condition not in ("both", "without"):
+        raise BacktestError("The conditions input is both or without.")
+    if condition == "without" and reuse_baseline:
+        raise BacktestError(
+            "conditions without runs no condition with the knowledge base, so "
+            "baseline_run has nothing to reuse it for: leave one of them out."
+        )
+
+
+def tool_stats_of(folder):
+    """The recalls and cache hits and misses a case's tool server counted.
+
+    The file is written in a folder the model's user owns, so only whole numbers
+    are kept, as three totals: no name from the file reaches the report.
+    """
+    folder = Path(folder)
+    zero = {"recalls": 0, "cache_hits": 0, "cache_misses": 0}
+    if folder.is_symlink() or not folder.is_dir():
+        return zero
+    try:
+        counts = result_cache.read_stats(folder)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return zero
+
+    def total(value):
+        if isinstance(value, dict):
+            value = sum(
+                v for v in value.values() if isinstance(v, int) and not isinstance(v, bool)
+            )
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    return {
+        "recalls": total(counts.get("recalls")),
+        "cache_hits": total(counts.get("cache_hits")),
+        "cache_misses": total(counts.get("cache_misses")),
+    }
+
+
 @contextlib.contextmanager
 def scratch_folder(prefix):
     """A temporary folder; failing to remove it is logged, never raised."""
@@ -1189,12 +1260,17 @@ class Runner:
             # ADR 034 section 5: each case keeps its own tool-result cache, beside the
             # checkout (never inside it), private to the user the CLI runs as, and
             # removed with the scratch folder.
+            # With the switch off (the default) there is no cache folder, and the CLI is
+            # told not to trim: it trims unless told not to.
+            case_env = dict(self.env)
+            case_env.pop("KEEPLANE_RESULT_CACHE", None)  # never one shared by every case
             results = scratch / "results"
-            results.mkdir(mode=0o700)
-            os.chmod(results, 0o700)
-            if self.drop:
-                os.chown(results, UNPRIVILEGED, UNPRIVILEGED)
-            case_env = {**self.env, "KEEPLANE_RESULT_CACHE": str(results)}
+            if options.result_cache == "on":
+                results.mkdir(mode=0o700)
+                os.chmod(results, 0o700)
+                if self.drop:
+                    os.chown(results, UNPRIVILEGED, UNPRIVILEGED)
+                case_env["KEEPLANE_RESULT_CACHE"] = str(results)
             try:
                 before = self.read_usage(work)
             except UsageUnavailable:
@@ -1208,6 +1284,8 @@ class Runner:
                 str(options.timeout),
                 *self.profile,
             ]
+            if options.trimming != "on":
+                command.append("--no-trim")
             if condition == "with":
                 command += ["--knowledge", str(self.knowledge)]
                 command += ["--index", str(self.index)]
@@ -1224,6 +1302,8 @@ class Runner:
                 after = None
             if self.drop:
                 kill_user()
+            if options.result_cache == "on":
+                record["tool_stats"] = tool_stats_of(results)
         delta = usage_delta(before, after)
         self.add_tokens(record, delta)
         record["models"] = sorted(delta) if delta else []
@@ -1376,6 +1456,7 @@ def run_backtest(options):
             "(it kills every process of uid 65534), or --keep-privileges to run "
             "everything as root for a rehearsal."
         )
+    check_switches(options.trimming, options.result_cache)
     conditions = CONDITIONS if options.condition == "both" else (options.condition,)
     if "with" in conditions and not (options.knowledge and options.index):
         raise BacktestError(
@@ -1422,6 +1503,8 @@ def run_backtest(options):
         "max_cost": str(options.max_cost),
         "expected_cost": str(expected),
         "timeout": options.timeout,
+        "trimming": options.trimming,
+        "result_cache": options.result_cache,
         "stopped": None,
         "runs": [],
         "cases": [
@@ -2048,15 +2131,24 @@ def expected_cost(prices, model, cases, condition):
     return per_token * EXPECTED_INPUT_TOKENS[condition] * cases / PER_MILLION
 
 
-def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
+def plan_budget(
+    total, reuse_baseline, prices, model, cases=CASE_COUNT, condition="both"
+):
     """Split one spending limit over the jobs that spend, and state the expected cost.
 
     The knowledge base build gets a fixed reserve; the with job and the
     without job split the rest equally (each half rounded down to the cent, so
     the shares never add up to more than the limit). When the baseline is
     reused the with job gets the whole remainder, and its expected cost is the
-    measured real cost of the run it follows.
+    measured real cost of the run it follows. With ``condition`` "without" there
+    is no build and no with job: the one job gets the whole limit, and its expected
+    cost is the measured real cost per case of run 48822882056's without job.
     """
+    if condition not in ("both", "without"):
+        raise BacktestError("The conditions input is both or without.")
+    without_only = condition == "without"
+    if without_only and reuse_baseline:
+        check_switches("off", "off", condition, reuse_baseline)
     try:
         total = Decimal(str(total))
     except ArithmeticError:
@@ -2067,23 +2159,30 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
         raise BacktestError(
             f"The spending limit is at most {dollars(MAX_TOTAL)}; raising it is the owner's call."
         )
-    if total <= BUILD_RESERVE:
+    reserve = Decimal("0.00") if without_only else BUILD_RESERVE
+    if not without_only and total <= BUILD_RESERVE:
         raise BacktestError(
             f"The spending limit must be more than the {dollars(BUILD_RESERVE)} "
             "kept for building the knowledge base."
         )
     prices.require_cache_rates(model)
-    conditions = ["with"] if reuse_baseline else ["with", "without"]
-    # Reused: the one job that spends gets the whole remainder; otherwise two split it.
-    jobs = 1 if reuse_baseline else 2
+    conditions = (
+        ["without"]
+        if without_only
+        else ["with"] if reuse_baseline else ["with", "without"]
+    )
+    # One job that spends gets the whole remainder; two split it.
+    jobs = 2 if conditions == ["with", "without"] else 1
     share = (
-        ((total - BUILD_RESERVE) / jobs / SHARE_STEP).to_integral_value(
+        ((total - reserve) / jobs / SHARE_STEP).to_integral_value(
             rounding=ROUND_DOWN
         )
         * SHARE_STEP
     ).quantize(Decimal("0.01"))
     per_condition = {c: expected_cost(prices, model, cases, c) for c in conditions}
-    if reuse_baseline:
+    if without_only:
+        per_condition["without"] = EXPECTED_WITHOUT_ONLY_PER_CASE * cases
+    elif reuse_baseline:
         per_condition["with"] = EXPECTED_REUSED_WITH_PER_CASE * cases
     for condition, cost in per_condition.items():
         if cost > share:
@@ -2091,10 +2190,10 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
                 f"The {condition} job is expected to cost about {dollars(cost)} but "
                 f"its share of the limit is {dollars(share)}; the run could not finish."
             )
-    expected = sum(per_condition.values()) + BUILD_RESERVE
+    expected = sum(per_condition.values()) + reserve
     return {
         "limit": str(total),
-        "build_reserve": str(BUILD_RESERVE),
+        "build_reserve": str(reserve),
         "job_share": str(share),
         "conditions": conditions,
         "expected_cost": str(expected.quantize(Decimal("0.01"))),
@@ -2107,12 +2206,16 @@ def plan_budget(total, reuse_baseline, prices, model, cases=CASE_COUNT):
 def run_plan(options):
     if options.max_total_usd is None or not options.model:
         raise BacktestError("--plan needs --max-total-usd and --model.")
+    check_switches(
+        options.trimming, options.result_cache, options.condition, options.reuse_baseline
+    )
     plan = plan_budget(
         options.max_total_usd,
         options.reuse_baseline,
         Prices(options.price_list),
         options.model,
         options.case_count,
+        options.condition,
     )
     return json.dumps(plan)
 
@@ -2136,6 +2239,18 @@ def settings_hash(cli_dir=None):
     return digest.hexdigest()
 
 
+def relay_hash(cli_dir=None):
+    """A hash of the code of the relay and the tool server (trimming, the cache)."""
+    cli_dir = Path(cli_dir or Path(__file__).resolve().parent)
+    digest = hashlib.sha256()
+    for name in RELAY_FILES:
+        try:
+            digest.update(name.encode() + b"\0" + (cli_dir / name).read_bytes())
+        except OSError:
+            raise BacktestError(f"Could not read {name} for the relay hash.") from None
+    return digest.hexdigest()
+
+
 def prompt_hash(rule=None):
     return hashlib.sha256(prompt_for("{requirement}", rule).encode()).hexdigest()
 
@@ -2152,6 +2267,10 @@ def baseline_key(options, models, timeout=None):
         "runtime_version": options.runtime_version,
         "runtime_sha256": options.runtime_sha256,
         "runtime_settings_sha256": settings_hash(),
+        "relay_sha256": relay_hash(),
+        "sandbox": SANDBOX,
+        "trimming": options.trimming,
+        "result_cache": options.result_cache,
         "per_case_timeout": options.timeout if timeout is None else timeout,
         "answer_limit": ANSWER_LIMIT,
         "harness_commit": options.harness_commit,
@@ -2455,6 +2574,175 @@ def check_build_cost(options):
     return f"The build cost {dollars(cost)} of its {dollars(reserve)} reserve."
 
 
+# ------------------------------------------------- comparison with a kept run
+
+NOT_RECORDED = "not recorded"
+COMPARED_FIELDS = (
+    ("Model", "model"),
+    ("Cases hash", "cases_sha256"),
+    ("Cutoff", "cutoff"),
+    ("Sandbox", "sandbox"),
+    ("Runtime version", "runtime_version"),
+    ("Runtime settings", "runtime_settings_sha256"),
+    ("Relay and tool server", "relay_sha256"),
+    ("Prompt", "prompt_sha256"),
+    ("Per-case limit (s)", "per_case_timeout"),
+    ("Trimming", "trimming"),
+    ("Result cache", "result_cache"),
+)
+
+
+def cell(value, width=40):
+    """A value from a results file made safe for a Markdown table cell."""
+    if value is None:
+        return NOT_RECORDED
+    text = html.escape(" ".join(str(value).split()), quote=False)
+    text = text.replace("|", "/").replace("@", "@" + ZERO_WIDTH_SPACE)
+    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", text):
+        text = text[:12]
+    return text[:width] or NOT_RECORDED
+
+
+def key_fields(document, key):
+    """The comparable fields of one run: its key, and what its results also say."""
+    fields = dict(key or {})
+    for name in ("model", "cases_sha256", "trimming", "result_cache"):
+        if fields.get(name) is None and document.get(name) is not None:
+            fields[name] = document[name]
+    if fields.get("cutoff") is None:
+        fields["cutoff"] = document.get("cutoff_commit")
+    if fields.get("per_case_timeout") is None:
+        fields["per_case_timeout"] = document.get("timeout")
+    return fields
+
+
+def stat_total(runs, name):
+    """A number a case record holds, added up; None unless every case recorded it."""
+    values = [r.get(name) for r in runs]
+    if runs and all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+        return sum(values)
+    return None
+
+
+def tool_stat(runs, name):
+    known = [
+        r["tool_stats"][name]
+        for r in runs
+        if isinstance(r.get("tool_stats"), dict)
+        and isinstance(r["tool_stats"].get(name), int)
+    ]
+    return sum(known) if known and len(known) == len(runs) else None
+
+
+def number_cell(value):
+    return NOT_RECORDED if value is None else format(value, ",")
+
+
+def comparison_section(this, this_key, kept, kept_key, kept_run):
+    """The Markdown section that compares this run's without condition with a kept run's.
+
+    Report only: nothing here reuses a result or skips a paid job. A field a run did
+    not record is shown as not recorded, never as matching.
+    """
+    mine = [r for r in this.get("runs", []) if r.get("condition") == "without"]
+    theirs = [r for r in kept.get("runs", []) if r.get("condition") == "without"]
+    a, b = key_fields(this, this_key), key_fields(kept, kept_key)
+    lines = [
+        f"## Comparison with run {cell(kept_run)} without the knowledge base",
+        "",
+        "Report only: the kept run's results are not reused, and every case of this run was paid for.",
+        "",
+        "### Key fields",
+        "",
+        "| Field | This run | Kept run | Result |",
+        "| --- | --- | --- | --- |",
+    ]
+    for label, name in COMPARED_FIELDS:
+        x, y = a.get(name), b.get(name)
+        if x is None or y is None:
+            result = NOT_RECORDED
+        elif x == y:
+            result = "matches"
+        else:
+            result = f"differs ({cell(x, 24)} vs {cell(y, 24)})"
+        lines.append(f"| {label} | {cell(x)} | {cell(y)} | {result} |")
+    lines += ["", "### Cost by kind, F1 and timeouts", ""]
+    lines += [
+        "| | This run | Kept run |",
+        "| --- | ---: | ---: |",
+    ]
+    for key, label, field in (*KINDS, ("output", "Output", "output_tokens")):
+        row = [f"{label} tokens / cost"]
+        for runs in (mine, theirs):
+            tokens, partial = sum_known(runs, field)
+            costs = [Decimal(r["cost_parts"][key]) for r in runs if r.get("cost_parts")]
+            row.append(
+                f"{tokens_text(tokens)} / "
+                f"{cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(runs))}"
+            )
+        lines.append("| " + " | ".join(row) + " |")
+    row = ["Real cost"]
+    for runs in (mine, theirs):
+        costs = [Decimal(r["cost_usd"]) for r in runs if r.get("cost_usd")]
+        row.append(cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(runs)))
+    lines.append("| " + " | ".join(row) + " |")
+    lines.append(
+        "| Mean F1 | "
+        + " | ".join(f"{mean(r['f1'] for r in runs):.3f}" if runs else "n/a" for runs in (mine, theirs))
+        + " |"
+    )
+    lines.append(
+        "| Timeouts | "
+        + " | ".join(str(sum(1 for r in runs if r.get("timed_out"))) for runs in (mine, theirs))
+        + " |"
+    )
+    for label, name in (("Requests", "requests"), ("Trimmed characters", "trimmed_chars")):
+        lines.append(
+            f"| {label} | "
+            + " | ".join(number_cell(stat_total(runs, name)) for runs in (mine, theirs))
+            + " |"
+        )
+    for label, name in (("Recalls", "recalls"), ("Result cache hits", "cache_hits"), ("Result cache misses", "cache_misses")):
+        lines.append(
+            f"| {label} | "
+            + " | ".join(number_cell(tool_stat(runs, name)) for runs in (mine, theirs))
+            + " |"
+        )
+    before = {r["pr"]: r for r in theirs}
+    after = {r["pr"]: r for r in mine}
+    lines += [
+        "",
+        "### F1 per case",
+        "",
+        "| PR | This run | Kept run | Change |",
+        "| ---: | ---: | ---: | ---: |",
+    ]
+    for pr in sorted(set(before) | set(after), reverse=True):
+        x, y = after.get(pr), before.get(pr)
+        change = f"{x['f1'] - y['f1']:+.2f}" if x and y else "not in both"
+        mine_f1 = "not run" if x is None else format(x["f1"], ".2f")
+        kept_f1 = "not run" if y is None else format(y["f1"], ".2f")
+        lines.append(f"| #{int(pr)} | {mine_f1} | {kept_f1} | {change} |")
+    lines.append("")
+    return lines
+
+
+def read_kept_for_comparison(folder):
+    """``(results, key)`` of a downloaded kept run; the key may be missing."""
+    folder = Path(folder)
+    try:
+        results = json.loads((folder / "results.json").read_text())
+    except (OSError, ValueError):
+        raise BacktestError("The kept run for the comparison has no readable results.") from None
+    if not isinstance(results, dict) or not isinstance(results.get("runs"), list):
+        raise BacktestError("The kept run for the comparison has no readable results.")
+    try:
+        key = json.loads((folder / "baseline-key.json").read_text()).get("key")
+    except (OSError, ValueError, AttributeError):
+        key = None
+    return results, key if isinstance(key, dict) else None
+
+
 def earlier_runs(files, cases_sha256, this_run):
     """Run IDs of earlier key files for the same cases, oldest first."""
     found = set()
@@ -2491,6 +2779,21 @@ def run_report(options):
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(merged, indent=2) + "\n")
     text = build_report(documents, options.baseline_run, earlier)
+    if options.compare_dir:
+        if not options.compare_run or not str(options.compare_run).isdigit():
+            raise BacktestError("compare_run is a run ID: digits only.")
+        if "without" not in merged.get("conditions", []):
+            raise BacktestError("This run has no condition without the knowledge base to compare.")
+        kept, kept_key = read_kept_for_comparison(options.compare_dir)
+        this_key = None
+        if options.this_key:
+            try:
+                this_key = json.loads(Path(options.this_key).read_text()).get("key")
+            except (OSError, ValueError, AttributeError):
+                this_key = None
+        text += "\n" + "\n".join(
+            comparison_section(merged, this_key, kept, kept_key, options.compare_run)
+        )
     (out / "report.md").write_text(text)
     return text
 
@@ -2546,6 +2849,34 @@ def add_arguments(parser):
         type=Decimal,
         help="This job's share of the spending limit in US dollars (at most 25); "
         "it stops before a case that could pass it",
+    )
+    parser.add_argument(
+        "--trimming",
+        choices=ON_OFF,
+        default="off",
+        help="Trim old tool output (off passes --no-trim to every case)",
+    )
+    parser.add_argument(
+        "--result-cache",
+        choices=ON_OFF,
+        default="off",
+        help="Give each case its own tool-result cache beside its checkout "
+        "(the CLI ties it to trimming: both on or both off)",
+    )
+    parser.add_argument(
+        "--compare-dir",
+        type=Path,
+        metavar="DIR",
+        help="--report: a kept run's downloaded artifact (results.json, baseline-key.json)",
+    )
+    parser.add_argument(
+        "--compare-run", help="--report: the ID of the kept run in --compare-dir"
+    )
+    parser.add_argument(
+        "--this-key",
+        type=Path,
+        metavar="FILE",
+        help="--report: this run's key of the condition without (for the comparison)",
     )
     parser.add_argument("--plan", action="store_true", help="Print the budget as JSON")
     parser.add_argument(
@@ -2624,6 +2955,11 @@ DEFAULTS = {
     "knowledge": None,
     "index": None,
     "plan": False,
+    "trimming": "off",
+    "result_cache": "off",
+    "compare_dir": None,
+    "compare_run": None,
+    "this_key": None,
     "max_total_usd": None,
     "reuse_baseline": False,
     "case_count": CASE_COUNT,

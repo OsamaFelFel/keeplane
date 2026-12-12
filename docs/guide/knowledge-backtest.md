@@ -120,7 +120,46 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `model` | `claude-haiku-4-5` | The model that writes the overview and is scored |
 | `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
-| `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused |
+| `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without) |
+| `trimming` | `off` | `on` trims old tool output in every case; `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
+| `result_cache` | `off` | `on` gives every case its own tool-result cache; `off` gives none |
+| `conditions` | `both` | `without` runs only the condition without the knowledge base: no build, no with job, and the whole limit goes to the one job |
+| `compare_run` | empty | The ID of a kept earlier run whose result without the knowledge base the report is compared with (report only) |
+
+**Measuring trimming and the result cache** (ADR 034 section 11). `trimming` and
+`result_cache` are both on or both off: the CLI keeps one switch for them
+(`--no-trim`), because old output is trimmed only when its full text can be
+recalled from the cache, so a mix is refused by the plan job before anything is
+paid for. With `result_cache` on, each case gets its own cache folder beside its
+repo checkout (mode 0700, owned by the unprivileged user, removed with the case),
+never inside the checkout and never shared between cases. With it off no cache
+folder is given and none is inherited. The run's results and key record both
+switches, the conditions and a hash of the relay and tool-server code, so a later
+`baseline_run` refuses a kept run made with other switches or another relay. The
+per-case record also keeps the totals of recalls and result cache hits and misses
+the tool server counted (whole numbers only; the file is written by the model's
+user, so nothing else is read from it).
+
+With `conditions` without, the plan has no build reserve and the one job has the
+whole limit. Its expected cost is rebased on run 48822882056's measured real
+cost without the knowledge base ($3.37 for 20 cases, about $0.1685 a case); trimming and
+the cache are expected to lower it. The key of the run is uploaded as
+`backtest-key-<run id>` from that job, so the run is listed among the earlier paid
+runs.
+
+**The comparison.** With `compare_run` set, the report job checks through the API
+that the run is this workflow, started by hand, in this repo, downloads its
+`backtest-without-<id>` artifact and adds a section to the report. It never
+reuses a result and never skips a paid job. The section has a table of key fields
+(model, cases hash, cutoff, sandbox, runtime version, runtime settings, relay and
+tool server, prompt, per-case limit, trimming, result cache), each `matches`,
+`differs (a vs b)` or `not recorded` (a run made before a field was kept never
+shows as matching); then, for both runs, cost and tokens by kind (new input, cache
+write, cache read, output), the real cost, mean F1, timeouts, requests, trimmed
+characters, recalls and result cache hits (`not recorded` where a run has no such
+count: the trimmed characters and requests are not recorded by the backtest yet),
+and a table of F1 per case with the change, joined on the pull request number.
+The cases hash may honestly differ if a pull request's text was edited since.
 
 **Cost.** The plan job prints the expected cost and the limit before anything
 is paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one

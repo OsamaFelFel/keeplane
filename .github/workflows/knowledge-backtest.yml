@@ -15,6 +15,14 @@ name: Knowledge base backtest
 # knowledge base and the job without it; when baseline_run reuses a kept run without
 # it, the job with the knowledge base gets the whole remainder. The run without the
 # knowledge base is kept for 90 days; give its run ID as baseline_run to reuse it.
+#
+# Measuring a change to the relay (ADR 034 section 11): trimming and result_cache
+# turn old-output trimming and the per-case tool-result cache on (both off by
+# default, so a run without them behaves as before; the CLI ties the two together,
+# so they are both on or both off), conditions "without" runs only the condition
+# without the knowledge base (no build, no with job, the whole limit to one job),
+# and compare_run adds a report-only comparison with a kept run's result without the
+# knowledge base. Nothing is reused from compare_run and no paid job is skipped.
 
 on:
   workflow_dispatch:
@@ -25,7 +33,7 @@ on:
         default: claude-haiku-4-5
         type: string
       max_total_usd:
-        description: Spending limit in US dollars for the whole run (at most 25; the build gets 0.50 and the rest is split equally between the with and without jobs, or all goes to the with job when baseline_run reuses a kept run; a job stops at once when it can no longer finish inside its share)
+        description: Spending limit in US dollars for the whole run (at most 25; the build gets 0.50 and the rest is split equally between the with and without jobs, or all goes to the with job when baseline_run reuses a kept run, or all to the without job with conditions without, which has no build; a job stops at once when it can no longer finish inside its share)
         required: false
         default: "25"
         type: string
@@ -35,7 +43,36 @@ on:
         default: 46d3716f09850139544a80c5a809d28d825c5570
         type: string
       baseline_run:
-        description: Optional ID of an earlier run whose kept result without the knowledge base is reused (skips the without job)
+        description: Optional ID of an earlier run whose kept result without the knowledge base is reused (skips the without job; not with conditions without)
+        required: false
+        default: ""
+        type: string
+      trimming:
+        description: Trim old tool output in every case (off keeps the run as it was; the CLI ties trimming to the result cache, so set both on or both off)
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - "off"
+          - "on"
+      result_cache:
+        description: Give every case its own tool-result cache beside its checkout (set both on or both off with trimming)
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - "off"
+          - "on"
+      conditions:
+        description: both runs with and without the knowledge base; without runs only the condition without it (no build and no with job, the whole limit goes to the one job)
+        required: false
+        default: both
+        type: choice
+        options:
+          - both
+          - without
+      compare_run:
+        description: Optional ID of a kept earlier run whose result without the knowledge base the report is compared with (report only; nothing is reused and no job is skipped)
         required: false
         default: ""
         type: string
@@ -68,6 +105,8 @@ jobs:
       contents: read
     outputs:
       conditions: ${{ steps.plan.outputs.conditions }}
+      trimming: ${{ steps.plan.outputs.trimming }}
+      result_cache: ${{ steps.plan.outputs.result_cache }}
       job_share: ${{ steps.plan.outputs.job_share }}
       build_reserve: ${{ steps.plan.outputs.build_reserve }}
       expected_cost: ${{ steps.plan.outputs.expected_cost }}
@@ -86,6 +125,7 @@ jobs:
           python3 "$cli" knowledge build --help > "$RUNNER_TEMP/build-help.txt"
           python3 "$cli" knowledge serve --help > "$RUNNER_TEMP/serve-help.txt"
           grep -q -e '--knowledge' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --knowledge"; exit 1; }
+          grep -q -e '--no-trim' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --no-trim, so trimming can't be turned off"; exit 1; }
           for name in code build serve; do
             grep -q -e '--index' "$RUNNER_TEMP/$name-help.txt" || { echo "::error::keeplane $name has no --index, so the with run can't use the index"; exit 1; }
           done
@@ -96,6 +136,10 @@ jobs:
           REQUESTED_LIMIT: ${{ inputs.max_total_usd }}
           REQUESTED_CUTOFF: ${{ inputs.cutoff }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
+          TRIMMING: ${{ inputs.trimming }}
+          RESULT_CACHE: ${{ inputs.result_cache }}
+          CONDITIONS_INPUT: ${{ inputs.conditions }}
+          COMPARE_RUN: ${{ inputs.compare_run }}
         run: |
           set -eu
           case "$REQUESTED_MODEL" in
@@ -105,6 +149,25 @@ jobs:
           case "$REQUESTED_MODEL" in
             ""|-*|*[!A-Za-z0-9._:-]*) echo "::error::Model names start with a letter or number and use only letters, numbers and . _ : -"; exit 1 ;;
           esac
+          case "$TRIMMING" in
+            on|off) ;;
+            *) echo "::error::trimming is on or off"; exit 1 ;;
+          esac
+          case "$RESULT_CACHE" in
+            on|off) ;;
+            *) echo "::error::result_cache is on or off"; exit 1 ;;
+          esac
+          case "$CONDITIONS_INPUT" in
+            both|without) ;;
+            *) echo "::error::conditions is both or without"; exit 1 ;;
+          esac
+          case "$COMPARE_RUN" in
+            *[!0-9]*) echo "::error::compare_run is a run ID: digits only"; exit 1 ;;
+          esac
+          if [ "$CONDITIONS_INPUT" = without ] && [ -n "$BASELINE_RUN" ]; then
+            echo "::error::baseline_run reuses a result without the knowledge base, and conditions without runs only that condition: leave one of them out"
+            exit 1
+          fi
           case "$REQUESTED_LIMIT" in
             ""|*[!0-9.]*) echo "::error::max_total_usd is a number of US dollars"; exit 1 ;;
           esac
@@ -122,9 +185,12 @@ jobs:
           if [ -n "$BASELINE_RUN" ]; then reuse="--reuse-baseline"; fi
           # shellcheck disable=SC2086
           python3 components/cli/knowledge_backtest.py --plan $reuse \
+            --condition "$CONDITIONS_INPUT" --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
             --max-total-usd "$REQUESTED_LIMIT" --model "$REQUESTED_MODEL" > "$RUNNER_TEMP/plan.json"
           {
             echo "conditions=$(jq -c .conditions "$RUNNER_TEMP/plan.json")"
+            echo "trimming=$TRIMMING"
+            echo "result_cache=$RESULT_CACHE"
             echo "job_share=$(jq -r .job_share "$RUNNER_TEMP/plan.json")"
             echo "build_reserve=$(jq -r .build_reserve "$RUNNER_TEMP/plan.json")"
             echo "expected_cost=$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")"
@@ -133,9 +199,18 @@ jobs:
           {
             echo "## Knowledge base backtest: spending plan"
             echo
-            echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")$(if [ -n "$BASELINE_RUN" ]; then echo ", for the condition with the knowledge base only"; fi) (an estimate: $(if [ -n "$BASELINE_RUN" ]; then echo "the real cost per case of the kept run with the knowledge base, about \$0.1729"; else echo "the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new, each at its own shipped list rate"; fi)). The projection stop after each case uses the real cost."
+            if [ "$CONDITIONS_INPUT" = without ]; then
+              echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json"), for the condition without the knowledge base only (an estimate: the real cost per case of the kept run 48822882056 without it, about \$0.1685, before any saving from trimming and the result cache). The projection stop after each case uses the real cost."
+            else
+              echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")$(if [ -n "$BASELINE_RUN" ]; then echo ", for the condition with the knowledge base only"; fi) (an estimate: $(if [ -n "$BASELINE_RUN" ]; then echo "the real cost per case of the kept run with the knowledge base, about \$0.1729"; else echo "the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new, each at its own shipped list rate"; fi)). The projection stop after each case uses the real cost."
+            fi
             echo "- Spending limit for the whole run: \$$(jq -r .limit "$RUNNER_TEMP/plan.json")."
-            echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
+            if [ "$CONDITIONS_INPUT" = without ]; then
+              echo "- There is no build and no job with the knowledge base; the one job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
+            else
+              echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
+            fi
+            echo "- Trimming: $TRIMMING. Result cache: $RESULT_CACHE. Conditions: $CONDITIONS_INPUT.$(if [ -n "$COMPARE_RUN" ]; then echo " The report is compared with the kept run $COMPARE_RUN (report only: nothing is reused and no job is skipped)."; fi)"
             echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. A case cannot be stopped mid-run."
             if [ -n "$BASELINE_RUN" ]; then
               echo "- The run without the knowledge base is reused from run $BASELINE_RUN, so only the run with it is paid for."
@@ -348,6 +423,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
           MODEL: ${{ steps.keys.outputs.model }}
+          TRIMMING: ${{ needs.plan.outputs.trimming }}
+          RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
         run: |
           set -eu
           case "$BASELINE_RUN" in
@@ -369,6 +446,7 @@ jobs:
           gh run download "$BASELINE_RUN" -n "backtest-without-$BASELINE_RUN" -D "$KEPT_DIR"
           python3 components/cli/knowledge_backtest.py --check-baseline "$KEPT_DIR" \
             --cases "$INPUTS/cases.md" --model "$MODEL" \
+            --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
             --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
             --harness-commit "$GITHUB_SHA" --baseline-run "$BASELINE_RUN" --harness-repo . \
             --kept-commit "$(printf '%s' "$run_json" | jq -r .head_sha)"
@@ -522,6 +600,8 @@ jobs:
           MODEL: ${{ steps.keys.outputs.model }}
           CONDITION: ${{ matrix.condition }}
           JOB_SHARE: ${{ needs.plan.outputs.job_share }}
+          TRIMMING: ${{ needs.plan.outputs.trimming }}
+          RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
         # The runtime is built for musl, so the cases run in Alpine with host
         # networking to reach the preview. The container is root only to set
         # things up: `keeplane code` and the runtime run as uid/gid 65534 with no
@@ -540,7 +620,7 @@ jobs:
             -v "$RESULTS:/root/results" \
             -v "$INPUTS:/root/inputs:ro" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
-            -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e PYTHONDONTWRITEBYTECODE=1 \
+            -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e TRIMMING -e RESULT_CACHE -e PYTHONDONTWRITEBYTECODE=1 \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
@@ -555,6 +635,7 @@ jobs:
                 --cases /root/inputs/cases.md \
                 --knowledge /root/inputs/knowledge --index /root/inputs/index \
                 --repo /root/target --model "$MODEL" --condition "$CONDITION" \
+                --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
                 --max-cost "$JOB_SHARE" --timeout 300 --out /root/results/run \
                 --price-list /root/src/components/control-plane/model_registry/prices/list-prices.json \
                 --keeplane "python /opt/cli/keeplane.py" \
@@ -566,11 +647,14 @@ jobs:
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         env:
           MODEL: ${{ steps.keys.outputs.model }}
+          TRIMMING: ${{ needs.plan.outputs.trimming }}
+          RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
         run: |
           set -eu
           if [ -f "$RESULTS/run/results.json" ]; then
             python3 components/cli/knowledge_backtest.py --write-key "$KEYS/baseline-key.json" \
               --out "$RESULTS/run" --cases "$INPUTS/cases.md" --model "$MODEL" \
+              --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
               --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
               --harness-commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
           fi
@@ -609,7 +693,7 @@ jobs:
       # A small artifact per run, read by later runs to list the earlier paid
       # runs on the same cases.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' && matrix.condition == 'with' }}
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' && (matrix.condition == 'with' || needs.plan.outputs.conditions == '["without"]') }}
         with:
           name: backtest-key-${{ github.run_id }}
           path: ${{ runner.temp }}/backtest-key
@@ -655,10 +739,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
           BACKTEST_RESULT: ${{ needs.backtest.result }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
+          COMPARE_RUN: ${{ inputs.compare_run }}
         run: |
           set -eu
           case "$BASELINE_RUN" in
             *[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
+          esac
+          case "$COMPARE_RUN" in
+            *[!0-9]*) echo "::error::compare_run is a run ID: digits only"; exit 1 ;;
           esac
           parts="$RUNNER_TEMP/parts"
           out="$RUNNER_TEMP/knowledge-backtest"
@@ -700,6 +788,24 @@ jobs:
           done
           extra=""
           if [ -n "$BASELINE_RUN" ]; then extra="--baseline-run $BASELINE_RUN"; fi
+          # A kept run to compare with, report only: it must be this workflow, started
+          # by hand, in this repo, or anyone's artifact could stand in. Its results are
+          # read by the report alone and never merged into this run's.
+          if [ -n "$COMPARE_RUN" ]; then
+            run_json=$(gh api "repos/$GH_REPO/actions/runs/$COMPARE_RUN")
+            [ "$(printf '%s' "$run_json" | jq -r .event)" = workflow_dispatch ] || { echo "::error::The run to compare with was not started by hand"; exit 1; }
+            [ "$(printf '%s' "$run_json" | jq -r .head_repository.full_name)" = "$GH_REPO" ] || { echo "::error::The run to compare with is from another repo"; exit 1; }
+            case "$(printf '%s' "$run_json" | jq -r .path)" in
+              .github/workflows/knowledge-backtest.yml|.github/workflows/knowledge-backtest.yml@*) ;;
+              *) echo "::error::The run to compare with is of another workflow"; exit 1 ;;
+            esac
+            if [ ! -f "$parts/without/results.json" ]; then
+              echo "::error::This run has no result without the knowledge base to compare"
+              exit 1
+            fi
+            gh run download "$COMPARE_RUN" -n "backtest-without-$COMPARE_RUN" -D "$parts/compare"
+            extra="$extra --compare-run $COMPARE_RUN --compare-dir $parts/compare --this-key $parts/without/baseline-key.json"
+          fi
           earlier=$(find "$keys" -name baseline-key.json | sort)
           usage=""
           if [ -f "$parts/with/build-usage-after.json" ]; then
