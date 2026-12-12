@@ -7,8 +7,10 @@ migrations, default features and the customer-run gateway versions tested.
 Release checks, install reviews and other builds can read it instead of
 collecting versions from many files.
 
-Keeplane has not been released. The manifest describes the current
-pre-release set; it supports nothing yet.
+The committed manifest describes the set the repository builds today. Each
+[release](../guide/release-notes.md) attaches a stamped copy with the commit,
+the published image's digest and the chart package's digest filled in; only the
+`build` section differs from the committed file.
 
 ```mermaid
 flowchart LR

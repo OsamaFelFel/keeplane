@@ -20,7 +20,13 @@ key is deleted once it has signed. The CA certificate stays in
 <runtime>/kind-protected/ca.pem for the CLI and the tests.
 
     python3 deploy/local/kind_protected.py check
+    python3 deploy/local/kind_protected.py prepare   # only when kind-up.sh did not run
     python3 deploy/local/kind_protected.py install
+
+A release check installs from a registry instead: KEEPLANE_KIND_APP_IMAGE is an
+image by digest that the node pulls (nothing is built or loaded), and
+KEEPLANE_KIND_CHART is a chart folder or package to install in place of
+deploy/helm/keeplane.
 
 See docs/guide/kubernetes-local.md, "Try the protected developer path".
 """
@@ -163,6 +169,36 @@ def with_provider_host(corefile, address):
         "    }",
     ]
     return "\n".join(lines[: ready + 1] + block + lines[ready + 1 :])
+
+
+def prepare_runtime(runtime):
+    """Make the private files the install reads, where they don't exist yet.
+
+    kind-up.sh makes the same files for the SQLite trial. A run that installs
+    only the protected release (the release workflow) makes them here.
+    """
+    runtime = Path(runtime)
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    runtime.chmod(0o700)
+
+    def write(name, value):
+        path = runtime / name
+        if not path.exists():
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w") as stream:
+                stream.write(value + "\n")
+
+    write("first-admin-password", secrets.token_urlsafe(32))
+    for kind in ("runtime", "admin"):
+        write(f"gateway-{kind}-key", secrets.token_urlsafe(32))
+        key = (runtime / f"gateway-{kind}-key").read_text().strip()
+        write(
+            f"gateway-{kind}-key-hash",
+            "sha256:" + hashlib.sha256(key.encode()).hexdigest(),
+        )
+    write("cloud-provider-key", secrets.token_urlsafe(32))
+    # URL-safe characters work for both PostgreSQL and the gateway URI.
+    write("gateway-db-password", secrets.token_urlsafe(32))
 
 
 def context_refusal(context, expected=CONTEXT):
@@ -325,6 +361,14 @@ class Installer:
         ca.chmod(0o644)
 
     def image(self):
+        prebuilt = os.environ.get("KEEPLANE_KIND_APP_IMAGE", "")
+        if prebuilt:
+            if not re.fullmatch(r".+@sha256:[0-9a-f]{64}", prebuilt):
+                raise SystemExit(
+                    "KEEPLANE_KIND_APP_IMAGE must be repository@sha256:<digest>"
+                )
+            self.pinned = prebuilt
+            return
         self.run(
             "docker", "build", "-f", "components/control-plane/Dockerfile",
             "--target", IMAGE_TARGET, "-t", IMAGE, ".", timeout=1800,
@@ -529,11 +573,17 @@ class Installer:
 
     def chart(self):
         values = [option for path in self.values for option in ("-f", path)]
+        # An image from a registry is pulled; the values file's own policy
+        # stands for a loaded one.
+        pull = ()
+        if os.environ.get("KEEPLANE_KIND_APP_IMAGE"):
+            pull = ("--set", "app.pullPolicy=IfNotPresent")
         self.run(
-            self.helm, "upgrade", "--install", RELEASE, "deploy/helm/keeplane",
+            self.helm, "upgrade", "--install", RELEASE,
+            os.environ.get("KEEPLANE_KIND_CHART", "deploy/helm/keeplane"),
             "--kubeconfig", self.kubeconfig, "--namespace", NAMESPACE, *values,
-            "--set", "app.image=" + self.pinned, "--wait", "--timeout", "480s",
-            timeout=540,
+            "--set", "app.image=" + self.pinned, *pull,
+            "--wait", "--timeout", "480s", timeout=540,
         )  # fmt: skip
 
     def wait_ready(self):
@@ -579,12 +629,15 @@ class Installer:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("action", choices=("check", "install"))
+    parser.add_argument("action", choices=("check", "prepare", "install"))
     arguments = parser.parse_args(argv)
     if not resolves_here():
         print(HOSTS_MISSING, file=sys.stderr)
         return 1
     if arguments.action == "check":
+        return 0
+    if arguments.action == "prepare":
+        prepare_runtime(os.environ["KEEPLANE_RUNTIME_DIR"])
         return 0
     installer = Installer(
         os.environ["KEEPLANE_KUBECONFIG"],

@@ -106,7 +106,7 @@ def test_offline_wheel_install_commands_and_instruction_resources(tmp_path, issu
         assert {
             name for name in files if name.startswith("keeplane_cli/")
         } == code | resources
-        info = "keeplane_cli-0.0.0.dist-info/"
+        info = "keeplane_cli-0.1.0.dist-info/"
         assert all(name.startswith(("keeplane_cli/", info)) for name in files)
         metadata = email.message_from_bytes(archive.read(info + "METADATA"))
         assert not metadata.get_all("Requires-Dist")

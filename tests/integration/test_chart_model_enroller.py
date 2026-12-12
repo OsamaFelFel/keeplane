@@ -369,7 +369,7 @@ def test_me_07_copy_egress_reaches_postgres_only_with_the_enroller(chart, policy
     assert len(before) == 1
 
 
-def test_me_08_the_enroller_adds_only_the_protected_service_and_the_apps_pull_secret(
+def test_me_08_the_enroller_adds_only_the_protected_service(
         chart, make):
     values = managed(chart)
     values["app"]["imagePullSecrets"] = [{"name": "keeplane-registry"}]
@@ -383,7 +383,8 @@ def test_me_08_the_enroller_adds_only_the_protected_service_and_the_apps_pull_se
     copies = next(doc for doc in chart.of_kind(after, "StatefulSet")
                   if chart.name_of(doc) == f"{RELEASE}-gateway")
     assert "- name: keeplane-registry" in copies
-    assert "keeplane-registry" not in next(
+    # The pull secret reaches the copies with or without the enroller.
+    assert "- name: keeplane-registry" in next(
         doc for doc in chart.of_kind(before, "StatefulSet")
         if chart.name_of(doc) == f"{RELEASE}-gateway")
 

@@ -1,0 +1,39 @@
+# Release notes and versions
+
+## Version policy
+
+Keeplane uses semantic versions, `X.Y.Z`. The command-line tool (the
+`keeplane-cli` wheel), the app image and the Helm chart share one version and
+are published together from one commit.
+
+- **Before 1.0**, a minor version (`0.1` to `0.2`) may change settings, chart
+  values, HTTP paths or the database. Each release says so below. A patch
+  version (`0.1.0` to `0.1.1`) fixes problems and keeps settings and values.
+- **From 1.0**, a minor version adds without breaking and only a major version
+  may break.
+- A release is a Git tag `vX.Y.Z` and a GitHub release with the wheel, the
+  packaged chart, the stamped [component manifest](../architecture/component-manifest.md)
+  and the licence notices. The image is
+  `ghcr.io/osamafelfel/keeplane-postgres-cli-auth-trial` and the chart
+  `oci://ghcr.io/osamafelfel/charts/keeplane`, both at that version, with the
+  image referenced by digest in the chart's default values.
+- A release is made only by the release workflow, started by hand on `main`.
+  It refuses a version that the wheel, the chart and the manifest do not all
+  state, or a tag that exists. A published version is never replaced.
+- An upgrade is tested from the previous published release to the new one, and
+  back with `helm rollback`, before a release is published. See
+  [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
+
+## 0.1.0
+
+The first release.
+
+- **Command-line tool:** `keeplane_cli-0.1.0-py3-none-any.whl`; install as in
+  [install the CLI](cli-install.md).
+- **Server:** the app image and chart above, for a Kubernetes install with
+  PostgreSQL accounts, CLI sign-in and the managed gateway. Install with the
+  [installation reference](kubernetes-installation-reference.md#install-a-published-release).
+- **Images in a private registry:** every image has one value and one pull
+  secret reaches every pod; the reference shows how to copy them by digest.
+- **Not supported yet:** no earlier release exists to upgrade from, and no
+  customer-run gateway version is supported; see the component manifest.

@@ -1,10 +1,10 @@
 # Kubernetes installation reference
 
 This page lists what the Keeplane Helm chart (`deploy/helm/keeplane`) expects
-from an installer and what it creates. It describes the current pre-release
-chart. Production storage, backup policy and the release gateway are **not
-decided**. The bundled agentgateway chart is an integration trial, not the
-selected release gateway.
+from an installer and what it creates. It describes the chart of the release
+named in the [release notes](release-notes.md). Production storage, backup
+policy and the release gateway are **not decided**. The bundled agentgateway
+chart is an integration trial, not the selected release gateway.
 
 For setup steps, see [PostgreSQL](postgres-accounts.md),
 [gateway database credentials](gateway-database-secret.md),
@@ -14,11 +14,87 @@ To check certificate expiry dates and renew certificates, see
 The [installation shape cases](../../tests/integration/chart-installation-shape-cases.md)
 check this page against rendered manifests.
 
+## Install a published release
+
+Each [release](release-notes.md) publishes the app image and the chart on
+GitHub Container Registry, from one commit:
+
+| What | Where |
+| --- | --- |
+| App image (PostgreSQL accounts and CLI sign-in) | `ghcr.io/osamafelfel/keeplane-postgres-cli-auth-trial@sha256:<digest>`; the digest is in the release notes and the [component manifest](../architecture/component-manifest.md) attached to the release |
+| Chart | `oci://ghcr.io/osamafelfel/charts/keeplane`, version as the release |
+| Gateway image | `cr.agentgateway.dev/agentgateway@sha256:…`, from its upstream; the chart's default, pinned by digest |
+
+The published chart's default `app.image` is that digest, so you set only
+your own values (Secrets, database, ingress):
+
+```sh
+helm install keeplane oci://ghcr.io/osamafelfel/charts/keeplane \
+  --version 0.1.0 --namespace keeplane -f values.yaml
+```
+
+Every image the chart uses has one value: `app.image` (the app, its init
+steps, the migration Job and the preflight Job) and
+`agentgateway-standalone.image` (the managed gateway copies). Nothing else is
+pulled. `app.imagePullSecrets` is given to **every** pod the chart makes,
+the gateway copies included, so one pull secret covers images mirrored into
+one private registry. (The gateway chart's own Deployment runs no pod; the
+chart runs the copies itself.) A cluster that cannot reach `ghcr.io` or `cr.agentgateway.dev` needs the
+copies below.
+
+### Copy the images into a private registry
+
+Copy each image **by digest** so that the digest stays the same, then point
+the two values at your copies. With `crane`:
+
+```sh
+crane copy ghcr.io/osamafelfel/keeplane-postgres-cli-auth-trial@sha256:<digest> \
+  registry.internal.example/keeplane/app:0.1.0
+crane copy cr.agentgateway.dev/agentgateway@sha256:<digest> \
+  registry.internal.example/keeplane/gateway:1.6.0
+```
+
+`skopeo copy --all --preserve-digests docker://… docker://…` does the same.
+Without either tool, `docker pull`, `docker tag` and `docker push` copy an
+image, but Docker may push a different manifest and so give the copy a new
+digest: read the digest `docker push` prints and use that one. Then:
+
+```yaml
+app:
+  image: registry.internal.example/keeplane/app@sha256:<app digest>
+  imagePullSecrets:
+    - name: registry-credentials
+agentgateway-standalone:
+  image: registry.internal.example/keeplane/gateway@sha256:<gateway digest>
+```
+
+`helm template … | grep 'image:'` must list only your registry. For nodes with
+no outside access at all, see [use an internal registry](#use-an-internal-registry).
+
+### Upgrade and roll back
+
+```sh
+helm upgrade keeplane oci://ghcr.io/osamafelfel/charts/keeplane \
+  --version 0.1.1 --namespace keeplane -f values.yaml --wait
+helm history keeplane --namespace keeplane
+helm rollback keeplane <revision> --namespace keeplane --wait
+```
+
+The chart's migration Job runs before each upgrade. A rollback restores the
+Kubernetes objects of the earlier revision (the earlier image and values); it
+does **not** undo database changes. Take a [backup](backup-and-restore.md)
+before an upgrade, and restore it if the release notes say the database
+changed in a way the earlier version cannot read. Each pull request upgrades
+and rolls back the chart in a kind cluster (UPG-01 to UPG-03 in the
+[upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)); a release
+installs the previous release, upgrades it to the new chart and image, and
+rolls back, before anything is published.
+
 ## Images
 
 | Installation | App image | Managed gateway image |
 | --- | --- | --- |
-| PostgreSQL (`app.postgres.enabled=true`) | Must be `repository@sha256:<digest>`; Helm refuses a tag | Must be `repository@sha256:<digest>`; the default is pinned |
+| PostgreSQL (`app.postgres.enabled=true`) | Must be `repository@sha256:<digest>`; Helm refuses a tag. The published chart's default is the release's image; the chart in Git names a local tag | Must be `repository@sha256:<digest>`; the default is pinned |
 | Local SQLite trial (`app.localTrial.enabled=true`) | A local tag is allowed | Pinned by default |
 
 The app copies, the provider-key init container, the migration Job and the
@@ -126,7 +202,7 @@ names shown in brackets.
 | `gateway.caSecret` (existing mode, optional) | `ca.crt`: the CA of an `https` customer-run gateway | App copies and preflight Job, in addition to the image's system CAs | Read-only file, mode 0440 |
 | `trust.extraCaBundle.secretName` (optional) | `trust.extraCaBundle.key` (default `ca.crt`): CA certificates for outbound HTTPS, such as a model endpoint behind a private CA; or a ConfigMap with `configMapName` | An init step in the app pods and the managed gateway pods checks it; the app and gateway then trust the checked CAs in addition to their images' system CAs; see [extra trusted CAs](#extra-trusted-cas) | Only that key, as file `ca.crt`, into the init step only: mode 0440 in the app pods, 0444 in the gateway pods |
 | `ingress.tlsSecretName` | Standard TLS certificate and key | Your ingress controller | Referenced by the Ingress; see [renew the public HTTPS certificate](certificate-operations.md#renew-the-public-https-certificate) |
-| `app.imagePullSecrets` | Registry credentials | App and Job pods; the gateway copies too with the model enroller | Kubernetes pull secret |
+| `app.imagePullSecrets` | Registry credentials | Every pod the chart makes: the app, the Jobs and the gateway copies | Kubernetes pull secret |
 | `gateway.enroller.approvalsSecret` (optional) | `password` (enroller approvals role) | [Model enroller](#model-enroller) init step only | `secretKeyRef` environment value, written for the enroller to an in-memory file |
 | `gateway.enroller.statusSecret` (optional) | `copy-0-password`, `copy-1-password`, … (one status role per gateway copy) | [Model enroller](#model-enroller) init step only; each copy's enroller gets only its own | `secretKeyRef` environment values, written for the enroller to an in-memory file |
 
@@ -250,8 +326,7 @@ a private key, or is over 1 MiB.
   refuses `SSL_CERT_FILE` or `SSL_CERT_DIR` in
   `agentgateway-standalone.extraEnv` while the bundle is set. The gateway pods
   have no `fsGroup`, so the source is mounted world-readable (0444) into the
-  check; it is a public certificate, and only the named key is mounted. The
-  gateway pods also get `app.imagePullSecrets` for the check's image.
+  check; it is a public certificate, and only the named key is mounted. 
 - **Existing mode.** Only the app uses the bundle: the chart runs no gateway.
   `gateway.caSecret` stays the setting for the customer-run gateway's own CA.
 
