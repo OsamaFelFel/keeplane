@@ -30,11 +30,7 @@ def test_bc01_every_test_file_is_in_exactly_one_shard():
 
 def test_bc02_each_folders_ranges_follow_on_without_gap_or_overlap():
     for folder in shards.FOLDERS:
-        ranges = [
-            (start, before)
-            for _, owner, start, before in shards.SHARDS
-            if owner == folder
-        ]
+        ranges = [(start, before) for _, owner, start, before in shards.SHARDS if owner == folder]
         assert ranges[0][0] == "" and ranges[-1][1] is None, folder
         for (_, before), (start, _) in zip(ranges, ranges[1:]):
             assert before == start, folder
@@ -60,16 +56,7 @@ def test_bc04_ci_matrix_lists_exactly_the_shards():
 
 def collect(*arguments):
     return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--collect-only",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            *arguments,
-        ],
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *arguments],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -80,9 +67,7 @@ def collect(*arguments):
 def test_bc05_shard_option_skips_other_files_and_refuses_unsharded_ones():
     unit_file = "tests/unit/test_backend_checks.py"
     owned = collect("--shard", "unit", unit_file)
-    assert owned.returncode == 0 and "test_bc05" in owned.stdout, (
-        owned.stdout + owned.stderr
-    )
+    assert owned.returncode == 0 and "test_bc05" in owned.stdout, owned.stdout + owned.stderr
     other = collect("--shard", "integration-m-to-z", unit_file)
     assert other.returncode == 5 and "test_bc05" not in other.stdout, other.stdout
     e2e = sorted((ROOT / "tests/e2e").rglob("test_*.py"))[0]
@@ -104,9 +89,7 @@ def test_bc06_test_hashes_keep_the_application_algorithm_and_format():
     from_tests = make_password("synthetic-password")
     assert from_tests.startswith("pbkdf2_sha256$")
     assert PBKDF2PasswordHasher().verify("synthetic-password", from_tests)
-    from_application = PBKDF2PasswordHasher().encode(
-        "synthetic-password", "fixedsalt" * 2
-    )
+    from_application = PBKDF2PasswordHasher().encode("synthetic-password", "fixedsalt" * 2)
     assert check_password("synthetic-password", from_application)
     assert not check_password("another-password", from_application)
 
@@ -118,40 +101,26 @@ def test_bc07_detector_cases_run_offline_in_the_detection_image():
     detector_files = [
         path.relative_to(ROOT / "tests").as_posix()
         for path in sorted((ROOT / "tests").rglob("test_*.py"))
-        if re.search(
-            r"^\s*from personal_data\.engine import .*PresidioDetector",
-            text := path.read_text(encoding="utf-8"),
-            re.M,
-        )
+        if re.search(r"^\s*from personal_data\.engine import .*PresidioDetector",
+                     text := path.read_text(encoding="utf-8"), re.M)
         and re.search(r"^pytestmark = .*pytest\.mark\.optional", text, re.M)
     ]
     assert "integration/test_personal_data_model.py" in detector_files
-    run = re.search(
-        r"docker run --rm \\\n(.*?)--junitxml=/results/model-junit\.xml", steps, re.S
-    )
+    run = re.search(r"docker run --rm \\\n(.*?)--junitxml=/results/model-junit\.xml", steps, re.S)
     assert run, "the detection-image job does not run the detector cases in the image"
     command = run.group(1)
-    for expected in (
-        "--network none",
-        "--read-only",
-        "keeplane-preview:postgres-detection-local",
-        "-m optional",
-        '"$PWD/tests:/src/tests:ro"',
-    ):
+    for expected in ("--network none", "--read-only", "keeplane-preview:postgres-detection-local",
+                     "-m optional", '"$PWD/tests:/src/tests:ro"'):
         assert expected in command, expected
     for name in detector_files:
         assert f"/src/tests/{name}" in command, name
     # The same 1 GiB limit with no swap as the load check (DI-01), and a
     # process limit, so a runaway case can't exhaust the runner.
-    load_check = (ROOT / "tests/integration/test_detection_image.py").read_text(
-        encoding="utf-8"
-    )
+    load_check = (ROOT / "tests/integration/test_detection_image.py").read_text(encoding="utf-8")
     assert '"--memory", "1g", "--memory-swap", "1g"' in load_check
     assert "--memory 1g --memory-swap 1g" in command
     pids = re.search(r"--pids-limit (\d+)", command)
-    assert pids and 0 < int(pids.group(1)) <= 1024, (
-        "the detector cases run without a process limit"
-    )
+    assert pids and 0 < int(pids.group(1)) <= 1024, "the detector cases run without a process limit"
     # Nothing may fetch the model or install detector packages at test time.
     assert "en_core_web_lg" not in steps and "requirements-detection" not in steps
     guard = steps.split("Fail if a detection image or detector case was skipped")[1]
@@ -163,7 +132,5 @@ def test_bc07_detector_cases_run_offline_in_the_detection_image():
     guarded = set(re.findall(r'"([^"]+)"', expected.group(1)))
     collected = collect("-m", "optional", *(f"tests/{name}" for name in detector_files))
     assert collected.returncode == 0, collected.stdout + collected.stderr
-    node_ids = {
-        line.split("::", 1)[1] for line in collected.stdout.splitlines() if "::" in line
-    }
+    node_ids = {line.split("::", 1)[1] for line in collected.stdout.splitlines() if "::" in line}
     assert node_ids and node_ids == guarded, node_ids ^ guarded

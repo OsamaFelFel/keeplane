@@ -39,15 +39,8 @@ NEW_SIGNING_SECRET = (
 # An absolute path inside a container: its first folder must be a mount.
 CONTAINER_PATH = re.compile(r"(?<![\w.$/{}-])/([\w-]+)[^\s\"']*")
 # What each `docker compose` action may act on in this guide.
-DOCKER_ACTIONS = {
-    "exec": "app",
-    "cp": "app",
-    "restart": "app",
-    "run": "volume-init",
-    "stop": "gateway",
-    "start": "gateway",
-    "logs": "gateway",
-}
+DOCKER_ACTIONS = {"exec": "app", "cp": "app", "restart": "app", "run": "volume-init",
+                  "stop": "gateway", "start": "gateway", "logs": "gateway"}
 
 
 def shell_commands():
@@ -139,9 +132,7 @@ def test_bkg01_every_docker_line_names_a_preview_service_and_its_mounts():
     for line in DOCKER:
         action, service, extra = docker_target(line)
         assert DOCKER_ACTIONS.get(action) == service, line
-        assert service in SERVICES, (
-            f"{service!r} is not a service in compose.yaml: {line}"
-        )
+        assert service in SERVICES, f"{service!r} is not a service in compose.yaml: {line}"
         mounts = {target for _, target in SERVICES[service]["volumes"]} | set(extra)
         for match in CONTAINER_PATH.finditer(line):
             top = "/" + match.group(1)
@@ -153,19 +144,14 @@ def test_bkg01_every_docker_line_names_a_preview_service_and_its_mounts():
 
 def test_bkg02_every_check_is_shown_for_docker_and_kubernetes():
     def checks(lines):
-        return Counter(
-            re.search(r"manage\.py (\w+)", line).group(1)
-            for line in lines
-            if "manage.py" in line
-        )
+        return Counter(re.search(r"manage\.py (\w+)", line).group(1)
+                       for line in lines if "manage.py" in line)
 
     in_kubectl, in_docker = checks(KUBECTL), checks(DOCKER)
     assert in_kubectl["verify_restore"] and in_kubectl["check_credentials"]
     # Each Kubernetes check has its Docker form beside it.
     for name, count in in_kubectl.items():
-        assert in_docker[name] == count, (
-            f"{name}: {in_docker[name]} Docker, {count} Kubernetes"
-        )
+        assert in_docker[name] == count, f"{name}: {in_docker[name]} Docker, {count} Kubernetes"
     for line in KUBECTL:
         if "manage.py" in line:
             assert "python /app/manage.py " in line, line
@@ -179,9 +165,7 @@ def test_bkg03_named_commands_and_flags_exist():
     commands = get_commands()
     for name, flags in named:
         assert name in commands, f"manage.py {name} isn't a Keeplane command"
-        parser = load_command_class(commands[name], name).create_parser(
-            "manage.py", name
-        )
+        parser = load_command_class(commands[name], name).create_parser("manage.py", name)
         parser.parse_args(flags.split())
 
 
@@ -210,27 +194,19 @@ def test_bkg04_docker_volume_names_and_owners_match_compose():
 
 
 def test_bkg05_kubernetes_names_match_the_chart():
-    assert re.search(
-        r"kind: Deployment\nmetadata:\n  name: \{\{ \.Release\.Name \}\}-app\n",
-        APP_TEMPLATE,
-    )
+    assert re.search(r"kind: Deployment\nmetadata:\n  name: \{\{ \.Release\.Name \}\}-app\n",
+                     APP_TEMPLATE)
     assert "app: {{ .Release.Name }}-app" in APP_TEMPLATE
     assert re.search(r"containers:\n\s+- name: app\n", APP_TEMPLATE)
-    assert re.search(
-        r"kind: StatefulSet\nmetadata:\n  name: \{\{ \.Release\.Name \}\}-gateway\n",
-        GATEWAY_TEMPLATE,
-    )
+    assert re.search(r"kind: StatefulSet\nmetadata:\n  name: \{\{ \.Release\.Name \}\}-gateway\n",
+                     GATEWAY_TEMPLATE)
     for claim in ("state", "provider-keys"):
         assert f"name: {{{{ .Release.Name }}}}-{claim}" in STORAGE_TEMPLATE
         assert f"`<release>-{claim}`" in GUIDE
     for path in ("/state", "/provider-keys"):
         assert f"mountPath: {path}\n" in APP_TEMPLATE
-    allowed = {
-        'deploy/"$RELEASE"-app',
-        'deployment/"$RELEASE"-app',
-        'statefulset/"$RELEASE"-gateway',
-        '"$POD"',
-    }
+    allowed = {'deploy/"$RELEASE"-app', 'deployment/"$RELEASE"-app',
+               'statefulset/"$RELEASE"-gateway', '"$POD"'}
     for line in KUBECTL:
         assert line.startswith('kubectl -n "$NS" '), line
         if " exec " in line:
@@ -262,11 +238,8 @@ def test_bkg06_paths_in_the_guide_are_the_apps_defaults():
     assert "sqlite:///data/agentgateway.db" in local_config
     assert "/data/agentgateway.db" in GUIDE
     # The trial makes a signing secret only when there is none, as the guide says.
-    assert "p.exists() or p.write_text(" in APP_TEMPLATE
-    assert (
-        "if not signing_key.exists():"
-        in (ROOT / "deploy/local/prepare_volumes.py").read_text()
-    )
+    assert 'p.exists() or p.write_text(' in APP_TEMPLATE
+    assert "if not signing_key.exists():" in (ROOT / "deploy/local/prepare_volumes.py").read_text()
 
 
 def test_bkg07_inline_python_is_the_tested_python(tmp_path):
@@ -278,12 +251,8 @@ def test_bkg07_inline_python_is_the_tested_python(tmp_path):
     secret.write_text("old\n")
     secret.chmod(0o600)
     kept = b"k" * 86 + b"\n"
-    subprocess.run(
-        [sys.executable, "-c", SIGNING_SECRET_WRITE, str(secret)],
-        input=kept,
-        check=True,
-        timeout=30,
-    )
+    subprocess.run([sys.executable, "-c", SIGNING_SECRET_WRITE, str(secret)],
+                   input=kept, check=True, timeout=30)
     assert secret.read_bytes() == kept
     assert secret.stat().st_mode & 0o777 == 0o600
 
@@ -294,11 +263,8 @@ def slug(heading):
 
 
 def anchors(path):
-    return {
-        slug(line.lstrip("#"))
-        for line in path.read_text().splitlines()
-        if line.startswith("#")
-    }
+    return {slug(line.lstrip("#")) for line in path.read_text().splitlines()
+            if line.startswith("#")}
 
 
 def test_bkg08_links_and_anchors_resolve():
@@ -321,10 +287,8 @@ GATEWAY_WRITE = (
 )
 
 
-@pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() != 0,
-    reason="giving files to the gateway's UID needs root",
-)
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() != 0,
+                    reason="giving files to the gateway's UID needs root")
 def test_bkg09_gateway_restore_leaves_a_file_the_gateway_can_open():
     """The guide's restore as root, then its chown: the gateway's user can write."""
     import shutil
@@ -339,14 +303,9 @@ def test_bkg09_gateway_restore_leaves_a_file_the_gateway_can_open():
         os.setuid(uid)
 
     def gateway_writes(database):
-        return subprocess.run(
-            [sys.executable, "-c", GATEWAY_WRITE, str(database)],
-            check=False,
-            preexec_fn=as_gateway,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        return subprocess.run([sys.executable, "-c", GATEWAY_WRITE, str(database)],
+                              check=False, preexec_fn=as_gateway, capture_output=True,
+                              text=True, timeout=30)
 
     # A folder the gateway's user can reach, like the root of a Docker volume.
     root = Path(tempfile.mkdtemp(prefix="keeplane-gateway-restore-"))
@@ -362,17 +321,8 @@ def test_bkg09_gateway_restore_leaves_a_file_the_gateway_can_open():
         source.commit()
         source.close()
         database = data / "agentgateway.db"
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                SQLITE_COPY,
-                str(backup / "gateway.sqlite3"),
-                str(database),
-            ],
-            check=True,
-            timeout=30,
-        )
+        subprocess.run([sys.executable, "-c", SQLITE_COPY, str(backup / "gateway.sqlite3"),
+                        str(database)], check=True, timeout=30)
         assert database.stat().st_uid == 0
         assert gateway_writes(database).returncode != 0
         subprocess.run(["chown", "-R", owner, str(data)], check=True, timeout=30)

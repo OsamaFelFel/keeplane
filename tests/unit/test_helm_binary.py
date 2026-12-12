@@ -43,9 +43,7 @@ def test_missing_helm_skips_with_setup_instructions():
 def test_wrong_configured_binary_fails_instead_of_skipping():
     which = fake_which({"helm": "/usr/bin/helm"})
     environ = {"KEEPLANE_HELM_BIN": "/missing/helm"}
-    with pytest.raises(
-        HelmNotFound, match="KEEPLANE_HELM_BIN is set to '/missing/helm'"
-    ):
+    with pytest.raises(HelmNotFound, match="KEEPLANE_HELM_BIN is set to '/missing/helm'"):
         require_helm(environ, which)
 
 

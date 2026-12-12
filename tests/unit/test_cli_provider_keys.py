@@ -56,12 +56,7 @@ def api(tmp_path, monkeypatch):
                     {"id": state.actor, "username": "developer", "role": "developer"},
                 )
             elif self.path == f"/api/runtime/projects/{state.project}/provider-keys":
-                self.respond(
-                    200,
-                    state.list_response
-                    if state.list_response is not None
-                    else {"project_id": state.project, "models": state.key_list},
-                )
+                self.respond(200, state.list_response if state.list_response is not None else {"project_id": state.project, "models": state.key_list})
             else:
                 assert parse_qs(urlsplit(self.path).query) == {
                     "model_id": [state.model]
@@ -150,9 +145,7 @@ def command(api, monkeypatch, action, *extra):
     return keeplane.main()
 
 
-def test_kc_01_hidden_key_set_status_remove_and_cleanup_metadata(
-    api, monkeypatch, capsys
-):
+def test_kc_01_hidden_key_set_status_remove_and_cleanup_metadata(api, monkeypatch, capsys):
     secret = "synthetic-provider-key-12"
     monkeypatch.setattr(provider_keys.getpass, "getpass", lambda _: secret)
     assert command(api, monkeypatch, "set") == 0
@@ -263,11 +256,7 @@ def test_explicit_pipe_is_bounded_and_private(api, monkeypatch, capsys):
 
 
 def test_kr_01_check_sends_no_key_and_status_displays_refusal(api, monkeypatch, capsys):
-    monkeypatch.setattr(
-        provider_keys.getpass,
-        "getpass",
-        lambda _: pytest.fail("Never prompt for saved key"),
-    )
+    monkeypatch.setattr(provider_keys.getpass, "getpass", lambda _: pytest.fail("Never prompt for saved key"))
     original = {p.name: p.read_bytes() for p in api.profile.iterdir()}
     api.stored, api.key_status = True, "refused"
     assert command(api, monkeypatch, "check") == 0
@@ -279,9 +268,7 @@ def test_kr_01_check_sends_no_key_and_status_displays_refusal(api, monkeypatch, 
     assert original == {p.name: p.read_bytes() for p in api.profile.iterdir()}
 
 
-def test_failed_check_is_not_retried_or_reported_as_a_key_replacement(
-    api, monkeypatch, capsys
-):
+def test_failed_check_is_not_retried_or_reported_as_a_key_replacement(api, monkeypatch, capsys):
     api.write_status = 503
     assert command(api, monkeypatch, "check") == 1
     output = capsys.readouterr()
@@ -356,9 +343,7 @@ def test_kc_04_the_server_refusal_is_explained_after_the_prompt_too(
 
 
 @pytest.mark.parametrize("answer", ["no", 0, []])
-def test_an_invalid_support_answer_stops_before_the_prompt(
-    api, monkeypatch, capsys, answer
-):
+def test_an_invalid_support_answer_stops_before_the_prompt(api, monkeypatch, capsys, answer):
     monkeypatch.setattr(
         provider_keys.getpass, "getpass", lambda _: pytest.fail("No key prompt")
     )

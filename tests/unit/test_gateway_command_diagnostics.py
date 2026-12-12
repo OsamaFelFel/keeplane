@@ -16,10 +16,8 @@ from tests.support import gateway
     ("stderr", "expected"),
     [
         (
-            (
-                "ConnectionRefusedError: synthetic-private-value\n"
-                "urllib.error.URLError: synthetic-private-value\n"
-            ),
+            ("ConnectionRefusedError: synthetic-private-value\n"
+             "urllib.error.URLError: synthetic-private-value\n"),
             ["ConnectionRefusedError", "URLError"],
         ),
         ("error: synthetic-private-value\n", []),
@@ -59,10 +57,7 @@ def test_command_timeout_hides_command_and_captured_output(monkeypatch, tmp_path
 
     def timeout(command, **kwargs):
         raise subprocess.TimeoutExpired(
-            command,
-            30,
-            output="synthetic-private-value",
-            stderr="synthetic-private-value",
+            command, 30, output="synthetic-private-value", stderr="synthetic-private-value"
         )
 
     monkeypatch.setattr(gateway.subprocess, "run", timeout)
@@ -78,8 +73,7 @@ def test_command_timeout_hides_command_and_captured_output(monkeypatch, tmp_path
 def test_default_pytest_traceback_hides_private_command_and_put_payload(tmp_path):
     private = uuid.uuid4().hex
     fixture = tmp_path / "test_private_traceback.py"
-    fixture.write_text(
-        textwrap.dedent("""\
+    fixture.write_text(textwrap.dedent('''\
         import os
         import subprocess
         import pytest
@@ -105,8 +99,7 @@ def test_default_pytest_traceback_hides_private_command_and_put_payload(tmp_path
                 })
             else:
                 gateway.app_exec("python", "-c", os.environ["PRIVATE_DIAGNOSTIC_CONTROL"])
-        """)
-    )
+        '''))
     environment = {
         **os.environ,
         "PYTHONPATH": str(gateway.REPO),
@@ -117,22 +110,8 @@ def test_default_pytest_traceback_hides_private_command_and_put_payload(tmp_path
         "PRIVATE_DIAGNOSTIC_CONTROL": private,
     }
     result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-c",
-            os.devnull,
-            "-q",
-            "--tb=long",
-            str(fixture),
-        ],
-        check=False,
-        cwd=gateway.REPO,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=30,
+        [sys.executable, "-m", "pytest", "-c", os.devnull, "-q", "--tb=long", str(fixture)],
+        check=False, cwd=gateway.REPO, env=environment, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 1
     assert "4 failed" in result.stdout

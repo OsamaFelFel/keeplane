@@ -485,12 +485,8 @@ def test_egr_16_the_guide_covers_developer_computers():
     section = guide.split("## Developers' computers", 1)[1].split("\n## ", 1)[0]
     for destination in CLI_DESTINATIONS.values():
         assert destination["guide"] in section, destination["guide"]
-    for phrase in (
-        *RUNTIME_SWITCHES,
-        "models.opencode.ai",
-        "proxy",
-        "No web search and no web fetch",
-    ):
+    for phrase in (*RUNTIME_SWITCHES, "models.opencode.ai", "proxy",
+                   "No web search and no web fetch"):
         assert phrase in section, phrase
 
 
@@ -517,27 +513,15 @@ def adapter_launch(tmp_path, monkeypatch, instructions=()):
     directory = tmp_path / "repository"
     directory.mkdir()
     (directory / "AGENTS.md").write_text("Use tabs.\n")
-    for name in (
-        "HTTP_PROXY",
-        "https_proxy",
-        "OPENCODE_MODELS_URL",
-        "OPENAI_API_KEY",
-        "OPENCODE_CONFIG",
-        "NO_PROXY",
-        *RUNTIME_SEARCH_KEYS,
-    ):
+    for name in ("HTTP_PROXY", "https_proxy", "OPENCODE_MODELS_URL", "OPENAI_API_KEY",
+                 "OPENCODE_CONFIG", "NO_PROXY", *RUNTIME_SEARCH_KEYS):
         monkeypatch.setenv(name, "https://outside.example.invalid")
     monkeypatch.setenv("OPENCODE_DISABLE_AUTOUPDATE", "0")
     monkeypatch.setattr(opencode_adapter.subprocess, "run", version)
     monkeypatch.setattr(opencode_adapter, "coding_turn", turn)
     opencode_adapter.run(
-        str(binary),
-        str(directory),
-        "https://gateway.test/v1",
-        "coder",
-        "Fix it.",
-        "synthetic-grant",
-        instructions=[directory / name for name in instructions],
+        str(binary), str(directory), "https://gateway.test/v1", "coder", "Fix it.",
+        "synthetic-grant", instructions=[directory / name for name in instructions],
     )
     return seen
 
@@ -561,14 +545,8 @@ def test_egr_17_the_coding_runtime_starts_with_its_own_connections_off(
     environment = seen["env"]
     for name, value in RUNTIME_SWITCHES.items():
         assert environment[name] == value, name
-    profile = {
-        "HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        "TMPDIR",
-    }
+    profile = {"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+               "XDG_STATE_HOME", "TMPDIR"}
     own = {"KEEPLANE_RUNTIME_GRANT", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DISABLE_FFF"}
     assert set(environment) <= RUNTIME_INHERITED | profile | own | set(RUNTIME_SWITCHES)
     assert not {name for name in environment if "proxy" in name.lower()}
@@ -603,9 +581,7 @@ def test_egr_17_the_coding_runtime_starts_with_its_own_connections_off(
         imports = re.findall(r"""(?:from|import)\s*\(?\s*["']([^"']+)["']""", source)
         assert imports and all(name.startswith("node:") for name in imports)
         assert "node:http" not in imports and "node:net" not in imports
-        assert not re.search(
-            r"\bfetch\s*\(|child_process|XMLHttpRequest|WebSocket", source
-        )
+        assert not re.search(r"\bfetch\s*\(|child_process|XMLHttpRequest|WebSocket", source)
 
 
 # EGR-07 Every case in the catalog has an executable check, and every check

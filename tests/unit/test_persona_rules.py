@@ -37,18 +37,8 @@ def test_pr_01_the_predefined_personas_in_order():
 def test_pr_02_rules_are_listed_in_persona_order_with_their_setup():
     rows = persona_rule_rows({"frontend": "small", "architect": "gone"}, ["small"])
     assert rows == [
-        {
-            "persona": "architect",
-            "name": "Architect",
-            "model_id": "gone",
-            "model_set_up": False,
-        },
-        {
-            "persona": "frontend",
-            "name": "Frontend",
-            "model_id": "small",
-            "model_set_up": True,
-        },
+        {"persona": "architect", "name": "Architect", "model_id": "gone", "model_set_up": False},
+        {"persona": "frontend", "name": "Frontend", "model_id": "small", "model_set_up": True},
     ]
     assert persona_rule_rows({}, ["small"]) == []
 
@@ -137,9 +127,7 @@ ALL = ("a-small", "b-medium", "c-large")
 def test_pr_05_precedence_switch_then_rule_then_level_then_first_allowed():
     catalog = Catalog(rules={"architect": "b-medium"})
     choice = Choice(ALL)
-    assert route(
-        choice, catalog, model_id="a-small", persona="architect", level="complex"
-    ) == (
+    assert route(choice, catalog, model_id="a-small", persona="architect", level="complex") == (
         "a-small",
         "developer",
     )
@@ -158,9 +146,7 @@ def test_pr_05_precedence_switch_then_rule_then_level_then_first_allowed():
 def test_pr_06_a_rule_outside_the_project_or_unusable_gives_way():
     catalog = Catalog(rules={"architect": "c-large"})
     # The rule's model isn't allowed for this project's class.
-    assert route(
-        Choice(("a-small", "b-medium")), catalog, persona="architect", level="complex"
-    ) == (
+    assert route(Choice(("a-small", "b-medium")), catalog, persona="architect", level="complex") == (
         "b-medium",
         "complexity_level",
     )
@@ -173,10 +159,7 @@ def test_pr_06_a_rule_outside_the_project_or_unusable_gives_way():
 
 def test_pr_07_an_admins_level_pick_wins_only_while_the_project_allows_it():
     catalog = Catalog(choices={"simple": "c-large"})
-    assert route(Choice(ALL), catalog, level="simple") == (
-        "c-large",
-        "complexity_level",
-    )
+    assert route(Choice(ALL), catalog, level="simple") == ("c-large", "complexity_level")
     assert route(Choice(("a-small", "b-medium")), catalog, level="simple") == (
         "a-small",
         "complexity_level",
@@ -201,9 +184,7 @@ def test_pr_08_a_switch_with_an_unusable_own_key_follows_the_same_order():
 
 
 def test_pr_09_nothing_allowed_gives_no_model():
-    assert route(
-        Choice(()), Catalog(rules={"architect": "a-small"}), persona="architect"
-    ) == (
+    assert route(Choice(()), Catalog(rules={"architect": "a-small"}), persona="architect") == (
         None,
         None,
     )

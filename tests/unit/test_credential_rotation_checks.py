@@ -156,9 +156,7 @@ def test_cr_u4_gateway_key_refusal_is_reported_as_unavailable_not_signed_out(cap
     assert body == {"error": credential_check.KEY_REFUSED}
     assert "restart the gateway copies" in body["error"]
     assert any("HTTP 401" in record.getMessage() for record in caplog.records)
-    with patch.object(
-        web.MODEL_GATEWAY, "request", return_value=(503, {"error": "down"})
-    ):
+    with patch.object(web.MODEL_GATEWAY, "request", return_value=(503, {"error": "down"})):
         assert web.gateway_runtime() == (503, {"error": "down"})
 
 
@@ -177,10 +175,8 @@ def test_cr_u5_gateway_health_fails_on_a_refused_key_without_logging(rf, caplog)
 def key_files(directory, keys):
     for name, value in keys.items():
         (directory / name).write_text(value)
-    return {
-        "runtime_key_file": str(directory / "runtime-key"),
-        "admin_key_file": str(directory / "admin-key"),
-    }
+    return {"runtime_key_file": str(directory / "runtime-key"),
+            "admin_key_file": str(directory / "admin-key")}
 
 
 def test_cr_u7_next_keys_are_checked_only_when_mounted(tmp_path):
@@ -189,9 +185,7 @@ def test_cr_u7_next_keys_are_checked_only_when_mounted(tmp_path):
     sent = []
 
     def answer(self, path, **_):
-        key_file = (
-            self.admin_key_file if path.startswith("/api/") else self.runtime_key_file
-        )
+        key_file = self.admin_key_file if path.startswith("/api/") else self.runtime_key_file
         key = Path(key_file).read_text().strip()
         sent.append((self.base_url, path, key))
         return (200, {}) if key in accepted else (401, {})
@@ -199,66 +193,42 @@ def test_cr_u7_next_keys_are_checked_only_when_mounted(tmp_path):
     copy = AgentgatewayModelAdapter("http://copy-0", **key_files(tmp_path, current))
     with patch.object(AgentgatewayModelAdapter, "request", answer):
         assert credential_check.gateway_status([copy]) == [
-            {
-                "address": "http://copy-0",
-                "admin_key": "accepted",
-                "runtime_key": "accepted",
-            }
+            {"address": "http://copy-0", "admin_key": "accepted", "runtime_key": "accepted"}
         ]
         key_files(tmp_path, {"admin-key-next": "b" * 64, "runtime-key-next": "s" * 64})
         sent.clear()
         rows = credential_check.gateway_status([copy])
     # The admin next key is accepted and the runtime next key refused, each
     # sent on the path that needs it, to the copy's own address.
-    assert rows == [
-        {
-            "address": "http://copy-0",
-            "admin_key": "accepted",
-            "runtime_key": "accepted",
-            "admin_key_next": "accepted",
-            "runtime_key_next": "refused",
-        }
-    ]
-    assert sorted(sent) == sorted(
-        [
-            ("http://copy-0", "/api/runtime", "a" * 64),
-            ("http://copy-0", "/v1/models", "r" * 64),
-            ("http://copy-0", "/api/runtime", "b" * 64),
-            ("http://copy-0", "/v1/models", "s" * 64),
-        ]
-    )
-    assert not any(
-        key in repr(rows) for key in ("a" * 64, "b" * 64, "r" * 64, "s" * 64)
-    )
+    assert rows == [{"address": "http://copy-0", "admin_key": "accepted",
+                     "runtime_key": "accepted", "admin_key_next": "accepted",
+                     "runtime_key_next": "refused"}]
+    assert sorted(sent) == sorted([
+        ("http://copy-0", "/api/runtime", "a" * 64),
+        ("http://copy-0", "/v1/models", "r" * 64),
+        ("http://copy-0", "/api/runtime", "b" * 64),
+        ("http://copy-0", "/v1/models", "s" * 64),
+    ])
+    assert not any(key in repr(rows) for key in ("a" * 64, "b" * 64, "r" * 64, "s" * 64))
 
 
-@pytest.mark.parametrize(
-    ("next_answer", "passed"),
-    [
-        (None, True),
-        ("accepted", True),
-        ("refused", False),
-        ("unreadable", False),
-    ],
-)
+@pytest.mark.parametrize(("next_answer", "passed"), [
+    (None, True), ("accepted", True), ("refused", False), ("unreadable", False),
+])
 def test_cr_u7_a_next_key_counts_only_when_mounted(next_answer, passed):
     row = {"address": "x", "admin_key": "accepted", "runtime_key": "accepted"}
     if next_answer:
         row["admin_key_next"] = next_answer
-    with (
-        patch.object(credential_check, "database_status", return_value="connected"),
-        patch.object(credential_check, "gateway_models", return_value=[]),
-        patch.object(credential_check, "approvals", return_value=[]),
-        patch.object(credential_check, "gateway_status", return_value=[row]),
-    ):
+    with patch.object(credential_check, "database_status", return_value="connected"), \
+            patch.object(credential_check, "gateway_models", return_value=[]), \
+            patch.object(credential_check, "approvals", return_value=[]), \
+            patch.object(credential_check, "gateway_status", return_value=[row]):
         assert credential_check.check(SimpleNamespace(base_url="x"), [])[1] is passed
 
 
 ROOT = Path(__file__).resolve().parents[2]
-KEY_GUIDES = (
-    "docs/guide/kubernetes-installation-reference.md",
-    "docs/guide/gateway-configuration.md",
-)
+KEY_GUIDES = ("docs/guide/kubernetes-installation-reference.md",
+              "docs/guide/gateway-configuration.md")
 
 
 def key_commands():
@@ -268,10 +238,8 @@ def key_commands():
         for block in re.findall(r"```sh\n(.*?)```", (ROOT / guide).read_text(), re.S):
             if "openssl rand" in block:
                 lines = [line.strip() for line in block.splitlines()]
-                end = next(
-                    (n for n, line in enumerate(lines) if line.startswith("kubectl")),
-                    len(lines),
-                )
+                end = next((n for n, line in enumerate(lines) if line.startswith("kubectl")),
+                           len(lines))
                 found.append((guide, "\n".join(lines[:end])))
     return found
 
@@ -294,16 +262,12 @@ def test_cr_u8_documented_key_commands_make_keys_keeplane_accepts(tmp_path):
         for _ in range(8):
             subprocess.run(["sh", "-ec", script], cwd=directory, check=True)
             keys = sorted(p for p in directory.iterdir() if "-hash" not in p.name)
-            assert [p.name.split("-key")[0] for p in keys] == ["admin", "runtime"], (
-                guide
-            )
+            assert [p.name.split("-key")[0] for p in keys] == ["admin", "runtime"], guide
             for key in keys:
                 value = private_key(str(key))  # Keeplane's own key format check
                 assert len(value) == 64 and value == key.read_bytes(), guide
                 hashed = key.with_name(key.name.replace("-key", "-key-hash"))
-                assert (
-                    hashed.read_text() == "sha256:" + hashlib.sha256(value).hexdigest()
-                )
+                assert hashed.read_text() == "sha256:" + hashlib.sha256(value).hexdigest()
 
 
 @pytest.mark.parametrize(

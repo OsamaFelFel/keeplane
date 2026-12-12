@@ -87,9 +87,7 @@ class Catalog:
         return self.get(model_id)
 
 
-def management(
-    gateway, catalog, tmp_path, monkeypatch, *, classes_on, mode="managed", runners=()
-):
+def management(gateway, catalog, tmp_path, monkeypatch, *, classes_on, mode="managed", runners=()):
     def save(directory, value):
         path = Path(directory) / ("key-" + uuid.uuid4().hex)
         path.parent.mkdir(exist_ok=True)
@@ -117,21 +115,13 @@ def management(
         None,
         str(tmp_path / "keys"),
         set(runners),
-        {
-            "openai": "http://provider.invalid/v1",
-            "anthropic": "http://provider.invalid",
-        },
+        {"openai": "http://provider.invalid/v1", "anthropic": "http://provider.invalid"},
         "",
     )
 
 
 def cloud(source="openai", key_choice="shared", **extra):
-    body = {
-        "name": "coder",
-        "model": "coder",
-        "source": source,
-        "key_choice": key_choice,
-    }
+    body = {"name": "coder", "model": "coder", "source": source, "key_choice": key_choice}
     if key_choice == "shared":
         body["shared_key"] = "synthetic-shared-provider-key"
     return body | extra
@@ -155,9 +145,7 @@ class Runner(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
-        self.server.seen.append(
-            ("POST", self.path, json.loads(self.rfile.read(length)))
-        )
+        self.server.seen.append(("POST", self.path, json.loads(self.rfile.read(length))))
         if self.path != "/v1/chat/completions" or self.server.down:
             return self.send_error(503)
         self.reply({"choices": [{"message": {"content": "OK"}}]})
@@ -192,15 +180,11 @@ def test_mrs_01_a_cloud_model_is_checked_saved_with_its_key_and_classes_and_regi
     tmp_path, monkeypatch
 ):
     gateway, catalog = Gateway(), Catalog()
-    status, body = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(cloud(approved_classes=["Public", "Internal"]))
+    status, body = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(
+        cloud(approved_classes=["Public", "Internal"])
+    )
     assert status == 200
-    assert body == {
-        "name": "coder",
-        "key_choice": "shared",
-        "approved_classes": ["Public", "Internal"],
-    }
+    assert body == {"name": "coder", "key_choice": "shared", "approved_classes": ["Public", "Internal"]}
     # Keeplane asked the model through the gateway before saving.
     assert gateway.asked == ["coder"]
     entry = gateway.records["coder"]["value"]
@@ -209,28 +193,22 @@ def test_mrs_01_a_cloud_model_is_checked_saved_with_its_key_and_classes_and_regi
     assert entry["auth"] == {"key": {"value": {"file": str(key)}}}
     assert catalog.get("coder") == {
         "approved_classes": ["Public", "Internal"],
-        "gateway_fingerprint": fingerprint(
-            "coder", gateway.resources()[1]["resources"]
-        ),
+        "gateway_fingerprint": fingerprint("coder", gateway.resources()[1]["resources"]),
         "key_choice": "shared",
         "owned_by_keeplane": True,
     }
 
 
-def test_mrs_02_with_data_classes_off_a_model_is_added_with_no_class(
-    tmp_path, monkeypatch
-):
+def test_mrs_02_with_data_classes_off_a_model_is_added_with_no_class(tmp_path, monkeypatch):
     gateway, catalog = Gateway(), Catalog()
-    status, body = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=False
-    ).add(cloud(key_choice="none", approved_classes=["Public"]))
+    status, body = management(gateway, catalog, tmp_path, monkeypatch, classes_on=False).add(
+        cloud(key_choice="none", approved_classes=["Public"])
+    )
     assert status == 200 and body["approved_classes"] == []
     assert catalog.get("coder")["approved_classes"] == []
 
 
-def test_mrs_03_on_the_customers_gateway_the_model_is_registered_there(
-    tmp_path, monkeypatch
-):
+def test_mrs_03_on_the_customers_gateway_the_model_is_registered_there(tmp_path, monkeypatch):
     customer, catalog = Gateway(), Catalog()
     status, _ = management(
         customer, catalog, tmp_path, monkeypatch, classes_on=False, mode="existing"
@@ -245,19 +223,11 @@ def test_mrs_04_find_models_lists_the_runner_and_its_model_is_added_with_no_key(
 ):
     assert local_runner(runner.address, {runner.address}) == (
         200,
-        {
-            "models": ["runner-model"],
-            "runtime": {"runner-model": {"active_context_tokens": 8192}},
-        },
+        {"models": ["runner-model"], "runtime": {"runner-model": {"active_context_tokens": 8192}}},
     )
     gateway, catalog = Gateway(), Catalog()
     status, _ = management(
-        gateway,
-        catalog,
-        tmp_path,
-        monkeypatch,
-        classes_on=True,
-        runners={runner.address},
+        gateway, catalog, tmp_path, monkeypatch, classes_on=True, runners={runner.address}
     ).add(
         {
             "name": "runner-model",
@@ -269,10 +239,7 @@ def test_mrs_04_find_models_lists_the_runner_and_its_model_is_added_with_no_key(
     )
     assert status == 200
     entry = gateway.records["runner-model"]["value"]
-    assert entry["params"] == {
-        "model": "runner-model",
-        "baseUrl": runner.address + "/v1",
-    }
+    assert entry["params"] == {"model": "runner-model", "baseUrl": runner.address + "/v1"}
     assert "auth" not in entry
     saved = catalog.get("runner-model")
     assert saved["key_choice"] == "none" and saved["approved_classes"] == ["Internal"]
@@ -294,53 +261,33 @@ def test_mrs_05_a_model_that_does_not_answer_is_not_added_and_nothing_is_saved(
 ):
     gateway, catalog = Gateway(), Catalog()
     manager = management(
-        gateway,
-        catalog,
-        tmp_path,
-        monkeypatch,
-        classes_on=True,
-        runners={runner.address},
+        gateway, catalog, tmp_path, monkeypatch, classes_on=True, runners={runner.address}
     )
     if source == "runner":
         runner.down = True
-        body = {
-            "name": "runner-model",
-            "model": "runner-model",
-            "source": "runner",
-            "address": runner.address,
-        }
+        body = {"name": "runner-model", "model": "runner-model", "source": "runner", "address": runner.address}
     else:
         gateway.answer = answer
         body = cloud(source)
     status, result = manager.add(body)
     assert status == 503
-    assert result == {
-        "error": reason.format(address=runner.address) + " Nothing was saved."
-    }
+    assert result == {"error": reason.format(address=runner.address) + " Nothing was saved."}
     assert gateway.records == {} and catalog.rows == {} and key_files(tmp_path) == []
     if source == "runner":
         assert gateway.writes == []
 
 
-@pytest.mark.parametrize(
-    "body", [cloud(), {"name": "local", "model": "upstream", "source": "fixture"}]
-)
-def test_mrs_06_a_model_the_gateway_does_not_register_is_not_added(
-    tmp_path, monkeypatch, body
-):
+@pytest.mark.parametrize("body", [cloud(), {"name": "local", "model": "upstream", "source": "fixture"}])
+def test_mrs_06_a_model_the_gateway_does_not_register_is_not_added(tmp_path, monkeypatch, body):
     gateway, catalog = Gateway(), Catalog()
     gateway.write_status = 500
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(body)
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(body)
     assert status == 503
     assert result == {"error": "The gateway didn't register it. Nothing was saved."}
     assert gateway.records == {} and catalog.rows == {} and key_files(tmp_path) == []
 
 
-@pytest.mark.parametrize(
-    "source,label", [("openai", "OpenAI"), ("anthropic", "Anthropic")]
-)
+@pytest.mark.parametrize("source,label", [("openai", "OpenAI"), ("anthropic", "Anthropic")])
 def test_mrs_07_the_same_model_from_the_same_provider_is_already_added(
     tmp_path, monkeypatch, source, label
 ):
@@ -364,21 +311,13 @@ def test_mrs_08_editing_with_replace_shared_key_empty_keeps_the_current_key(
     definition = copy.deepcopy(gateway.records["coder"])
     writes = len(gateway.writes)
     status, result = manager.setup(
-        "coder",
-        {
-            "key_choice": "shared",
-            "approved_classes": ["Public"],
-            "replace_shared_key": "",
-        },
+        "coder", {"key_choice": "shared", "approved_classes": ["Public"], "replace_shared_key": ""}
     )
     assert status == 200 and result["key_choice"] == "shared"
     # Keeplane asked the model again, wrote nothing to the gateway and kept the key file.
     assert gateway.asked == ["coder", "coder"]
     assert len(gateway.writes) == writes and gateway.records["coder"] == definition
-    assert (
-        key_files(tmp_path) == [key]
-        and key.read_text() == "synthetic-shared-provider-key"
-    )
+    assert key_files(tmp_path) == [key] and key.read_text() == "synthetic-shared-provider-key"
 
 
 def test_mrs_09_a_model_added_outside_keeplane_is_set_up_with_data_classes_off(
@@ -393,40 +332,24 @@ def test_mrs_09_a_model_added_outside_keeplane_is_set_up_with_data_classes_off(
             "params": {"model": "outside", "baseUrl": "http://model:18080/v1"},
         }
     )
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=False
-    ).setup("outside", {"key_choice": "none"})
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=False).setup(
+        "outside", {"key_choice": "none"}
+    )
     assert status == 200
     assert result == {
         "approved_classes": [],
-        "gateway_fingerprint": fingerprint(
-            "outside", gateway.resources()[1]["resources"]
-        ),
+        "gateway_fingerprint": fingerprint("outside", gateway.resources()[1]["resources"]),
         "key_choice": "none",
         "owned_by_keeplane": False,
     }
     assert gateway.writes == [] and gateway.asked == ["outside"]
 
 
-def test_mrs_10_keeplane_only_reads_and_asks_a_local_runner(
-    tmp_path, monkeypatch, runner
-):
+def test_mrs_10_keeplane_only_reads_and_asks_a_local_runner(tmp_path, monkeypatch, runner):
     local_runner(runner.address, {runner.address})
     management(
-        Gateway(),
-        Catalog(),
-        tmp_path,
-        monkeypatch,
-        classes_on=False,
-        runners={runner.address},
-    ).add(
-        {
-            "name": "runner-model",
-            "model": "runner-model",
-            "source": "runner",
-            "address": runner.address,
-        }
-    )
+        Gateway(), Catalog(), tmp_path, monkeypatch, classes_on=False, runners={runner.address}
+    ).add({"name": "runner-model", "model": "runner-model", "source": "runner", "address": runner.address})
     reads = {row for row in runner.seen if row[0] == "GET"}
     asks = [row for row in runner.seen if row[0] == "POST"]
     assert reads == {("GET", "/v1/models"), ("GET", "/props")}
@@ -435,21 +358,12 @@ def test_mrs_10_keeplane_only_reads_and_asks_a_local_runner(
         (
             "POST",
             "/v1/chat/completions",
-            {
-                "model": "runner-model",
-                "messages": [{"role": "user", "content": "Reply OK."}],
-                "max_tokens": 1,
-            },
+            {"model": "runner-model", "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 1},
         )
     ]
 
 
-LOCAL = {
-    "name": "local",
-    "model": "upstream",
-    "source": "fixture",
-    "approved_classes": ["Public"],
-}
+LOCAL = {"name": "local", "model": "upstream", "source": "fixture", "approved_classes": ["Public"]}
 
 
 def test_mrs_11_a_local_model_that_does_not_answer_through_the_gateway_is_not_added(
@@ -457,13 +371,9 @@ def test_mrs_11_a_local_model_that_does_not_answer_through_the_gateway_is_not_ad
 ):
     gateway, catalog = Gateway(), Catalog()
     gateway.answer = (503, {})
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(LOCAL)
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(LOCAL)
     assert status == 503
-    assert result == {
-        "error": "The model didn't answer through the gateway. Nothing was saved."
-    }
+    assert result == {"error": "The model didn't answer through the gateway. Nothing was saved."}
     assert gateway.asked == ["local"] and gateway.deletes == ["local"]
     assert gateway.records == {} and catalog.rows == {}
 
@@ -473,9 +383,7 @@ def test_mrs_11_when_its_entry_cannot_be_removed_keeplane_does_not_say_nothing_w
 ):
     gateway, catalog = Gateway(), Catalog()
     gateway.answer, gateway.delete_status = (503, {}), 500
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(LOCAL)
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(LOCAL)
     assert status == 503
     assert result == {
         "error": "The model didn't answer through the gateway. "
@@ -495,9 +403,7 @@ def test_mrs_12_when_the_approval_cannot_be_saved_the_model_is_removed_and_nothi
     tmp_path, monkeypatch, body
 ):
     gateway, catalog = Gateway(), RefusingCatalog()
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(body)
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(body)
     assert status == 503
     assert result == {
         "error": "Keeplane couldn't save the model approval. Nothing was saved."
@@ -511,9 +417,7 @@ def test_mrs_12_when_the_model_cannot_be_removed_either_keeplane_does_not_say_no
 ):
     gateway, catalog = Gateway(), RefusingCatalog()
     gateway.delete_status = 500
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(body)
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(body)
     assert status == 503
     assert result == {
         "error": "Keeplane couldn't save the model approval. The model may remain "
@@ -522,9 +426,7 @@ def test_mrs_12_when_the_model_cannot_be_removed_either_keeplane_does_not_say_no
     assert "Nothing was saved" not in result["error"]
 
 
-MAY_REMAIN = (
-    "The model may remain in the gateway without Keeplane approval. Check Models."
-)
+MAY_REMAIN = "The model may remain in the gateway without Keeplane approval. Check Models."
 
 
 class FlakyWrites(Gateway):
@@ -557,9 +459,7 @@ def test_mrs_13_when_an_unregistered_model_cannot_be_removed_keeplane_says_to_ch
 ):
     gateway, catalog = FlakyWrites(applied_but_failed={1}), Catalog()
     gateway.delete_status = 500
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(body)
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(body)
     assert status == 503
     assert result == {"error": "The gateway didn't register it. " + MAY_REMAIN}
     assert "Nothing was saved" not in result["error"]
@@ -578,9 +478,9 @@ def test_mrs_13_when_a_cloud_model_that_does_not_answer_cannot_be_removed_keepla
 ):
     gateway, catalog = Gateway(), Catalog()
     gateway.answer, gateway.delete_status = answer, 500
-    status, result = management(
-        gateway, catalog, tmp_path, monkeypatch, classes_on=True
-    ).add(cloud(source, approved_classes=["Public"]))
+    status, result = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True).add(
+        cloud(source, approved_classes=["Public"])
+    )
     assert status == 503
     assert result == {"error": f"{reason} {MAY_REMAIN}"}
     assert "Nothing was saved" not in result["error"]
@@ -612,9 +512,7 @@ def test_mrs_14_when_the_key_check_model_cannot_be_removed_keeplane_says_to_chec
 ):
     class RefusesTheCheck(Gateway):
         def request(self, path, body=None, method=None, **options):
-            if path == "/v1/chat/completions" and body["model"].startswith(
-                "keeplane-keycheck-"
-            ):
+            if path == "/v1/chat/completions" and body["model"].startswith("keeplane-keycheck-"):
                 self.asked.append(body["model"])
                 return 401, {}
             return super().request(path, body, method, **options)
@@ -701,12 +599,7 @@ def test_mrs_16_the_customers_gateway_refuses_own_keys_on_edit_and_set_up(
 ):
     customer = Gateway()
     customer.put(
-        {
-            "id": "coder",
-            "name": "coder",
-            "provider": "openAI",
-            "params": {"model": "coder"},
-        }
+        {"id": "coder", "name": "coder", "provider": "openAI", "params": {"model": "coder"}}
     )
     revision = fingerprint("coder", customer.resources()[1]["resources"])
     saved = {
@@ -737,12 +630,7 @@ def test_mrs_18_an_earlier_own_key_model_can_only_move_to_no_key(tmp_path, monke
     """The move may change its classes too (APO decision, 10 November 2026)."""
     customer = Gateway()
     customer.put(
-        {
-            "id": "coder",
-            "name": "coder",
-            "provider": "openAI",
-            "params": {"model": "coder"},
-        }
+        {"id": "coder", "name": "coder", "provider": "openAI", "params": {"model": "coder"}}
     )
     revision = fingerprint("coder", customer.resources()[1]["resources"])
     saved = {
@@ -768,16 +656,11 @@ def test_mrs_18_an_earlier_own_key_model_can_only_move_to_no_key(tmp_path, monke
         "coder", {"key_choice": "none", "approved_classes": ["Public", "Internal"]}
     )
     assert status == 200
-    assert result == saved | {
-        "key_choice": "none",
-        "approved_classes": ["Public", "Internal"],
-    }
+    assert result == saved | {"key_choice": "none", "approved_classes": ["Public", "Internal"]}
     assert customer.writes == [] and customer.asked == ["coder"]
 
 
-def test_mrs_17_a_managed_gateway_still_takes_developers_own_keys(
-    tmp_path, monkeypatch
-):
+def test_mrs_17_a_managed_gateway_still_takes_developers_own_keys(tmp_path, monkeypatch):
     gateway, catalog = Gateway(), Catalog()
     manager = management(gateway, catalog, tmp_path, monkeypatch, classes_on=False)
     monkeypatch.setattr(manager, "provider_probe", lambda *a, **k: True)

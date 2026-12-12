@@ -19,9 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.optional
-def test_offline_wheel_install_commands_and_instruction_resources(
-    tmp_path, issuer, api
-):
+def test_offline_wheel_install_commands_and_instruction_resources(tmp_path, issuer, api):
     configured = os.environ.get("KEEPLANE_CLI_BUILD_PYTHON")
     if not configured:
         pytest.skip(
@@ -160,27 +158,12 @@ def test_offline_wheel_install_commands_and_instruction_resources(
             and not (repository / "AGENTS.md").exists()
         )
         plan = away / "migration.json"
-        preview = run(
-            [
-                command,
-                "init",
-                "--preview",
-                "--directory",
-                repository,
-                "--source",
-                "CLAUDE.md",
-                "--plan",
-                plan,
-            ]
-        )
+        preview = run([command, "init", "--preview", "--directory", repository,
+                       "--source", "CLAUDE.md", "--plan", plan])
         assert "PRIVATE_INSTRUCTION" not in preview
-        applied = json.loads(
-            run([command, "init", "--apply", plan, "--directory", repository])
-        )
+        applied = json.loads(run([command, "init", "--apply", plan, "--directory", repository]))
         assert applied["mode"] == "partial-instruction-migration"
-        assert (repository / "AGENTS.md").read_bytes() == (
-            repository / "CLAUDE.md"
-        ).read_bytes()
+        assert (repository / "AGENTS.md").read_bytes() == (repository / "CLAUDE.md").read_bytes()
     profile = tmp_path / "issuer-profile"
     output = run(
         [
@@ -217,19 +200,10 @@ def test_offline_wheel_install_commands_and_instruction_resources(
     assert issuer.revocations == 1 and not (profile / "credential.json").exists()
 
     api.stored, api.key_status = True, "refused"
-    checked = json.loads(
-        run(
-            [
-                command,
-                "keys",
-                "check",
-                "--profile",
-                api.profile,
-                "--model",
-                api.model,
-            ]
-        )
-    )
+    checked = json.loads(run([
+        command, "keys", "check", "--profile", api.profile,
+        "--model", api.model,
+    ]))
     assert checked["status"] == "refused"
     assert api.calls[-1][0:2] == ("POST", "/api/runtime/provider-keys/check")
     assert api.calls[-1][3] == {"model_id": api.model}
