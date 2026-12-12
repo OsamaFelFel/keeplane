@@ -80,7 +80,7 @@ def stamped_copy(tmp_path, package, docker):
 
 def test_stamp_records_the_built_image_id_and_chart_package_digest(tmp_path):
     """MANIFEST-15"""
-    package = chart_package(tmp_path / "keeplane-0.1.0.tgz")
+    package = chart_package(tmp_path / "keeplane-0.1.1.tgz")
     docker = fake_docker(tmp_path, output=IMAGE_ID)
     output = stamped_copy(tmp_path, package, docker)
 
@@ -200,7 +200,7 @@ def test_local_image_id_reads_a_real_docker_image(tmp_path):
 
 def test_check_accepts_the_copy_this_build_stamped(tmp_path, capsys):
     """MANIFEST-18"""
-    package = chart_package(tmp_path / "keeplane-0.1.0.tgz")
+    package = chart_package(tmp_path / "keeplane-0.1.1.tgz")
     docker = fake_docker(tmp_path, output=IMAGE_ID)
     output = stamped_copy(tmp_path, package, docker)
     assert (
@@ -349,7 +349,7 @@ RELEASE_IMAGE = "ghcr.io/example/keeplane-server@sha256:" + "e" * 64
 
 def test_release_stamp_names_the_published_image_as_the_default(tmp_path):
     """MANIFEST-21"""
-    package = chart_package(tmp_path / "keeplane-0.1.0.tgz")
+    package = chart_package(tmp_path / "keeplane-0.1.1.tgz")
     output = tmp_path / "release.json"
     args = (
         "--commit",

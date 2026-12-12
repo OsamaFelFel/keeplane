@@ -67,7 +67,7 @@ To see the main entries, run from the repository root:
 python3 -c 'import json; m = json.load(open("deploy/component-manifest.json")); print(m["release_status"], m["chart"]["version"], m["gateway"]["status"], m["gateway"]["runtime_version"])'
 ```
 
-Expected result: `pre-release 0.1.0 integration-trial 1.6.0`, or the newer
+Expected result: `pre-release 0.1.1 integration-trial 1.6.0`, or the newer
 values in your checkout.
 
 In Git, the manifest's `build` fields stay empty: commit and digests are known

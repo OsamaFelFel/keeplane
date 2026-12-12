@@ -25,7 +25,7 @@ this test does not build images, download wheels or fetch models.
 export KEEPLANE_INSTALLED_CLI_REQUIRED=1
 export KEEPLANE_INSTALLED_CLI_SOURCE=/absolute/path/to/frozen-checkout
 export KEEPLANE_INSTALLED_CLI_IMAGE=sha256:your-cached-native-and-oauth-image
-export KEEPLANE_INSTALLED_CLI_WHEEL=/absolute/path/to/keeplane_cli-0.1.0-py3-none-any.whl
+export KEEPLANE_INSTALLED_CLI_WHEEL=/absolute/path/to/keeplane_cli-0.1.1-py3-none-any.whl
 export KEEPLANE_INSTALLED_CLI_WHEEL_SHA256=your-reviewed-wheel-sha256
 export KEEPLANE_OPENCODE_V2_BIN=/absolute/path/to/pinned/opencode
 python -m pytest -q -m optional tests/e2e/test_installed_cli_journey.py

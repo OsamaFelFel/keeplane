@@ -46,6 +46,18 @@ are published together from one commit.
   back with `helm rollback`, before a release is published. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
+## 0.1.1
+
+A patch release on the 0.1 line. Settings and chart values are unchanged.
+
+- **Release install on kind:** the published release now installs and comes up
+  on a kind cluster, fixing the install check that runs before a release.
+- **Release-path check on pull requests:** a pull request check now runs the
+  release install path, so a change that would break a release is found before
+  it is merged.
+- **Upgrade:** this is the first version that can be upgraded from a published
+  release (`0.1.0`) and rolled back with `helm rollback`.
+
 ## 0.1.0
 
 The first release.

@@ -30,7 +30,7 @@ your own values (Secrets, database, ingress):
 
 ```sh
 helm install keeplane oci://ghcr.io/osamafelfel/charts/keeplane \
-  --version 0.1.0 --namespace keeplane -f values.yaml
+  --version 0.1.1 --namespace keeplane -f values.yaml
 ```
 
 Every image the chart uses has one value: `app.image` (the app, its init
@@ -49,7 +49,7 @@ the two values at your copies. With `crane`:
 
 ```sh
 crane copy ghcr.io/osamafelfel/keeplane-server@sha256:<digest> \
-  registry.internal.example/keeplane/app:0.1.0
+  registry.internal.example/keeplane/app:0.1.1
 crane copy cr.agentgateway.dev/agentgateway@sha256:<digest> \
   registry.internal.example/keeplane/gateway:1.6.0
 ```

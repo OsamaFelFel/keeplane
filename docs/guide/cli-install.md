@@ -8,7 +8,7 @@ server, coding runtime, model or third-party Python runtime dependency.
 ```sh
 python3 -m venv "$HOME/.local/share/keeplane/venv"
 "$HOME/.local/share/keeplane/venv/bin/python" -m pip install \
-  --no-index --no-deps /absolute/path/keeplane_cli-0.1.0-py3-none-any.whl
+  --no-index --no-deps /absolute/path/keeplane_cli-0.1.1-py3-none-any.whl
 "$HOME/.local/share/keeplane/venv/bin/keeplane" --help
 ```
 
