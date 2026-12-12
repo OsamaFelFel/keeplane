@@ -5,7 +5,12 @@ Only the text of ``role: "tool"`` messages is changed, and only in the body of a
 JSON chat-completions request; anything else is returned byte for byte, and so is
 a request where nothing is trimmed.
 
-The rule is a function of the request alone (the relay keeps no state between
+There are two modes (ADR 034 section 4, trimming by provider), chosen once for the
+turn by ``mode_for``. Trim mode is the rule below. Cache mode is for a provider
+whose cache is in use: nothing is touched until the request, as the runtime sent it,
+nears the model's limit (see ``cache_boundary``).
+
+The rule of trim mode is a function of the request alone (the relay keeps no state between
 requests). With ``n`` tool results and ``keep`` (K, default 6) protected at the
 end, the results before them hold ``total`` characters in their untrimmed form (a
 reference line counts as the length it stands for). When ``total`` is above
@@ -33,6 +38,15 @@ else:
 KEEP = 6
 THRESHOLD = 24000
 BATCH = 8
+# Cache mode (ADR 034 section 4). The size of a request is its characters, as the
+# runtime sent it (before trimming and markers), divided by CHARS_PER_TOKEN. The
+# runtime sends the whole history each time and only adds to it, so once the size
+# passes the limit it stays past it. W is the model's context window in tokens.
+DEFAULT_WINDOW = 128000
+CHARS_PER_TOKEN = 3
+LIMIT_SHARE = 0.75
+CACHE_BATCH = 32  # B_c
+CACHE, TRIM = "cache", "trim"
 PREFIX = "[Keeplane trimmed"
 LINE = (
     '[Keeplane trimmed this tool output ({count} characters). Call keeplane_recall '
@@ -43,6 +57,38 @@ REFERENCE = re.compile(
     r'Call keeplane_recall with id "([0-9a-f]{16})" to see it again\.\]'
 )
 PATH_KEYS = ("filePath", "path", "file_path", "filepath")
+
+
+def mode_for(provider_kind, prompt_cache):
+    """``"cache"`` or ``"trim"`` for a turn, from the provider kind and whether
+    cache markers are in use (ADR 034 section 4).
+
+    Cache mode: ``anthropic`` with markers in use, and ``openai`` (its cached
+    input is billed at a discount without any marker). Trim mode: everything else,
+    that is ``openai_compatible``, ``other``, ``anthropic`` with caching off, and a
+    kind not given (an older server) unless markers are in use.
+    """
+    if provider_kind == "openai":
+        return CACHE
+    if provider_kind in ("anthropic", None) and prompt_cache is True:
+        return CACHE
+    return TRIM
+
+
+def cache_boundary(n, keep, size, window, batch=BATCH):
+    """How many leading tool results cache mode trims: 0 below the limit.
+
+    ``n`` tool results, ``keep`` protected at the end, ``size`` the request's
+    characters as sent and ``window`` the model's context window in tokens. Over
+    ``0.75 * window`` it is ``floor((n - keep) / s) * s`` with step ``s`` = 32 once
+    ``n - keep >= 32`` and ``s`` = ``batch`` (B, default 8) below that, so the boundary only
+    moves forward and in steps.
+    """
+    before = n - keep
+    if before <= 0 or size / CHARS_PER_TOKEN <= LIMIT_SHARE * window:
+        return 0
+    step = CACHE_BATCH if before >= CACHE_BATCH else batch
+    return (before // step) * step
 
 
 def is_chat(path):
@@ -135,12 +181,14 @@ def keep_entry(cache, repo, messages, index, text, state):
     return True
 
 
-def trim(path, body, cache, repo, *, keep=KEEP, threshold=THRESHOLD, batch=BATCH):
+def trim(path, body, cache, repo, *, keep=KEEP, threshold=THRESHOLD, batch=BATCH,
+         mode=TRIM, window=DEFAULT_WINDOW):
     """The request body with old tool output replaced by reference lines.
 
     ``cache`` is a ``result_cache.Cache`` and ``repo`` the working tree (for the
     hash of the file a result was read from). Returns a ``Trimmed``; its ``body``
-    is the original bytes when nothing was trimmed.
+    is the original bytes when nothing was trimmed. ``mode`` is ``"trim"`` (the
+    rule of ``K``, ``T`` and ``B``) or ``"cache"`` (only near ``window`` tokens).
     """
     untouched = Trimmed(body)
     if not body or cache is None or not is_chat(path) or batch < 1 or keep < 0:
@@ -172,10 +220,18 @@ def trim(path, body, cache, repo, *, keep=KEEP, threshold=THRESHOLD, batch=BATCH
     before = len(tools) - keep
     if before <= 0:
         return untouched
-    total = sum(untrimmed_length(texts[i]) for i in tools[:before] if texts[i] is not None)
-    boundary = (before // batch) * batch
-    if total <= threshold or boundary == 0:
-        return untouched
+    if mode == CACHE:
+        size = len(body.decode("utf-8", errors="replace"))
+        boundary = cache_boundary(len(tools), keep, size, window, batch)
+        if boundary == 0:
+            return untouched
+    else:
+        total = sum(
+            untrimmed_length(texts[i]) for i in tools[:before] if texts[i] is not None
+        )
+        boundary = (before // batch) * batch
+        if total <= threshold or boundary == 0:
+            return untouched
     characters = results = 0
     last = None
     for index in tools[:boundary]:
@@ -210,8 +266,9 @@ class Settings:
         self.cache, self.repo = cache, repo
         self.keep, self.threshold, self.batch = keep, threshold, batch
 
-    def apply(self, path, body):
+    def apply(self, path, body, mode=TRIM, window=DEFAULT_WINDOW):
         return trim(
             path, body, self.cache, self.repo,
             keep=self.keep, threshold=self.threshold, batch=self.batch,
+            mode=mode, window=window,
         )

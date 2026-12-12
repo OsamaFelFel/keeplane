@@ -390,6 +390,35 @@ def test_pa_10_the_cli_reads_the_provider_kind(carrier, answer, expected):
     assert Carrier.asked[0].get("Keeplane-Provider-Kind") == "1"
 
 
+# ADR 034 section 4: the answer may say the model's context window; the CLI asks with
+# its own header, takes a positive whole number, and anything else is "unknown".
+@pytest.mark.parametrize(
+    "answer,window",
+    [
+        (said(provider_kind="openai", context_window=200000), 200000),
+        (said(provider_kind="openai", context_window=None), None),
+        (said(provider_kind="openai"), None),  # an older server: W = 128,000 in the relay
+        (said(provider_kind="openai", context_window=0), None),
+        (said(provider_kind="openai", context_window=-5), None),
+        (said(provider_kind="openai", context_window="200000"), None),
+        (said(provider_kind="openai", context_window=1.5), None),
+        (said(provider_kind="openai", context_window=True), None),
+    ],
+)
+def test_pa_12_the_cli_reads_the_context_window(carrier, answer, window):
+    Carrier.reply = (200, answer)
+    found = ask(carrier)
+    assert tuple(found) == (True, "openai") and found.window == window
+    assert Carrier.asked[0].get("Keeplane-Context-Window") == "1"
+    assert Carrier.asked[0].get("Keeplane-Provider-Kind") == "1"
+
+
+def test_pa_13_an_answer_with_other_unknown_fields_is_still_refused(carrier):
+    Carrier.reply = (200, said(provider_kind="openai", context_window=5, extra=1))
+    found = ask(carrier)
+    assert tuple(found) == (False, "other") and found.window is None
+
+
 @pytest.mark.parametrize("status", [403, 404, 503])
 def test_pa_11_an_old_or_unavailable_server_means_no_markers_and_other(carrier, status):
     from components.cli import coding

@@ -321,7 +321,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -386,6 +386,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             usage_relay.Relay(gateway, timeout, grant=grant, token=token,
                               prompt_cache=prompt_cache is True,
                               provider_kind=provider_kind, answers=answers,
+                              context_window=context_window,
                               **({} if trimming is None else {"trimming": trimming})) as relay:
         profile = Path(temporary)
         environment = {
@@ -438,7 +439,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             # The note rides with the instruction plugin: context text only.
             instruction_snapshot = instruction_snapshot or {"directory": directory, "sources": []}
             instruction_snapshot["sources"].insert(0, knowledge_access.note_source(
-                knowledge, index is not None, cached=tools is not None and index is not None))
+                knowledge, index is not None, cached=tools is not None and index is not None
+                and not tools.get("no_cache")))
         instruction_plugin = None
         if instruction_snapshot:
             instruction_plugin = str(Path(__file__).with_name("instruction_plugin").resolve())

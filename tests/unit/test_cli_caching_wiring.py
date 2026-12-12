@@ -169,9 +169,13 @@ def test_caching_show_with_an_expired_sign_in_says_so(connected, monkeypatch, tm
     assert "sign-in has expired" in capsys.readouterr().err
 
 
-def test_trimming_is_off_by_default_but_the_tool_cache_stays_on(  # noqa: F811
+def test_trimming_is_on_by_default_and_the_project_can_turn_it_off(  # noqa: F811
     connected, runtime, adapter, monkeypatch, tmp_path
 ):
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0].get("trimming") is not None and adapter[0].get("tools") is not None
+    adapter.clear()
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert adapter[0].get("trimming") is None and adapter[0].get("tools") is not None
 
@@ -179,31 +183,34 @@ def test_trimming_is_off_by_default_but_the_tool_cache_stays_on(  # noqa: F811
 def test_the_trimming_switch_and_numbers_reach_the_relay(  # noqa: F811
     connected, runtime, adapter, monkeypatch, tmp_path
 ):
-    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": True}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     trimming = adapter[0].get("trimming")
     assert trimming is not None and (trimming.keep, trimming.threshold, trimming.batch) == (6, 24000, 8)
     adapter.clear()
-    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": True}},
+    write_project(tmp_path, {"version": 1,
                              "trimming": {"keep": 10, "characters": 50000, "batch": 16}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     trimming = adapter[0]["trimming"]
     assert (trimming.keep, trimming.threshold, trimming.batch) == (10, 50000, 16)
     adapter.clear()
-    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": True, "tool_result_cache": False}}})
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"tool_result_cache": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert adapter[0].get("trimming") is not None and adapter[0]["tools"].get("no_cache") is True
     adapter.clear()
-    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"tool_result_cache": False}}})
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": False, "tool_result_cache": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert adapter[0].get("trimming") is None and adapter[0].get("tools") is None
 
 
-def test_the_trim_flag_turns_trimming_on_within_what_is_allowed(  # noqa: F811
+def test_the_trim_flag_stays_valid_and_turns_trimming_on_within_what_is_allowed(  # noqa: F811
     connected, runtime, adapter, monkeypatch, tmp_path
 ):
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path, "--trim") == 0
     assert adapter[0].get("trimming") is not None
+    adapter.clear()
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": False}}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path, "--trim") == 0
+    assert adapter[0].get("trimming") is not None  # the flag turns it on again
     adapter.clear()
     write_project(tmp_path, {"version": 1, "allow": {"trimming": False}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path, "--trim") == 0
@@ -217,7 +224,7 @@ def test_the_trim_flag_turns_trimming_on_within_what_is_allowed(  # noqa: F811
 def test_the_tool_cache_off_with_trimming_on_keeps_recall_but_not_answers(  # noqa: F811
     connected, runtime, adapter, monkeypatch, tmp_path
 ):
-    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": True, "tool_result_cache": False}}})
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"tool_result_cache": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert adapter[0].get("trimming") is not None
     tools = adapter[0]["tools"]
@@ -262,3 +269,18 @@ def test_a_tool_server_without_the_answer_cache_keeps_recall_only(tmp_path):
         tools.keep("read", {"path": "a.txt"}, ("x",), lambda: calls.append(1) or "text", exact=False)
         tools.keep("read", {"path": "a.txt"}, ("x",), lambda: calls.append(1) or "text", exact=False)
         assert len(calls) == (1 if cache_answers else 2)
+
+
+def test_the_context_window_from_the_server_reaches_the_relay(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path
+):
+    from components.cli import coding, server_connection
+
+    monkeypatch.setattr(coding, "turn_cache_adapter",
+                        lambda *a: server_connection.CachingAnswer(True, "anthropic", 200000))
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0]["context_window"] == 200000 and adapter[0]["provider_kind"] == "anthropic"
+    adapter.clear()
+    monkeypatch.setattr(coding, "turn_cache_adapter", lambda *a: (False, "other"))
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0]["context_window"] is None

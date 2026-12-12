@@ -39,6 +39,7 @@ def test_du_u1_a_valid_report_keeps_its_counts():
         "requests_cache_unreported": None,
         # Task 015-08: savings counters an older CLI doesn't send are not recorded.
         "provider_kind": None,
+        "trim_mode": None,
         **dict.fromkeys(totals.SAVINGS_COUNTS),
     }
     # Task 013-22: a report may mark a turn that timed out.
@@ -240,6 +241,13 @@ def test_savings_counts_are_optional_whole_numbers_and_the_kind_is_known():
         with pytest.raises(totals.UsageError):
             totals.capped(report(stored_answer_hits=bad))
     assert totals.capped(report(recalls=10**15))["recalls"] == totals.MAX_SAVINGS_COUNT
+
+
+def test_the_trim_mode_is_cache_or_trim_and_otherwise_not_recorded():
+    assert totals.capped(report())["trim_mode"] is None
+    assert totals.capped(report(trim_mode="cache"))["trim_mode"] == "cache"
+    assert totals.capped(report(trim_mode="trim"))["trim_mode"] == "trim"
+    assert totals.capped(report(trim_mode="mystery"))["trim_mode"] is None
 
 
 def test_a_report_with_no_requests_needs_stored_answers():

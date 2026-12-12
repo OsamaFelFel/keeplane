@@ -245,11 +245,24 @@ def models(server, project_id, credential):
 
 
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
-PROVIDER_KIND_HEADER = {"Keeplane-Provider-Kind": "1"}
+# The second header asks for the model's context window; an older server ignores it.
+PROVIDER_KIND_HEADER = {"Keeplane-Provider-Kind": "1", "Keeplane-Context-Window": "1"}
+
+
+class CachingAnswer(tuple):
+    """``(markers allowed, provider kind)`` with the model's ``window`` (tokens, or None)."""
+
+    window = None
+
+    def __new__(cls, allowed, kind, window=None):
+        self = super().__new__(cls, (allowed, kind))
+        self.window = window
+        return self
 
 
 def prompt_caching_answer(server, project_id, model_id, credential):
-    """``(markers allowed, provider kind)`` for the turn's model (D108, ADR 034).
+    """``(markers allowed, provider kind)`` for the turn's model (D108, ADR 034),
+    with ``.window``, the model's context window in tokens or None when unknown.
 
     Markers are allowed only for an exact, current answer for this project and
     model that says so; the server says yes only for a model on the anthropic
@@ -268,17 +281,22 @@ def prompt_caching_answer(server, project_id, model_id, credential):
     try:
         data = json.loads(body)
         base = {"project_id", "model_id", "prompt_caching"}
-        if not (isinstance(data, dict) and set(data) in (base, base | {"provider_kind"})
+        extra = {"provider_kind", "context_window"}
+        if not (isinstance(data, dict) and base <= set(data) <= base | extra
+                and ("context_window" not in data or "provider_kind" in data)
                 and data["project_id"] == project_id and data["model_id"] == model_id
                 and data["prompt_caching"] in (True, False)
                 and type(data["prompt_caching"]) is bool):
-            return False, "other"
+            return CachingAnswer(False, "other")
         kind = data.get("provider_kind", "other")
         if kind not in PROVIDER_KINDS:
             kind = "other"
-        return data["prompt_caching"], kind
+        window = data.get("context_window")
+        if type(window) is not int or window < 1:
+            window = None  # unknown: the relay uses 128,000
+        return CachingAnswer(data["prompt_caching"], kind, window)
     except (ValueError, UnicodeError, RecursionError, TypeError):
-        return False, "other"
+        return CachingAnswer(False, "other")
 
 
 def prompt_caching(server, project_id, model_id, credential):

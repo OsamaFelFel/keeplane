@@ -121,7 +121,7 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without) |
-| `trimming` | `off` | `on` passes `--trim` to every case (trimming is off by default in the CLI); `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
+| `trimming` | `off` | `on` passes `--trim` to every case (trimming is on by default in the CLI, by provider); `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
 | `result_cache` | `off` | `on` gives every case its own tool-result cache; `off` gives none |
 | `conditions` | `both` | `without` runs only the condition without the knowledge base: no build, no with job, and the whole limit goes to the one job |
 | `compare_run` | empty | The ID of a kept earlier run whose result without the knowledge base the report is compared with (report only) |

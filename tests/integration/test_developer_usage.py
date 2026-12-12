@@ -359,11 +359,24 @@ def test_du_08_no_prompt_answer_or_path_is_stored(usage):
         "timed_out_turns",
         # Counts only (task 015-08); the provider kind is one of four fixed words.
         "provider_kind",
+        "trim_mode",
         *totals.SAVINGS_COUNTS,
     }
     assert secret not in json.dumps(row, default=str)
     assert row["hour"] == NOW.replace(minute=0)
     assert secret not in get(usage).content.decode()
+
+
+def test_du_08b_the_trim_mode_is_kept_and_an_old_report_leaves_it_empty(usage):
+    assert post(usage, report()).status_code == 204
+    assert UsageTotal.objects.get().trim_mode is None
+    assert post(usage, report(trim_mode="cache")).status_code == 204
+    assert UsageTotal.objects.get().trim_mode == "cache"
+    assert post(usage, report(trim_mode="mystery")).status_code == 204
+    assert UsageTotal.objects.get().trim_mode == "cache"  # an unknown word is not kept
+    assert post(usage, report(trim_mode="trim")).status_code == 204
+    assert UsageTotal.objects.get().trim_mode == "trim"
+    assert get(usage).status_code == 200  # a row with or without it reads back
 
 
 @pytest.mark.parametrize(

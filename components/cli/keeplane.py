@@ -284,11 +284,10 @@ def main():
     stored.add_argument("--no-stored-answers", dest="stored_answers", action="store_false")
     trim = code.add_mutually_exclusive_group()
     trim.add_argument("--trim", action="store_true", help=(
-        "Trim old tool output (off by default; only where the project and "
-        "organisation allow it)"))
+        "Trim old tool output as the model's provider decides (the default; with a "
+        "provider cache in use, only near the model's limit)"))
     trim.add_argument("--no-trim", action="store_true", help=(
-        "Keep no tool results (also KEEPLANE_TRIM=0); old output is not trimmed "
-        "unless --trim is given"))
+        "Keep no tool results and trim no old output (also KEEPLANE_TRIM=0)"))
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("prompt")

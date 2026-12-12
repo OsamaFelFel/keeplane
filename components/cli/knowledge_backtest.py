@@ -1287,7 +1287,7 @@ class Runner:
             # checkout (never inside it), private to the user the CLI runs as, and
             # removed with the scratch folder.
             # With the switch off (the default) there is no cache folder, and the CLI is
-            # told not to trim: trimming is off by default, so on is passed as --trim.
+            # told not to trim: trimming follows the provider by default, so the case says it with --trim or --no-trim.
             case_env = dict(self.env)
             case_env.pop("KEEPLANE_RESULT_CACHE", None)  # never one shared by every case
             results = scratch / "results"

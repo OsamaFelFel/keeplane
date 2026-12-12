@@ -1,5 +1,6 @@
 """Protected, read-only model catalog for developer clients."""
 
+import logging
 import os
 import uuid
 
@@ -17,7 +18,7 @@ from accounts.authentication import RuntimeSessionAuthentication, runtime_bearer
 from accounts.cli_credentials import RuntimeIdentity
 from accounts.models import User
 from django.db import transaction
-from common.api import DATA_CLASSES, IDENTITY, MODEL_GATEWAY
+from common.api import CATALOG, DATA_CLASSES, IDENTITY, MODEL_GATEWAY
 from common.errors import StorageUnavailable
 from projects.access import organization_project_access
 from projects.services import DjangoProjectStore, ProjectError
@@ -62,7 +63,9 @@ def project_models(request, project_id):
     )
 
 
+LOGGER = logging.getLogger(__name__)
 PROVIDER_KIND_HEADER = "Keeplane-Provider-Kind"
+CONTEXT_WINDOW_HEADER = "Keeplane-Context-Window"
 
 
 def provider_kind(value):
@@ -99,6 +102,10 @@ def project_prompt_caching(request, project_id):
     only to a CLI that asks with the ``Keeplane-Provider-Kind: 1`` header: an
     older CLI refuses an answer with a field it doesn't know, and would then
     turn caching off.
+
+    It says the model's ``context_window`` (tokens, from the model catalog, or
+    null when unknown) only to a CLI that asks with ``Keeplane-Context-Window: 1``,
+    for the same reason (ADR 034 section 4).
     """
     model_id = request.query_params.get("model_id", "")
     if (
@@ -130,6 +137,12 @@ def project_prompt_caching(request, project_id):
     answer = {"project_id": project_id, "model_id": model_id, "prompt_caching": allowed}
     if request.headers.get(PROVIDER_KIND_HEADER) == "1":
         answer["provider_kind"] = kind
+    if request.headers.get(CONTEXT_WINDOW_HEADER) == "1":
+        try:
+            answer["context_window"] = CATALOG.context_windows([model_id])[model_id]
+        except Exception:  # noqa: BLE001 - unknown, never a failure of the answer
+            LOGGER.warning("The model catalog could not give a context window")
+            answer["context_window"] = None
     return Response(answer)
 
 

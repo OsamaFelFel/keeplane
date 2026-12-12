@@ -182,6 +182,7 @@ def test_du_s5_no_prompt_or_path_is_stored(app):
         "timed_out_turns",
         # Counts only (task 015-08).
         "provider_kind",
+        "trim_mode",
         "trimmed_chars",
         "trimmed_results",
         "recalls",

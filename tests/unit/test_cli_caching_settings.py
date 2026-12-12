@@ -24,15 +24,15 @@ def state(resolved, name):
     "use_case,name,expected",
     [
         ("coding", "provider_caching", (True, True)),
-        ("coding", "trimming", (True, False)),
+        ("coding", "trimming", (True, True)),
         ("coding", "tool_result_cache", (True, True)),
         ("coding", "stored_answers", (False, False)),
         ("coding", "similar_answers", (False, False)),
         ("coding", "knowledge_layers", (True, True)),
         ("ci", "stored_answers", (True, False)),
         ("ci", "similar_answers", (False, False)),
-        ("ci", "trimming", (True, False)),
-        ("chat", "trimming", (True, False)),
+        ("ci", "trimming", (True, True)),
+        ("chat", "trimming", (True, True)),
         ("ci", "tool_result_cache", (True, True)),
         ("chat", "tool_result_cache", (True, True)),
         ("chat", "stored_answers", (False, False)),
@@ -180,13 +180,13 @@ def write(tmp_path, data):
 
 def test_no_file_means_no_project_level(tmp_path):
     assert cs.read_project_file(tmp_path) is None
-    assert state(cs.load(tmp_path, "coding"), "trimming") == (True, False)
-
-
-def test_the_project_file_can_turn_trimming_on(tmp_path):
-    write(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": True}}})
     assert state(cs.load(tmp_path, "coding"), "trimming") == (True, True)
-    assert state(cs.load(tmp_path, "ci"), "trimming") == (True, False)
+
+
+def test_the_project_file_can_turn_trimming_off_for_one_use_case(tmp_path):
+    write(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": False}}})
+    assert state(cs.load(tmp_path, "coding"), "trimming") == (True, False)
+    assert state(cs.load(tmp_path, "ci"), "trimming") == (True, True)
 
 
 def test_the_run_can_turn_trimming_on_unless_a_level_forbids_it(tmp_path):

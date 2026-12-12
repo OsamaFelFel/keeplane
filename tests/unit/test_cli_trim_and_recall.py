@@ -251,10 +251,10 @@ def settings(cache, repo, **more):
     return result_trim.Settings(cache, str(repo), **{**SMALL, **more})
 
 
-def relayed(gateway, trimming, body, prompt_cache=False):
+def relayed(gateway, trimming, body, prompt_cache=False, **more):
     Gateway.seen.clear()
     with usage_relay.Relay(gateway.url, grant=GRANT, trimming=trimming,
-                           prompt_cache=prompt_cache) as relay:
+                           prompt_cache=prompt_cache, **more) as relay:
         assert call(relay.url, body=body)[0] == 200
     counts = relay.usage()  # after the relay closed: every answer is counted
     return Gateway.seen[0]["body"], counts
@@ -358,7 +358,8 @@ def listing(repo, results, **more):
     sink = io.BytesIO()
     request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
     knowledge_serve.serve(more.get("base"), more.get("index"), io.BytesIO(request.encode()), sink,
-                          repo=str(repo), results=str(results))
+                          repo=str(repo), results=str(results),
+                          cache_answers=more.get("cache_answers", True))
     return [t["name"] for t in json.loads(sink.getvalue())["result"]["tools"]]
 
 
@@ -589,7 +590,7 @@ def test_tr_35_settings_check(tmp_path, cache):
         opencode_adapter.check_settings(config, relay, None, tools=other)
 
 
-# TR-36 `keeplane code` keeps tool results unless told not to (trimming is off by default, see the settings); a path the runtime would expand turns it off.
+# TR-36 `keeplane code` keeps tool results unless told not to (trimming follows the provider, see the settings); a path the runtime would expand turns it off.
 def test_tr_36_default_on_and_switches(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     monkeypatch.delenv("KEEPLANE_RESULT_CACHE", raising=False)
@@ -652,7 +653,8 @@ def test_tr_40_lone_surrogate(gateway, cache, repo):
     messages = conversation(9)
     messages[3]["content"] = "emoji cut \\ud83d here " * 20
     body = json.dumps({"model": "m", "messages": messages}).encode()  # escaped, as a runtime sends it
-    sent, counts = relayed(gateway, settings(cache, repo), body, prompt_cache=True)
+    sent, counts = relayed(gateway, settings(cache, repo), body, prompt_cache=True,
+                           context_window=100)  # over the limit: cache mode trims
     assert counts["m"]["trimmed_results"] >= 1
     json.loads(sent)
 
@@ -760,8 +762,36 @@ def test_tr_49_markers_follow_the_provider_kind(gateway, cache, repo, kind, expe
     body = body_of(conversation(9))
     Gateway.seen.clear()
     with usage_relay.Relay(gateway.url, grant=GRANT, prompt_cache=True, provider_kind=kind,
+                           context_window=100,  # over the limit, so cache mode trims
                            trimming=settings(cache, repo)) as relay:
         assert call(relay.url, body=body)[0] == 200
     data = json.loads(Gateway.seen[0]["body"])
     assert len(marks(data)) == expected
     assert sum(m["content"].startswith("[Keeplane") if isinstance(m["content"], str) else m["content"][0]["text"].startswith("[Keeplane") for m in data["messages"] if m["role"] == "tool") == 6
+
+
+def note_sources(config):
+    plugin = config["plugins"][0]
+    return "".join(row["content"] for row in plugin["options"]["sources"])
+
+
+# TR-50 With the tool-result cache off and trimming allowed, the tool server offers only
+# keeplane_recall and the runtime gets no note asking it to prefer Keeplane's tools; with
+# the cache on nothing changes (ADR 034 section 4).
+def test_tr_50_tool_cache_off_offers_only_recall_and_no_prefer_note(tmp_path, monkeypatch, cache, repo):
+    assert listing(repo, cache.folder, cache_answers=False) == ["recall"]
+    assert listing(repo, cache.folder) == ["recall", "read", "search"]
+    import shutil
+    base, index = tmp_path / "kb", tmp_path / "idx"
+    shutil.copytree(served.SAMPLE, base)
+    shutil.copytree(served.INDEX, index)
+    folders = {"repo": str(tmp_path / "repository"), "results": str(cache.folder)}
+    on, _ = launched(tmp_path, monkeypatch, knowledge=base, index=index, tools=dict(folders))
+    off, _ = launched(tmp_path, monkeypatch, knowledge=base, index=index,
+                      tools=dict(folders, no_cache=True))
+    assert "--no-tool-cache" not in on["mcp"]["servers"]["keeplane"]["command"]
+    assert "--no-tool-cache" in off["mcp"]["servers"]["keeplane"]["command"]
+    assert "Prefer keeplane_read" in note_sources(on)
+    assert "keeplane_read" in note_sources(on)
+    assert "Prefer keeplane_read" not in note_sources(off)
+    assert "keeplane_read" not in note_sources(off) and "keeplane_search" not in note_sources(off)

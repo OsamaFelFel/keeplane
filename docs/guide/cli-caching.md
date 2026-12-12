@@ -9,7 +9,7 @@ switch has two parts: whether it is *allowed* (a ceiling) and whether it is *on*
 | Switch | `coding` (default) | `ci` |
 | --- | --- | --- |
 | Provider caching | allowed, on | allowed, on |
-| Trimming old tool output | allowed, **off** | allowed, **off** |
+| Trimming old tool output (by provider) | allowed, on | allowed, on |
 | Tool-result cache | allowed, on | allowed, on |
 | Stored answers | not allowed | allowed, **off** |
 | Answers for similar questions | not allowed | not allowed |
@@ -61,6 +61,10 @@ standard error.
   how much older tool output there must be before trimming starts (24000 to
   400000, default 24000); `batch`, how many results the trimmed start grows by at
   a time (8 to 64, default 8).
+- Trimming "on" means the relay trims as the provider decides: with a cache in use,
+  only when the request nears the model's limit; otherwise by the numbers above.
+  With a cache in use, `characters` does not apply; `keep` does, and `batch` is the step
+  until 32 results can be trimmed (then the step is 32).
 - Switch names: `provider_caching`, `trimming`, `tool_result_cache`, `stored_answers`,
   `similar_answers`, `knowledge_layers`.
 

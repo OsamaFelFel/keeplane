@@ -41,23 +41,23 @@ USE_CASES = ("coding", "ci", "chat")
 FILE = Path(".keeplane") / "caching.json"
 MAX_FILE = 64 * 1024
 
-# ADR 034 section 7: (allowed, on) for each switch and use case. Trimming is
-# allowed but off until trimming by provider is built; a project, the
-# organisation or `keeplane code --trim` can turn it on.
+# ADR 034 section 7: (allowed, on) for each switch and use case. Trimming "on"
+# means the relay trims as the provider adapter decides (section 4): with a cache in
+# use only near the model's limit, otherwise as before.
 _ALL = (True, True)
 _NOT = (False, False)
 _OFF = (True, False)
 DEFAULTS = {
     "coding": {
-        "provider_caching": _ALL, "trimming": _OFF, "tool_result_cache": _ALL,
+        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
         "stored_answers": _NOT, "similar_answers": _NOT, "knowledge_layers": _ALL,
     },
     "ci": {
-        "provider_caching": _ALL, "trimming": _OFF, "tool_result_cache": _ALL,
+        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
         "stored_answers": _OFF, "similar_answers": _NOT, "knowledge_layers": _ALL,
     },
     "chat": {
-        "provider_caching": _ALL, "trimming": _OFF, "tool_result_cache": _ALL,
+        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
         "stored_answers": _NOT, "similar_answers": _OFF, "knowledge_layers": _ALL,
     },
 }
@@ -111,8 +111,10 @@ class Resolved:
                 LABELS[name], "yes" if setting.allowed else "no",
                 "on" if setting.on else "off", origin))
         t = self.trimming
-        lines.append("Trimming keeps the last {} results, starts above {} characters, "
-                     "moves in steps of {}.".format(t["keep"], t["characters"], t["batch"]))
+        lines.append("Trimming keeps the last {} results. With a provider cache in use it "
+                     "happens only near the model's limit; otherwise it starts above {} "
+                     "characters and moves in steps of {}.".format(
+                         t["keep"], t["characters"], t["batch"]))
         return "\n".join(lines)
 
 
