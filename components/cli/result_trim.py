@@ -1,0 +1,200 @@
+"""Trim old tool output in a chat-completions request (ADR 034 section 4).
+
+The usage relay calls ``trim`` on each request before cache breakpoints are added.
+Only the text of ``role: "tool"`` messages is changed, and only in the body of a
+JSON chat-completions request; anything else is returned byte for byte, and so is
+a request where nothing is trimmed.
+
+The rule is a function of the request alone (the relay keeps no state between
+requests). With ``n`` tool results and ``keep`` (K, default 6) protected at the
+end, the results before them hold ``total`` characters in their untrimmed form (a
+reference line counts as the length it stands for). When ``total`` is above
+``threshold`` (T, default 24,000), results 1 to ``floor((n - K) / batch) * batch``
+(B, default 8) are replaced by the fixed reference line. The boundary therefore
+moves only in steps of ``batch`` results, and between two moves every request has
+the same trimmed start. The system messages, the tool definitions, the first user
+message and the last K results are never touched; no message is removed or moved.
+
+Before a result is replaced, its full text is written to the tool-result cache
+under its id (first 16 hex characters of its SHA-256), with the tool's name, the
+path argument of its call and that file's hash. If that write fails the result is
+left as it is, so a reference line always has something to recall.
+"""
+
+import json
+import re
+
+if __package__:
+    from . import repo_files, result_cache
+else:
+    import repo_files
+    import result_cache
+
+KEEP = 6
+THRESHOLD = 24000
+BATCH = 8
+PREFIX = "[Keeplane trimmed"
+LINE = (
+    '[Keeplane trimmed this tool output ({count} characters). Call keeplane_recall '
+    'with id "{id}" to see it again.]'
+)
+REFERENCE = re.compile(
+    r'\[Keeplane trimmed this tool output \((\d+) characters\)\. '
+    r'Call keeplane_recall with id "([0-9a-f]{16})" to see it again\.\]'
+)
+PATH_KEYS = ("filePath", "path", "file_path", "filepath")
+
+
+def is_chat(path):
+    return path.split("?")[0].rstrip("/").split("/")[-2:] == ["chat", "completions"]
+
+
+def tool_text(message):
+    """The text of a tool message: its string content, or its text parts joined."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if (
+        isinstance(content, list)
+        and content
+        and all(
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+            for part in content
+        )
+    ):
+        return "".join(part["text"] for part in content)
+    return None
+
+
+def untrimmed_length(text):
+    """The characters a result held before it was trimmed (a reference line counts
+    as the length it stands for)."""
+    found = REFERENCE.fullmatch(text)
+    return int(found.group(1)) if found else len(text)
+
+
+def call_of(messages, index, message):
+    """``(tool name, path argument)`` of the assistant's call this result answers."""
+    wanted = message.get("tool_call_id")
+    for earlier in reversed(messages[:index]):
+        if not isinstance(earlier, dict) or earlier.get("role") != "assistant":
+            continue
+        for call in earlier.get("tool_calls") or []:
+            if isinstance(call, dict) and call.get("id") == wanted:
+                function = call.get("function")
+                if not isinstance(function, dict):
+                    return None, None
+                name = function.get("name")
+                path = None
+                try:
+                    arguments = json.loads(function.get("arguments") or "{}")
+                except (ValueError, RecursionError):
+                    arguments = None
+                if isinstance(arguments, dict):
+                    for key in PATH_KEYS:
+                        if isinstance(arguments.get(key), str):
+                            path = arguments[key]
+                            break
+                return (name if isinstance(name, str) else None), path
+        break
+    return None, None
+
+
+class Trimmed:
+    """What ``trim`` did: the new body, the count and size trimmed, and the index
+    (in ``messages``) of the last trimmed result."""
+
+    def __init__(self, body, characters=0, results=0, last=None):
+        self.body, self.characters, self.results, self.last = body, characters, results, last
+
+
+def trim(path, body, cache, repo, *, keep=KEEP, threshold=THRESHOLD, batch=BATCH):
+    """The request body with old tool output replaced by reference lines.
+
+    ``cache`` is a ``result_cache.Cache`` and ``repo`` the working tree (for the
+    hash of the file a result was read from). Returns a ``Trimmed``; its ``body``
+    is the original bytes when nothing was trimmed.
+    """
+    untouched = Trimmed(body)
+    if not body or cache is None or not is_chat(path) or batch < 1 or keep < 0:
+        return untouched
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return untouched
+    messages = data.get("messages") if isinstance(data, dict) else None
+    if not isinstance(messages, list):
+        return untouched
+    tools = [
+        index
+        for index, message in enumerate(messages)
+        if isinstance(message, dict) and message.get("role") == "tool"
+    ]
+    before = len(tools) - keep
+    if before <= 0:
+        return untouched
+    texts = {index: tool_text(messages[index]) for index in tools[:before]}
+    total = sum(untrimmed_length(text) for text in texts.values() if text is not None)
+    boundary = (before // batch) * batch
+    if total <= threshold or boundary == 0:
+        return untouched
+    characters = results = 0
+    last = None
+    head = None
+    cache.evict_once()
+    for index in tools[:boundary]:
+        text = texts[index]
+        if text is None or text.startswith(PREFIX) or len(text) <= len(LINE.format(count=len(text), id="0" * 16)):
+            # A reference line (of any wording) stays as it is, and so does a
+            # result no longer than its own line, which trimming would only grow.
+            continue
+        name, given = call_of(messages, index, messages[index])
+        found = None
+        if given is not None:
+            found = repo_files.file_hash(repo, given)
+        entry_id = result_cache.text_id(text)
+        try:
+            if head is None:
+                head = repo_files.head(repo)
+            stored = cache.put_recall(
+                text,
+                tool=name,
+                path=given if found is not None else None,
+                file_hash=found,
+                head=head,
+            )
+        except (OSError, ValueError):
+            continue
+        if stored != entry_id:
+            continue
+        messages[index]["content"] = LINE.format(count=len(text), id=entry_id)
+        characters += len(text)
+        results += 1
+    # An earlier reference line in the region also marks where trimming reached.
+    for index in tools[:boundary]:
+        if tool_text(messages[index]) is not None and REFERENCE.fullmatch(
+            tool_text(messages[index])
+        ):
+            last = index
+    if not results and last is None:
+        return untouched
+    if not results:
+        return Trimmed(body, 0, 0, last)
+    raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return Trimmed(raw, characters, results, last)
+
+
+class Settings:
+    """What the relay needs to trim: the cache, the working tree and the three numbers."""
+
+    def __init__(self, cache, repo, keep=KEEP, threshold=THRESHOLD, batch=BATCH):
+        self.cache, self.repo = cache, repo
+        self.keep, self.threshold, self.batch = keep, threshold, batch
+
+    def apply(self, path, body):
+        return trim(
+            path, body, self.cache, self.repo,
+            keep=self.keep, threshold=self.threshold, batch=self.batch,
+        )

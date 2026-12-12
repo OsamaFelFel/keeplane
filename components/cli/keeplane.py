@@ -268,6 +268,8 @@ def main():
                       help="Default: docs/knowledge in the repo, when it has one")
     code.add_argument("--index", type=Path, metavar="PATH",
                       help="Default: keeplane/index in the clone's Git folder")
+    code.add_argument("--no-trim", action="store_true", help=(
+        "Don't trim old tool output or keep tool results (also KEEPLANE_TRIM=0)"))
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("prompt")
@@ -310,10 +312,14 @@ def main():
     interfaces.add_argument("--directory", type=Path, default=Path.cwd())
     serve = knowledge_commands.add_parser(
         "serve", help="Answer the model's five questions from the index (read-only)")
-    serve.add_argument("--knowledge", type=Path, metavar="PATH", required=True,
-                       help="The reviewed knowledge folder")
-    serve.add_argument("--index", type=Path, metavar="PATH", required=True,
+    serve.add_argument("--knowledge", type=Path, metavar="PATH",
+                       help="The reviewed knowledge folder (with --index)")
+    serve.add_argument("--index", type=Path, metavar="PATH",
                        help="The index folder")
+    serve.add_argument("--repo", type=Path, metavar="PATH",
+                       help="The repo's working tree: also offer read and search")
+    serve.add_argument("--results", type=Path, metavar="PATH",
+                       help="The tool-result cache folder: also offer recall, and keep answers")
     backtest = knowledge_commands.add_parser(
         "backtest", help="Score the knowledge base against past changes",
         description="Run the backtest. Its options are the backtest module's own.")
@@ -453,6 +459,7 @@ def main():
                         state_dir=args.state_dir, session=args.session,
                         notify=lambda message: print(message, file=sys.stderr),
                         **coding_knowledge(args),
+                        **({"trim": False} if args.no_trim else {}),
                     )
 
             try:

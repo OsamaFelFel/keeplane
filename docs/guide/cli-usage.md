@@ -87,6 +87,48 @@ the heading, no table and no estimate label, then:
 You haven't used any models this month.
 ```
 
+## Old tool output and kept tool results
+
+`keeplane code` keeps a long task cheap in two ways. Both are on by default and
+work with any model provider.
+
+- **Trimming.** When the tool results early in a task add up to more than 24,000
+  characters, the relay replaces the text of the older ones with one line:
+  `[Keeplane trimmed this tool output (N characters). Call keeplane_recall with id
+  "<id>" to see it again.]`. The id is the first 16 hex characters of the SHA-256
+  of the text, so the same output always gives the same line. Nothing is trimmed
+  in the system prompt, the tool list, your first message or the last 6 tool
+  results, and no message is removed or moved. Trimming moves forward in steps of
+  8 results, so between two steps the start of the conversation stays the same
+  and a provider's prompt cache is still used. Results shorter than the line are
+  left alone.
+- **Recall.** Before a result is trimmed, its full text is saved on your computer.
+  The model asks for it again with `keeplane_recall` and gets it without running
+  the tool again. If the output came from a file that has changed since, recall
+  says so and the model reads the file again instead of using old text.
+- **Kept answers.** Keeplane's own tools `keeplane_read` (a file in the repo, with
+  an optional line range) and `keeplane_search` (a literal or regular expression),
+  and the knowledge tools, keep their answers. An answer is reused only for the same
+  commit, the same uncommitted changes and (for knowledge tools) the same index, so
+  a changed file, a new commit or a rebuilt index always gives a fresh answer. The
+  coding runtime's own read, search and shell tools are not kept. These tools
+  start even when the repo has no knowledge base, and offer nothing else in that
+  case. They read only files inside the repo's working tree: never a path outside
+  it, a link that leads out of it, or Git's own folder.
+
+Where it lives: `~/.cache/keeplane/results/<project id>/` (`$XDG_CACHE_HOME` is
+respected; `KEEPLANE_RESULT_CACHE` names the folder directly). Folders are
+readable by you only (mode 0700) and files too (0600). An entry is removed after 7
+days without use, and the folder is kept under 256 MiB by removing the least
+recently used first. It holds tool output from your repo, so treat it like the
+repo; it is never sent to Keeplane or the gateway except as the model's own
+conversation, as before.
+
+To turn it off, run `keeplane code --no-trim` or set `KEEPLANE_TRIM=0`. Then the
+requests are exactly as they were and the extra tools are not offered. The relay
+counts the trimmed characters and results of each model's requests (and the
+tool server counts recalls, kept-answer hits and misses) locally for the turn.
+
 ## Where the numbers come from
 
 After each `keeplane code` turn, the CLI sends your Keeplane server one report

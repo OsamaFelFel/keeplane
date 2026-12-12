@@ -20,6 +20,11 @@ repo goes through ``substitution.neutralise``, because the runtime expands
 
 The server starts without an index: each answer then says how to build one, and
 the first answer after a build uses it.
+
+With ``repo`` and ``results`` (ADR 034 sections 4 and 5) it also offers ``recall``,
+``read`` and ``search`` (``result_tools``, loaded only then), keeps the answers of
+its tools by commit in the tool-result cache, and may run with no knowledge base at
+all: then it offers only those three. Without them it is exactly what it was.
 """
 
 import json
@@ -156,7 +161,18 @@ class Refused(Exception):
 class Knowledge:
     """The knowledge base folder, opened once, and the index folder it is paired with."""
 
-    def __init__(self, path, index):
+    def __init__(self, path, index, repo=None, results=None):
+        self.fd = None
+        self.tools = None
+        self.index = None
+        self.extensions = {}
+        self.knowledge_path = self.index_path = None
+        self.listing = []
+        if path is None:
+            # No knowledge base: only the tools of ``result_tools``.
+            self.start_tools(repo, results)
+            self.offered = set(self.tools.names) if self.tools else set()
+            return
         # The folder is opened once, here; everything later is below this
         # descriptor, so swapping the folder for a link afterwards changes nothing.
         resolved = Path(path).expanduser().resolve(strict=True)
@@ -177,9 +193,8 @@ class Knowledge:
                 os.close(self.fd)
                 raise ValueError("This folder is not a knowledge base (no %s)." % name)
         # Resolved once, so a link swapped in afterwards is not followed.
-        self.index_path = Path(index).expanduser().resolve()
+        self.index_path = Path(index).expanduser().resolve() if index is not None else None
         self.knowledge_path = resolved
-        self.index = None
         # Extension tools from installed packages (trusted code, see knowledge_tools).
         self.extensions = {row.name: row for row in load_extensions()}
         self.listing = list(TOOLS) + [
@@ -192,9 +207,25 @@ class Knowledge:
             )
             for row in self.extensions.values()
         ]
+        self.start_tools(repo, results)
+        self.offered = set(ARGUMENT) | set(self.extensions)
+        if self.tools:
+            self.offered |= set(self.tools.names)
+
+    def start_tools(self, repo, results):
+        """The recall, read and search tools, only when asked for (ADR 034)."""
+        if repo is None and results is None:
+            return
+        if __package__:
+            from . import result_tools
+        else:
+            import result_tools
+        self.tools = result_tools.Tools(Refused, repo, results)
+        self.listing += self.tools.listing()
 
     def close(self):
-        os.close(self.fd)
+        if self.fd is not None:
+            os.close(self.fd)
 
     def reader(self):
         """The index reader, loaded on the first question and kept once it works."""
@@ -237,7 +268,10 @@ def load_extensions():
     saved = sys.stdout
     sys.stdout = sys.stderr  # an extension's import-time output stays off the channel
     try:
-        return knowledge_tools.load(tuple(row["name"] for row in TOOLS))
+        # The three tools of ``result_tools`` are reserved too.
+        return knowledge_tools.load(
+            tuple(row["name"] for row in TOOLS) + ("recall", "read", "search")
+        )
     finally:
         sys.stdout = saved
 
@@ -377,6 +411,16 @@ def ask(server, name, arguments):
     value = value.strip()
     # The turn's record of what was asked (read by the CLI when the turn ends).
     knowledge_turn_record.write_call(server.index_path, name, value)
+    if server.tools is not None:
+        # Kept by commit, index and changes (ADR 034 section 5).
+        return server.tools.cached(
+            name, value, server.index_path, lambda: answer_question(server, name, value)
+        )
+    return answer_question(server, name, value)
+
+
+def answer_question(server, name, value):
+    """The answer to one knowledge or extension question, not yet kept."""
     if name in server.extensions:
         return run_extension(server, server.extensions[name], value)
     if name == "kb_overview":
@@ -410,12 +454,15 @@ def call(server, params):
     name, arguments = params.get("name"), params.get("arguments", {})
     if (
         not isinstance(name, str)
-        or not (name in ARGUMENT or name in server.extensions)
+        or name not in server.offered
         or not isinstance(arguments, dict)
     ):
         raise KeyError(name)
     try:
-        text = ask(server, name, arguments)
+        if server.tools is not None and name in server.tools.names:
+            text = server.tools.answer(name, arguments)
+        else:
+            text = ask(server, name, arguments)
         error = False
     except Refused as refusal:
         text, error = str(refusal), True
@@ -495,7 +542,7 @@ def lines(stream):
         yield raw
 
 
-def serve(knowledge, index, source=None, sink=None):
+def serve(knowledge, index, source=None, sink=None, repo=None, results=None):
     """Answer requests until the input ends. Returns 0.
 
     As a real process (no ``sink`` given) the JSON-RPC writer gets a private copy
@@ -513,7 +560,7 @@ def serve(knowledge, index, source=None, sink=None):
         os.dup2(2, 1)
         sys.stdout = sys.stderr
     try:
-        server = Knowledge(knowledge, index)
+        server = Knowledge(knowledge, index, repo, results)
         try:
             return talk_on(server, source, sink)
         finally:
@@ -557,12 +604,18 @@ def talk_on(server, source, sink):
 
 def run(args):
     """The `keeplane knowledge serve` command: the knowledge folder and the index folder."""
-    return main(args.knowledge, args.index)
+    if args.knowledge is not None and args.index is None:
+        print("Cannot serve: --knowledge needs --index.", file=sys.stderr)
+        return 2
+    if args.knowledge is None and args.repo is None and args.results is None:
+        print("Cannot serve: give --knowledge and --index, or --repo or --results.", file=sys.stderr)
+        return 2
+    return main(args.knowledge, args.index, args.repo, args.results)
 
 
-def main(knowledge, index):
+def main(knowledge, index, repo=None, results=None):
     try:
-        return serve(knowledge, index)
+        return serve(knowledge, index, repo=repo, results=results)
     except BrokenPipeError:
         return 0
     except (OSError, ValueError) as error:
