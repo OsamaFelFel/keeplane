@@ -294,6 +294,12 @@ class DjangoRuntimeInstallation:
             gateway_copy=self.gateway_copy,
             # D108: Docker preview only; Kubernetes copies are named.
             prompt_cache_check=self.gateway_copy is None,
+            # Custom (OpenAI-compatible, self-hosted) routes only.
+            session_routed={
+                row["id"]
+                for row in resources
+                if row["id"] in models and isinstance(row["value"]["provider"], dict)
+            },
         )
         expected = deepcopy(generated)
         expected["llm"]["models"].extend(deepcopy([row["value"] for row in resources]))

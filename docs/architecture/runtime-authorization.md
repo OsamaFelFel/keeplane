@@ -839,6 +839,11 @@ The relay does what the kind of provider takes (ADR 034 section 3):
 | `openai_compatible` | unchanged, plus the header `x-keeplane-session` | `cached_tokens` when reported |
 | `other` (and an older server) | unchanged | tried both ways |
 
+A self-hosted server may route by session, so the gateway's outbound header
+policy carries `x-keeplane-session` through to custom (OpenAI-compatible) models
+and only to them, and only when the request has it (cloud providers get exactly
+the headers they always did).
+
 `x-keeplane-session` is the first 32 hex characters of the SHA-256 of a random
 id made for the turn. It is sent only for `openai_compatible` and never carries
 user data; a header of that name from the runtime is dropped.

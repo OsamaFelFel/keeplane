@@ -54,7 +54,8 @@ unrecorded hours counts only the recorded ones.
 
 `cache_read_not_priced` is `true` for a period with cache reads whose model has
 no cache rate in the price list: those tokens are priced at the input rate, and
-no saving is worked out for them.
+no saving is worked out for them. This is in `--json` now; the table gains it
+in a later release.
 
 ## What the cost means
 

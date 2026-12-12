@@ -62,7 +62,6 @@ def project_models(request, project_id):
 
 
 PROVIDER_KIND_HEADER = "Keeplane-Provider-Kind"
-CUSTOM_COMPLETIONS = {"custom": {"formats": [{"type": "completions"}]}}
 
 
 def provider_kind(value):

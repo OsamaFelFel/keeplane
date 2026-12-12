@@ -161,6 +161,8 @@ class Gateway:
         else:
             row["input_tokens"] += found[0]
             row["output_tokens"] += found[1]
+            if not usage_relay.cache_reported(used):
+                row["requests_cache_unreported"] += 1
 
 
 @contextmanager

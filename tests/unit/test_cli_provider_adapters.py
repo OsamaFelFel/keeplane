@@ -209,6 +209,9 @@ def sent(answering, **options):
 def test_pa_04_markers_only_for_anthropic_when_allowed(answering, kind, markers):
     seen = sent(answering, prompt_cache=True, provider_kind=kind)
     assert ("prompt_cache_breakpoint" in seen["body"].decode()) is markers
+    if not markers and kind is not None:
+        # Byte for byte what the runtime sent, even though the class allows it.
+        assert seen["body"] == json.dumps(CHAT).encode()
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai", "openai_compatible", "other"])
@@ -260,14 +263,6 @@ def test_pa_08_the_runtime_cannot_set_the_session_header(answering):
 # --- the layout: a stable start (ADR 034 section 2) ----------------------------
 
 
-def strip(value):
-    if isinstance(value, dict):
-        return {k: strip(v) for k, v in value.items() if k != "prompt_cache_breakpoint"}
-    if isinstance(value, list):
-        return [strip(v) for v in value]
-    return value
-
-
 def step(extra):
     """A request of one turn: system, tools, the first user message, then ``extra``."""
     return {
@@ -307,23 +302,24 @@ def test_pa_09_two_steps_agree_up_to_the_end_of_the_first_user_message(answering
             ]
         ),
     ]
-    starts = []
     with usage_relay.Relay(
         answering.url, grant=GRANT, prompt_cache=True, provider_kind="anthropic"
     ) as relay:
         Answering.seen.clear()
         for body in steps:
             assert call(relay.url, body=json.dumps(body).encode())[0] == 200
+    mark = b',"prompt_cache_breakpoint":{"mode":"explicit"}'
+    end = b'Fix the bug."}'
+    starts = []
     for row in Answering.seen:
-        data = json.loads(row["body"])
-        assert "prompt_cache_breakpoint" in row["body"].decode()
-        starts.append(
-            json.dumps(
-                strip({"tools": data["tools"], "messages": data["messages"][:2]}),
-                sort_keys=True,
-            )
-        )
-    assert len(set(starts)) == 1
+        raw = row["body"]
+        assert mark in raw
+        plain = raw.replace(mark, b"")
+        # Raw bytes from the start of the body to the end of the first user
+        # message's text part (tools are first in this body).
+        starts.append(plain[: plain.index(end) + len(end)])
+    assert len(starts) == 3 and len(set(starts)) == 1
+    assert b'"role":"user"' in starts[0] or b'"role": "user"' in starts[0]
 
 
 # --- how the CLI learns the kind ---------------------------------------------

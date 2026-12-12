@@ -496,7 +496,8 @@ def run_cases():
             after_usage = own_usage(token, model)
             added = {
                 period: {
-                    name: after_usage[period][name] - before_usage[period][name]
+                    name: (after_usage[period][name] or 0)
+                    - (before_usage[period][name] or 0)
                     for name in usage.COUNTS
                 }
                 for period in ("today", "this_month")
@@ -519,6 +520,7 @@ def run_cases():
                         "requests": 1,
                         "requests_without_usage": 0,
                         "requests_without_kinds": 0,
+                        "requests_cache_unreported": 1,
                     }
                 }
                 and warning == ""
@@ -532,6 +534,7 @@ def run_cases():
                         "requests": 1,
                         "requests_without_usage": 0,
                         "requests_without_kinds": 0,
+                        "requests_cache_unreported": 1,
                     }
                     for period in added
                 )

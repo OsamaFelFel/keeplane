@@ -227,3 +227,35 @@ def test_personal_provider_map_cannot_be_inferred_or_mismatched(providers):
             {"demo": "llm:model:demo"},
             personal_providers=providers,
         )
+
+
+def strips(result):
+    return [
+        row["policy"]["transformations"]["request"]["replace"]
+        for row in result["policies"]
+        if "transformations" in row["policy"]
+    ]
+
+
+@pytest.mark.parametrize("key_choice", ["none", "shared"])
+def test_a_custom_route_carries_the_session_header_and_cloud_routes_do_not(key_choice):
+    base = {
+        "gateways": {"default": {"port": 4000}},
+        "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "a"}]}}},
+    }
+    models = {
+        "custom": {"fingerprint": "a" * 64, "key_choice": key_choice},
+        "cloud": {"fingerprint": "b" * 64, "key_choice": key_choice},
+    }
+    targets = {"custom": "llm:model:custom", "cloud": "llm:model:cloud"}
+    old = strips(overlay(base, models, targets))
+    new = strips(overlay(base, models, targets, session_routed={"custom"}))
+    # Cloud providers get exactly the old map; the custom route's is conditional
+    # on the header being present, so a missing header neither fails nor is empty.
+    assert len(old) == len(new) == 2
+    changed = [row for row in new if row not in old]
+    assert len(changed) == 1
+    assert changed[0].startswith('"x-keeplane-session" in request.headers ? {')
+    assert 'request.headers["x-keeplane-session"]' in changed[0]
+    assert changed[0].endswith(" : " + old[0] if old[0] in changed[0] else " : " + old[1])
+    assert sum("x-keeplane-session" in row for row in new) == 1

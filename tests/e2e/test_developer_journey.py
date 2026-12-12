@@ -561,6 +561,7 @@ def run_cases(install=PREVIEW, expected=CASES, report_file=REPORT):
                         "requests": answers,
                         "requests_without_usage": 0,
                         "requests_without_kinds": 0,
+                        "requests_cache_unreported": answers,
                     }
 
                 own_coder = tokens(
