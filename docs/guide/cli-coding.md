@@ -392,6 +392,42 @@ you, with your files and network, so install only packages you trust. The limits
 
 With no such package installed nothing changes.
 
+#### Sources of a question tool's answer
+
+A question tool's handler may return its text as before, or a dict
+`{"text": "...", "sources": ["label", ...]}`. The sources are opaque labels for
+where the answer came from: at most 20, each at most 120 characters, with `{env:`
+and `{file:` broken up. Keeplane passes them to an installed result store
+(below) unchanged and gives them no meaning. Labels that break a rule are dropped
+with a warning and the text is kept. The answers of Keeplane's own tools have the
+single source `repo`.
+
+#### Adding a result store from an installed package
+
+A Python package installed beside Keeplane can add a store of results that the
+tool-result cache asks when it has no answer of its own. It registers one object
+under the entry-point group `keeplane.result_stores`. The entry point loads an
+object with `get(key, project_id)` and `put(key, project_id, answer_text,
+sources)`, or a class or function that returns one when called with no arguments.
+`get` returns the answer's text, or `{"text": ..., "sources": [...]}`, or `None`
+when it has nothing; `put` returns nothing.
+
+Keeplane asks the store after a local miss and writes to it after a local write,
+for `keeplane_read`, `keeplane_search` and question-tool answers only. Recall
+entries of trimmed output and stored answers for exact repeats are never given to
+a store. The key is the 64-character key of the answer, which holds the commit and
+what was read.
+
+An installed store is trusted code, run as you. The limits:
+
+- At most one store. When more than one is installed, none is used and a warning
+  says so.
+- Each call has 2 seconds. A failure, a timeout or an answer of the wrong shape
+  counts as a miss (or a skipped write) and gives one line on standard error.
+- What the store prints goes to standard error, not to the runtime.
+
+With no store installed nothing is asked and nothing is sent.
+
 ### The settings file
 
 Your CLI settings live outside every repo, in
