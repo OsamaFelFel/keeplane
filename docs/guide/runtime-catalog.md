@@ -48,7 +48,10 @@ class turned provider prompt caching off. With the request header
 route) or `other`, taken from the model's gateway provider (an older CLI does not
 send the header, so it never meets the field). An older server has no such route,
 and `keeplane code` then adds no cache markers; a server that does not say the
-kind, or a kind the CLI does not know, means `other`.
+kind, or a kind the CLI does not know, means `other`. With the header
+`Keeplane-Context-Window: 1` the answer also has `context_window`, the model's
+context window in tokens from the model catalog, or `null` when it is not known (the
+CLI then uses 128,000). Trimming uses it; see [caching switches](cli-caching.md#provider-kinds).
 
 `GET /api/runtime/projects/{project_id}/caching-settings` answers
 `{"project_id": "...", "ceilings": {"provider_caching": true, "stored_answers": false}, "organisation": null}`

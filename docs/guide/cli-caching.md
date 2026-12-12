@@ -41,18 +41,40 @@ data classes turned off) is not held back by either.
 A choice that a level above does not allow is ignored, and the CLI says so on
 standard error.
 
+## Trimming for one run
+
+`keeplane code --trim` turns trimming on for one run, within what every level
+allows. It overrides the project file's `use_cases` choice (for example the
+`"trimming": false` above), but not `"allow": {"trimming": false}` in the project
+file or the organisation: a level that does not allow trimming still
+wins, and the CLI says so on standard error. An explicit `--trim` also wins over
+`KEEPLANE_TRIM=0`. `--no-trim` is the opposite: it turns trimming and the
+tool-result cache off for the run, and cannot be used with `--trim`.
+
 ## Provider kinds
 
 For each turn the server says what kind of provider the model uses, and the relay
 adapts to it. An older server that does not say, or a kind the CLI does not know,
 means `other`.
 
-| Kind | What it is | What the relay adds | How its usage is read |
-| --- | --- | --- | --- |
-| `anthropic` | an Anthropic model | cache markers, when provider caching is on for the turn | cache read and cache write |
-| `openai` | an OpenAI model | nothing; the provider caches long prompts on its own | the cached input in the answer |
-| `openai_compatible` | a custom or self-hosted model on an OpenAI-compatible route | the `x-keeplane-session` header: 32 hex characters of a hash of a random id for the turn, with no user data | the cached input, when the answer has it |
-| `other` | any other provider | nothing | all input counted as new |
+| Kind | What it is | What the relay adds | How its usage is read | Trimming mode |
+| --- | --- | --- | --- | --- |
+| `anthropic` | an Anthropic model | cache markers, when provider caching is on for the turn | cache read and cache write | cache mode with caching on, trim mode with it off |
+| `openai` | an OpenAI model | nothing; the provider caches long prompts on its own | the cached input in the answer | cache mode |
+| `openai_compatible` | a custom or self-hosted model on an OpenAI-compatible route | the `x-keeplane-session` header: 32 hex characters of a hash of a random id for the turn, with no user data | the cached input, when the answer has it | trim mode |
+| `other` | any other provider | nothing | all input counted as new | trim mode |
+
+The trimming mode is chosen at the start of the turn and does not change within it.
+In **cache mode** old tool output is left as it is, so the provider's cache stays
+valid, until a request is larger than 0.75 of the model's context window (its
+characters divided by three, as tokens). Then the relay trims most of the old output
+at once, and after that moves the boundary in steps of 8 results, or 32 once 32 can
+be trimmed. The window comes from the model catalog through the server, and is
+128,000 tokens when the server does not say (an older server, or no window in the
+catalog). In **trim mode** the numbers of [the project file](#the-project-file) apply:
+trimming starts above 24,000 characters of older output and moves in steps of 8. An
+older server that does not say the kind gives trim mode, unless cache markers are in
+use.
 
 Provider caching "on" means: every level and the data class allow it, the server
 says the model takes cache markers, and so the relay adds them. It only does for
@@ -103,6 +125,8 @@ installed, which is given kept answers (never recalled output or stored answers)
 - `keeplane code --no-result-cache` turns the `tool_result_cache` switch off for one
   task, on top of the levels above, without a project file: trimming and recall stay,
   and the answers of read, search and question tools are not kept.
+- Trimming is on by default, so `"use_cases": {"coding": {"trimming": false}}`
+  above turns it off for `coding` only.
 - Switch names: `provider_caching`, `trimming`, `tool_result_cache`, `stored_answers`,
   `similar_answers`, `knowledge_layers`.
 

@@ -125,6 +125,9 @@ Known limits:
   than the requests of the month, and shows **—** when no hour did. A layer
   that no hour recorded shows **not recorded**, never 0. Hours recorded before a
   counter existed add nothing to that counter, so a month's count can be low.
+- The mode trimming ran in (`cache` or `trim`) is sent with each model's report and
+  kept for the hour, the latest report's, like the provider kind. It is left out when
+  trimming was off. `keeplane usage` does not show it yet.
 - A layer that was on and did nothing is a recorded 0, not "not recorded". When
   trimming is on and nothing was trimmed, the report says 0 used and 0 saved. The
   tool server's counts are recorded the same way whenever it ran. Stored answers
@@ -233,7 +236,9 @@ never the recalled output.
 To turn everything here off, run `keeplane code --no-trim` or set `KEEPLANE_TRIM=0`.
 Then the requests are exactly as they were and the extra tools are not offered.
 `--trim` is still accepted and changes nothing the default does not already do (it
-only turns trimming on where a project or the organisation had turned it off). With
+turns trimming on for one run where a project's `use_cases` choice had turned it off,
+and does not override a level that does not allow it; see
+[the caching switches](cli-caching.md#trimming-for-one-run)). With
 the tool-result cache off and trimming allowed, the tool server offers only
 `keeplane_recall`. The relay
 counts the trimmed characters and results of each model's requests (and the
