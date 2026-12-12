@@ -484,9 +484,13 @@ def main():
             knowledge_build.BuildError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    except subprocess.TimeoutExpired as error:
-        # Task 013-22: what the runtime wrote before it was stopped is kept.
-        print(getattr(error, "output", None) or "", end="")
+    except subprocess.TimeoutExpired as expired:
+        # Task 013-22: what the runtime wrote before it was stopped is kept, then
+        # the closing notes of installed packages, then the message.
+        print(getattr(expired, "output", None) or "", end="")
+        notes = getattr(expired, "keeplane_notes", "")
+        if notes:
+            print(notes)
         print("Coding turn timed out; review any edits before retrying.", file=sys.stderr)
         return 124
     except opencode_adapter.Cancelled:

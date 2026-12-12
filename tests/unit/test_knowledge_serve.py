@@ -334,6 +334,7 @@ def test_kns_09_read_only_and_local(base, index):
         str(p.relative_to(base)) + str(p.stat().st_mtime_ns) for p in base.rglob("*")
     )
     ask(base, index, "kb_uses", target="OrderService")
+    # Only the short record of the questions asked is written, in the index folder.
     assert before == sorted(
         str(p.relative_to(base)) + str(p.stat().st_mtime_ns) for p in base.rglob("*")
     )

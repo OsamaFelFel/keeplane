@@ -10,6 +10,8 @@ if __package__:
     from . import (
         knowledge_access,
         knowledge_map,
+        knowledge_turn_notes,
+        knowledge_turn_record,
         opencode_adapter,
         project_identity,
         provider_keys,
@@ -35,6 +37,8 @@ if __package__:
 else:
     import knowledge_access
     import knowledge_map
+    import knowledge_turn_notes
+    import knowledge_turn_record
     import opencode_adapter
     import project_identity
     import provider_keys
@@ -606,6 +610,21 @@ def problem_message(problem, model, alternatives):
     return message + SWITCH[problem] + ": " + ", ".join(alternatives) + "."
 
 
+def turn_notes(base, index_path, prompt, notify):
+    """The closing notes of installed packages for a turn that ended, or "".
+
+    Only with a knowledge base and an index folder (where the turn's record is
+    kept). A warning goes to ``notify``; nothing here fails a turn.
+    """
+    if base is None or index_path is None:
+        return ""
+    text, warnings = knowledge_turn_notes.collect(base, index_path, prompt)
+    for warning in warnings:
+        if notify:
+            notify(warning)
+    return text
+
+
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
         notify=None, knowledge=None, index=None):
@@ -697,6 +716,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             # right now keeps its own message.
             raise ConnectionError(
                 start_outage(error, gateway, actor is not None)) from None
+        if index_path is not None:
+            knowledge_turn_record.clear(index_path)
         try:
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
@@ -720,15 +741,21 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             if warning and notify:
                 notify(warning.rstrip("\n"))
             if isinstance(stopped, opencode_adapter.TimedOut):
+                # The closing note of installed packages still goes to the developer.
+                notes = turn_notes(base, index_path, prompt, notify)
                 for secret in (credential.access_token, credential.refresh_token):
                     stopped.output = opencode_adapter.redacted(
                         stopped.output or "", secret)
+                    notes = notes.replace(secret, "[redacted]")
+                stopped.keeplane_notes = notes
             raise
         except ValueError as error:
             # The adapter's exact-version check; other ValueErrors stay generic.
             if str(error).startswith("This prototype requires OpenCode V2"):
                 raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
             raise
+        # ADR 032: what installed packages add after the turn, whatever its outcome.
+        notes = turn_notes(base, index_path, prompt, notify)
         # ST11: a 401 or 403 on the developer's own key has the server recheck it
         # first. The server only answers a sign-in that still works, so a 401
         # it confirms as a refused key isn't an expired sign-in.
@@ -740,6 +767,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         if refused is not None:
             # ST29: the gateway refused the sign-in; nothing more is sent, not even
             # a request for other models.
+            if notes:
+                result.stdout = knowledge_turn_notes.add_to_answer(result.stdout, notes)
             for secret in secrets:
                 result.stdout = result.stdout.replace(secret, "[redacted]")
                 result.stderr = result.stderr.replace(secret, "[redacted]")
@@ -765,6 +794,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         result.stderr += usage.report_turn(credential.issuer, project_id,
                                            credential.access_token,
                                            getattr(result, "usage", None))
+        # After the checks above have read the runtime's output, before redaction.
+        if notes:
+            result.stdout = knowledge_turn_notes.add_to_answer(result.stdout, notes)
         for secret in secrets:
             result.stdout = result.stdout.replace(secret, "[redacted]")
             result.stderr = result.stderr.replace(secret, "[redacted]")

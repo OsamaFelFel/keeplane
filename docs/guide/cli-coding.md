@@ -359,6 +359,39 @@ only packages you trust. The limits:
 
 With no extension installed nothing changes.
 
+#### Adding a closing note from an installed package
+
+A Python package installed beside Keeplane can also add a note after a coding
+turn. It registers one handler under the entry-point group
+`keeplane.turn_notes`. The entry point loads a function, or an object with a
+`handler`, called as `handler(knowledge_dir, index_dir, task, calls)`: the two
+folders as paths, the task text, and a list with one `{"tool": ..., "argument":
+...}` for each question tool the model called during the turn. It returns text.
+
+`keeplane code` runs it once the turn ends, whether the turn finished, failed or
+timed out, and prints its text after the model's answer under the heading `Note
+from <package name>`. The text is also added to the answer the runtime returns,
+so anything that reads the answer sees it. The calls come from a short record
+that the tool server keeps in the index folder (`turn-calls.jsonl`) and that is
+cleared when a turn starts. This needs the repo's knowledge base and index.
+
+An installed extension is trusted code. A handler runs in its own process, as
+you, with your files and network, so install only packages you trust. The limits:
+
+- At most 3 packages' handlers run, in the order of the package names. Each has
+  10 seconds and is stopped at the limit. What it prints is not its text.
+- The texts share 6,000 characters. The part over the limit is cut and says how
+  many characters were left out. The headings and the cut marker are not counted
+  in the 6,000.
+- A handler starts in a fresh empty folder, with the current folder off its module
+  path, so a file in your repo cannot stand in for a standard module.
+- `{env:` and `{file:` are broken up, as in a question tool's answer. The package
+  name in the heading is cut to 60 characters.
+- A handler that fails, times out or does not return text is skipped with a
+  one-line warning on standard error. The turn is never failed by it.
+
+With no such package installed nothing changes.
+
 ### The settings file
 
 Your CLI settings live outside every repo, in

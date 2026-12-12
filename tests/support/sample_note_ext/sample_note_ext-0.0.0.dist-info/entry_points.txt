@@ -1,0 +1,2 @@
+[keeplane.turn_notes]
+note = sample_note_ext_notes:report
