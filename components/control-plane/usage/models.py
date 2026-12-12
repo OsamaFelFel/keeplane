@@ -30,6 +30,9 @@ class UsageTotal(models.Model):
     # Savings counters (ADR 034 section 10). Each is null for hours recorded before
     # it was counted or reported: "not recorded", never 0.
     provider_kind = models.CharField(max_length=32, null=True, blank=True)
+    # The mode trimming ran in for the turn ("cache" or "trim", ADR 034 section 4);
+    # null when trimming was off or the hour was recorded before this existed.
+    trim_mode = models.CharField(max_length=8, null=True, blank=True)
     # Characters of tool output the relay trimmed, counted on each request that
     # carried the trimmed start, and how many results that was.
     trimmed_chars = models.BigIntegerField(null=True, blank=True)

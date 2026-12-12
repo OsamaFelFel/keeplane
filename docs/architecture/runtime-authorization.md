@@ -792,7 +792,9 @@ does not use it. For Anthropic the gateway turns a client-sent
 ephemeral `cache_control`. So:
 
 1. `GET /api/runtime/projects/{project_id}/prompt-caching?model_id=ID` answers
-   `{"project_id", "model_id", "prompt_caching": bool}` for the turn's model. It
+   `{"project_id", "model_id", "prompt_caching": bool}` for the turn's model (plus
+   `provider_kind` for a CLI that sends `Keeplane-Provider-Kind: 1`, and
+   `context_window`, in tokens or null, for one that sends `Keeplane-Context-Window: 1`). It
    is true only when the model is served by the `anthropic` provider (read from
    the gateway's model definition) and the project's class allows caching (true
    with classes off or no class). For OpenAI and custom providers the gateway

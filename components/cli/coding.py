@@ -720,7 +720,7 @@ def trimming_setup(directory, project_id, trim, notify):
 
     ADR 034 sections 4 and 5. The tool-result cache is on unless turned off
     (``trim`` False, or ``KEEPLANE_TRIM=0``). Whether old output is trimmed is
-    decided by the caching settings (off by default). The tool server that gives
+    decided by the caching settings and the provider (on by default). The tool server that gives
     trimmed output back goes with the cache: if the cache can't be made, or a path
     would be expanded by the runtime, neither is used and the turn is as it was.
     """
@@ -751,7 +751,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
 
     Tool results are kept by commit (ADR 034) unless ``trim`` is False or
     ``KEEPLANE_TRIM=0``. Old tool output is trimmed only when trimming is turned on
-    (``trim`` True, the project file or the organisation); it is off by default.
+    as the caching settings and the provider decide (ADR 034 section 4): with a provider
+    cache in use only near the model's limit, otherwise by rule. On by default.
 
     The project comes from the repo, the gateway from the profile, the model
     from the developer's `keeplane use` switch or the server's task-model
@@ -845,8 +846,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                              use_case, requested)
             for warning in settings.warnings:
                 report("Caching settings: " + warning)
-            cache, kind = turn_cache_adapter(credential.issuer, project_id, model,
-                                             credential.access_token)
+            answer = turn_cache_adapter(credential.issuer, project_id, model,
+                                        credential.access_token)
+            cache, kind = answer[0], answer[1]
+            window = getattr(answer, "window", None)
             cache = cache and settings.on("provider_caching")
             if base is not None and not settings.on("knowledge_layers"):
                 base, index_path = None, None  # a level above turned it off
@@ -886,7 +889,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
                 timeout, cancelled=cancelled, instructions=instructions,
-                prompt_cache=cache, provider_kind=kind,
+                prompt_cache=cache, provider_kind=kind, context_window=window,
                 state_dir=state_dir, session=session,
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},

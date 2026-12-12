@@ -13,6 +13,7 @@ from data_classes.models import DataClass, ProjectClass
 from django.test import Client
 from model_registry import runtime_callback, runtime_views
 from model_registry.authorization import DjangoModelAuthorization
+from model_registry.models import ModelApproval
 
 from tests.integration.test_installed_runtime import installed, send  # noqa: F401
 
@@ -87,9 +88,11 @@ def test_pc_08_a_held_request_follows_the_class_it_is_handled_as(installed):  # 
     assert store.prompt_caching_allowed(installed.project, "Public") is True
 
 
-def project_answer(f, project=None, model="private", kind=False):
+def project_answer(f, project=None, model="private", kind=False, window=False):
     query = "" if model is None else "?model_id=" + model
     extra = {"HTTP_KEEPLANE_PROVIDER_KIND": "1"} if kind else {}
+    if window:
+        extra["HTTP_KEEPLANE_CONTEXT_WINDOW"] = "1"
     return f.client.get(
         f"/api/runtime/projects/{project or f.project}/prompt-caching{query}",
         HTTP_AUTHORIZATION="Bearer " + f.token,
@@ -148,6 +151,25 @@ def test_pc_09e_the_answer_names_the_provider_kind(installed, provider, expected
         "model_id",
         "prompt_caching",
     }
+
+
+# ADR 034 section 4: the model's context window, from the catalog, only to a CLI that
+# asks with its own header; an older CLI's answer keeps its exact shape.
+def test_pc_09g_the_answer_says_the_context_window_to_a_cli_that_asks(installed, monkeypatch):  # noqa: F811
+    from model_registry.catalog import DjangoModelCatalog
+
+    monkeypatch.setattr(runtime_views, "CATALOG", DjangoModelCatalog(None))
+    serve_from(installed, "openAI")
+    ModelApproval.objects.filter(pk="private").update(context_tokens=200000)
+    asked = project_answer(installed, kind=True, window=True).json()
+    assert asked["context_window"] == 200000 and asked["provider_kind"] == "openai"
+    assert project_answer(installed, window=True).json()["context_window"] == 200000
+    for answer in (project_answer(installed), project_answer(installed, kind=True)):
+        assert "context_window" not in answer.json()
+    ModelApproval.objects.filter(pk="private").update(context_tokens=None)
+    assert project_answer(installed, window=True).json()["context_window"] is None
+    unknown = project_answer(installed, model="nothing", window=True).json()
+    assert unknown["context_window"] is None
 
 
 def test_pc_09f_an_unknown_model_is_kind_other(installed):  # noqa: F811

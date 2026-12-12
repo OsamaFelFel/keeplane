@@ -63,6 +63,7 @@ SAVINGS_COUNTS = (
 SAVINGS_HEADER = "Keeplane-Usage-Savings"
 # The provider kinds a report may name (ADR 034 section 3); any other value is "other".
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
+TRIM_MODES = ("cache", "trim")
 MAX_SAVINGS_COUNT = 10**11
 # Caps for one report (one turn, one model). Larger numbers are lowered to these.
 MAX_REQUESTS = 10_000
@@ -124,6 +125,8 @@ def capped(report):
     kind = report.get("provider_kind")
     if kind is not None:
         kind = kind if kind in PROVIDER_KINDS else "other"
+    mode = report.get("trim_mode")
+    mode = mode if mode in TRIM_MODES else None
     requests = min(values["requests"], MAX_REQUESTS)
     without = min(values["requests_without_usage"], requests)
     most_tokens = (requests - without) * MAX_TOKENS_PER_REQUEST
@@ -143,6 +146,7 @@ def capped(report):
         TIMED_OUT: stopped,
         **saved,
         "provider_kind": kind,
+        "trim_mode": mode,
         UNREPORTED: (
             None if unreported is None else min(unreported, requests - without)
         ),
@@ -189,6 +193,8 @@ def add(user_id, model_id, counts, now=None):
             increase[name] = Least(Coalesce(F(name), 0) + counts[name], MAX_TOTAL)
     if counts.get("provider_kind") is not None:
         increase["provider_kind"] = counts["provider_kind"]
+    if counts.get("trim_mode") is not None:
+        increase["trim_mode"] = counts["trim_mode"]
     # The cache parts of a total never pass its input, whatever the caps did.
     whole = increase["input_tokens"]
     increase["cache_write_tokens"] = Least(

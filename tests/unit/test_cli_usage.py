@@ -689,6 +689,12 @@ def test_use_11_report_after_a_turn(server):
             },
         )
     ]
+    # The mode trimming ran in is sent when the row has it, and left out otherwise.
+    for mode, sent in (("cache", "cache"), ("trim", "trim"), ("mystery", None), (None, None)):
+        server.calls.clear()
+        row = dict(counts["coder"], **({} if mode is None else {"trim_mode": mode}))
+        assert usage.report_turn(server.issuer, project, server.access, {"coder": row}) == ""
+        assert server.calls[0][2].get("trim_mode") == sent
     assert usage.report_turn(server.issuer, project, server.access, {}) == ""
     for status in (401, 403, 503):
         server.report_status = status
@@ -797,7 +803,10 @@ def test_use_11_keeplane_code_reports_and_keeps_the_turn(server, coding, capsys)
             "requests_without_kinds": 0,
             "requests_cache_unreported": 0,
             "provider_kind": "other",
-            # Trimming is off by default, so no trimmed counts are sent.
+            "trim_mode": "trim",  # kind other: trim mode
+            # Trimming was on and trimmed nothing: recorded zeros, not missing.
+            "trimmed_chars": 0,
+            "trimmed_results": 0,
             # The turn's tool server ran: its counts are recorded, at zero.
             "recalls": 0,
             "tool_cache_hits": 0,
@@ -863,6 +872,7 @@ def one_report(coding, **extra):
         "requests_cache_unreported": 0,
         # Task 015-08: an older server names no kind, so the turn's is "other".
         "provider_kind": "other",
+        "trim_mode": "trim",
         **extra,
     }
 

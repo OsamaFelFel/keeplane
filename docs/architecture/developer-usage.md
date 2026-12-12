@@ -151,7 +151,8 @@ day is "today" when it is read.
 
 ## Savings counters (task 015-08, ADR 034 section 10)
 
-A report may also carry, per model, the `provider_kind` of the turn and optional
+A report may also carry, per model, the `provider_kind` and `trim_mode` (`cache` or
+`trim`, only when trimming was allowed) of the turn and optional
 counts: `trimmed_chars`, `trimmed_results` (from the relay), `recalls`,
 `tool_cache_hits`, `tool_cache_misses` (from the turn's tool server, sent once with
 the model that made most requests), and `stored_answer_hits`,

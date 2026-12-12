@@ -54,3 +54,4 @@ Run `python -m pytest tests/unit/test_cli_trim_and_recall.py`.
 | TR-47 | Open an existing wider cache folder, and one owned by someone else. | Made 0700; the other owner's is refused. |
 | TR-48 | A reference line with a huge count. | Not a reference. |
 | TR-49 | Relay with trimming and each provider kind. | Six results trimmed for all; three markers only for an anthropic model. |
+| TR-50 | Tool-result cache off with trimming allowed: the tool server's list, and the note the runtime gets with a knowledge base. | Only `keeplane_recall` is listed and the note has no line asking for Keeplane's read and search; with the cache on both are as before. |

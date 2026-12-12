@@ -96,7 +96,8 @@ class Tools:
         self.cache = None if results is None else result_cache.Cache(results)
         self.folder = results
         self.project_id = project_of(results)
-        # False: recall entries stay, but read, search and question answers are not kept.
+        # False: recall entries stay and only recall is offered (no read or search, and
+        # no note to prefer Keeplane's tools); question answers are not kept.
         self.cache_answers = cache_answers
         if self.cache is not None:
             self.cache.evict_once()
@@ -104,7 +105,7 @@ class Tools:
             name
             for name in NAMES
             if (name == "recall" and self.cache is not None)
-            or (name != "recall" and self.repo is not None)
+            or (name != "recall" and self.repo is not None and cache_answers)
         )
 
     def listing(self):

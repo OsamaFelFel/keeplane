@@ -24,3 +24,4 @@ isolated Django storage.
 | PC-13 | Edit a class to turn caching off, edit it again without the field, then turn it on. | Off, still off, then on; other classes keep their value. |
 | PC-14 | Send the setting as text, a number or null. | The change is refused (400) and nothing changes. |
 | PC-15 | A request handled as a class with caching off sends markers, and one without markers is also sent. | The first is refused and no held-request record is written; the second is allowed and its record is written. |
+| PC-09g | A CLI asks with `Keeplane-Context-Window: 1`, one that does not, a model with no recorded window, an unknown model. | The window in tokens (or null) only for the one that asks; older answers keep their exact shape. |

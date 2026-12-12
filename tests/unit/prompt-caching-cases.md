@@ -43,3 +43,5 @@ Adapters, counting and layout (ADR 034 sections 2 and 3, `test_cli_provider_adap
 | PA-09 | Three steps of one turn through the relay with markers. | The tools and everything up to the end of the first user message are the same bytes in every step once breakpoints are removed. |
 | PA-10 | The server's answer with each kind, an unknown kind, no kind, and an answer with extra or wrong fields. | The kind as given; unknown or missing is `other`; an untrustworthy answer means no markers and `other`. |
 | PA-11 | An older (404) or unavailable server. | No markers, kind `other`. |
+| PA-12 | The server's answer with a context window (whole number, null, none, zero, negative, text, a decimal, a boolean). | A positive whole number is kept; anything else is unknown (the relay then uses 128,000). The CLI asks with its own header. |
+| PA-13 | An answer with a context window and another field the CLI does not know. | Not trusted: no markers, kind `other`, no window. |

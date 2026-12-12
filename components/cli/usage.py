@@ -62,6 +62,7 @@ SAVINGS_COUNTS = (
 )
 TRIM_FIELDS = ("trimmed_chars", "trimmed_results")
 STORED_FIELDS = ("stored_answer_hits", "saved_input_tokens", "saved_output_tokens")
+TRIM_MODES = ("cache", "trim")
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
 SAVINGS_LAYERS = (
     ("provider_cache", "Provider cache"),
@@ -185,6 +186,9 @@ def report_turn(issuer, project_id, credential, counts, timed_out=False,
             payload["provider_kind"] = provider_kind
         # Left out when the turn didn't count them: the server reads that as not recorded.
         payload.update({n: row[n] for n in SAVINGS_COUNTS if n in row})
+        # The mode trimming ran in (ADR 034 section 4); left out when trimming was off.
+        if row.get("trim_mode") in TRIM_MODES:
+            payload["trim_mode"] = row["trim_mode"]
         # A layer that was on but did nothing is a recorded zero, not "not recorded".
         for on, names in ((trimming, TRIM_FIELDS), (stored, STORED_FIELDS)):
             if on:

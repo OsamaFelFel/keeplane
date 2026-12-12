@@ -159,13 +159,10 @@ You haven't used any models this month.
 
 ## Old tool output and kept tool results
 
-`keeplane code` keeps a long task cheap in two ways. Keeping tool results is on by
-default. Trimming is allowed but off by default, until trimming is chosen by model
-provider; turn it on with `keeplane code --trim`, or with `"trimming": true` for a use
-case in the project's `.keeplane/caching.json`. Both work with any model provider.
+`keeplane code` keeps a long task cheap in two ways. Both are on by default and
+work with any model provider. Trimming follows the provider (see below).
 
-- **Trimming.** When the tool results early in a task add up to more than 24,000
-  characters, the relay replaces the text of the older ones with one line:
+- **Trimming.** The relay replaces the text of older tool results with one line:
   `[Keeplane trimmed this tool output (N characters). Call keeplane_recall with id
   "<id>" to see it again.]`. The id is the first 16 hex characters of the SHA-256
   of the text, so the same output always gives the same line. Nothing is trimmed
@@ -175,6 +172,17 @@ case in the project's `.keeplane/caching.json`. Both work with any model provide
   and a provider's prompt cache is still used. Results shorter than the line are
   left alone. If the coding runtime compacts the conversation itself, the trimmed
   start can move back; that costs only a provider cache write, never a wrong answer.
+
+  *When it trims depends on the provider.* Where a provider cache is in use (an
+  Anthropic model with prompt caching on, or an OpenAI model), old output is kept
+  and the request is sent as it is, because changing the start would make the
+  provider write its cache again. Only when the request nears the model's limit
+  (more than 0.75 of its context window, counting three characters to a token; 128,000
+  tokens when the server doesn't know the window) does the relay trim, most of the old
+  output at once, and then move forward in steps of 8 results, or 32 once 32 can be
+  trimmed. Otherwise (a custom model, any other provider, or Anthropic with caching
+  off) the rule above applies: more than 24,000 characters, in steps of 8. The mode is
+  chosen at the start of the turn and recorded in the turn's usage report.
 - **Recall.** Before a result is trimmed, its full text is saved on your computer.
   The model asks for it again with `keeplane_recall` and gets it without running
   the tool again. If the output came from a file that has changed since, recall
@@ -200,8 +208,10 @@ conversation, as before.
 
 To turn everything here off, run `keeplane code --no-trim` or set `KEEPLANE_TRIM=0`.
 Then the requests are exactly as they were and the extra tools are not offered.
-Without `--trim`, requests are also unchanged, but the tool server still keeps tool
-results. The relay
+`--trim` is still accepted and changes nothing the default does not already do (it
+only turns trimming on where a project or the organisation had turned it off). With
+the tool-result cache off and trimming allowed, the tool server offers only
+`keeplane_recall`. The relay
 counts the trimmed characters and results of each model's requests (and the
 tool server counts recalls, kept-answer hits and misses) locally for the turn.
 

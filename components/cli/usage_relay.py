@@ -37,6 +37,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+if __package__:
+    from . import result_trim
+else:
+    import result_trim
+
 # Headers that belong to one connection, not to the request or answer.
 HOP_BY_HOP = frozenset(
     {
@@ -335,6 +340,7 @@ class Relay:
         turn_id=None,
         answers=None,
         trimming=None,
+        context_window=None,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -367,6 +373,14 @@ class Relay:
         self.stored = {}  # model -> STORED_COUNTS
         # A ``result_trim.Settings`` (ADR 034 section 4), or None for no trimming.
         self.trimming = trimming
+        # Fixed for the turn (ADR 034 section 4): cache mode trims only near the
+        # model's context window (tokens; unknown means 128,000), trim mode by rule.
+        self.trim_mode = result_trim.mode_for(self.provider_kind, self.prompt_cache)
+        self.window = (
+            context_window
+            if type(context_window) is int and context_window > 0
+            else result_trim.DEFAULT_WINDOW
+        )
         self.trims = {}  # model -> trimmed_chars, trimmed_results
         url = urlsplit(gateway)
         if (
@@ -438,6 +452,10 @@ class Relay:
                     rows[model].update(trimmed)
             for model, extra in self.stored.items():
                 rows.setdefault(model, dict.fromkeys(COUNTS, 0)).update(extra)
+            # The mode the turn ran in, only when trimming was allowed for it.
+            if getattr(self, "trimming", None) is not None:
+                for row in rows.values():
+                    row["trim_mode"] = self.trim_mode
             return rows
 
     def record_trim(self, model, characters, results):
@@ -520,7 +538,9 @@ class Relay:
         trimmed_to = None
         if self.trimming is not None and client.command == "POST":
             try:
-                done = self.trimming.apply(path, body)
+                done = self.trimming.apply(
+                    path, body, mode=self.trim_mode, window=self.window
+                )
             except Exception:  # noqa: BLE001
                 done = None
             if done is not None:
