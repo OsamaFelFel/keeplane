@@ -899,7 +899,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             warning = usage.report_turn(
                 credential.issuer, project_id, credential.access_token,
                 getattr(stopped, "usage", None),
-                timed_out=isinstance(stopped, opencode_adapter.TimedOut))
+                timed_out=isinstance(stopped, opencode_adapter.TimedOut),
+                provider_kind=kind)
             if warning and notify:
                 notify(warning.rstrip("\n"))
             if isinstance(stopped, opencode_adapter.TimedOut):
@@ -917,10 +918,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
             raise
         if tools is not None:
-            # Recalls and cache hits and misses of the turn's tool server. Kept local
-            # for now: task 015-08 sends them, with the relay's trimmed counts, to the
-            # server for the savings report.
-            result.tool_stats = result_cache.read_stats(tools["results"])
+            # Recalls and cache hits and misses of the turn's tool server; sent with
+            # the usage report (ADR 034 section 10).
+            result.tool_stats = result_cache.read_stats(tools["results"], strict=True)
         # ADR 032: what installed packages add after the turn, whatever its outcome.
         notes = turn_notes(base, index_path, prompt, notify)
         # ST11: a 401 or 403 on the developer's own key has the server recheck it
@@ -960,7 +960,11 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         # ADR 029: one usage report per model, from the gateway's answers.
         result.stderr += usage.report_turn(credential.issuer, project_id,
                                            credential.access_token,
-                                           getattr(result, "usage", None))
+                                           getattr(result, "usage", None),
+                                           provider_kind=kind,
+                                           tool_stats=getattr(result, "tool_stats", None),
+                                           trimming=trimming is not None,
+                                           stored=answers is not None)
         if answers is not None:
             hits = sum(row.get("stored_answer_hits", 0)
                        for row in (getattr(result, "usage", None) or {}).values())

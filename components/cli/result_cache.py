@@ -270,8 +270,12 @@ def add_stat(folder, event, tool):
         pass
 
 
-def read_stats(folder):
-    """``{"recalls": n, "cache_hits": {tool: n}, "cache_misses": {tool: n}}``."""
+def read_stats(folder, strict=False):
+    """``{"recalls": n, "cache_hits": {tool: n}, "cache_misses": {tool: n}}``.
+
+    With ``strict`` a file that can't be read gives None, not zeros: no file at all
+    is zero events, but an unreadable one says nothing (ADR 034 section 10).
+    """
     counts = {"recalls": 0, "cache_hits": {}, "cache_misses": {}}
     try:
         handle = os.open(
@@ -279,10 +283,12 @@ def read_stats(folder):
         )
         with os.fdopen(handle, "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                return counts
+                return None if strict else counts
             raw = stream.read(MAX_STATS + 1024)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return counts
+    except (OSError, ValueError):
+        return None if strict else counts
     for line in raw.decode("utf-8", "replace").splitlines():
         try:
             row = json.loads(line)

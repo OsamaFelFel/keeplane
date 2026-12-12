@@ -357,6 +357,9 @@ def test_du_08_no_prompt_answer_or_path_is_stored(usage):
         "requests_without_kinds",
         "requests_cache_unreported",
         "timed_out_turns",
+        # Counts only (task 015-08); the provider kind is one of four fixed words.
+        "provider_kind",
+        *totals.SAVINGS_COUNTS,
     }
     assert secret not in json.dumps(row, default=str)
     assert row["hour"] == NOW.replace(minute=0)

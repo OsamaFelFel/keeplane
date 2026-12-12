@@ -368,3 +368,12 @@ def test_sa_19_a_project_with_no_class_may_store_for_ci(  # noqa: F811
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
                 "--use-case", "ci", "--stored-answers") == 0
     assert "answers" in adapter[0]
+
+
+def test_a_body_with_a_repeated_key_has_no_key():
+    key = answer_store.request_key
+    args = ("p", "c", "d", "m", "/chat/completions")
+    assert key(*args, b'{"a":1,"b":2}') is not None
+    # Two readers could disagree on which "a" counts, so there is no key.
+    assert key(*args, b'{"a":1,"a":2}') is None
+    assert key(*args, b'{"x":{"a":1,"a":1}}') is None

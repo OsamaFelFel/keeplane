@@ -72,7 +72,7 @@ def request_key(project_id, commit, digest, model, route, body):
     it is not JSON, which has no key.
     """
     try:
-        parsed = json.loads(body)
+        parsed = json.loads(body, object_pairs_hook=no_repeats)
     except (ValueError, RecursionError, TypeError):
         return None
     raw = json.dumps(
