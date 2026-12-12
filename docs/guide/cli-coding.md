@@ -482,7 +482,10 @@ An installed store is trusted code, run as you. The limits:
   says so.
 - Each call has 2 seconds. A failure, a timeout or an answer of the wrong shape
   counts as a miss (or a skipped write) and gives one line on standard error.
-  After the first timeout the store is not asked again until the process restarts.
+  After the first timeout the store is not asked again until the process restarts:
+  the timed-out call runs in a thread that cannot be killed and may still be
+  running, so no second call is started beside it. A store should therefore answer
+  well within 2 seconds and never block.
 - What the store prints goes to standard error, not to the runtime.
 
 With no store installed nothing is asked and nothing is sent.

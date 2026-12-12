@@ -402,7 +402,7 @@ CLI_CALL_SITES = {
     "repo_files.py": (
         {"subprocess"},
         set(),
-        "`keeplane code` with trimming on (the default) and its tool server: runs `git rev-parse` and `git status` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, to read the HEAD commit and the working tree's changes for the tool-result cache keys; connects nowhere",
+        "`keeplane code` with the tool-result cache on (the default) or trimming on, and its tool server: runs `git rev-parse` and `git status` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, to read the HEAD commit and the working tree's changes for the tool-result cache keys; connects nowhere",
     ),
     "knowledge_turn_notes.py": (
         {"subprocess"},

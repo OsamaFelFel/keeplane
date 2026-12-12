@@ -102,12 +102,33 @@ Known limits:
 
 - Usage from before Keeplane recorded a model's provider is not priced, as in the
   model's own cost: its tokens count, its cost is left out and `cost_partial` is
-  true in `--json`.
-- The turn's tool-server counts (recalls, tool-result cache hits and misses) are not
-  split by model. They are recorded with the model that made the most requests in
-  the turn.
-- The provider kind kept for an hour is the latest report's; a model that changes
-  provider within an hour shows under the later kind.
+  true in `--json`. Totals are hourly, so the hour in which the provider was
+  recorded is priced only when no earlier usage of that model name was in it;
+  otherwise pricing starts with the next hour. This applies to every saving that
+  has a cost, not only to the model's own.
+- A report that has only replayed answers (no model call) is refused with a 400 by
+  a server older than this feature, so those counts are lost. The CLI then adds
+  the "couldn't record this task's usage" line, as for any report that fails. A
+  report that also has model calls is not affected.
+- The turn's provider kind is attached to every model the turn used, whichever
+  model it came from. Totals are kept for each model and hour, and the latest
+  report in an hour sets the kind: a model that changes provider within an hour
+  shows all of that hour under the later kind.
+- The turn's tool-server counts (recalls, tool-result cache hits and misses) are
+  per turn, not per model. They are recorded with the model that made the most
+  requests in the turn (the last name in the alphabet when two made the same
+  number). The turn's other models get no tool count from it. Trimming counts and
+  stored-answer counts are per model.
+- A month can mix hours recorded before and after the cache counts and savings
+  counters were added. Totals and **Tokens saved** cover the whole month. **Used**
+  for the provider cache counts only the hours that recorded it, so it can be lower
+  than the requests of the month, and shows **—** when no hour did. A layer
+  that no hour recorded shows **not recorded**, never 0. Hours recorded before a
+  counter existed add nothing to that counter, so a month's count can be low.
+- A layer that was on and did nothing is a recorded 0, not "not recorded". When
+  trimming is on and nothing was trimmed, the report says 0 used and 0 saved. The
+  tool server's counts are recorded the same way whenever it ran. Stored answers
+  count 0 hits when they were on and nothing repeated.
 - Trimming is counted on each request that carried a trimmed result, so a long turn
   counts the same trimmed output once per step, as ADR 034 says; it is an estimate
   of tokens, not of what the provider billed.
@@ -198,13 +219,16 @@ work with any model provider. Trimming follows the provider (see below).
   case. They read only files inside the repo's working tree: never a path outside
   it, a link that leads out of it, or Git's own folder.
 
-Where it lives: `~/.cache/keeplane/results/<project id>/` (`$XDG_CACHE_HOME` is
-respected; `KEEPLANE_RESULT_CACHE` names the folder directly). Folders are
-readable by you only (mode 0700) and files too (0600). An entry is removed after 7
-days without use, and the folder is kept under 256 MiB by removing the least
-recently used first. It holds tool output from your repo, so treat it like the
-repo; it is never sent to Keeplane or the gateway except as the model's own
-conversation, as before.
+Where it lives: `$XDG_CACHE_HOME/keeplane/results/<project id>/` (an absolute
+`$XDG_CACHE_HOME`, else `~/.cache`; `KEEPLANE_RESULT_CACHE` names the folder
+directly). Folders are readable by you only (mode 0700) and files too (0600). An
+entry is removed after 7 days without use, and the folder is kept under 256 MiB by
+removing the least recently used first. It holds tool output from your repo, so
+treat it like the repo. It is never sent to Keeplane or the gateway except as the
+model's own conversation, as before. The one exception is a result store that you
+installed yourself (see [the coding guide](cli-coding.md#adding-a-result-store-from-an-installed-package)):
+it is given the answers of `keeplane_read`, `keeplane_search` and question tools,
+never the recalled output.
 
 To turn everything here off, run `keeplane code --no-trim` or set `KEEPLANE_TRIM=0`.
 Then the requests are exactly as they were and the extra tools are not offered.
