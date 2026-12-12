@@ -50,11 +50,8 @@ are published together from one commit.
 
 A patch release on the 0.1 line. Settings and chart values are unchanged.
 
-- **Release install on kind:** the published release now installs and comes up
-  on a kind cluster, fixing the install check that runs before a release.
-- **Release-path check on pull requests:** a pull request check now runs the
-  release install path, so a change that would break a release is found before
-  it is merged.
+- No changes to the CLI, app or chart since 0.1.0; this release exercises the
+  upgrade from a published release and the rollback.
 - **Upgrade:** this is the first version that can be upgraded from a published
   release (`0.1.0`) and rolled back with `helm rollback`.
 
