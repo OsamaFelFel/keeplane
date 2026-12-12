@@ -22,7 +22,6 @@ neutralisation as every other answer (``knowledge_serve.call``).
 """
 
 import hashlib
-import threading
 
 if __package__:
     from . import repo_files, result_cache
@@ -33,7 +32,6 @@ else:
 NAMES = ("recall", "read", "search")
 MAX_RECALL = 7500  # characters of a recalled output in one answer
 MAX_READ = 7500  # characters of a file shown in one answer
-SEARCH_DEADLINE = 12  # seconds, a regular expression included
 PREFER = (
     "Prefer this to the runtime's own %s tool: its answers are kept for this commit, "
     "so asking again costs nothing."
@@ -196,11 +194,17 @@ class Tools:
     def head(self):
         return repo_files.head(self.repo)
 
-    def keep(self, tool, arguments, parts, compute):
-        """The cached answer for this key, or ``compute()`` stored under it."""
-        if self.cache is None:
+    def keep(self, tool, arguments, parts, compute, exact=True):
+        """The cached answer for this key, or ``compute()`` stored under it.
+
+        With ``exact`` the key must follow the commit and the working tree's
+        changes: if Git can't give them in full, nothing is kept or looked up
+        (``read`` is keyed by the file's own content, so it need not).
+        """
+        head = self.head()
+        if self.cache is None or (exact and (head is None or None in parts)):
             return compute()
-        key = result_cache.answer_key(tool, arguments, self.head(), *parts)
+        key = result_cache.answer_key(tool, arguments, head or "none", *parts)
         found = self.cache.get_answer(key)
         if found is not None:
             self.stat("hit", tool)
@@ -236,7 +240,9 @@ class Tools:
                 tail = "\n[more lines follow; call keeplane_read again with start_line %d]" % (last + 1)
             return head + text + tail
 
-        return self.keep("read", {"path": rel, "start_line": start, "end_line": end}, (digest,), compute)
+        return self.keep(
+            "read", {"path": rel, "start_line": start, "end_line": end}, (digest,), compute, exact=False
+        )
 
     def search(self, arguments):
         self.check(arguments, ("pattern", "path", "regex"), ("pattern",))
@@ -255,22 +261,7 @@ class Tools:
         normal = {"pattern": pattern, "path": where, "regex": regex}
 
         def compute():
-            box = {}
-
-            def work():
-                try:
-                    box["found"] = repo_files.search(self.repo, pattern, regex, where)
-                except repo_files.Refused as error:
-                    box["error"] = str(error)
-
-            thread = threading.Thread(target=work, daemon=True)
-            thread.start()
-            thread.join(SEARCH_DEADLINE)
-            if thread.is_alive():
-                raise self.refused("The search took too long; use a simpler pattern or a path.")
-            if "error" in box:
-                raise self.refused(box["error"])
-            found, more, complete = box["found"]
+            found, more, complete = repo_files.search(self.repo, pattern, regex, where)
             if not found:
                 return "search(%s): no match.%s" % (
                     " ".join(pattern.split())[:80],

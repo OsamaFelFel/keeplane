@@ -239,7 +239,7 @@ def loaded_extensions():
         from . import knowledge_tools
     else:
         import knowledge_tools
-    return knowledge_tools.load(TOOLS)
+    return knowledge_tools.load(TOOLS + ("recall", "read", "search"))
 
 
 PREFER_LINE = (

@@ -182,7 +182,10 @@ def trim(path, body, cache, repo, *, keep=KEEP, threshold=THRESHOLD, batch=BATCH
         return untouched
     if not results:
         return Trimmed(body, 0, 0, last)
-    raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    try:
+        raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate in the text: keep it as an escape
+        raw = json.dumps(data, separators=(",", ":")).encode("ascii")
     return Trimmed(raw, characters, results, last)
 
 

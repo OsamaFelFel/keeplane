@@ -20,8 +20,10 @@ import fnmatch
 import hashlib
 import os
 import re
+import signal
 import stat
 import subprocess
+import threading
 import time
 
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -36,6 +38,7 @@ MAX_SEARCH_FILE = 1024 * 1024  # a larger file is not searched
 MAX_MATCHES = 50
 SEARCH_SECONDS = 8
 MAX_CHANGED = 2000  # changed files hashed for a digest
+MAX_HASHED = 256 * 1024 * 1024  # bytes of one changed file hashed for a digest
 
 
 class Refused(Exception):
@@ -111,11 +114,30 @@ def is_binary(data):
     return b"\0" in data[:8192]
 
 
-def file_hash(repo, given):
-    """SHA-256 (hex) of a file in the working tree, or None when it can't be read."""
+def file_hash(repo, given, limit=MAX_FILE):
+    """SHA-256 (hex) of a file in the working tree, or None when it can't be read
+    (or is larger than ``limit`` bytes)."""
     try:
-        return hashlib.sha256(read_bytes(resolve(repo, given))).hexdigest()
-    except Refused:
+        path = resolve(repo, given)
+        if limit <= MAX_FILE:
+            return hashlib.sha256(read_bytes(path, limit)).hexdigest()
+        digest = hashlib.sha256()
+        handle = os.open(path, os.O_RDONLY | NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(handle).st_mode):
+                return None
+            total = 0
+            while True:
+                chunk = os.read(handle, 1 << 20)
+                if not chunk:
+                    return digest.hexdigest()
+                total += len(chunk)
+                if total > limit:
+                    return None
+                digest.update(chunk)
+        finally:
+            os.close(handle)
+    except (Refused, OSError):
         return None
 
 
@@ -158,17 +180,20 @@ def git(repo, *arguments, timeout=10):
 
 
 def head(repo):
+    """The HEAD commit, or None when Git can't say (no repo, no commit, an error)."""
     out = git(repo, "rev-parse", "--verify", "HEAD")
-    return out.decode("utf-8", "replace").strip() if out else "none"
+    return out.decode("utf-8", "replace").strip() if out else None
 
 
 def change_digest(repo):
     """Digest of the working tree's changes: ``git status --porcelain=v1 -z`` and
-    the content hash of each changed file. No changes (or no Git) is a fixed value.
+    the content hash of each changed file. ``None`` when it can't be worked out in
+    full (Git fails, more than MAX_CHANGED files changed, or a changed file can't be
+    hashed), so nothing is kept under a key that would not follow the edits.
     """
     status = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
     if status is None:
-        return "no-git"
+        return None
     digest = hashlib.sha256(status)
     entries = status.split(b"\0")
     names = []
@@ -181,8 +206,13 @@ def change_digest(repo):
             names.append(entry[3:].decode("utf-8", "replace"))
             if entry[:1] in (b"R", b"C"):
                 skip = True
-    for name in sorted(names)[:MAX_CHANGED]:
-        found = file_hash(repo, name)
+    if len(names) > MAX_CHANGED:
+        return None
+    for name in sorted(names):
+        found = file_hash(repo, name, MAX_HASHED)
+        if found is None and os.path.lexists(os.path.join(real_root(repo), name)):
+            if not (os.path.isdir(os.path.join(real_root(repo), name))):
+                return None  # present but unreadable: don't guess
         digest.update(b"\0" + name.encode("utf-8", "replace") + b"\0")
         digest.update((found or "missing").encode("ascii"))
     return digest.hexdigest()
@@ -239,11 +269,48 @@ def walk(start):
     yield from os.walk(start, followlinks=False)
 
 
+class Alarm:
+    """Raise ``Refused`` in the main thread after ``seconds`` (a regular expression
+    that never ends). Python's matcher checks for signals as it runs. Elsewhere than
+    the main thread of a POSIX process there is no alarm, and ``available`` is False."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.available = (
+            hasattr(signal, "setitimer")
+            and threading.current_thread() is threading.main_thread()
+        )
+
+    def __enter__(self):
+        if self.available:
+            self.before = signal.signal(signal.SIGALRM, self.fire)
+            signal.setitimer(signal.ITIMER_REAL, self.seconds)
+        return self
+
+    def fire(self, number, frame):
+        raise Refused("The search took too long; use a simpler pattern or a path.")
+
+    def __exit__(self, *error):
+        if self.available:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, self.before)
+        return False
+
+
 def search(repo, pattern, regex=False, where=None):
     """Matching lines as ``(rel, line_number, text)``, at most MAX_MATCHES, and the
     number of matches beyond them. Raises Refused when the limits are reached
     before a full answer; ``complete`` is False then in the third item."""
     compiled = pattern_for(pattern, regex)
+    if regex and not Alarm(SEARCH_SECONDS).available:
+        raise Refused("A regular expression can't be searched here; give a literal text.")
+    if regex:
+        with Alarm(SEARCH_SECONDS + 2):
+            return scan(repo, compiled, where)
+    return scan(repo, compiled, where)
+
+
+def scan(repo, compiled, where):
     root = real_root(repo)
     start = root
     glob = None

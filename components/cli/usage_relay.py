@@ -405,14 +405,23 @@ class Relay:
                 model = None
         if not isinstance(model, str) or not 0 < len(model) <= 256:
             model = None
+        # Trimming and breakpoints are optimisations: whatever goes wrong in one,
+        # the runtime's request goes on as it was.
         trimmed_to = None
         if self.trimming is not None and client.command == "POST":
-            done = self.trimming.apply(path, body)
-            body, trimmed_to = done.body, done.last
-            if model is not None and done.results:
-                self.record_trim(model, done.characters, done.results)
+            try:
+                done = self.trimming.apply(path, body)
+            except Exception:  # noqa: BLE001
+                done = None
+            if done is not None:
+                body, trimmed_to = done.body, done.last
+                if model is not None and done.results:
+                    self.record_trim(model, done.characters, done.results)
         if self.prompt_cache and client.command == "POST":
-            body = with_breakpoints(path, body, trimmed_to)
+            try:
+                body = with_breakpoints(path, body, trimmed_to)
+            except Exception:  # noqa: BLE001
+                pass
         upstream = self.connection()
         with self.lock:
             self.active.add(upstream)
@@ -552,7 +561,10 @@ def with_breakpoints(path, body, trimmed_to=None):
                 marked.append(message)
     if not marked:
         return body
-    return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    try:
+        return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate in the text: keep it as an escape
+        return json.dumps(data, separators=(",", ":")).encode("ascii")
 
 
 def text(message):

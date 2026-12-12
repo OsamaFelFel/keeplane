@@ -177,6 +177,12 @@ def knowledge_command(args):
 def lazy_knowledge(args):
     """`serve` and `backtest` live in their own modules, loaded only when used."""
     name = "knowledge_" + args.knowledge_action
+    if args.knowledge_action == "serve" and not (
+        (args.knowledge and args.index) or args.repo or args.results
+    ):
+        print("keeplane knowledge serve: error: give --knowledge and --index, or --repo "
+              "or --results", file=sys.stderr)
+        raise SystemExit(2)
     try:
         if __package__:
             module = importlib.import_module("." + name, __package__)

@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from components.cli import (
     knowledge_access,
     knowledge_serve,
     opencode_adapter,
+    repo_files,
     result_cache,
     result_trim,
     usage_relay,
@@ -606,3 +608,64 @@ def test_tr_36_default_on_and_switches(tmp_path, monkeypatch):
     odd.mkdir()
     told = []
     assert coding.trimming_setup(odd, "p-1", None, told.append) == (None, None) and told
+
+
+# --- failing closed -----------------------------------------------------------
+
+
+# TR-37 Without Git a search or knowledge answer is not kept; a read still is, by file content.
+def test_tr_37_no_git_means_no_kept_search(tmp_path, cache):
+    folder = tmp_path / "nogit"
+    folder.mkdir()
+    (folder / "f.txt").write_text("needle one\n")
+    call_search = ("search", {"pattern": "needle"})
+    first = serve(folder, cache.folder, call_search)
+    (folder / "f.txt").write_text("needle two\n")
+    second = serve(folder, cache.folder, call_search)
+    assert "needle one" in first[0][1] and "needle two" in second[0][1]
+    assert not list((cache.folder / "answers").iterdir())
+    serve(folder, cache.folder, ("read", {"path": "f.txt"}))
+    serve(folder, cache.folder, ("read", {"path": "f.txt"}))
+    assert result_cache.read_stats(cache.folder)["cache_hits"] == {"read": 1}
+
+
+# TR-38 More changed files than the digest covers means no kept answer.
+def test_tr_38_too_many_changes(repo, cache, monkeypatch):
+    monkeypatch.setattr(repo_files, "MAX_CHANGED", 1)
+    (repo / "x1").write_text("1")
+    (repo / "x2").write_text("2")
+    assert repo_files.change_digest(str(repo)) is None
+    serve(repo, cache.folder, ("search", {"pattern": "needle"}))
+    assert not list((cache.folder / "answers").iterdir())
+
+
+# TR-39 A regular expression that never ends is stopped, and the server answers.
+def test_tr_39_runaway_expression(repo, cache, monkeypatch):
+    monkeypatch.setattr(repo_files, "SEARCH_SECONDS", 1)
+    (repo / "evil.txt").write_text("a" * 60 + "b\n")
+    started = time.monotonic()
+    [(error, text)] = serve(repo, cache.folder, ("search", {"pattern": "(a+)+$", "regex": True}))
+    assert error and "too long" in text and time.monotonic() - started < 10
+    [(error, _)] = serve(repo, cache.folder, ("search", {"pattern": "needle"}))
+    assert not error
+
+
+# TR-40 A lone surrogate in a tool result never breaks the request.
+def test_tr_40_lone_surrogate(gateway, cache, repo):
+    messages = conversation(9)
+    messages[3]["content"] = "emoji cut \\ud83d here " * 20
+    body = json.dumps({"model": "m", "messages": messages}).encode()  # escaped, as a runtime sends it
+    sent, counts = relayed(gateway, settings(cache, repo), body, prompt_cache=True)
+    assert counts["m"]["trimmed_results"] >= 1
+    json.loads(sent)
+
+
+# TR-41 A failure inside trimming sends the request on as it was.
+def test_tr_41_a_failing_trimmer_is_skipped(gateway, repo, cache):
+    class Broken:
+        def apply(self, path, body):
+            raise RuntimeError("boom")
+
+    body = body_of(conversation(9))
+    sent, _ = relayed(gateway, Broken(), body)
+    assert sent == body

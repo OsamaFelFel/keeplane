@@ -3,8 +3,9 @@
 Spec 013 K3, ADR 031 section 3. It speaks JSON-RPC 2.0 over standard input and
 output, one message per line, which is how the coding runtime (OpenCode 2.0.27)
 talks to a local MCP server: `initialize`, `notifications/initialized`,
-`tools/list`, `tools/call`. No sockets, no processes; the only thing it writes is a short record of the
-questions asked, in the index folder (``knowledge_turn_record``).
+`tools/list`, `tools/call`. No sockets. Without the tools below it starts no
+process, and the only thing it writes is a short record of the questions asked,
+in the index folder (``knowledge_turn_record``).
 
 Seven tools. Six questions are answered from the index (``knowledge_index.Index``):
 ``kb_uses``, ``kb_entry_points``, ``kb_tests_for``, ``kb_touches``,
@@ -24,7 +25,9 @@ the first answer after a build uses it.
 With ``repo`` and ``results`` (ADR 034 sections 4 and 5) it also offers ``recall``,
 ``read`` and ``search`` (``result_tools``, loaded only then), keeps the answers of
 its tools by commit in the tool-result cache, and may run with no knowledge base at
-all: then it offers only those three. Without them it is exactly what it was.
+all: then it offers only those three. Those tools run Git to read (the HEAD commit
+and the working tree's changes) and write the tool-result cache folder, nothing
+else. Without them the server is exactly what it was.
 """
 
 import json

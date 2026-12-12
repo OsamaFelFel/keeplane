@@ -41,3 +41,8 @@ Run `python -m pytest tests/unit/test_cli_trim_and_recall.py`.
 | TR-34 | A knowledge base, an index and the tools. | One server with all of them; the note, within 1,200 characters, asks for `keeplane_read`, `keeplane_search` and `keeplane_recall`. |
 | TR-35 | Check settings with a tool server nobody asked for, or another cache folder. | Refused. |
 | TR-36 | Prepare a turn by default, with `--no-trim`, with `KEEPLANE_TRIM=0`, and in a folder whose path holds `{env:`. | On with 6, 24,000 and 8 and a 0700 folder; off; off; off with a message. |
+| TR-37 | Search in a folder that is not a Git repo, edit, search again. | Fresh answers, nothing kept; a read is still kept by the file's content. |
+| TR-38 | More changed files than the digest covers. | No digest, so the search is not kept. |
+| TR-39 | Search with a regular expression that never ends. | Stopped after the limit with a message; the server answers the next call. |
+| TR-40 | A tool result holding a lone surrogate. | The request is still valid JSON and goes on. |
+| TR-41 | The trimmer fails. | The request goes on as it was. |
