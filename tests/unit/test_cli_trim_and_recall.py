@@ -752,3 +752,16 @@ def test_tr_47_folder_ownership(tmp_path, monkeypatch):
 def test_tr_48_reference_digits():
     line = result_trim.LINE.format(count=10**16, id="0" * 16)
     assert result_trim.REFERENCE.fullmatch(line) is None
+
+
+# TR-49 The trimmed-result marker follows the anthropic-only gate: other kinds are trimmed but get no markers.
+@pytest.mark.parametrize("kind,expected", [("anthropic", 3), ("openai", 0), ("other", 0)])
+def test_tr_49_markers_follow_the_provider_kind(gateway, cache, repo, kind, expected):
+    body = body_of(conversation(9))
+    Gateway.seen.clear()
+    with usage_relay.Relay(gateway.url, grant=GRANT, prompt_cache=True, provider_kind=kind,
+                           trimming=settings(cache, repo)) as relay:
+        assert call(relay.url, body=body)[0] == 200
+    data = json.loads(Gateway.seen[0]["body"])
+    assert len(marks(data)) == expected
+    assert sum(m["content"].startswith("[Keeplane") if isinstance(m["content"], str) else m["content"][0]["text"].startswith("[Keeplane") for m in data["messages"] if m["role"] == "tool") == 6

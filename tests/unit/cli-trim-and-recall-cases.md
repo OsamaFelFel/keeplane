@@ -53,3 +53,4 @@ Run `python -m pytest tests/unit/test_cli_trim_and_recall.py`.
 | TR-46 | Read a file, let the relay see it, edit the file, trim, recall. | Recall is refused: the file's hash was taken when the result was first seen. |
 | TR-47 | Open an existing wider cache folder, and one owned by someone else. | Made 0700; the other owner's is refused. |
 | TR-48 | A reference line with a huge count. | Not a reference. |
+| TR-49 | Relay with trimming and each provider kind. | Six results trimmed for all; three markers only for an anthropic model. |
