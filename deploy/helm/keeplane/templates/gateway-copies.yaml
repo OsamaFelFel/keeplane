@@ -57,10 +57,10 @@ and the same restart hash.
 {{- $enroller := include "keeplane.enroller.on" . }}
 {{- $trust := include "keeplane.trust.on" . }}
 {{- $pullSecrets := $gw.imagePullSecrets | default list }}
-{{- /* The enroller and the trust bundle's init step use app.image. */}}
-{{- if or $enroller $trust }}
+{{- /* Every pod gets app.imagePullSecrets: the copies' own image may be
+mirrored into the same private registry, and the enroller and the trust
+bundle's init step use app.image. */}}
 {{- $pullSecrets = concat $pullSecrets (.Values.app.imagePullSecrets | default list) | uniq }}
-{{- end }}
 apiVersion: v1
 kind: Service
 metadata:

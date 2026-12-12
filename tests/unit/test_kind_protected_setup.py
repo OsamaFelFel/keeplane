@@ -279,3 +279,36 @@ def test_kps_09_the_isolated_run_reuses_the_steps_on_its_own_cluster(
     monkeypatch.setattr(installer, "kube", lambda *a, **k: made.append(("kube", *a)))
     installer.provider_fixture()
     assert made == [("cm", "cloud-provider-ca", {"ca.crt": "CA"})]
+
+
+def test_kps_11_a_release_check_installs_from_a_registry(tmp_path, monkeypatch):
+    runtime = tmp_path / "runtime"
+    setup.prepare_runtime(runtime)
+    names = {path.name for path in runtime.iterdir()}
+    assert names == {
+        "first-admin-password",
+        "gateway-runtime-key",
+        "gateway-admin-key",
+        "gateway-runtime-key-hash",
+        "gateway-admin-key-hash",
+        "cloud-provider-key",
+        "gateway-db-password",
+    }
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in runtime.iterdir())
+    before = {path.name: path.read_text() for path in runtime.iterdir()}
+    setup.prepare_runtime(runtime)
+    assert before == {path.name: path.read_text() for path in runtime.iterdir()}
+    key = (runtime / "gateway-admin-key").read_text().strip()
+    assert (runtime / "gateway-admin-key-hash").read_text().strip() == (
+        "sha256:" + __import__("hashlib").sha256(key.encode()).hexdigest()
+    )
+    # The image is used by digest with no build; a tag is refused.
+    installer = setup.Installer("kubeconfig", runtime, "helm")
+    monkeypatch.setattr(installer, "run", lambda *a, **k: pytest.fail("built"))
+    digest = "sha256:" + "a" * 64
+    monkeypatch.setenv("KEEPLANE_KIND_APP_IMAGE", f"registry.test/keeplane@{digest}")
+    installer.image()
+    assert installer.pinned == f"registry.test/keeplane@{digest}"
+    monkeypatch.setenv("KEEPLANE_KIND_APP_IMAGE", "registry.test/keeplane:0.1.0")
+    with pytest.raises(SystemExit):
+        installer.image()

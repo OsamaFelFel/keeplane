@@ -31,10 +31,12 @@ jobs:
       # The live test files this job runs, in order: test_local registers the
       # model test_kind uses; test_kind_private_ca checks the fixture
       # provider's test CA (trust.extraCaBundle); test_gateway_copy_stop stops
-      # a gateway copy and restores it, so it runs last. tests/unit/test_self_hosting_scenario_map.py reads
+      # a gateway copy and restores it, so it runs last; test_kind_upgrade_rollback
+      # upgrades the protected release with a changed value and rolls it back
+      # (it ends on the release's first revision's settings). tests/unit/test_self_hosting_scenario_map.py reads
       # every LIVE_TESTS line in this workflow to know which cases CI runs on
       # the current revision.
-      LIVE_TESTS: tests/e2e/test_local.py tests/e2e/test_kind.py tests/e2e/test_kind_private_ca.py tests/e2e/test_gateway_secret_rotation.py tests/e2e/test_existing_gateway_preflight.py tests/e2e/test_gateway_down.py tests/e2e/test_gateway_copy_stop.py
+      LIVE_TESTS: tests/e2e/test_local.py tests/e2e/test_kind.py tests/e2e/test_kind_private_ca.py tests/e2e/test_gateway_secret_rotation.py tests/e2e/test_existing_gateway_preflight.py tests/e2e/test_gateway_down.py tests/e2e/test_kind_upgrade_rollback.py tests/e2e/test_gateway_copy_stop.py
       # The protected developer release's cases (kubernetes-developer-cases.md),
       # run afterwards with the pinned coding runtime. The runtime is built for
       # musl, so they run in Alpine on the runner's network.

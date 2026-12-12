@@ -5,6 +5,11 @@ that produces an image or chart package runs this script and keeps the output
 with that build's results. Only the build section changes: app_image keeps
 describing the chart's default reference.
 
+With --release (for a published image, given as repository@sha256:<digest>),
+the copy also states release_status "release" and names that digest reference
+as the app image's default, pinned. The check applies the same change to the
+committed manifest before comparing.
+
 With --check, the script instead reads a stamped copy and refuses it unless its
 build fields are filled in with the expected values and every other section
 still equals the committed manifest.
@@ -26,7 +31,23 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 BUILD_FIELDS = ("keeplane_commit", "app_image_digest", "chart_package_digest")
 
 
-def stamp(manifest, *, commit, app_image, chart_digest=None):
+def as_release(manifest, app_image):
+    """Return a copy of the manifest describing a published release."""
+    if not IMAGE.fullmatch(app_image or ""):
+        raise ValueError("A release names its image as repository@sha256:<digest>")
+    released = json.loads(json.dumps(manifest))
+    released["release_status"] = "release"
+    released["app_image"].update(
+        {
+            "default_reference": app_image,
+            "pinned": True,
+            "note": "Published image, referenced by digest in the chart's default values.",
+        }
+    )
+    return released
+
+
+def stamp(manifest, *, commit, app_image, chart_digest=None, release=False):
     """Return a copy of the manifest with the build section filled in.
 
     app_image is either a registry reference (repository@sha256:<digest>) or,
@@ -42,7 +63,8 @@ def stamp(manifest, *, commit, app_image, chart_digest=None):
         )
     if chart_digest is not None and not DIGEST.fullmatch(chart_digest):
         raise ValueError("The chart digest must be sha256:<digest>")
-    stamped = json.loads(json.dumps(manifest))
+    stamped = as_release(manifest, app_image) if release else manifest
+    stamped = json.loads(json.dumps(stamped))
     stamped["build"].update(
         {
             "keeplane_commit": commit,
@@ -112,9 +134,11 @@ def local_image_id(reference, docker="docker"):
     return image_id
 
 
-def check(stamped, manifest, *, commit, app_image, chart_digest=None):
+def check(stamped, manifest, *, commit, app_image, chart_digest=None, release=False):
     """Refuse a stamped copy that is unstamped, mismatched or edited elsewhere."""
     problems = []
+    if release:
+        manifest = as_release(manifest, app_image)
     build = stamped.get("build")
     if not isinstance(build, dict):
         build = {}
@@ -170,6 +194,11 @@ def main(argv=None):
         type=Path,
         help="Chart package (.tgz) from helm package; its SHA-256 is recorded",
     )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help="State release_status release and the image as the default (published)",
+    )
     parser.add_argument("--docker", default="docker", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--output", type=Path, help="Where to write the stamped copy")
@@ -205,6 +234,7 @@ def main(argv=None):
                 commit=args.commit,
                 app_image=app_image,
                 chart_digest=chart_digest,
+                release=args.release,
             )
             print(
                 f"{args.check} matches commit {args.commit}, image {app_image}"
@@ -216,6 +246,7 @@ def main(argv=None):
             commit=args.commit,
             app_image=app_image,
             chart_digest=chart_digest,
+            release=args.release,
         )
     except ValueError as error:
         parser.error(str(error))

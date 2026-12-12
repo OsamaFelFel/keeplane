@@ -1,9 +1,11 @@
 apiVersion: v2
 name: keeplane
-description: Pre-release Kubernetes integration chart for Keeplane
+description: Kubernetes chart for Keeplane
 type: application
+sources:
+  - https://github.com/OsamaFelFel/keeplane
 version: 0.1.0
-appVersion: "0.1.0-preview"
+appVersion: "0.1.0"
 dependencies:
   - name: agentgateway-standalone
     version: v1.6.0

@@ -16,6 +16,8 @@
 | Use a managed or customer-run gateway | [Gateway configuration](guide/gateway-configuration.md) |
 | Try Kubernetes deployment | [Kubernetes](guide/kubernetes-local.md) |
 | Check Secrets, readiness, storage, ports and gateway modes for a Kubernetes install | [Kubernetes installation reference](guide/kubernetes-installation-reference.md) |
+| Install a published release, copy its images to a private registry, upgrade or roll back | [Install a published release](guide/kubernetes-installation-reference.md#install-a-published-release) |
+| See what each release contains and how versions work | [Release notes](guide/release-notes.md) |
 | Open only the connections Keeplane needs on an isolated network | [Outbound connections](guide/outbound-connections.md) |
 | Give an installer only the permissions a Kubernetes install needs in one namespace | [Kubernetes namespace permissions](guide/kubernetes-namespace-permissions.md) |
 | Configure PostgreSQL, credentials and recovery | [PostgreSQL](guide/postgres-accounts.md), [gateway database credentials](guide/gateway-database-secret.md) |

@@ -98,7 +98,7 @@ def journey(seed):
         hashlib.sha256(binary.read_bytes()).hexdigest()
         == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
     )
-    package = ROOT / "keeplane_cli-0.0.0-py3-none-any.whl"
+    package = ROOT / "keeplane_cli-0.1.0-py3-none-any.whl"
     package.write_bytes(wheel.read_bytes())
     execute("venv", [sys.executable, "-m", "venv", ROOT / "venv"])
     python, cli = ROOT / "venv/bin/python", ROOT / "venv/bin/keeplane"

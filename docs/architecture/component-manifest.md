@@ -7,8 +7,12 @@ migrations, default features and the customer-run gateway versions tested.
 Release checks, install reviews and other builds can read it instead of
 collecting versions from many files.
 
-Keeplane has not been released. The manifest describes the current
-pre-release set; it supports nothing yet.
+The committed manifest describes the set the repository builds today. Each
+[release](../guide/release-notes.md) attaches a stamped copy with the commit,
+the published image's digest and the chart package's digest filled in. Besides
+the `build` section, a release copy states `release_status` as `release` and
+names the published image, by digest, as the app image's default reference
+(pinned); every other section equals the committed file.
 
 ```mermaid
 flowchart LR
@@ -116,6 +120,16 @@ one run built and tested; it does not make that set a release.
 The [install guide](../guide/kubernetes-local.md#know-which-component-set-you-install)
 shows readers how to find and check the copy for a commit.
 
+### In a release
+
+The [release workflow](../../.github/workflows/release.yml) stamps the copy with
+`--release`, so it states `"release_status": "release"` and the GitHub Container
+Registry reference `ghcr.io/<owner>/keeplane-server@sha256:<digest>` as
+`app_image.default_reference` with `"pinned": true`. `--release` requires the
+image as `repository@sha256:<digest>`. `--check` applies the same change to the
+committed manifest before it compares, so any other edit is still refused. The
+copy is attached to the GitHub release.
+
 ### By hand
 
 ```sh
@@ -138,9 +152,10 @@ optional until it is published as a package.
 
 The script accepts only a full 40-character commit and digests, not tags. It
 refuses a chart package whose name, version or appVersion differ from the
-manifest, and it will not overwrite the committed manifest. It changes only the
-`build` section; `app_image` keeps describing the chart's default reference, so
-a stamped copy can still show `"pinned": false` for that default.
+manifest, and it will not overwrite the committed manifest. Without `--release`
+it changes only the `build` section; `app_image` keeps describing the chart's
+default reference, so a stamped copy can still show `"pinned": false` for that
+default.
 
 ## What the check covers
 

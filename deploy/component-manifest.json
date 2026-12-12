@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "release_status": "pre-release",
-  "summary": "Component set the repository currently builds and tests. Nothing here is a supported release yet.",
+  "summary": "Component set the repository currently builds and tests. Version 0.1.0 is the first release; releases before 1.0 may change between minor versions.",
   "build": {
     "keeplane_commit": null,
     "app_image_digest": null,
@@ -12,7 +12,7 @@
     "path": "deploy/helm/keeplane",
     "name": "keeplane",
     "version": "0.1.0",
-    "app_version": "0.1.0-preview"
+    "app_version": "0.1.0"
   },
   "app_image": {
     "default_reference": "keeplane-preview:local",
@@ -90,7 +90,7 @@
     },
     "cli": {
       "package": "keeplane-cli",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "coding_runtime": {
         "name": "OpenCode V2",
         "version": "2.0.27"

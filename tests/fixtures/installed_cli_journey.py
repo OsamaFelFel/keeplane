@@ -160,7 +160,7 @@ def journey(seed):
     execute("create-venv", [sys.executable, "-m", "venv", ROOT / "venv"])
     python, cli = ROOT / "venv/bin/python", ROOT / "venv/bin/keeplane"
     # pip checks the filename: retain the canonical wheel name while mounting it.
-    package = ROOT / "keeplane_cli-0.0.0-py3-none-any.whl"
+    package = ROOT / "keeplane_cli-0.1.0-py3-none-any.whl"
     package.write_bytes(wheel.read_bytes())
     execute(
         "offline-install",
