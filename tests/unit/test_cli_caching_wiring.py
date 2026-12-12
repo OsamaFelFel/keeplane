@@ -243,6 +243,18 @@ def test_the_tool_cache_off_with_trimming_on_keeps_recall_but_not_answers(  # no
     assert "no_cache" not in adapter[0]["tools"]
 
 
+def test_the_no_result_cache_flag_keeps_recall_but_not_answers(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path
+):
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
+                "--trim", "--no-result-cache") == 0
+    assert adapter[0].get("trimming") is not None
+    assert adapter[0]["tools"].get("no_cache") is True
+    adapter.clear()
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert "no_cache" not in adapter[0]["tools"]
+
+
 def test_an_unusable_organisation_object_narrows_and_the_turn_goes_on(  # noqa: F811
     connected, runtime, adapter, monkeypatch, tmp_path, capsys
 ):

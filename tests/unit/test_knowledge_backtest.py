@@ -212,7 +212,8 @@ CASES = {
         "SwitchTests.test_with_both_switches_off_nothing_changes_but_trimming_is_told_to_stop",
         "SwitchTests.test_with_both_on_each_case_gets_a_cache_and_the_counts_are_kept_as_totals",
         "SwitchTests.test_the_counts_a_model_could_forge_are_kept_as_whole_numbers_only",
-        "SwitchTests.test_trimming_and_the_cache_go_together_and_the_results_say_which",
+        "SwitchTests.test_only_the_cache_on_with_trimming_off_is_refused_and_the_results_say_which",
+        "SwitchCombinationTests.test_each_allowed_combination_gives_the_cli_the_right_flags",
         "SwitchTests.test_a_pipe_in_place_of_the_stats_file_does_not_hang_the_run",
         "SwitchTests.test_a_case_that_could_not_trim_is_not_counted_as_trimmed",
         "SwitchTests.test_the_requests_of_a_case_are_the_change_in_the_usage_answer",
@@ -235,6 +236,25 @@ CASES = {
     ],
     "KBT-37": [
         "BaselineTests.test_a_kept_run_with_other_switches_or_relay_is_refused",
+    ],
+    "KBT-38": [
+        "SharedCaseTests.test_two_cases_of_twenty_compare_on_the_two",
+        "SharedCaseTests.test_disjoint_sets_have_nothing_to_compare_and_no_verdict",
+        "SharedCaseTests.test_one_shared_case_and_an_equal_cost_is_not_above",
+        "SharedCaseTests.test_the_verdict_compares_exact_decimals_not_the_rounded_text",
+        "SharedCaseTests.test_a_charged_or_unpriced_shared_case_gives_no_verdict",
+        "SharedCaseTests.test_cases_with_other_text_have_no_verdict",
+        "SharedCaseTests.test_a_stopped_run_has_no_verdict",
+        "NamedCaseTests.test_the_input_is_checked",
+        "NamedCaseTests.test_a_pull_request_the_normal_choice_does_not_pick_is_refused_by_name",
+        "NamedCaseTests.test_the_selection_script_refuses_a_pull_request_not_chosen",
+        "NamedCaseTests.test_the_plan_counts_only_the_named_cases",
+        "NamedCaseTests.test_the_run_runs_only_the_named_cases_in_order_and_says_so",
+        "NamedCaseTests.test_a_run_of_named_cases_is_not_a_kept_run_to_reuse",
+        "SwitchCombinationTests.test_usage_answers_give_the_trimmed_fields_and_never_stop_a_case",
+        "SwitchCombinationTests.test_each_case_record_carries_the_trimmed_fields",
+        "SwitchCombinationTests.test_a_kept_record_without_the_trimmed_fields_is_still_valid",
+        "WorkflowTests.test_the_cases_input_is_checked_in_the_plan_and_again_in_the_case_jobs",
     ],
     "KBT-33": [
         "BaselineTests.test_a_kept_case_with_no_readable_answer_is_reused_as_stored",
@@ -3082,16 +3102,15 @@ class SwitchTests(unittest.TestCase):
             kb.requests_total(json.dumps({"models": [{"model": "m", "this_month": {}}]}))
         )
 
-    def test_trimming_and_the_cache_go_together_and_the_results_say_which(self):
-        for trimming, cache in (("on", "off"), ("off", "on")):
-            with self.assertRaises(kb.BacktestError):
-                kb.check_switches(trimming, cache)
-            r = self.rehearse(trimming=trimming, result_cache=cache)
-            with self.assertRaises(kb.BacktestError):
-                r.run()
-            self.assertFalse(r.log.exists())  # nothing was run
-        kb.check_switches("on", "on")
-        kb.check_switches("off", "off")
+    def test_only_the_cache_on_with_trimming_off_is_refused_and_the_results_say_which(self):
+        with self.assertRaises(kb.BacktestError):
+            kb.check_switches("off", "on")
+        r = self.rehearse(trimming="off", result_cache="on")
+        with self.assertRaises(kb.BacktestError):
+            r.run()
+        self.assertFalse(r.log.exists())  # nothing was run
+        for trimming, cache in (("on", "on"), ("off", "off"), ("on", "off")):
+            kb.check_switches(trimming, cache)
         with self.assertRaises(kb.BacktestError):
             kb.check_switches("yes", "yes")
 
@@ -3209,19 +3228,26 @@ class CompareTests(unittest.TestCase):
         this["runs"][2]["tool_stats"] = {"recalls": 0, "cache_hits": 1, "cache_misses": 1}
         kept = self.results({1: 0.5, 2: 0.5, 3: 1.0}, cost="2")
         text = self.section(this, self.key(), kept, self.key())
-        self.assertIn("| New input tokens / cost | 3,000 / $3.0000 | 6,000 / $6.0000 |", text)
-        self.assertIn("| Real cost | $3.0000 | $6.0000 |", text)
-        self.assertIn("| Mean F1 | 0.567 | 0.667 |", text)
+        # Only #1 and #2 are in both runs.
+        self.assertIn("Compared on 2 cases both runs have (this run 3, kept run 3)", text)
+        self.assertIn("| New input tokens / cost | 2,000 / $2.0000 | 4,000 / $4.0000 |", text)
+        self.assertIn("| Real cost | $2.0000 | $4.0000 |", text)
+        self.assertIn("| Mean F1 | 0.750 | 0.500 |", text)
         self.assertIn("| Timeouts | 1 | 0 |", text)
+        self.assertIn("| Seconds | 2.0 | 2.0 |", text)
         self.assertIn("| Recalls | 3 | not recorded |", text)
-        self.assertIn("| Result cache hits | 4 | not recorded |", text)
+        self.assertIn("| Result cache hits | 3 | not recorded |", text)
         self.assertIn("| Requests | not recorded | not recorded |", text)
         self.assertNotIn("Trimmed characters", text)
         self.assertIn("| Cases that ran trimmed | not recorded | not recorded |", text)
         self.assertIn("| #1 | 1.00 | 0.50 | +0.50 |", text)
         self.assertIn("| #2 | 0.50 | 0.50 | +0.00 |", text)
-        self.assertIn("| #3 | not run | 1.00 | not in both |", text)
-        self.assertIn("| #4 | 0.20 | not run | not in both |", text)
+        self.assertIn("Only this run has: #4.", text)
+        self.assertIn("Only the kept run has: #3.", text)
+        self.assertNotIn("| #3 |", text)
+        self.assertNotIn("| #4 |", text)
+        # This run planned 3 cases and 2 are shared: no verdict.
+        self.assertIn("Real cost on the shared cases: this run $2.0000, kept run $4.0000: no verdict.", text)
         for kind in ("Cache write", "Cache read", "Output"):
             self.assertIn(kind, text)
 
@@ -3447,6 +3473,20 @@ class WorkflowTests(unittest.TestCase):
             self.assertRegex(trigger, rf"default: \"?{default}\"?\n")
         self.assertNotIn("max_cost", trigger)
         self.assertIn("40-character commit SHA", self.TEXT)
+
+    def test_the_cases_input_is_checked_in_the_plan_and_again_in_the_case_jobs(self):
+        trigger = self.code().split("\npermissions:")[0]
+        self.assertRegex(trigger, r"      cases:\n(?:        .*\n)*?        default: \"\"\n")
+        plan = self.job("plan")
+        self.assertIn("NAMED_CASES: ${{ inputs.cases }}", plan)
+        self.assertIn("*[!0-9,\\ ]*)", plan)
+        self.assertIn('--named-cases "$NAMED_CASES"', plan)
+        self.assertIn('--named "$NAMED"', plan)
+        self.assertIn("--no-result-cache", plan)
+        backtest = self.job("backtest")
+        self.assertIn("*[!0-9\\ ]*)", backtest)
+        self.assertGreaterEqual(backtest.count('--named-cases "$NAMED"'), 2)
+        self.assertNotIn("inputs.cases", backtest)
 
     def test_the_secret_is_named_once_in_the_first_step_and_masked(self):
         self.assertEqual(self.TEXT.count("secrets."), 1)
@@ -3829,3 +3869,265 @@ class WorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharedCaseTests(unittest.TestCase):
+    """The comparison totals only the cases both runs have (ADR 034 section 11)."""
+
+    def section(self, this, kept):
+        return "\n".join(kb.comparison_section(this, None, kept, None, "48822882056"))
+
+    def results(self, costs):
+        return CompareTests().results({pr: 1.0 for pr in costs}, cost="1") | {
+            "runs": [
+                run_record(pr, "without", 1.0, tokens=int(Decimal(c) * 1000))
+                for pr, c in costs.items()
+            ]
+        }
+
+    def test_two_cases_of_twenty_compare_on_the_two(self):
+        kept = self.results({pr: "1" for pr in range(100, 120)})
+        this = self.results({101: "1", 100: "2"})
+        text = self.section(this, kept)
+        self.assertIn("Compared on 2 cases both runs have (this run 2, kept run 20)", text)
+        self.assertIn("Only the kept run has:", text)
+        self.assertIn("| Real cost | $3.0000 | $2.0000 |", text)
+        self.assertIn("Real cost on the shared cases: this run $3.0000, kept run $2.0000: above", text)
+
+    def test_disjoint_sets_have_nothing_to_compare_and_no_verdict(self):
+        text = self.section(self.results({1: "1"}), self.results({2: "1"}))
+        self.assertIn("Compared on 0 cases both runs have (this run 1, kept run 1)", text)
+        self.assertIn("nothing to compare", text)
+        self.assertNotIn("Real cost on the shared cases", text)
+        self.assertNotIn("| Real cost |", text)
+
+    def test_one_shared_case_and_an_equal_cost_is_not_above(self):
+        text = self.section(self.results({1: "1", 5: "9"}), self.results({1: "1", 6: "1"}))
+        self.assertIn("Compared on 1 cases both runs have (this run 2, kept run 2)", text)
+        self.assertIn("Only this run has: #5.", text)
+        # This run planned 2 cases and only 1 is shared: no verdict.
+        self.assertIn("planned 2 cases and was compared on 1", text)
+        self.assertIn("this run $1.0000, kept run $1.0000: no verdict.", text)
+        # With the planned count met, equal is not above.
+        this = self.results({1: "1", 5: "9"})
+        this["case_count"] = 1
+        text = self.section(this, self.results({1: "1", 6: "1"}))
+        self.assertIn("this run $1.0000, kept run $1.0000: not above", text)
+
+    def test_a_stopped_run_has_no_verdict(self):
+        # A run planned for five cases that the limit stopped after three.
+        this = self.results({18800: "1", 18845: "1", 18866: "1"})
+        this.update(
+            case_count=5,
+            named_cases=[18800, 18845, 18866, 18843, 18827],
+            stopped="Stopped after PR #18866: test",
+        )
+        kept = self.results({pr: "1" for pr in (18800, 18845, 18866, 18843, 18827)})
+        text = self.section(this, kept)
+        self.assertIn("Compared on 3 cases both runs have", text)
+        self.assertIn("planned 5 cases and was compared on 3", text)
+        self.assertIn(": no verdict.", text)
+        self.assertNotIn(": not above", text)
+        self.assertNotIn(": above", text)
+        # A run that finished, with the same shared cases, still gets one.
+        kept["cases"] = json.loads(json.dumps(this["cases"]))
+        this["stopped"] = None
+        this["case_count"] = 3
+        this["named_cases"] = [18800, 18845, 18866]
+        self.assertIn(": not above", self.section(this, kept))
+
+    def test_the_verdict_compares_exact_decimals_not_the_rounded_text(self):
+        this, kept = self.results({1: "1"}), self.results({1: "1"})
+        this["runs"][0]["cost_usd"] = "1.00004"
+        kept["runs"][0]["cost_usd"] = "1.00001"
+        text = self.section(this, kept)
+        self.assertIn("this run $1.0000, kept run $1.0000: above", text)
+
+    def test_a_charged_or_unpriced_shared_case_gives_no_verdict(self):
+        this = self.results({1: "1"})
+        this["runs"][0]["charged"] = True
+        self.assertIn("no verdict", self.section(this, self.results({1: "1"})))
+        kept = self.results({1: "1"})
+        kept["runs"][0]["cost_usd"] = None
+        text = self.section(self.results({1: "1"}), kept)
+        self.assertIn("not known for every case", text)
+        self.assertNotIn(": not above", text)
+
+    def test_cases_with_other_text_have_no_verdict(self):
+        this, kept = self.results({1: "1"}), self.results({1: "1"})
+        kept["cases"][0]["requirement"] = "Something else"
+        text = self.section(this, kept)
+        self.assertIn("differ between the two runs", text)
+        self.assertIn("kept run $1.0000: no verdict.", text)
+
+
+class NamedCaseTests(unittest.TestCase):
+    def test_the_input_is_checked(self):
+        self.assertEqual(kb.parse_named_cases("18800 18845,18866,  18843"), [18800, 18845, 18866, 18843])
+        self.assertEqual(kb.parse_named_cases(""), [])
+        self.assertEqual(kb.parse_named_cases(None), [])
+        for bad in ("12a", "-5", "1.5", "0", "007", "1;2", "1\n2", "1 1", "1,2,1",
+                    " ".join(str(n) for n in range(1, 22)), "99999999999"):
+            with self.assertRaises(kb.BacktestError, msg=bad):
+                kb.parse_named_cases(bad)
+        self.assertEqual(len(kb.parse_named_cases(" ".join(str(n) for n in range(1, 21)))), 20)
+
+    def test_a_pull_request_the_normal_choice_does_not_pick_is_refused_by_name(self):
+        cases = [{"pr": 5}, {"pr": 4}, {"pr": 3}]
+        self.assertEqual([c["pr"] for c in kb.choose_named(cases, [3, 5])], [3, 5])
+        with self.assertRaisesRegex(kb.BacktestError, "#9 "):
+            kb.choose_named(cases, [3, 9])
+
+    def test_the_selection_script_refuses_a_pull_request_not_chosen(self):
+        with TemporaryDirectory() as tmp:
+            repo, cutoff = make_history(tmp)
+            pulls = Path(tmp) / "pulls"
+            pulls.mkdir()
+            for number, (title, body) in PULLS.items():
+                (pulls / f"{number}.json").write_text(json.dumps({"title": title, "body": body}))
+            args = ["--repo", str(repo), "--cutoff", cutoff, "--pulls", str(pulls),
+                    "--cases", str(Path(tmp) / "cases.md"), "--count", "3"]
+            self.assertEqual(sel.main(args), 0)
+            whole = (Path(tmp) / "cases.md").read_bytes()
+            chosen = [c["pr"] for c in kb.read_cases(Path(tmp) / "cases.md")["cases"]]
+            self.assertEqual(sel.main([*args, "--named", f"{chosen[1]} {chosen[0]}"]), 0)
+            self.assertEqual((Path(tmp) / "cases.md").read_bytes(), whole)  # same hash
+            self.assertEqual(sel.main([*args, "--named", "999999"]), 2)
+            self.assertEqual(sel.main([*args, "--named", "1 x"]), 2)
+
+    def test_the_plan_counts_only_the_named_cases(self):
+        with TemporaryDirectory() as tmp:
+            BudgetTests().prices(tmp, "1", "1")
+            prices = str(Path(tmp) / "p.json")
+            options = argparse.Namespace(
+                max_total_usd=Decimal(2), model="claude-test", trimming="on",
+                result_cache="off", condition="without", reuse_baseline=False,
+                price_list=prices, case_count=20, named_cases="18800 18845 18866 18843 18827",
+            )
+            plan = json.loads(kb.run_plan(options))
+            self.assertEqual(plan["case_count"], 5)
+            self.assertEqual(plan["named_cases"], "18800 18845 18866 18843 18827")
+            self.assertEqual(plan["job_share"], "2.00")
+            self.assertEqual(Decimal(plan["expected_cost"]), (kb.EXPECTED_WITHOUT_ONLY_PER_CASE * 5).quantize(Decimal("0.01")))
+            options.named_cases = "1 2 1"
+            with self.assertRaises(kb.BacktestError):
+                kb.run_plan(options)
+            options.named_cases, options.condition, options.reuse_baseline = "1 2", "both", True
+            with self.assertRaises(kb.BacktestError):
+                kb.run_plan(options)
+
+    def test_the_run_runs_only_the_named_cases_in_order_and_says_so(self):
+        r = Rehearsal(self, {"with": [], "without": []}, trimming="on", result_cache="off")
+        r.options.condition = "without"
+        pr = [c["pr"] for c in r.cases]
+        r.options.named_cases = f"{pr[2]} {pr[0]}"
+        seen = []
+        real = kb.run_process
+
+        def spy(command, cwd, env, timeout, drop=False):
+            if "code" in command and "--timeout" in command:
+                seen.append((command, cwd, env))
+            return real(command, cwd, env, timeout, drop)
+
+        with unittest.mock.patch.object(kb, "run_process", spy):
+            r.run()
+        results = r.results
+        self.assertEqual([x["pr"] for x in results["runs"]], [pr[2], pr[0]])
+        self.assertIsNone(results["stopped"])
+        self.assertEqual(results["case_count"], 2)
+        self.assertEqual(results["named_cases"], [pr[2], pr[0]])
+        self.assertEqual([c["pr"] for c in results["cases"]], [pr[2], pr[0]])
+        # The whole cases file is hashed, as for a run of every case.
+        self.assertEqual(results["cases_sha256"], kb.file_sha256(r.cases_file))
+        key = kb.baseline_key(r.options, ["claude-test"])
+        self.assertEqual(key["named_cases"], [pr[2], pr[0]])
+        self.assertEqual(key["cases_sha256"], results["cases_sha256"])
+        # Trimming on, cache off: no --no-trim, the cache-off flag, and a folder
+        # beside the checkout (not inside it) for recall entries.
+        for command, cwd, env in seen:
+            self.assertNotIn("--no-trim", command)
+            self.assertIn("--no-result-cache", command)
+            folder = Path(env["KEEPLANE_RESULT_CACHE"])
+            self.assertNotIn(Path(cwd), (folder, *folder.parents))
+            self.assertEqual(folder.parent, Path(cwd).parent)
+        self.assertTrue(all("tool_stats" in x for x in results["runs"]))
+        # A named case the cases file doesn't hold stops the run before any case.
+        bad = Rehearsal(self, {"with": [], "without": []})
+        bad.options.condition, bad.options.named_cases = "without", "424242"
+        with self.assertRaises(kb.BacktestError):
+            bad.run()
+        self.assertFalse(bad.log.exists())
+
+    def test_a_run_of_named_cases_is_not_a_kept_run_to_reuse(self):
+        options = argparse.Namespace(named_cases="1 2", check_baseline="x", baseline_run="1")
+        with TemporaryDirectory() as tmp:
+            Path(tmp, "baseline-key.json").write_text(json.dumps({"key": {}, "run_id": "1"}))
+            Path(tmp, "results.json").write_text("{}")
+            options.check_baseline = tmp
+            with self.assertRaisesRegex(kb.BacktestError, "named cases"):
+                kb.check_baseline(options)
+
+
+class SwitchCombinationTests(unittest.TestCase):
+    def rehearse(self, **kw):
+        r = Rehearsal(self, {"with": [], "without": []}, **kw)
+        r.options.condition = "without"
+        return r
+
+    def commands(self, r):
+        seen = []
+        real = kb.run_process
+
+        def spy(command, cwd, env, timeout, drop=False):
+            if "code" in command and "--timeout" in command:
+                seen.append((command, env))
+            return real(command, cwd, env, timeout, drop)
+
+        with unittest.mock.patch.object(kb, "run_process", spy):
+            r.run()
+        return seen
+
+    def test_each_allowed_combination_gives_the_cli_the_right_flags(self):
+        for trimming, cache, no_trim, no_cache, folder in (
+            ("off", "off", True, False, False),
+            ("on", "on", False, False, True),
+            ("on", "off", False, True, True),
+        ):
+            seen = self.commands(self.rehearse(trimming=trimming, result_cache=cache))
+            self.assertTrue(seen)
+            for command, env in seen:
+                self.assertEqual("--no-trim" in command, no_trim, (trimming, cache))
+                self.assertEqual("--trim" in command, not no_trim, (trimming, cache))
+                self.assertEqual("--no-result-cache" in command, no_cache, (trimming, cache))
+                self.assertEqual("KEEPLANE_RESULT_CACHE" in env, folder, (trimming, cache))
+
+    def test_usage_answers_give_the_trimmed_fields_and_never_stop_a_case(self):
+        answer = json.dumps({"models": [], "savings": [
+            {"provider": "anthropic", "model": "m", "this_month": {"trimming": {"used": 3, "tokens_saved": 25}}},
+            {"provider": "other", "model": "k", "this_month": {"trimming": {"used": 2, "tokens_saved": None}}},
+        ]})
+        self.assertEqual(kb.trim_totals(answer), (5, 100))
+        for bad in ("nope", json.dumps({"models": []}), json.dumps({"savings": None}),
+                    json.dumps({"savings": [{"this_month": {}}]})):
+            self.assertEqual(kb.trim_totals(bad), (0, 0))
+        self.assertEqual(kb.trim_delta((1, 40), (5, 100)), (4, 60))
+        self.assertEqual(kb.trim_delta(None, (5, 100)), (0, 0))
+        self.assertEqual(kb.trim_delta((9, 9), (1, 1)), (0, 0))
+
+    def test_each_case_record_carries_the_trimmed_fields(self):
+        r = self.rehearse(trimming="on", result_cache="off")
+        r.env["FAKE_TRIM"] = "3,25"
+        r.run()
+        for record in r.results["runs"]:
+            self.assertEqual((record["trimmed_results"], record["trimmed_chars"]), (3, 100))
+        text = (r.out / "report.md").read_text()
+        self.assertIn("Trimmed results", text)
+        plain = self.rehearse()
+        plain.run()
+        self.assertTrue(all(x["trimmed_results"] == 0 and x["trimmed_chars"] == 0 for x in plain.results["runs"]))
+
+    def test_a_kept_record_without_the_trimmed_fields_is_still_valid(self):
+        record = run_record(1, "without", 1.0)
+        self.assertTrue(kb.valid_kept_record(record))
+        self.assertTrue(kb.valid_kept_record({**record, "trimmed_results": 2, "trimmed_chars": 80}))
+        self.assertFalse(kb.valid_kept_record({**record, "trimmed_results": "2"}))

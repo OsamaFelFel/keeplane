@@ -18,11 +18,12 @@ name: Knowledge base backtest
 #
 # Measuring a change to the relay (ADR 034 section 11): trimming and result_cache
 # turn old-output trimming and the per-case tool-result cache on (both off by
-# default, so a run without them behaves as before; the CLI ties the two together,
-# so they are both on or both off), conditions "without" runs only the condition
+# default, so a run without them behaves as before; trimming on with the cache off
+# is allowed, the cache on with trimming off is not), cases runs only the named
+# pull requests (each one the normal choice picks), conditions "without" runs only the condition
 # without the knowledge base (no build, no with job, the whole limit to one job),
 # and compare_run adds a report-only comparison with a kept run's result without the
-# knowledge base. Nothing is reused from compare_run and no paid job is skipped.
+# knowledge base, on the cases both runs have. Nothing is reused from compare_run and no paid job is skipped.
 
 on:
   workflow_dispatch:
@@ -48,7 +49,7 @@ on:
         default: ""
         type: string
       trimming:
-        description: Trim old tool output in every case (off keeps the run as it was; the CLI ties trimming to the result cache, so set both on or both off)
+        description: Trim old tool output in every case (off keeps the run as it was and also keeps no tool-result cache)
         required: false
         default: "off"
         type: choice
@@ -56,7 +57,7 @@ on:
           - "off"
           - "on"
       result_cache:
-        description: Give every case its own tool-result cache beside its checkout (set both on or both off with trimming)
+        description: Keep the answers of read, search and question tools in a per-case cache beside its checkout (needs trimming on; with trimming on and this off, each case still has a folder beside its checkout for recalled output, and the answers are not kept)
         required: false
         default: "off"
         type: choice
@@ -71,6 +72,11 @@ on:
         options:
           - both
           - without
+      cases:
+        description: Optional PR numbers to run instead of all 20 cases, space- or comma-separated, digits only, at most 20, none twice. Each must be one the normal choice picks at the cutoff. They run in this order, the plan counts only them, and a compare_run is compared on the cases both runs have
+        required: false
+        default: ""
+        type: string
       compare_run:
         description: Optional ID of a kept earlier run whose result without the knowledge base the report is compared with (report only; nothing is reused and no job is skipped)
         required: false
@@ -112,6 +118,7 @@ jobs:
       build_reserve: ${{ steps.plan.outputs.build_reserve }}
       expected_cost: ${{ steps.plan.outputs.expected_cost }}
       limit: ${{ steps.plan.outputs.limit }}
+      named: ${{ steps.plan.outputs.named }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -128,6 +135,7 @@ jobs:
           grep -q -e '--knowledge' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --knowledge"; exit 1; }
           grep -q -e '--trim' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --trim, so trimming can't be turned on"; exit 1; }
           grep -q -e '--no-trim' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --no-trim, so trimming can't be turned off"; exit 1; }
+          grep -q -e '--no-result-cache' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --no-result-cache, so the tool-result cache can't be turned off apart from trimming"; exit 1; }
           for name in code build serve; do
             grep -q -e '--index' "$RUNNER_TEMP/$name-help.txt" || { echo "::error::keeplane $name has no --index, so the with run can't use the index"; exit 1; }
           done
@@ -142,10 +150,14 @@ jobs:
           RESULT_CACHE: ${{ inputs.result_cache }}
           CONDITIONS_INPUT: ${{ inputs.conditions }}
           COMPARE_RUN: ${{ inputs.compare_run }}
+          NAMED_CASES: ${{ inputs.cases }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
+          case "$NAMED_CASES" in
+            *[!0-9,\ ]*) echo "::error::cases is PR numbers: digits, spaces and commas only"; exit 1 ;;
+          esac
           case "$REQUESTED_MODEL" in
             claude*) ;;
             *) echo "::error::Only Anthropic (claude*) models are supported here"; exit 1 ;;
@@ -208,6 +220,7 @@ jobs:
           # shellcheck disable=SC2086
           python3 components/cli/knowledge_backtest.py --plan $reuse \
             --condition "$CONDITIONS_INPUT" --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
+            --named-cases "$NAMED_CASES" \
             --max-total-usd "$REQUESTED_LIMIT" --model "$REQUESTED_MODEL" > "$RUNNER_TEMP/plan.json"
           {
             echo "conditions=$(jq -c .conditions "$RUNNER_TEMP/plan.json")"
@@ -217,6 +230,7 @@ jobs:
             echo "build_reserve=$(jq -r .build_reserve "$RUNNER_TEMP/plan.json")"
             echo "expected_cost=$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")"
             echo "limit=$(jq -r .limit "$RUNNER_TEMP/plan.json")"
+            echo "named=$(jq -r .named_cases "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
           {
             echo "## Knowledge base backtest: spending plan"
@@ -231,6 +245,9 @@ jobs:
               echo "- There is no build and no job with the knowledge base; the one job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
             else
               echo "- The build gets \$$(jq -r .build_reserve "$RUNNER_TEMP/plan.json"); each job that runs the cases has \$$(jq -r .job_share "$RUNNER_TEMP/plan.json")."
+            fi
+            if [ -n "$(jq -r .named_cases "$RUNNER_TEMP/plan.json")" ]; then
+              echo "- Named cases: $(jq -r .named_cases "$RUNNER_TEMP/plan.json") ($(jq -r .case_count "$RUNNER_TEMP/plan.json") cases, in this order); the expected cost and the shares use that number."
             fi
             echo "- Trimming: $TRIMMING. Result cache: $RESULT_CACHE. Conditions: $CONDITIONS_INPUT.$(if [ -n "$COMPARE_RUN" ]; then echo " The report is compared with the kept run $COMPARE_RUN (report only: nothing is reused and no job is skipped)."; fi)"
             echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. A case cannot be stopped mid-run."
@@ -261,6 +278,7 @@ jobs:
           CUTOFF: ${{ inputs.cutoff }}
           TARGET_DIR: ${{ runner.temp }}/target
           PULLS: ${{ runner.temp }}/pulls
+          NAMED: ${{ steps.plan.outputs.named }}
           CASES: ${{ runner.temp }}/cases
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -271,7 +289,7 @@ jobs:
             status=0
             PYTHONPATH=. python3 -m tests.support.select_backtest_cases \
               --repo "$TARGET_DIR" --branch "$TARGET_BRANCH" --cutoff "$CUTOFF" \
-              --pulls "$PULLS" --cases "$CASES/cases.md" > "$CASES/selection.log" 2> "$CASES/selection.err" || status=$?
+              --pulls "$PULLS" --cases "$CASES/cases.md" --named "$NAMED" > "$CASES/selection.log" 2> "$CASES/selection.err" || status=$?
             if [ "$status" -eq 0 ]; then break; fi
             if [ "$status" -ne 3 ]; then
               cat "$CASES/selection.err"
@@ -421,8 +439,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           CUTOFF: ${{ inputs.cutoff }}
+          NAMED: ${{ needs.plan.outputs.named }}
         run: |
           set -eu
+          case "$NAMED" in
+            *[!0-9\ ]*) echo "::error::The plan's named cases hold something that is not a number"; exit 1 ;;
+          esac
           mkdir -p "$INPUTS" "$RESULTS" "$UPLOAD" "$KEYS"
           gh run download "$GITHUB_RUN_ID" -n "backtest-cases-$GITHUB_RUN_ID" -D "$INPUTS"
           [ -f "$INPUTS/cases.md" ]
@@ -624,6 +646,7 @@ jobs:
           JOB_SHARE: ${{ needs.plan.outputs.job_share }}
           TRIMMING: ${{ needs.plan.outputs.trimming }}
           RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
+          NAMED: ${{ needs.plan.outputs.named }}
         # The runtime is built for musl, so the cases run in Alpine with host
         # networking to reach the preview. The container is root only to set
         # things up: `keeplane code` and the runtime run as uid/gid 65534 with no
@@ -642,7 +665,7 @@ jobs:
             -v "$RESULTS:/root/results" \
             -v "$INPUTS:/root/inputs:ro" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
-            -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e TRIMMING -e RESULT_CACHE -e PYTHONDONTWRITEBYTECODE=1 \
+            -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e TRIMMING -e RESULT_CACHE -e NAMED -e PYTHONDONTWRITEBYTECODE=1 \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
@@ -657,7 +680,7 @@ jobs:
                 --cases /root/inputs/cases.md \
                 --knowledge /root/inputs/knowledge --index /root/inputs/index \
                 --repo /root/target --model "$MODEL" --condition "$CONDITION" \
-                --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
+                --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" --named-cases "$NAMED" \
                 --max-cost "$JOB_SHARE" --timeout 300 --out /root/results/run \
                 --price-list /root/src/components/control-plane/model_registry/prices/list-prices.json \
                 --keeplane "python /opt/cli/keeplane.py" \
@@ -671,12 +694,13 @@ jobs:
           MODEL: ${{ steps.keys.outputs.model }}
           TRIMMING: ${{ needs.plan.outputs.trimming }}
           RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
+          NAMED: ${{ needs.plan.outputs.named }}
         run: |
           set -eu
           if [ -f "$RESULTS/run/results.json" ]; then
             python3 components/cli/knowledge_backtest.py --write-key "$KEYS/baseline-key.json" \
               --out "$RESULTS/run" --cases "$INPUTS/cases.md" --model "$MODEL" \
-              --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
+              --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" --named-cases "$NAMED" \
               --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
               --harness-commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
           fi

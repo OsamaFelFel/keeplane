@@ -746,7 +746,7 @@ def trimming_setup(directory, project_id, trim, notify):
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
         notify=None, knowledge=None, index=None, trim=None, use_case="coding",
-        stored_answers=None):
+        stored_answers=None, tool_result_cache=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
     Tool results are kept by commit (ADR 034) unless ``trim`` is False or
@@ -769,6 +769,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     requested = {} if stored_answers is None else {"stored_answers": stored_answers}
     if trim is True:
         requested["trimming"] = True  # only turns on what every level allows
+    if tool_result_cache is not None:
+        requested["tool_result_cache"] = tool_result_cache  # False: keep recall, not answers
     try:
         early = caching_settings.load(directory, use_case, requested=requested)
     except caching_settings.SettingsError as error:

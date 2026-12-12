@@ -706,6 +706,46 @@ def parse_usage(text):
     return totals
 
 
+def trim_totals(text):
+    """``(results, characters)`` trimmed this month, from the savings in ``keeplane
+    usage --json``; ``(0, 0)`` when the answer has none.
+
+    Never raises: the cost of a case does not depend on it. The usage answer gives
+    the trimming layer as a count of results and the saved tokens (characters at
+    four to a token), so the characters are that number times four, to the nearest
+    four.
+    """
+    try:
+        rows = json.loads(text)["savings"]
+        results = tokens = 0
+        for row in rows:
+            layer = row["this_month"]["trimming"]
+            results += count_of(layer.get("used")) or 0
+            tokens += count_of(layer.get("tokens_saved")) or 0
+        return results, tokens * 4
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0, 0
+
+
+def trim_delta(before, after):
+    """``(results, characters)`` between two readings of ``trim_totals``."""
+    if before is None or after is None:
+        return 0, 0
+    return max(after[0] - before[0], 0), max(after[1] - before[1], 0)
+
+
+def result_cache_flags(options):
+    """The `keeplane code` flags that keep the tool-result cache off.
+
+    Only with trimming on and the result cache off (`--no-trim` turns both off).
+    The CLI then still trims and keeps recall entries, and does not keep the
+    answers of read, search and question tools.
+    """
+    if options.trimming == "on" and options.result_cache != "on":
+        return ["--no-result-cache"]
+    return []
+
+
 def requests_total(text):
     """The requests `keeplane usage --json` counted this month, over models; None if unreadable."""
     try:
@@ -912,16 +952,20 @@ def kill_user(uid=UNPRIVILEGED, seconds=15):
 def check_switches(trimming, result_cache_switch, condition="both", reuse_baseline=False):
     """Refuse a combination of the measurement switches the CLI can't express.
 
-    The CLI keeps one switch for trimming and the tool-result cache (`--no-trim`
-    turns both off): old output is trimmed only when the full text can be recalled
-    from the cache. So the two inputs are both on or both off.
+    Trimming on with the result cache off is allowed: `keeplane code --trim
+    --no-result-cache` trims and recalls as usual but does not keep the cached
+    answers of read, search and question tools. The CLI has no switch for the other
+    way round (the cache on and trimming off): `--no-trim` turns both off, and
+    trimming alone can only be set by a file in the checkout, which the backtest
+    never writes. So that combination is refused.
     """
     if trimming not in ON_OFF or result_cache_switch not in ON_OFF:
         raise BacktestError("Trimming and the result cache are each on or off.")
-    if trimming != result_cache_switch:
+    if trimming == "off" and result_cache_switch == "on":
         raise BacktestError(
-            "Trimming and the result cache go together in the CLI (trimmed output "
-            "is recalled from the cache): set both on or both off."
+            "The result cache on with trimming off can't be set from the command "
+            "line (--no-trim turns both off, and there is no switch for the cache "
+            "alone): leave the result cache off, or turn trimming on."
         )
     if condition not in ("both", "without"):
         raise BacktestError("The conditions input is both or without.")
@@ -930,6 +974,45 @@ def check_switches(trimming, result_cache_switch, condition="both", reuse_baseli
             "conditions without runs no condition with the knowledge base, so "
             "baseline_run has nothing to reuse it for: leave one of them out."
         )
+
+
+def parse_named_cases(text):
+    """The pull request numbers of the ``cases`` input, in order; ``[]`` when empty.
+
+    Space- or comma-separated, digits only (no sign, no leading zero), at most
+    ``CASE_COUNT``, none twice.
+    """
+    text = "" if text is None else str(text)
+    if re.search(r"[^0-9,\s]", text) or "\n" in text or "\r" in text:
+        raise BacktestError("cases is a list of pull request numbers: digits, spaces and commas only.")
+    tokens = [t for t in re.split(r"[,\s]+", text) if t]
+    for token in tokens:
+        if not token.isascii() or not re.fullmatch(r"[1-9][0-9]{0,8}", token):
+            raise BacktestError(
+                f"cases: {token!r} is not a pull request number (digits only, no leading zero)."
+            )
+    numbers = [int(t) for t in tokens]
+    if len(numbers) > CASE_COUNT:
+        raise BacktestError(f"cases names at most {CASE_COUNT} pull requests.")
+    if len(set(numbers)) != len(numbers):
+        again = sorted({n for n in numbers if numbers.count(n) > 1})
+        raise BacktestError(f"cases names #{again[0]} more than once.")
+    return numbers
+
+
+def choose_named(cases, numbers):
+    """The cases of ``cases`` named by ``numbers``, in the order named.
+
+    Each number must be one of the cases the normal choice made; otherwise the
+    error names the pull request.
+    """
+    by_number = {c["pr"]: c for c in cases}
+    for number in numbers:
+        if number not in by_number:
+            raise BacktestError(
+                f"#{number} is not one of the cases the normal choice picks at this cutoff."
+            )
+    return [by_number[n] for n in numbers]
 
 
 def tool_stats_of(folder):
@@ -1216,6 +1299,7 @@ class Runner:
         self.env = cli_environment(options.developer_home)
         self.profile = ["--profile", options.profile] if options.profile else []
         self.requests_seen = None
+        self.trim_seen = None
 
     def read_usage(self, cwd):
         command = [*self.options.keeplane, "usage", "--json", *self.profile]
@@ -1223,6 +1307,7 @@ class Runner:
         if timed_out or code != 0:
             raise UsageUnavailable("`keeplane usage` failed")
         self.requests_seen = requests_total(out)
+        self.trim_seen = trim_totals(out)
         return parse_usage(out)
 
     def preflight(self):
@@ -1286,12 +1371,14 @@ class Runner:
             # ADR 034 section 5: each case keeps its own tool-result cache, beside the
             # checkout (never inside it), private to the user the CLI runs as, and
             # removed with the scratch folder.
-            # With the switch off (the default) there is no cache folder, and the CLI is
-            # told not to trim: trimming follows the provider by default, so the case says it with --trim or --no-trim.
+            # With trimming off (the default for a run) there is no folder, and the CLI
+            # is told not to trim (--no-trim). With trimming on it is passed --trim, the
+            # folder always exists, for recall entries, and with the result cache off
+            # the CLI is also told not to keep read, search and question answers.
             case_env = dict(self.env)
             case_env.pop("KEEPLANE_RESULT_CACHE", None)  # never one shared by every case
             results = scratch / "results"
-            if options.result_cache == "on":
+            if options.trimming == "on":
                 results.mkdir(mode=0o700)
                 os.chmod(results, 0o700)
                 if self.drop:
@@ -1302,6 +1389,7 @@ class Runner:
             except UsageUnavailable:
                 before = None
             requests_before = self.requests_seen if before is not None else None
+            trim_before = self.trim_seen if before is not None else None
             command = [
                 *options.keeplane,
                 "code",
@@ -1315,6 +1403,7 @@ class Runner:
             if condition == "with":
                 command += ["--knowledge", str(self.knowledge)]
                 command += ["--index", str(self.index)]
+            command += result_cache_flags(options)
             command.append(prompt_for(case["requirement"], self.rule))
             started = time.monotonic()
             code, out, timed_out = run_process(
@@ -1327,15 +1416,21 @@ class Runner:
             except UsageUnavailable:
                 after = None
             requests_after = self.requests_seen if after is not None else None
+            trim_after = self.trim_seen if after is not None else None
             if requests_before is not None and requests_after is not None:
                 record["requests"] = requests_after - requests_before
+            # What the relay trimmed in this case, from the usage it reported:
+            # whole numbers, 0 when none (or when the answer says nothing).
+            record["trimmed_results"], record["trimmed_chars"] = trim_delta(
+                trim_before, trim_after
+            )
             if options.trimming == "on":
                 # Trimming and its tool server are dropped, with a notice, when the
                 # cache can't be made: such a case did not run trimmed.
                 record["trimmed"] = TRIM_UNAVAILABLE not in out
             if self.drop:
                 kill_user()
-            if options.result_cache == "on":
+            if options.trimming == "on":
                 record["tool_stats"] = tool_stats_of(results)
         delta = usage_delta(before, after)
         self.add_tokens(record, delta)
@@ -1500,6 +1595,11 @@ def run_backtest(options):
     if options.max_cost > MAX_TOTAL:
         raise BacktestError(f"--max-cost is at most {dollars(MAX_TOTAL)}.")
     document = read_cases(options.cases)
+    named = parse_named_cases(getattr(options, "named_cases", None))
+    if named:
+        # ADR 034 section 11: the cases file stays the normal choice (so its hash is
+        # the same as for the whole set); only these cases run, in this order.
+        document["cases"] = choose_named(document["cases"], named)
     rule = Rule.from_dict(document.get("rule"))
     for case in document["cases"]:
         case["scored_files"] = scored_files(
@@ -1532,6 +1632,7 @@ def run_backtest(options):
         "cutoff_commit": document.get("cutoff_commit"),
         "cases_sha256": file_sha256(options.cases),
         "case_count": len(document["cases"]),
+        **({"named_cases": named} if named else {}),
         "conditions": list(conditions),
         "max_cost": str(options.max_cost),
         "expected_cost": str(expected),
@@ -2023,10 +2124,10 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     lines += [
         (
             "| PR | Scored files | Condition | F1 | Recall | Precision | New input "
-            "| Cache write | Cache read | Output tokens | Real cost | Exit "
-            "| Knowledge calls | Answer |"
+            "| Cache write | Cache read | Output tokens | Real cost | Trimmed results "
+            "| Exit | Knowledge calls | Answer |"
         ),
-        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
     ]
     counts = {c["pr"]: len(c["scored_files"]) for c in document.get("cases", [])}
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
@@ -2049,7 +2150,8 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             f"| {tokens_text(r.get('cache_write_tokens'))} "
             f"| {tokens_text(r.get('cache_read_tokens'))} "
             f"| {tokens_text(r['output_tokens'])} "
-            f"| {cost} | {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
+            f"| {cost} | {number_cell(r.get('trimmed_results'))} "
+            f"| {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
             f"| {answer} |"
         )
     timed = [r for r in ordered if r.get("timed_out")]
@@ -2242,14 +2344,22 @@ def run_plan(options):
     check_switches(
         options.trimming, options.result_cache, options.condition, options.reuse_baseline
     )
+    named = parse_named_cases(getattr(options, "named_cases", None))
+    if named and options.reuse_baseline:
+        raise BacktestError(
+            "cases names some of the cases, and baseline_run reuses a run of all of "
+            "them: leave one of them out."
+        )
     plan = plan_budget(
         options.max_total_usd,
         options.reuse_baseline,
         Prices(options.price_list),
         options.model,
-        options.case_count,
+        len(named) if named else options.case_count,
         options.condition,
     )
+    plan["named_cases"] = " ".join(str(n) for n in named)
+    plan["case_count"] = len(named) if named else options.case_count
     return json.dumps(plan)
 
 
@@ -2343,6 +2453,7 @@ def prompt_hash(rule=None):
 def baseline_key(options, models, timeout=None):
     """What must be equal for an earlier run without the knowledge base to be reused."""
     document = read_cases(options.cases)
+    named = parse_named_cases(getattr(options, "named_cases", None))
     return {
         "format": 2,
         "model": options.model,
@@ -2360,6 +2471,8 @@ def baseline_key(options, models, timeout=None):
         "answer_limit": ANSWER_LIMIT,
         "harness_commit": options.harness_commit,
         "cutoff": document.get("cutoff_commit"),
+        # Left out when every case ran, so keys written before it still compare.
+        **({"named_cases": named} if named else {}),
     }
 
 
@@ -2604,6 +2717,11 @@ def check_baseline(options):
         options.baseline_run
     ):
         raise BacktestError("The kept run's key is for a different workflow run.")
+    if kept.get("named_cases") or results.get("named_cases") or getattr(options, "named_cases", None):
+        raise BacktestError(
+            "A run of named cases is not a kept result to reuse: it does not hold "
+            "every case; " + RETRY
+        )
     document = read_cases(options.cases)
     for field, wanted in (
         ("model", options.model),
@@ -2729,8 +2847,15 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
     Report only: nothing here reuses a result or skips a paid job. A field a run did
     not record is shown as not recorded, never as matching.
     """
-    mine = [r for r in this.get("runs", []) if r.get("condition") == "without"]
-    theirs = [r for r in kept.get("runs", []) if r.get("condition") == "without"]
+    mine_all = [r for r in this.get("runs", []) if r.get("condition") == "without"]
+    theirs_all = [r for r in kept.get("runs", []) if r.get("condition") == "without"]
+    # Only the pull requests both runs have are totalled, in the same order for both.
+    # A case the limit stopped before it ran is not in its run.
+    both = {r["pr"] for r in mine_all} & {r["pr"] for r in theirs_all}
+    mine = sorted((r for r in mine_all if r["pr"] in both), key=lambda r: -r["pr"])
+    theirs = sorted((r for r in theirs_all if r["pr"] in both), key=lambda r: -r["pr"])
+    only_mine = sorted({r["pr"] for r in mine_all} - both, reverse=True)
+    only_theirs = sorted({r["pr"] for r in theirs_all} - both, reverse=True)
     a, b = key_fields(this, this_key), key_fields(kept, kept_key)
     # What the kept key lacks, worked out from the kept commit's files: labelled.
     derived_names = set()
@@ -2743,6 +2868,17 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
         "",
         "Report only: the kept run's results are not reused, and every case of this run was paid for.",
         "",
+        (
+            f"Compared on {len(both)} cases both runs have "
+            f"(this run {len(mine_all)}, kept run {len(theirs_all)})."
+        ),
+        "",
+    ]
+    if only_mine:
+        lines += [f"Only this run has: {pr_list(only_mine)}.", ""]
+    if only_theirs:
+        lines += [f"Only the kept run has: {pr_list(only_theirs)}.", ""]
+    lines += [
         "### Key fields",
         "",
         "| Field | This run | Kept run | Result |",
@@ -2758,7 +2894,15 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
             result = f"differs ({cell(x, 24)} vs {cell(y, 24)})"
         mark = " (derived from the kept commit)" if name in derived_names else ""
         lines.append(f"| {label} | {cell(x)} | {cell(y)}{mark} | {result} |")
-    lines += ["", "### Cost by kind, F1 and timeouts", ""]
+    if not both:
+        lines += [
+            "",
+            "There is nothing to compare: the two runs have no case in common, so "
+            "there is no verdict.",
+            "",
+        ]
+        return lines
+    lines += ["", "### Cost by kind, F1 and timeouts (shared cases)", ""]
     lines += [
         "| | This run | Kept run |",
         "| --- | ---: | ---: |",
@@ -2780,7 +2924,7 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
     lines.append("| " + " | ".join(row) + " |")
     lines.append(
         "| Mean F1 | "
-        + " | ".join(f"{mean(r['f1'] for r in runs):.3f}" if runs else "n/a" for runs in (mine, theirs))
+        + " | ".join(f"{mean(r['f1'] for r in runs):.3f}" for runs in (mine, theirs))
         + " |"
     )
     lines.append(
@@ -2788,13 +2932,19 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
         + " | ".join(str(sum(1 for r in runs if r.get("timed_out"))) for runs in (mine, theirs))
         + " |"
     )
+    row = ["Seconds"]
+    for runs in (mine, theirs):
+        values = [r.get("seconds") for r in runs]
+        known = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
+        row.append(format(round(sum(values), 1), ",.1f") if known else NOT_RECORDED)
+    lines.append("| " + " | ".join(row) + " |")
     row = ["Cases that ran trimmed"]
     for runs in (mine, theirs):
         flags = [r.get("trimmed") for r in runs]
         known = [f for f in flags if isinstance(f, bool)]
         row.append(f"{sum(known)} of {len(runs)}" if known else NOT_RECORDED)
     lines.append("| " + " | ".join(row) + " |")
-    for label, name in (("Requests", "requests"),):
+    for label, name in (("Requests", "requests"), ("Trimmed results", "trimmed_results")):
         lines.append(
             f"| {label} | "
             + " | ".join(number_cell(stat_total(runs, name)) for runs in (mine, theirs))
@@ -2810,19 +2960,88 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
     after = {r["pr"]: r for r in mine}
     lines += [
         "",
-        "### F1 per case",
+        "### F1 per shared case",
         "",
         "| PR | This run | Kept run | Change |",
         "| ---: | ---: | ---: | ---: |",
     ]
-    for pr in sorted(set(before) | set(after), reverse=True):
-        x, y = after.get(pr), before.get(pr)
-        change = f"{x['f1'] - y['f1']:+.2f}" if x and y else "not in both"
-        mine_f1 = "not run" if x is None else format(x["f1"], ".2f")
-        kept_f1 = "not run" if y is None else format(y["f1"], ".2f")
-        lines.append(f"| #{int(pr)} | {mine_f1} | {kept_f1} | {change} |")
-    lines.append("")
+    for pr in sorted(both, reverse=True):
+        x, y = after[pr], before[pr]
+        lines.append(f"| #{pr} | {x['f1']:.2f} | {y['f1']:.2f} | {x['f1'] - y['f1']:+.2f} |")
+    texts = case_texts_differ(this, kept, both)
+    # ADR 034 section 11: a run the limit stopped, or that was compared on fewer cases
+    # than it planned, has no verdict.
+    planned = (
+        len(this.get("named_cases") or [])
+        or this.get("case_count")
+        or len(this.get("cases", []))
+    )
+    incomplete = bool(this.get("stopped")) or len(both) < planned
+    if incomplete:
+        lines += [
+            "",
+            f"This run planned {planned} cases and was compared on {len(both)}"
+            + (" (it was stopped)" if this.get("stopped") else "")
+            + ", so there is no verdict.",
+        ]
+    if texts:
+        lines += [
+            "",
+            f"The requirement or the scored files of {pr_list(texts)} differ between the "
+            "two runs, so the cases are not the same and there is no verdict.",
+        ]
+    lines += ["", *cost_verdict(mine, theirs, no_verdict=bool(texts) or incomplete), ""]
     return lines
+
+
+def pr_list(numbers):
+    return ", ".join(f"#{n}" for n in numbers)
+
+
+def case_texts_differ(this, kept, numbers):
+    """The shared pull requests whose requirement or scored files differ in the two
+    results (both record them); a run that does not record them is not doubted."""
+    mine = {c.get("pr"): c for c in this.get("cases", []) if isinstance(c, dict)}
+    theirs = {c.get("pr"): c for c in kept.get("cases", []) if isinstance(c, dict)}
+    return sorted(
+        (
+            pr
+            for pr in numbers
+            if pr in mine
+            and pr in theirs
+            and any(
+                mine[pr].get(name) != theirs[pr].get(name)
+                for name in ("requirement", "scored_files")
+            )
+        ),
+        reverse=True,
+    )
+
+
+def cost_verdict(mine, theirs, no_verdict=False):
+    """The one line for the check: real cost on the shared cases, not above or above.
+
+    Exact decimals; equal is not above. With a case that has no real cost, or one
+    that was charged rather than counted, in either run, the total is not a real
+    cost and the line says so, with no verdict. Report only.
+    """
+    label = "Real cost on the shared cases"
+    totals = []
+    for runs in (mine, theirs):
+        try:
+            costs = [Decimal(r["cost_usd"]) for r in runs]
+        except (InvalidOperation, TypeError, ValueError):
+            return [f"{label}: not known for every case, so there is no verdict."]
+        if any(r.get("charged") for r in runs):
+            return [
+                f"{label}: a case was priced by a charge, not counted, so there is "
+                "no verdict."
+            ]
+        totals.append(sum(costs, Decimal(0)))
+    line = f"{label}: this run {dollars(totals[0])}, kept run {dollars(totals[1])}"
+    if no_verdict:
+        return [line + ": no verdict."]
+    return [line + (": above" if totals[0] > totals[1] else ": not above")]
 
 
 def valid_kept_record(record):
@@ -2854,7 +3073,15 @@ def valid_kept_record(record):
         and {"new", "write", "read", "output"} <= set(parts)
     ):
         return False
-    for name in ("new_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "requests"):
+    for name in (
+        "new_tokens",
+        "cache_write_tokens",
+        "cache_read_tokens",
+        "output_tokens",
+        "requests",
+        "trimmed_results",
+        "trimmed_chars",
+    ):
         value = record.get(name)
         if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
             return False
@@ -2996,14 +3223,16 @@ def add_arguments(parser):
         "--trimming",
         choices=ON_OFF,
         default="off",
-        help="Trim old tool output (off passes --no-trim to every case)",
+        help="Trim old tool output (off passes --no-trim to every case, which also "
+        "turns the tool-result cache off)",
     )
     parser.add_argument(
         "--result-cache",
         choices=ON_OFF,
         default="off",
-        help="Give each case its own tool-result cache beside its checkout "
-        "(the CLI ties it to trimming: both on or both off)",
+        help="Keep the answers of read, search and question tools in each case's own "
+        "tool-result cache beside its checkout (needs trimming on; with trimming on "
+        "and this off, each case still has a folder there for recalled output)",
     )
     parser.add_argument(
         "--compare-dir",
@@ -3033,6 +3262,12 @@ def add_arguments(parser):
         "--reuse-baseline", action="store_true", help="--plan: no without job"
     )
     parser.add_argument("--case-count", type=int, default=CASE_COUNT)
+    parser.add_argument(
+        "--named-cases",
+        metavar="PRS",
+        help="Run only these pull requests, in this order (space- or comma-separated "
+        "numbers, at most 20; each must be one of the cases the cases file holds)",
+    )
     parser.add_argument(
         "--write-key",
         type=Path,
@@ -3104,6 +3339,7 @@ DEFAULTS = {
     "plan": False,
     "trimming": "off",
     "result_cache": "off",
+    "named_cases": None,
     "compare_dir": None,
     "compare_run": None,
     "this_key": None,

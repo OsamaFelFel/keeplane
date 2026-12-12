@@ -252,6 +252,13 @@ def main(argv=None):
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="The Git repo")
     parser.add_argument("--branch", help="The branch name, recorded in the cases file")
     parser.add_argument("--count", type=int, default=CASE_COUNT)
+    parser.add_argument(
+        "--named",
+        default="",
+        help="Check that these pull requests (space- or comma-separated) are among "
+        "the cases the normal choice picks; the cases file is not changed by it "
+        "(the runner runs only these, in this order)",
+    )
     options = parser.parse_args(argv)
     try:
         cutoff_sha = git(
@@ -265,6 +272,10 @@ def main(argv=None):
             count=options.count,
             template=template[1],
         )
+        named = kb.parse_named_cases(options.named)
+        if named:
+            # The file stays the normal choice, so its hash is the whole set's.
+            kb.choose_named(cases, named)
         if len(cases) < options.count:
             raise BacktestError(
                 f"Only {len(cases)} pull requests qualify before the cutoff; "
