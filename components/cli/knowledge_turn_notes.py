@@ -80,7 +80,8 @@ def shown_name(name):
 # writes the text to the real standard output. Anything the extension prints
 # meanwhile goes to standard error.
 CHILD = r"""
-import json, sys
+import sys; del sys.path[0]
+import json
 from pathlib import Path
 from importlib import metadata
 out = sys.stdout
@@ -118,6 +119,7 @@ def run_child(point, knowledge, index, task, calls):
                 stdout=output,
                 stderr=subprocess.DEVNULL,
                 text=True,
+                cwd=str(index),
                 start_new_session=True,
             )
         except OSError:

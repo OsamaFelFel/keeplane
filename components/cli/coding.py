@@ -741,8 +741,6 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             raise
         # ADR 032: what installed packages add after the turn, whatever its outcome.
         notes = turn_notes(base, index_path, prompt, notify)
-        if notes:
-            result.stdout = knowledge_turn_notes.add_to_answer(result.stdout, notes)
         # ST11: a 401 or 403 on the developer's own key has the server recheck it
         # first. The server only answers a sign-in that still works, so a 401
         # it confirms as a refused key isn't an expired sign-in.
@@ -754,6 +752,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         if refused is not None:
             # ST29: the gateway refused the sign-in; nothing more is sent, not even
             # a request for other models.
+            if notes:
+                result.stdout = knowledge_turn_notes.add_to_answer(result.stdout, notes)
             for secret in secrets:
                 result.stdout = result.stdout.replace(secret, "[redacted]")
                 result.stderr = result.stderr.replace(secret, "[redacted]")
@@ -779,6 +779,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         result.stderr += usage.report_turn(credential.issuer, project_id,
                                            credential.access_token,
                                            getattr(result, "usage", None))
+        # After the checks above have read the runtime's output, before redaction.
+        if notes:
+            result.stdout = knowledge_turn_notes.add_to_answer(result.stdout, notes)
         for secret in secrets:
             result.stdout = result.stdout.replace(secret, "[redacted]")
             result.stderr = result.stderr.replace(secret, "[redacted]")

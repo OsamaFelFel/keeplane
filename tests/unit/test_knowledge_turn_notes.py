@@ -385,7 +385,7 @@ def test_ktn_12_code_adds_the_note(tmp_path, monkeypatch, base, index, installed
             "",
         )
 
-    notices, start = drive(monkeypatch, tmp_path, base, index, turn)
+    _notices, start = drive(monkeypatch, tmp_path, base, index, turn)
     result = start()
     [event] = [json.loads(line) for line in result.stdout.splitlines()]
     assert event["part"]["text"] == (
@@ -400,7 +400,7 @@ def test_ktn_12_a_failed_turn_gets_the_note_too(
     def turn(*args, **kwargs):
         return subprocess.CompletedProcess(args, 1, "", "runtime failed\n")
 
-    notices, start = drive(monkeypatch, tmp_path, base, index, turn)
+    _notices, start = drive(monkeypatch, tmp_path, base, index, turn)
     result = start()
     assert result.returncode == 1
     assert "## Note from sample-note-ext" in result.stdout
@@ -412,7 +412,7 @@ def test_ktn_12_a_timed_out_turn_keeps_the_note(
     def turn(*args, **kwargs):
         raise subprocess.TimeoutExpired("runtime", 1)
 
-    notices, start = drive(monkeypatch, tmp_path, base, index, turn)
+    _notices, start = drive(monkeypatch, tmp_path, base, index, turn)
     with pytest.raises(subprocess.TimeoutExpired) as caught:
         start()
     assert "## Note from sample-note-ext" in caught.value.keeplane_notes
@@ -441,3 +441,21 @@ def test_ktn_12_nothing_installed_changes_nothing(
     notices, start = drive(monkeypatch, tmp_path, base, index, turn)
     result = start()
     assert result.stdout == "ok\n" and notices == []
+
+
+# KTN-13 A file in the repo that shares a name with a standard module is not imported.
+def test_ktn_13_a_repo_file_is_not_imported_by_the_child(
+    base, index, more, only, tmp_path, monkeypatch
+):
+    more({"safe": "report"})
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    marker = tmp_path / "ran"
+    for name in ("json", "pathlib", "importlib"):
+        (repo / (name + ".py")).write_text(
+            "open(%r, 'w').write('x')\nraise ImportError\n" % str(marker)
+        )
+    monkeypatch.chdir(repo)
+    text, warnings = collect(base, index)
+    assert text.startswith("## Note from safe\n") and warnings == []
+    assert not marker.exists()
