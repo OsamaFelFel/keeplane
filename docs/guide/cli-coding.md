@@ -423,14 +423,22 @@ without it.
   [server extensions](server-extensions.md)). The token is only returned by that
   call: it is not in any argument, environment variable or log line, and a store
   should not keep it. The program that owns the sign-in supplies the context with
-  `result_store.configure(server_url, token)`.
+  `result_store.configure(server_url, token)`. Until that has been called, a
+  factory that takes the argument is given `None`, and must fall back (for
+  example by using no server at all).
+- **`project_id` is a claim.** It comes from the developer's machine. A store that
+  keeps results on a server must check, on that server, that the signed-in
+  account may use the project (for a Keeplane server app,
+  `request.keeplane_can_use_project(project_id)`) before it reads or writes.
 
 `result_store.fetch(tool, key, project_id)` (after a local miss) and
 `result_store.send(tool, key, project_id, text, sources)` (after a local write)
-are the functions the tool-result cache calls. They only accept answers of
-`keeplane_read`, `keeplane_search` and question tools. Recall entries of trimmed
-output and stored answers for exact repeats are refused there, whatever the
-caller passes. A hit is made safe like any tool answer (`{env:` and `{file:`
+are the functions the tool-result cache calls, and it calls them only for
+`keeplane_read`, `keeplane_search` and question-tool answers. The functions
+themselves check the tool name and the shape of the key (a recall id is not an
+answer key), so a recall call is refused there; whether an entry is a stored
+answer for an exact repeat is not something they can see, and the cache never
+passes one. A hit is made safe like any tool answer (`{env:` and `{file:`
 broken up) and cut at 8,000 characters.
 
 An installed store is trusted code, run as you. The limits:

@@ -109,22 +109,41 @@ def test_sly_03_the_result_never_exceeds_the_input_ceilings(register):
             assert result["choices"][name] <= result["ceilings"][name]
 
 
-# SLY-04 A layer that fails changes nothing and gives one warning.
+# SLY-04 A layer that cannot answer fails closed: every ceiling off for that call.
+CLOSED = {
+    "ceilings": {name: False for name in settings_layers.SWITCHES},
+    "choices": {name: False for name in settings_layers.SWITCHES},
+}
+
+
 @pytest.mark.parametrize("point", ["RAISING", "NOT_A_DICT"])
-def test_sly_04_a_failing_layer_is_ignored(point, register, caplog):
+def test_sly_04_a_failing_layer_fails_closed(point, register, caplog):
     register({"a": point})
     with caplog.at_level(logging.WARNING):
-        assert apply() == BASE
-    assert len([r for r in caplog.records if "was ignored" in r.getMessage()]) == 1
+        assert apply() == CLOSED
+    assert len([r for r in caplog.records if "failed" in r.getMessage()]) == 1
     assert "secret detail" not in caplog.text
 
 
-def test_sly_04_a_slow_layer_is_ignored(register, monkeypatch, caplog):
+def test_sly_04_a_slow_layer_fails_closed_and_is_asked_again(register, monkeypatch, caplog):
     register({"a": "SLOW"})
     monkeypatch.setattr(settings_layers, "TIMEOUT", 0.2)
     with caplog.at_level(logging.WARNING):
-        assert apply() == BASE
-    assert "timed out" in caplog.text
+        assert apply() == CLOSED
+        assert "timed out" in caplog.text
+        caplog.clear()
+        # Its first call is still running, so it is not started again, and is still closed.
+        assert apply() == CLOSED
+    assert "still running" in caplog.text
+
+
+def test_sly_04_a_layer_that_fails_after_a_good_answer_keeps_that_answer(register):
+    register({"a": "FLAKY"})
+    importlib.import_module("sample_layers").CALLS.clear()
+    first = apply()
+    assert first["ceilings"]["stored_answers"] is False and first["ceilings"]["trimming"] is True
+    assert apply() == first  # the second call fails; the last good answer is applied again
+    assert apply(use_case="chat") == CLOSED  # no good answer for this use case yet
 
 
 def test_sly_04_the_timeout_is_two_seconds():
@@ -132,11 +151,11 @@ def test_sly_04_the_timeout_is_two_seconds():
 
 
 @pytest.mark.parametrize("point", ["NOT_CALLABLE", "NO_SUCH_OBJECT"])
-def test_sly_04_a_registration_that_does_not_load_is_skipped(point, register, caplog):
+def test_sly_04_a_layer_that_does_not_load_fails_closed(point, register, caplog):
     register({"a": point})
     with caplog.at_level(logging.WARNING):
-        assert apply() == BASE
-    assert "was not used" in caplog.text
+        assert apply() == CLOSED
+    assert "did not load" in caplog.text
 
 
 # SLY-05 Unknown switches and values that are not true or false are ignored.
@@ -171,15 +190,14 @@ def test_sly_08_at_most_three_layers(register, caplog):
     assert "at most 3" in caplog.text
 
 
-# SLY-09 A layer that timed out is not asked again; one deadline for all layers.
-def test_sly_09_a_slow_layer_is_not_asked_again(register, monkeypatch, caplog):
+# SLY-09 A layer still running is not started twice; one deadline for all layers.
+def test_sly_09_a_slow_layer_is_not_started_twice_at_once(register, monkeypatch):
     register({"a": "SLOW"})
     monkeypatch.setattr(settings_layers, "TIMEOUT", 0.2)
-    with caplog.at_level(logging.WARNING):
-        assert apply() == BASE
-        caplog.clear()
-        assert apply() == BASE
-    assert caplog.text == ""
+    apply()
+    thread = settings_layers._cache["running"]["a"]
+    apply()
+    assert settings_layers._cache["running"]["a"] is thread
 
 
 def test_sly_09_all_layers_share_one_deadline(register, monkeypatch):
@@ -190,8 +208,8 @@ def test_sly_09_all_layers_share_one_deadline(register, monkeypatch):
     start = time.monotonic()
     result = apply()
     assert time.monotonic() - start < 1.0
-    # The third layer found the time up and was left out.
-    assert result == BASE
+    # The first layers timed out and the third found the time up: all fail closed.
+    assert result == CLOSED
 
 
 def test_sly_10_startup_loads_the_layers_once(register, monkeypatch):

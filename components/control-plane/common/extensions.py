@@ -18,10 +18,14 @@ Rules, each skipping the registration with a warning on standard error:
 - the label is not one of the server's own packages, which includes every
   top-level package in the server's folder and Django's own;
 - the app package and the URL module can be found;
-- the app loads: before the server serves anything, each app is started in a
-  child process (Django set up with the app, its URL module imported) that is
-  stopped after ``PROBE_TIMEOUT`` seconds. An app that fails or hangs there is
-  dropped, so a broken package cannot stop the server;
+- the app loads: when the server starts serving (a gunicorn process; not a
+  migration Job or a management command), each app is started in a child
+  process (Django set up with the app, its URL module imported). The children
+  run side by side and share one deadline of ``PROBE_TIMEOUT`` seconds in all;
+  a child still running then is killed with its whole process group. An app
+  that fails or hangs there is dropped, so a broken package cannot stop the
+  server. The 15 seconds fit well inside the app container's liveness probe
+  (20-second period, 3 failures);
 - a URL module that still fails to import when the routes are built is skipped
   (``url_patterns``).
 
@@ -34,8 +38,10 @@ This module imports no Django at the top, because the settings module loads it.
 
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from importlib import metadata
 from importlib.util import find_spec
 from pathlib import Path
@@ -44,7 +50,7 @@ GROUP = "keeplane.server_apps"
 LABEL = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 MAX_APPS = 3
-PROBE_TIMEOUT = 60  # seconds a child process may take to start one app
+PROBE_TIMEOUT = 15  # seconds in all for the child processes that try the apps
 PROBE_ENV = "KEEPLANE_SERVER_APP_PROBE"
 SERVER_DIR = Path(__file__).resolve().parent.parent
 # Apps of the server itself, and Django's: an extension may not take their labels.
@@ -158,38 +164,78 @@ importlib.import_module(sys.argv[1])
 """
 
 
-def probe(app):
-    """None when the app starts, else the reason it does not."""
+def serving():
+    """Whether this process is the web server (gunicorn), the only place apps are tried."""
+    return os.path.basename(sys.argv[0] if sys.argv else "").startswith("gunicorn")
+
+
+def start_probe(app):
     environment = dict(os.environ)
     environment[PROBE_ENV] = "%s %s" % (app.label, app.urls)
     environment.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
     environment["PYTHONPATH"] = os.pathsep.join(
         [str(SERVER_DIR), *(p for p in sys.path if p)]
     )
+    return subprocess.Popen(
+        [sys.executable, "-c", PROBE, app.urls],
+        env=environment,
+        cwd=str(SERVER_DIR),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def stop(process):
     try:
-        done = subprocess.run(
-            [sys.executable, "-c", PROBE, app.urls],
-            env=environment,
-            cwd=str(SERVER_DIR),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=PROBE_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return "it did not start within %d seconds" % PROBE_TIMEOUT
-    except OSError as error:
-        return "it could not be tried (%s)" % type(error).__name__
-    return None if done.returncode == 0 else "it failed to start"
+        os.killpg(process.pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        pass
+    try:
+        process.wait(timeout=5)
+    except Exception:
+        pass
 
 
-def load(probing=True):
-    """The accepted apps, in a fixed order; never raises."""
+def probe_all(apps):
+    """``{label: reason or None}``: each app tried in its own child, all at once, under
+    one deadline of ``PROBE_TIMEOUT`` seconds. Hung children are killed with their group."""
+    running, answers = {}, {}
+    for app in apps:
+        try:
+            running[app.label] = start_probe(app)
+        except OSError as error:
+            answers[app.label] = "it could not be tried (%s)" % type(error).__name__
+    deadline = time.monotonic() + PROBE_TIMEOUT
+    try:
+        for label, process in running.items():
+            try:
+                code = process.wait(max(deadline - time.monotonic(), 0))
+            except subprocess.TimeoutExpired:
+                answers[label] = "it did not start within %d seconds" % PROBE_TIMEOUT
+                continue
+            answers[label] = None if code == 0 else "it failed to start"
+    finally:
+        for process in running.values():
+            if process.poll() is None:
+                stop(process)
+    return answers
+
+
+def load(probing=None):
+    """The accepted apps, in a fixed order; never raises.
+
+    ``probing`` says whether to try each app in a child process; by default it
+    does so only in the web server (``serving``).
+    """
     candidate = os.environ.get(PROBE_ENV)
     if candidate:
         # In a probe's child process: just the one app being tried.
         label, urls = candidate.split(" ", 1)
         return [ServerApp(label, urls)]
+    if probing is None:
+        probing = serving()
     accepted = {}
     seen = set()
     try:
@@ -197,13 +243,11 @@ def load(probing=True):
     except Exception as error:
         warn(GROUP, "the entry points could not be read (%s)" % type(error).__name__)
         return []
+    labels = {}
     for distribution, point in rows:
         label = "%s (%s)" % (point.name, point.value)
         if distribution in seen:
-            warn(
-                label,
-                "%s already added an app; one app for each package" % distribution,
-            )
+            warn(label, "%s already added an app; one app for each package" % distribution)
             continue
         try:
             loaded = point.load()
@@ -216,13 +260,14 @@ def load(probing=True):
         if len(accepted) >= MAX_APPS:
             warn(label, "at most %d server apps are used" % MAX_APPS)
             continue
-        if probing:
-            reason = probe(app)
-            if reason:
-                warn(label, reason)
-                continue
         seen.add(distribution)
         accepted[app.label] = app
+        labels[app.label] = label
+    if probing and accepted:
+        for app_label, reason in probe_all(list(accepted.values())).items():
+            if reason:
+                warn(labels[app_label], reason)
+                del accepted[app_label]
     return list(accepted.values())
 
 

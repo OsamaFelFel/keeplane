@@ -18,9 +18,11 @@ gives the context to ``configure``.
   text, or a dict `{"text": str, "sources": [str, ...]}`.
 - `put` returns nothing.
 - The cache calls ``fetch`` after a local miss and ``send`` after a local write,
-  for `keeplane_read`, `keeplane_search` and question-tool answers only. A
-  recall entry, or a stored answer for an exact repeat, is never given to a
-  store: ``fetch`` and ``send`` refuse them, whatever the caller passes.
+  for `keeplane_read`, `keeplane_search` and question-tool answers only. The
+  cache calls them from that path alone. ``fetch`` and ``send`` themselves check
+  the tool name and the shape of the key, which keeps out the recall tool and a
+  recall id; they cannot tell a stored answer for an exact repeat from another
+  answer, so that is up to the caller (the cache never passes one).
 - At most one store. When more than one is installed, none is used, with one
   warning (a choice between them would be a guess).
 - Every call is limited to ``TIMEOUT`` seconds. A failure of any kind, a timeout
@@ -63,8 +65,8 @@ OUTPUT_LIMIT = 8000  # characters of an answer given back (the tool server's lim
 REPO_SOURCES = ["repo"]
 KEY = re.compile(r"[0-9a-f]{64}")
 PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-# The answers a store may hold. Recall entries (keeplane_recall) and stored answers
-# for exact repeats are never among them.
+# The tools whose answers a store may hold. Only the tool name is checked here: the
+# recall tool is not among them, and the cache passes no other kind of entry.
 SEARCH_TOOLS = ("keeplane_read", "keeplane_search")
 QUESTION_TOOL = re.compile(r"^(?:keeplane_)?kb_[a-z0-9_]{1,40}$")
 

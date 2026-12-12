@@ -35,8 +35,8 @@ def settings_module(monkeypatch):
 
 @pytest.fixture
 def no_probe(monkeypatch):
-    """Skip the child process that tries each app (it is covered on its own)."""
-    monkeypatch.setattr(extensions, "probe", lambda app: None)
+    """Not the web server, so apps are not tried in child processes (covered on their own)."""
+    monkeypatch.setattr(extensions, "serving", lambda: False)
 
 
 @pytest.fixture
@@ -229,7 +229,7 @@ def test_ext_06_the_listing_route_is_for_admins(register, monkeypatch, no_probe)
 @pytest.mark.parametrize("point", ["BAD_MODELS", "BAD_URLS_APP"])
 def test_ext_07_a_broken_app_is_dropped_and_the_server_answers(point, register, capsys):
     register({"broken": point})
-    assert extensions.load() == []
+    assert extensions.load(probing=True) == []
     assert "failed to start" in capsys.readouterr().err
     import config.urls
 
@@ -241,7 +241,7 @@ def test_ext_07_a_broken_app_is_dropped_and_the_server_answers(point, register, 
 
 def test_ext_07_an_app_that_starts_is_kept(register):
     register({"good": "GOOD"})
-    assert [app.label for app in extensions.load()] == ["sample_ext_app"]
+    assert [app.label for app in extensions.load(probing=True)] == ["sample_ext_app"]
 
 
 def test_ext_07_a_urls_module_that_fails_later_is_skipped(register, no_probe, capsys):
@@ -260,11 +260,38 @@ def test_ext_07_a_urls_module_that_fails_later_is_skipped(register, no_probe, ca
         clear_url_caches()
 
 
-def test_ext_07_an_app_that_hangs_is_dropped(register, monkeypatch, capsys):
-    monkeypatch.setattr(extensions, "PROBE_TIMEOUT", 0.01)
-    register({"good": "GOOD"})
+def test_ext_07_hanging_apps_share_one_deadline_and_are_killed(register, monkeypatch, capsys):
+    import time
+
+    monkeypatch.setattr(extensions, "PROBE_TIMEOUT", 1)
+    started = []
+    original = extensions.start_probe
+
+    def spy(app):
+        process = original(app)
+        started.append(process)
+        return process
+
+    monkeypatch.setattr(extensions, "start_probe", spy)
+    for name in ("A", "B", "C"):
+        register({"hang": "HANG_" + name}, "hang-%s-ext" % name.lower())
+    begin = time.monotonic()
+    assert extensions.load(probing=True) == []
+    assert time.monotonic() - begin < 4  # one deadline, not one for each app
+    assert len(started) == 3 and all(p.poll() is not None for p in started)
+    assert capsys.readouterr().err.count("did not start") == 3
+
+
+def test_ext_07_apps_are_only_tried_by_the_web_server(register, monkeypatch, capsys):
+    register({"broken": "BAD_MODELS"})
+    monkeypatch.setattr(sys, "argv", ["manage.py", "migrate"])
+    assert extensions.serving() is False
+    assert [app.label for app in extensions.load()] == ["sample_bad_models_app"]
+    monkeypatch.setattr(sys, "argv", ["/usr/local/bin/gunicorn", "config.wsgi:application"])
+    assert extensions.serving() is True
+    extensions._cache.clear()
     assert extensions.load() == []
-    assert "did not start" in capsys.readouterr().err
+    assert "failed to start" in capsys.readouterr().err
 
 
 # EXT-08 Sign-in for the app's URLs.

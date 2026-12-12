@@ -13,10 +13,13 @@ A layer can only narrow. A ceiling it gives can turn a switch's allowance off,
 never on; a choice it gives is clamped to what is allowed, so a switch that is
 not allowed is off whatever the choice. Unknown switches, and values that are not
 true or false, are ignored. A layer that raises or returns something else
-changes nothing and gives one warning in the server's log. All layers together
-have ``TIMEOUT`` seconds for one call; a layer still running when the time is up
-is left out, and is not asked again in this process (its call may still be
-running). At most ``MAX_LAYERS`` layers are used, in the order of their
+fails closed for that call: its last good answer for the same project and use
+case is applied again if there is one, otherwise every ceiling is turned off (a
+layer is there to restrict, so one that cannot answer must not leave things
+open). The failure is logged, and the layer is asked again on the next call. All
+layers together have ``TIMEOUT`` seconds for one call; a layer still running when
+the time is up has failed, and while an earlier call of it is still running it is
+not started again. At most ``MAX_LAYERS`` layers are used, in the order of their
 entry-point names, each seeing what the one before left.
 
 ``apply`` is the function for the route that gives a project its caching
@@ -57,6 +60,10 @@ def entry_points():
     return sorted(chosen, key=lambda point: (point.name, point.value))
 
 
+def failed_to_load(context, use_case):
+    raise RuntimeError("the layer did not load")
+
+
 def load():
     """The accepted layer functions with their names; never raises."""
     layers = []
@@ -72,10 +79,12 @@ def load():
             if not callable(function):
                 raise TypeError("not callable")
         except (Exception, SystemExit) as error:
+            # An installed layer that cannot load counts as one that cannot
+            # answer: every call fails closed.
             log.warning(
-                "settings layer %s was not used (%s)", point.name, type(error).__name__
+                "settings layer %s did not load (%s)", point.name, type(error).__name__
             )
-            continue
+            function = failed_to_load
         if len(layers) >= MAX_LAYERS:
             log.warning(
                 "settings layer %s was not used (at most %d)", point.name, MAX_LAYERS
@@ -102,6 +111,11 @@ def startup():
 
 def call(name, function, context, use_case, deadline):
     """The layer's answer, or None after a warning."""
+    running = _cache.setdefault("running", {})
+    earlier = running.get(name)
+    if earlier is not None and earlier.is_alive():
+        log.warning("settings layer %s failed (its earlier call is still running)", name)
+        return None
     box = {}
 
     def work():
@@ -111,19 +125,24 @@ def call(name, function, context, use_case, deadline):
             box["error"] = type(error).__name__
 
     thread = threading.Thread(target=work, daemon=True)
+    running[name] = thread
     thread.start()
     thread.join(max(deadline - time.monotonic(), 0))
     if thread.is_alive():
-        log.warning("settings layer %s was ignored (timed out)", name)
-        _cache.setdefault("disabled", set()).add(name)
+        log.warning("settings layer %s failed (timed out)", name)
         return None
     if "error" in box:
-        log.warning("settings layer %s was ignored (%s)", name, box["error"])
+        log.warning("settings layer %s failed (%s)", name, box["error"])
         return None
     if not isinstance(box["value"], dict):
-        log.warning("settings layer %s was ignored (not a dict)", name)
+        log.warning("settings layer %s failed (not a dict)", name)
         return None
     return box["value"]
+
+
+def closed(current):
+    """``current`` with every ceiling off: nothing allowed, so nothing on."""
+    return narrow(current, {"ceilings": {switch: False for switch in SWITCHES}})
 
 
 def narrow(current, answer):
@@ -163,13 +182,20 @@ def apply(settings, context, use_case):
     if use_case not in USE_CASES:
         return current
     deadline = time.monotonic() + TIMEOUT
+    last = _cache.setdefault("last", {})
+    where = (str(context.get("project_id")), use_case)
     for name, function in installed():
-        if name in _cache.get("disabled", ()):
-            continue
         if time.monotonic() >= deadline:
-            log.warning("settings layer %s was ignored (no time left)", name)
-            continue
-        answer = call(name, function, context, use_case, deadline)
+            log.warning("settings layer %s failed (no time left)", name)
+            answer = None
+        else:
+            answer = call(name, function, context, use_case, deadline)
         if answer is not None:
-            current = narrow(current, answer)
+            last[(name, *where)] = copy.deepcopy(answer)
+        else:
+            answer = last.get((name, *where))
+            if answer is None:
+                current = closed(current)
+                continue
+        current = narrow(current, answer)
     return current

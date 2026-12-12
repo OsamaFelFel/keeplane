@@ -50,6 +50,16 @@ def mutating(context, use_case):
     return {}
 
 
+CALLS = []
+
+
+def flaky(context, use_case):
+    CALLS.append(1)
+    if len(CALLS) > 1:
+        raise RuntimeError("second call fails")
+    return {"ceilings": {"stored_answers": False}}
+
+
 class Object:
     def layer(self, context, use_case):
         return {"ceilings": {"knowledge_layers": False}}
@@ -59,6 +69,7 @@ NARROWING = narrowing
 WIDENING = widening
 RAISING = raising
 SLOW = slow
+FLAKY = flaky
 SLOW_TOO = slow_too
 NOT_A_DICT = not_a_dict
 JUNK = junk

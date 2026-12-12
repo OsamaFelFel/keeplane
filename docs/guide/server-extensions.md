@@ -23,10 +23,12 @@ error. The server carries on.
 - One app for each installed package: the first entry point by name is used.
   At most 3 apps in all.
 - The label is not one of the server's own packages or Django's.
-- Before serving, the server starts each app in a child process (Django set up
-  with the app, its URL module imported) and stops it after 60 seconds. An app that
-  fails or hangs there is not used, so a broken package cannot stop the server.
-  A URL module that fails to import later is skipped.
+- When the web server starts, it tries each app in a child process (Django set up
+  with the app, its URL module imported). The children run side by side under one
+  15-second deadline in all, and a child still running then is killed with its
+  whole process group. An app that fails or hangs there is not used, so a broken
+  package cannot stop the server. Migration Jobs and management commands do not
+  try the apps. A URL module that fails to import later is skipped.
 
 An admin sees the installed apps on the Editions page, which reads
 `GET /api/installed-extensions`.
@@ -51,6 +53,11 @@ A view receives, on the request:
 
 Nothing else about the sign-in is passed on.
 
+**Project ids are claims.** A `project_id` that reaches an app, in a URL, a body
+or from a result store, comes from the developer's machine and is not checked
+by the server. An app that reads or writes anything for a project must call
+`request.keeplane_can_use_project(project_id)` first and refuse when it is False.
+
 ## Settings layers
 
 A package registers entry points under the group `keeplane.settings_layers`. Each
@@ -70,8 +77,10 @@ layers are loaded when the server starts. A layer can only narrow:
 - A choice is limited to what is allowed: a switch that is not allowed is off,
   whatever the layer chooses.
 - Unknown switches and values that are not true or false are ignored.
-- A layer that raises or returns something else changes nothing, and the server
-  logs one warning.
-- All layers together have 2 seconds for one call. A layer still running when the
-  time is up is left out, and is not asked again until the server restarts.
+- A layer that raises, returns something else, does not load or runs out of time
+  fails closed for that call: its last good answer for the same project and use
+  case is applied again, or, if it has none, every ceiling is turned off. The
+  server logs one warning, and asks the layer again on the next call.
+- All layers together have 2 seconds for one call. A layer whose earlier call is
+  still running is not started again.
 - At most 3 layers are used, in the order of their entry-point names.
