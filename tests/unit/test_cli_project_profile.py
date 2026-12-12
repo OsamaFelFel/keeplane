@@ -687,6 +687,7 @@ def test_code_02_keeplane_sets_no_request_settings_of_its_own(
     # "websearch" and "plugins" only turn the runtime's web tools and provider
     # sign-ins off (EGR-17); "experimental" holds only the gateway-only
     # provider policy (KEY-01).
+    # `mcp` is Keeplane's own tool server (recall, read, search; ADR 034), on by default.
     assert set(config) == {
         "providers",
         "model",
@@ -695,7 +696,9 @@ def test_code_02_keeplane_sets_no_request_settings_of_its_own(
         "websearch",
         "plugins",
         "experimental",
+        "mcp",
     }
+    assert list(config["mcp"]["servers"]) == ["keeplane"]
     assert set(config["experimental"]) == {"policies"}
     assert config["websearch"] is False
     assert all(
