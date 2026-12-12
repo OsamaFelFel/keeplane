@@ -1186,6 +1186,15 @@ class Runner:
             make_case_folder(options.repo, case["parent_commit"], work)
             if self.drop:
                 hand_over(scratch)
+            # ADR 034 section 5: each case keeps its own tool-result cache, beside the
+            # checkout (never inside it), private to the user the CLI runs as, and
+            # removed with the scratch folder.
+            results = scratch / "results"
+            results.mkdir(mode=0o700)
+            os.chmod(results, 0o700)
+            if self.drop:
+                os.chown(results, UNPRIVILEGED, UNPRIVILEGED)
+            case_env = {**self.env, "KEEPLANE_RESULT_CACHE": str(results)}
             try:
                 before = self.read_usage(work)
             except UsageUnavailable:
@@ -1205,7 +1214,7 @@ class Runner:
             command.append(prompt_for(case["requirement"], self.rule))
             started = time.monotonic()
             code, out, timed_out = run_process(
-                command, work, self.env, options.timeout + GRACE, self.drop
+                command, work, case_env, options.timeout + GRACE, self.drop
             )
             record["seconds"] = round(time.monotonic() - started, 1)
             record["exit_status"] = "timeout" if timed_out else code

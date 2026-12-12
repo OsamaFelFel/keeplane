@@ -9,10 +9,12 @@ import contextlib
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1861,6 +1863,27 @@ class TimeoutTests(unittest.TestCase):
             self.expected_per_case(r) * 3,
             kb.expected_cost(kb.Prices(r.prices), "claude-test", 3, "with"),
         )
+
+    def test_each_case_gets_its_own_result_cache_beside_the_checkout(self):
+        # ADR 034 section 5: private to the case, outside the repo, removed with it.
+        r = self.rehearse()
+        seen = []
+        real = kb.run_process
+
+        def spy(command, cwd, env, timeout, drop=False):
+            if "code" in command and "--timeout" in command:  # a case, not the preflight
+                folder = Path(env["KEEPLANE_RESULT_CACHE"])
+                self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+                self.assertEqual(folder.parent, Path(cwd).parent)
+                self.assertNotIn(Path(cwd), folder.parents)
+                seen.append(folder)
+            return real(command, cwd, env, timeout, drop)
+
+        with unittest.mock.patch.object(kb, "run_process", spy):
+            r.run()
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertGreaterEqual(len(seen), 2)
+        self.assertFalse(any(folder.exists() for folder in seen))
 
     def test_a_case_stopped_by_the_harness_is_priced_the_same_way(self):
         r = self.rehearse()
