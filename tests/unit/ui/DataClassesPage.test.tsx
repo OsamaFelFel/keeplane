@@ -54,7 +54,7 @@ test('an admin adds a class with its approved models', async () => {
   await user.click(coder)
   await user.click(within(dialog).getByRole('button', { name: 'Add class' }))
   expect(await screen.findByText('Added Restricted.')).toBeTruthy()
-  expect(writes).toEqual([{ method: 'POST', path: '/api/data-classes', body: { name: 'Restricted', approved_model_ids: ['coder'], prompt_caching: true }, action: '1' }])
+  expect(writes).toEqual([{ method: 'POST', path: '/api/data-classes', body: { name: 'Restricted', approved_model_ids: ['coder'], prompt_caching: true, stored_answers_allowed: false }, action: '1' }])
   const row = await rowFor('Restricted')
   expect(within(row).getByRole('cell', { name: 'coder' })).toBeTruthy()
 })
@@ -75,7 +75,7 @@ test('an admin renames a class and changes its approved models', async () => {
   await user.click(within(dialog).getByRole('checkbox', { name: 'reviewer' }))
   await user.click(within(dialog).getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Saved Secret.')).toBeTruthy()
-  expect(writes).toEqual([{ method: 'PUT', path: '/api/data-classes/confidential', body: { name: 'Secret', approved_model_ids: ['reviewer'], prompt_caching: true }, action: '1' }])
+  expect(writes).toEqual([{ method: 'PUT', path: '/api/data-classes/confidential', body: { name: 'Secret', approved_model_ids: ['reviewer'], prompt_caching: true, stored_answers_allowed: false }, action: '1' }])
   const row = await rowFor('Secret')
   expect(within(row).getByRole('cell', { name: 'reviewer' })).toBeTruthy()
   expect(screen.queryByRole('cell', { name: 'Confidential' })).toBeNull()
@@ -100,4 +100,19 @@ test('removing a class a project uses keeps it and says why', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.queryByText('Removed Confidential.')).toBeNull()
   expect(within(await rowFor('Confidential')).getByRole('cell', { name: '1' })).toBeTruthy()
+})
+
+// 015-06: a class allows stored answers for CI only when an admin says so.
+test('an admin allows stored answers for CI on a class, off by default', async () => {
+  const writes = server(starters())
+  const user = userEvent.setup()
+  render(<DataClassesPage />)
+  await user.click(within(await rowFor('Internal')).getByRole('button', { name: 'Edit' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Internal' })
+  const stored = within(dialog).getByRole('switch', { name: 'Stored answers in CI' }) as HTMLInputElement
+  expect(stored.checked).toBe(false)
+  await user.click(stored)
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Saved Internal.')).toBeTruthy()
+  expect(writes).toEqual([{ method: 'PUT', path: '/api/data-classes/internal', body: { name: 'Internal', approved_model_ids: [], prompt_caching: true, stored_answers_allowed: true }, action: '1' }])
 })

@@ -41,6 +41,21 @@ class DjangoDataClassStore:
             return False
         return held_class is None or not off.filter(name=held_class).exists()
 
+    def stored_answers_allowed(self, project_id):
+        """Whether CI may store answers for this project (ADR 034 section 6).
+
+        On when data classes are off or the project has no class (as for
+        provider caching); otherwise the project's class must allow it.
+        """
+        if not self.enabled():
+            return True
+        allowed = (
+            ProjectClass.objects.filter(pk=project_id)
+            .values_list("data_class__stored_answers_allowed", flat=True)
+            .first()
+        )
+        return True if allowed is None else bool(allowed)
+
     def _rows(self):
         return list(
             DataClass.objects.order_by("position", "name").values_list("id", "name")
@@ -48,6 +63,9 @@ class DjangoDataClassStore:
 
     def _caching(self):
         return dict(DataClass.objects.values_list("id", "prompt_caching"))
+
+    def _stored(self):
+        return dict(DataClass.objects.values_list("id", "stored_answers_allowed"))
 
     def _approvals(self):
         return list(
@@ -161,11 +179,13 @@ class DjangoDataClassStore:
             .values_list("data_class_id", "count")
         )
         caching = self._caching()
+        stored = self._stored()
         return [
             {
                 "id": identifier,
                 "name": name,
                 "prompt_caching": caching.get(identifier, True),
+                "stored_answers_allowed": stored.get(identifier, False),
                 "approved_model_ids": [
                     model_id
                     for model_id, classes in approvals
@@ -197,11 +217,13 @@ class DjangoDataClassStore:
             last = DataClass.objects.aggregate(position=Max("position"))["position"]
             identifier = uuid.uuid4().hex
             caching = self._caching_choice(body, True)
+            stored = self._stored_choice(body, False)
             DataClass.objects.create(
                 id=identifier,
                 name=name,
                 position=0 if last is None else last + 1,
                 prompt_caching=caching,
+                stored_answers_allowed=stored,
             )
             self._set_models(None, name, body["approved_model_ids"])
             if actor:
@@ -209,12 +231,14 @@ class DjangoDataClassStore:
                     "settings",
                     *actor,
                     f"Added data class {name}; approved models: {', '.join(body['approved_model_ids']) or 'none'}"
-                    + ("" if caching else "; provider prompt caching off"),
+                    + ("" if caching else "; provider prompt caching off")
+                    + ("; stored answers for CI allowed" if stored else ""),
                 )
         return {
             "id": identifier,
             "name": name,
             "prompt_caching": caching,
+            "stored_answers_allowed": stored,
             "approved_model_ids": body["approved_model_ids"],
             "project_count": 0,
         }
@@ -239,9 +263,14 @@ class DjangoDataClassStore:
             old_name = row.name
             caching = self._caching_choice(body, row.prompt_caching)
             changed_caching = caching != row.prompt_caching
+            stored = self._stored_choice(body, row.stored_answers_allowed)
+            changed_stored = stored != row.stored_answers_allowed
             row.name = name
             row.prompt_caching = caching
-            row.save(update_fields=["name", "prompt_caching"])
+            row.stored_answers_allowed = stored
+            row.save(
+                update_fields=["name", "prompt_caching", "stored_answers_allowed"]
+            )
             self._set_models(old_name, name, body["approved_model_ids"])
             changes = []
             if name != old_name:
@@ -255,6 +284,10 @@ class DjangoDataClassStore:
                 changes.append(
                     "provider prompt caching " + ("on" if caching else "off")
                 )
+            if changed_stored:
+                changes.append(
+                    "stored answers for CI " + ("allowed" if stored else "not allowed")
+                )
             if actor and changes:
                 self.audit.record_in_transaction(
                     "settings",
@@ -266,6 +299,7 @@ class DjangoDataClassStore:
             "id": identifier,
             "name": name,
             "prompt_caching": caching,
+            "stored_answers_allowed": stored,
             "approved_model_ids": body["approved_model_ids"],
             "project_count": count,
         }
@@ -307,6 +341,14 @@ class DjangoDataClassStore:
         if type(body["prompt_caching"]) is not bool:
             raise DataClassError(400, "Choose whether to use provider prompt caching")
         return body["prompt_caching"]
+
+    def _stored_choice(self, body, current):
+        """The class's stored-answers ceiling; absent keeps ``current``."""
+        if "stored_answers_allowed" not in body:
+            return current
+        if type(body["stored_answers_allowed"]) is not bool:
+            raise DataClassError(400, "Choose whether CI may store answers")
+        return body["stored_answers_allowed"]
 
     def _validate(self, name, model_ids, current_id=None, effective_model_ids=None):
         if not isinstance(name, str):
