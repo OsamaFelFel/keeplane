@@ -421,11 +421,46 @@ without it.
   token for that sign-in (or `None`). With them a store can call the server, for
   example the routes of an installed server app under `/api/ext/` (see
   [server extensions](server-extensions.md)). The token is only returned by that
-  call: it is not in any argument, environment variable or log line, and a store
-  should not keep it. The program that owns the sign-in supplies the context with
+  call: outside a `keeplane code` turn it is not in any argument, environment
+  variable or log line (see below for a turn), and a store should not keep it.
+  The program that owns the sign-in supplies the context with
   `result_store.configure(server_url, token)`. Until that has been called, a
   factory that takes the argument is given `None`, and must fall back (for
   example by using no server at all).
+
+  **In a `keeplane code` turn** the tool server is a separate process that the
+  runtime starts, and it never holds the sign-in's own token. The context is
+  then different:
+  - `server_url` is a local address of that turn (it ends in `/keeplane-server`),
+    the turn's own relay on `127.0.0.1`.
+  - `token()` returns a one-turn token. That token is in the runtime's
+    environment (`KEEPLANE_RUNTIME_GRANT`), which the runtime passes on to the
+    tool server and to any command the model runs. The tool server takes it out
+    of its own environment when it starts. It is good only for this turn's relay
+    and stops working when the turn ends. The sign-in's own token is in no
+    argument, environment variable, log line or file.
+  - The relay accepts the one-turn token on its gateway route too, as the runtime
+    does for model calls.
+  - The relay passes a call under `/api/ext/` on to the server of the profile in
+    use (`--profile` included), with that sign-in added. It sets up this route
+    only when a store is installed, and nothing is configured when the developer
+    is signed out. Its limits:
+    - GET and POST only;
+    - the path must be plain `/api/ext/...`: no query, `%`, `..` or `//`;
+    - a request that carries `X-Keeplane-Action` (the header the admin pages send
+      with a change) is refused;
+    - a redirect (3xx) is not followed and is answered as a bad gateway;
+    - only `Content-Type` and the body come back, no cookies or other headers;
+    - an answer is at most 10 MiB;
+    - one call has 5 seconds in all, not per read.
+  - What a command the model runs can reach: it can use the one-turn token, so
+    during the turn it can make GET and POST calls under `/api/ext/` as the
+    signed-in developer, within the limits above, and it can use the gateway
+    route as the runtime does. It cannot make admin-page changes through this
+    route (a request with `X-Keeplane-Action` is refused), reach any other path
+    of the server, or use the token after the turn. An app's own POST routes are
+    reachable by such a command, so an app must check the signed-in account's role
+    itself (`request.keeplane_user`) and not rely on this route being closed.
 - **`project_id` is a claim.** It comes from the developer's machine. A store that
   keeps results on a server must check, on that server, that the signed-in
   account may use the project (for a Keeplane server app,

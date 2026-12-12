@@ -19,6 +19,7 @@ if __package__:
         project_identity,
         provider_keys,
         result_cache,
+        result_store,
         result_trim,
         settings_file,
         substitution,
@@ -52,6 +53,7 @@ else:
     import project_identity
     import provider_keys
     import result_cache
+    import result_store
     import result_trim
     import settings_file
     import substitution
@@ -743,6 +745,14 @@ def trimming_setup(directory, project_id, trim, notify):
             {"repo": str(directory), "results": str(folder)})
 
 
+def store_installed():
+    """Whether a result store is installed (one is all the cache will use)."""
+    try:
+        return len(result_store.entry_points()) == 1
+    except Exception:  # noqa: BLE001 - an unreadable list is no store
+        return False
+
+
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
         notify=None, knowledge=None, index=None, trim=None, use_case="coding",
@@ -898,6 +908,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 **({} if answers is None else {"answers": answers}),
                 **({} if base is None else {"knowledge": base, "index": index_path}),
                 **({} if tools is None else {"trimming": trimming, "tools": tools}),
+                **({} if tools is None or tools.get("no_cache") or not store_installed()
+                   else {"server": credential.issuer}),
             )
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None

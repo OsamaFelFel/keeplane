@@ -479,6 +479,79 @@ def test_native_knowledge_server_connects():
                 process.wait(timeout=2)
 
 
+def test_native_tool_server_gets_the_one_turn_token():
+    # KNS-15. The tool server a result store runs in is started by the runtime, so the
+    # one-turn token (KEEPLANE_RUNTIME_GRANT) must reach it for the store to call the relay.
+    # The server is started through a small wrapper that records what it was given, then
+    # runs the exact command `keeplane code` writes (with the relay address argument).
+    import signal, subprocess, time
+
+    from components.cli import knowledge_access
+
+    binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
+    if not binary:
+        pytest.skip("Set KEEPLANE_OPENCODE_V2_BIN to the pinned local runtime")
+    with tempfile.TemporaryDirectory(prefix="keeplane-token-") as directory:
+        root = Path(directory)
+        repo, results = root / "repo", root / "results"
+        repo.mkdir()
+        results.mkdir()
+        environment = {
+            "PATH": os.defpath,
+            "OPENCODE_DISABLE_MODELS_FETCH": "1",
+            "OPENCODE_DISABLE_FFF": "1",
+            "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
+            "KEEPLANE_RUNTIME_GRANT": "synthetic-one-turn-token",
+        }
+        for name, child in (
+            ("HOME", "home"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"),
+            ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("TMPDIR", "tmp"),
+        ):
+            (root / child).mkdir(mode=0o700)
+            environment[name] = str(root / child)
+        (root / "config/opencode").mkdir()
+        (root / "config/opencode/opencode.json").write_text('{"update":"disable"}')
+        wrapper = root / "wrap.py"
+        wrapper.write_text(
+            "import os, sys\n"
+            "open(sys.argv[1], 'w').write(os.environ.get('KEEPLANE_RUNTIME_GRANT') or 'MISSING')\n"
+            "os.execv(sys.argv[2], sys.argv[2:])\n"
+        )
+        seen = root / "seen"
+        entry = knowledge_access.server_entry(
+            None, None, repo=str(repo), results=str(results),
+            store_url="http://127.0.0.1:9/keeplane-server")
+        entry["command"] = [sys.executable, str(wrapper), str(seen), *entry["command"]]
+        config = {
+            "providers": {"keeplane": {
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": "http://127.0.0.1:9/v1", "apiKey": "synthetic"},
+                "models": {"fixture": {"name": "fixture"}}}},
+            "model": "keeplane/fixture", "share": "disabled", "snapshots": False,
+            "mcp": {"servers": {knowledge_access.SERVER: entry}},
+        }
+        environment["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+        with (root / "runtime.log").open("w") as log:
+            process = subprocess.Popen(
+                [binary, "run", "--standalone", "--format", "json", "--model", "keeplane/fixture"],
+                stdin=subprocess.PIPE, stdout=log, stderr=log, text=True,
+                env=environment, cwd=root, start_new_session=True)
+            try:
+                process.stdin.write("hello")
+                process.stdin.close()
+                deadline = time.monotonic() + 30
+                while not seen.exists() and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                time.sleep(0.2)
+                assert seen.exists() and seen.read_text() == "synthetic-one-turn-token"
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=2)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["api-keys"]:
         native_api_keys_only(os.environ["KEEPLANE_OPENCODE_V2_BIN"])

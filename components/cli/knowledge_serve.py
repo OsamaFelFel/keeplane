@@ -614,6 +614,22 @@ def talk_on(server, source, sink):
     return 0
 
 
+def configure_store(url):
+    """Tell an installed result store where the server is, when ``keeplane code`` asked.
+
+    ``url`` is the turn's loopback relay. The sign-in's own token never reaches this
+    process: the store gets the one-turn token the runtime was started with, which only
+    that relay accepts, and the relay adds the sign-in. The token is taken out of the
+    environment here, so no program started from this one inherits it.
+    """
+    if not url:
+        return
+    token = os.environ.pop("KEEPLANE_RUNTIME_GRANT", None)
+    if not token:
+        return
+    result_store.configure_relay(url, token)
+
+
 def run(args):
     """The `keeplane knowledge serve` command: the knowledge folder and the index folder."""
     if args.knowledge is not None and args.index is None:
@@ -622,6 +638,7 @@ def run(args):
     if args.knowledge is None and args.repo is None and args.results is None:
         print("Cannot serve: give --knowledge and --index, or --repo or --results.", file=sys.stderr)
         return 2
+    configure_store(getattr(args, "store_url", None))
     return main(args.knowledge, args.index, args.repo, args.results,
                 not getattr(args, "no_tool_cache", False))
 

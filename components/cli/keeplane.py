@@ -353,6 +353,7 @@ def main():
                        help="The tool-result cache folder: also offer recall, and keep answers")
     serve.add_argument("--no-tool-cache", action="store_true",
                        help="With --results: offer recall but keep no read, search or question answers")
+    serve.add_argument("--store-url", metavar="URL", help=argparse.SUPPRESS)
     backtest = knowledge_commands.add_parser(
         "backtest", help="Score the knowledge base against past changes",
         description="Run the backtest. Its options are the backtest module's own.")

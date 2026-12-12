@@ -391,8 +391,8 @@ CLI_CALL_SITES = {
     ),
     "usage_relay.py": (
         {"http.client", "socket", "socketserver", "ssl"},
-        {"usage-relay", "gateway"},
-        "One turn's loopback relay: sends each runtime request on to the gateway (its one-turn token swapped for the turn's grant), reads each answer's usage; adds provider prompt-cache breakpoints to chat requests only when the server allowed it for the project; no proxy, no redirects",
+        {"usage-relay", "gateway", "keeplane-server"},
+        "One turn's loopback relay: sends each runtime request on to the gateway (its one-turn token swapped for the turn's grant), reads each answer's usage; adds provider prompt-cache breakpoints to chat requests only when the server allowed it for the project; when a result store is installed, also sends GET and POST calls under /api/ext/ from the tool server on to the signed-in Keeplane server (the turn's sign-in added, only Content-Type and the body returned, 5 seconds, 10 MiB); no proxy, no redirects",
     ),
     "knowledge_map.py": (
         {"subprocess"},
@@ -429,6 +429,8 @@ CLI_CALL_SITES = {
 # Every full address written in CLI code. None: never contacted as written.
 CLI_ADDRESS_LITERALS = {
     "http://127.0.0.1:": None,  # start of the loopback sign-in redirect
+    # The relay's own address, given to the tool server when a result store is installed.
+    "http://127.0.0.1:%d%s": "usage-relay",
     # The backtest's case folders name this remote only to be one project; never contacted.
     "https://git.example.test/keeplane-backtest/repo.git": None,
 }

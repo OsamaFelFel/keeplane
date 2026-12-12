@@ -124,8 +124,9 @@ flowchart LR
   browser --> server
   browser -- "redirect back" --> callback
   cli -- "starts" --> runtime
-  runtime -- "model calls only" --> relay
+  runtime -- "model calls; a result store's calls, when one is installed" --> relay
   relay -- "the same calls, unchanged" --> gateway
+  relay -- "a result store's calls, when installed" --> server
 ```
 
 | From | To | When |
@@ -139,6 +140,8 @@ flowchart LR
 | The fact index (`keeplane knowledge build` builds it) | Nothing | Reads files and history from Git's objects at one commit (`git ls-tree`, `git cat-file`, `git log`, with every network transport switched off, the user's and system's Git configuration off and no lazy fetch), so a partial clone's missing files stay missing. Writes only inside the Git folder (or `--index`). No model and no connection |
 | `keeplane knowledge serve` | Nothing | It answers on standard input and output only, reads the index's files and opens no network connection. With trimming or the tool-result cache on (the cache is on by default for `keeplane code`) it also reads files inside the repo's working tree (never ignored ones when searching) and the tool-result cache folder, and runs `git` to read the HEAD commit and the working tree's changes (no network). When a knowledge base exists, `keeplane code` also runs `git rev-parse` (no network) to find the clone's Git folder and its commit |
 | Usage relay (in the CLI) | The gateway address the server gave at sign-in, or the one given to `keeplane code --gateway` | Each model call in a coding turn, sent on with the turn's grant in place of the runtime's one-turn token. When the server says the project's data class allows [provider prompt caching](data-classes-local.md#provider-prompt-caching), the relay also adds cache breakpoints to chat requests (Anthropic models only). For a self-hosted OpenAI-compatible model it adds one header, `x-keeplane-session`, a hash of a random id for the turn, with no user data. With trimming on (the default; by provider, so with a provider cache in use only near the model's limit), the relay also replaces old tool output in chat requests with a short reference line and saves the full text in the tool-result cache on this computer ([details](cli-usage.md#old-tool-output-and-kept-tool-results)). The relay reads only the token counts in each answer, for [usage](cli-usage.md). In a CI job that turned on [stored answers](cli-caching.md), it also keeps each successful answer in the folder named by `KEEPLANE_ANSWER_STORE` and replays it for an exact repeat; that folder is never sent anywhere. Nothing outside the computer connects to it; another local user can reach its port during a turn, but a request without that turn's token is refused (403) and never sent on |
+| The tool server (started by the coding runtime) | The CLI's usage relay on `127.0.0.1`, the same address as the runtime's, under `/keeplane-server` | Only when a result store is installed (a package that adds one through the `keeplane.result_stores` extension point) and the tool server runs. It carries the store's calls to the installed server app's routes under `/api/ext/`, with the turn's one-turn token. Nothing else leaves the computer from this path |
+| Usage relay (in the CLI), for those calls | The Keeplane server of the profile in use (`--profile` included) | The same calls, GET and POST under `/api/ext/` only, with the developer's sign-in added by the relay (the tool server never holds it). No redirect is followed, only `Content-Type` and the body are returned (at most 10 MiB), a call has 5 seconds in all, and a request that carries the admin-change header is refused. See [adding a result store](cli-coding.md#adding-a-result-store-from-an-installed-package) |
 
 The CLI never uses a proxy from the developer's shell and never follows a
 redirect, so its requests and credentials go only to the server it was given.
