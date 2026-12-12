@@ -1,6 +1,6 @@
 """Task 015-05/015-06: the data class ceiling for stored answers and the settings route.
 
-Real Django storage and
+Cases: tests/unit/caching-settings-cases.md. Real Django storage and
 sign-in; the gateway and the guard declaration are the same fakes the installed
 runtime tests use.
 """
@@ -90,22 +90,34 @@ def test_sa_06_the_organisation_level_comes_from_an_installed_layer(installed): 
     from model_registry import caching_settings
 
     assert caching_settings.installed_layers() == ()
-    layer = lambda project: {  # noqa: E731
-        "allow": {"stored_answers": False, "trimming": True},
-        "on": {"knowledge": False},
-        "use_cases": {"ci": {"on": {"stored_answers": True}}, "review": {"allow": {}}},
+    assert caching_settings.organisation_settings(installed.project) is None
+    asked = []
+
+    def first(context, use_case):
+        asked.append((context, use_case))
+        return {
+            "ceilings": {"stored_answers": False, "trimming": True, "speed": False},
+            "choices": {"knowledge_layers": False},
+        }
+
+    def second(context, use_case):
+        if use_case == "ci":
+            return {"ceilings": {}, "choices": {"stored_answers": True}}
+        if use_case == "chat":
+            raise RuntimeError("a layer that fails changes nothing")
+        return {"ceilings": {"knowledge_layers": False}, "choices": {"knowledge_layers": True}}
+
+    found = caching_settings.organisation_settings(installed.project, [first, second])
+    # Each layer is asked once per use case; ceilings only narrow (true is
+    # ignored), the last choice wins, unknown switches drop.
+    assert [row[1] for row in asked] == ["coding", "ci", "chat"]
+    assert asked[0][0] == {"project_id": installed.project}
+    assert found["use_cases"]["coding"] == {
+        "allow": {"stored_answers": False, "knowledge_layers": False},
+        "on": {"knowledge_layers": True},
     }
-    other = lambda project: {"allow": {"knowledge": False}, "on": {"knowledge": True}}  # noqa: E731
-    found = caching_settings.organisation_settings(installed.project, [layer, other])
-    # Ceilings only narrow (True is ignored), the last choice wins, unknown use cases drop.
-    assert found == {
-        "allow": {"stored_answers": False, "knowledge": False},
-        "on": {"knowledge": True},
-        "use_cases": {
-            "ci": {"allow": {}, "on": {"stored_answers": True}},
-        },
-    }
-    assert caching_settings.organisation_settings(installed.project, [lambda p: None]) is None
+    assert found["use_cases"]["ci"]["on"] == {"knowledge_layers": False, "stored_answers": True}
+    assert caching_settings.organisation_settings(installed.project, [lambda c, u: None]) is None
 
 
 SET_UP = {"coder"}

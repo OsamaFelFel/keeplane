@@ -61,8 +61,8 @@ standard error.
   how much older tool output there must be before trimming starts (24000 to
   400000, default 24000); `batch`, how many results the trimmed start grows by at
   a time (8 to 64, default 8).
-- Switch names: `provider_caching`, `trimming`, `tool_results`, `stored_answers`,
-  `similar_answers`, `knowledge`.
+- Switch names: `provider_caching`, `trimming`, `tool_result_cache`, `stored_answers`,
+  `similar_answers`, `knowledge_layers`.
 
 The file is checked strictly. An unknown key, a wrong type, a number outside its
 range, a link instead of a file, or a bad use case stops `keeplane code` before

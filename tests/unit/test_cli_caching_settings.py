@@ -1,4 +1,7 @@
-"""Task 015-06: use cases and project caching settings (ADR 034 section 7)."""
+"""Task 015-06: use cases and project caching settings (ADR 034 section 7).
+
+Cases: tests/unit/caching-settings-cases.md.
+"""
 
 import json
 
@@ -22,16 +25,16 @@ def state(resolved, name):
     [
         ("coding", "provider_caching", (True, True)),
         ("coding", "trimming", (True, True)),
-        ("coding", "tool_results", (True, True)),
+        ("coding", "tool_result_cache", (True, True)),
         ("coding", "stored_answers", (False, False)),
         ("coding", "similar_answers", (False, False)),
-        ("coding", "knowledge", (True, True)),
+        ("coding", "knowledge_layers", (True, True)),
         ("ci", "stored_answers", (True, False)),
         ("ci", "similar_answers", (False, False)),
         ("ci", "trimming", (True, True)),
         ("chat", "stored_answers", (False, False)),
         ("chat", "similar_answers", (True, False)),
-        ("chat", "knowledge", (True, True)),
+        ("chat", "knowledge_layers", (True, True)),
     ],
 )
 def test_defaults_follow_the_table(use_case, name, expected):
@@ -116,11 +119,11 @@ def test_a_data_class_without_stored_answers_beats_an_organisation_that_allows_t
 
 def test_the_organisation_can_narrow_and_choose_per_use_case():
     organisation = cs.check_organisation({
-        "allow": {"knowledge": False},
+        "allow": {"knowledge_layers": False},
         "on": {},
         "use_cases": {"ci": {"allow": {}, "on": {"stored_answers": True}}},
     })
-    assert state(cs.resolve("coding", organisation=organisation), "knowledge") == (False, False)
+    assert state(cs.resolve("coding", organisation=organisation), "knowledge_layers") == (False, False)
     assert state(cs.resolve("ci", organisation=organisation), "stored_answers") == (True, True)
     assert state(cs.resolve("coding", organisation=organisation), "stored_answers") == (False, False)
     # The project (a later level) can still turn the organisation's choice off.

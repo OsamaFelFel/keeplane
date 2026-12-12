@@ -32,10 +32,10 @@ from pathlib import Path
 SWITCHES = (
     "provider_caching",
     "trimming",
-    "tool_results",
+    "tool_result_cache",
     "stored_answers",
     "similar_answers",
-    "knowledge",
+    "knowledge_layers",
 )
 USE_CASES = ("coding", "ci", "chat")
 FILE = Path(".keeplane") / "caching.json"
@@ -47,16 +47,16 @@ _NOT = (False, False)
 _OFF = (True, False)
 DEFAULTS = {
     "coding": {
-        "provider_caching": _ALL, "trimming": _ALL, "tool_results": _ALL,
-        "stored_answers": _NOT, "similar_answers": _NOT, "knowledge": _ALL,
+        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
+        "stored_answers": _NOT, "similar_answers": _NOT, "knowledge_layers": _ALL,
     },
     "ci": {
-        "provider_caching": _ALL, "trimming": _ALL, "tool_results": _ALL,
-        "stored_answers": _OFF, "similar_answers": _NOT, "knowledge": _ALL,
+        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
+        "stored_answers": _OFF, "similar_answers": _NOT, "knowledge_layers": _ALL,
     },
     "chat": {
-        "provider_caching": _ALL, "trimming": _ALL, "tool_results": _ALL,
-        "stored_answers": _NOT, "similar_answers": _OFF, "knowledge": _ALL,
+        "provider_caching": _ALL, "trimming": _ALL, "tool_result_cache": _ALL,
+        "stored_answers": _NOT, "similar_answers": _OFF, "knowledge_layers": _ALL,
     },
 }
 
@@ -69,10 +69,10 @@ STORED_ONLY_CI = "Stored answers are for the CI use case only."
 LABELS = {
     "provider_caching": "provider caching",
     "trimming": "trimming",
-    "tool_results": "tool-result cache",
+    "tool_result_cache": "tool-result cache",
     "stored_answers": "stored answers",
     "similar_answers": "answers for similar questions",
-    "knowledge": "knowledge layers",
+    "knowledge_layers": "knowledge layers",
 }
 
 

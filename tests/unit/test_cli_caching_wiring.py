@@ -1,4 +1,7 @@
-"""Task 015-06: the resolved switches reach `keeplane code`, and `keeplane caching show`."""
+"""Task 015-06: the resolved switches reach `keeplane code`, and `keeplane caching show`.
+
+Cases: tests/unit/caching-settings-cases.md.
+"""
 
 import json
 import subprocess
@@ -96,7 +99,7 @@ def test_a_project_can_turn_knowledge_off_even_with_a_knowledge_base(  # noqa: F
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert "knowledge" in adapter[0]
     adapter.clear()
-    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"knowledge": False}}})
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"knowledge_layers": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert "knowledge" not in adapter[0]
 

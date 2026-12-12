@@ -1,4 +1,7 @@
-"""Task 015-05: stored answers for exact repeats in CI (ADR 034 section 6)."""
+"""Task 015-05: stored answers for exact repeats in CI (ADR 034 section 6).
+
+Cases: tests/unit/caching-settings-cases.md.
+"""
 
 import http.client
 import json

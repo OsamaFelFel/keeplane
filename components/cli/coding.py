@@ -712,7 +712,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     # --knowledge that holds none is refused before anything is sent.
     try:
         base = (knowledge_access.find(directory, knowledge)
-                if early.on("knowledge") else None)
+                if early.on("knowledge_layers") else None)
     except ValueError as error:
         raise ConnectionError(str(error)) from None
     index_path = None
@@ -784,7 +784,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             cache = (settings.on("provider_caching")
                      and turn_prompt_caching(credential.issuer, project_id, model,
                                              credential.access_token))
-            if base is not None and not settings.on("knowledge"):
+            if base is not None and not settings.on("knowledge_layers"):
                 base, index_path = None, None  # a level above turned it off
             answers = None
             if settings.on("stored_answers"):
