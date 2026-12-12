@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from components.cli import coding, opencode_adapter
+from components.cli import coding, keeplane, opencode_adapter
 from tests.unit.test_cli_project_profile import (  # noqa: F401
     code,
     command,
@@ -101,13 +101,16 @@ def test_a_project_can_turn_knowledge_off_even_with_a_knowledge_base(  # noqa: F
     assert "knowledge" not in adapter[0]
 
 
-def test_caching_show_prints_the_table_signed_out(connected, monkeypatch, tmp_path, capsys):  # noqa: F811
+def test_caching_show_prints_the_table_signed_out(monkeypatch, tmp_path, capsys):
     write_project(tmp_path, {"version": 1, "allow": {"trimming": False}})
-    assert command(monkeypatch, connected, "caching", "show", "--use-case", "ci",
-                   "--directory", str(tmp_path)) == 0
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr("sys.argv", [
+        "keeplane", "caching", "show", "--profile", str(tmp_path / "nobody"),
+        "--use-case", "ci", "--directory", str(tmp_path)])
+    assert keeplane.main() == 0
     output = capsys.readouterr().out
     assert "Use case: ci" in output and "project file" in output
-    assert "stored answers" in output and "allowed" in output.lower()
+    assert "Signed out" in output and "stored answers" in output
 
 
 def test_a_data_class_ceiling_from_the_server_narrows_the_turn(connected, runtime, adapter, monkeypatch, tmp_path, capsys):  # noqa: F811

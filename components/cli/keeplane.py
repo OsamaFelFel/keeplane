@@ -451,7 +451,8 @@ def main():
         elif args.command == "caching":
             signed = sign_in_again.signed_in(args.profile)
             project_id = (project_identity.resolve(
-                args.directory.expanduser().resolve(), args.project, None).id
+                args.directory.expanduser().resolve(), args.project,
+                "" if args.project else None).id
                           if signed else None)
             output = coding.show_caching(args.profile, signed, project_id,
                                          args.directory, args.use_case)
