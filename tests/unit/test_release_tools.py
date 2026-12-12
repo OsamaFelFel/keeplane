@@ -1,4 +1,4 @@
-"""Version agreement and chart image stamping for a release (REL-04 to REL-08)."""
+"""Version agreement and chart image stamping for a release (REL-04 to REL-09)."""
 
 import io
 import json
@@ -98,3 +98,62 @@ def test_rel_08_the_previous_release_is_the_highest_lower_version():
     assert previous("0.10.1", tags) == "0.10.0"
     assert previous("0.1.0", tags) is None
     assert previous("0.1.0", []) is None
+
+
+def fake_crane(tmp_path, *, code, out="", err=""):
+    script = tmp_path / "crane"
+    script.write_text(
+        f"#!/bin/sh\nprintf '%s' '{out}'\nprintf '%s' '{err}' >&2\nexit {code}\n"
+    )
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_rel_09_a_registry_digest_is_read_when_the_tag_exists(tmp_path):
+    crane = fake_crane(tmp_path, code=0, out=DIGEST)
+    assert TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", crane) == DIGEST
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Error: GET https://ghcr.io/v2/x/y/manifests/1.0.0: MANIFEST_UNKNOWN",
+        "Error: GET https://ghcr.io/v2/x/y/manifests/1.0.0: NAME_UNKNOWN: not found",
+        "Error: unexpected status code 404 Not Found",
+    ],
+)
+def test_rel_09_only_a_not_found_answer_means_absent(tmp_path, error):
+    crane = fake_crane(tmp_path, code=1, err=error)
+    assert TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", crane) is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Error: GET https://ghcr.io/v2/: UNAUTHORIZED: authentication required",
+        "Error: DENIED: permission_denied",
+        "Error: dial tcp: lookup ghcr.io: no such host",
+        "Error: unexpected status code 500 Internal Server Error",
+        "",
+    ],
+)
+def test_rel_09_any_other_failure_is_an_error_not_absent(tmp_path, error):
+    crane = fake_crane(tmp_path, code=1, err=error)
+    with pytest.raises(ValueError, match="Could not tell"):
+        TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", crane)
+
+
+def test_rel_09_a_missing_crane_or_a_garbled_answer_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="Could not ask"):
+        TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", str(tmp_path / "none"))
+    crane = fake_crane(tmp_path, code=0, out="not a digest")
+    with pytest.raises(ValueError, match="no digest"):
+        TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", crane)
+
+
+def test_rel_09_the_command_prints_absent_or_fails(tmp_path, capsys):
+    absent = fake_crane(tmp_path, code=1, err="MANIFEST_UNKNOWN")
+    assert TOOLS["main"](["published-digest", "r/x:1", "--crane", absent]) == 0
+    assert capsys.readouterr().out.strip() == "absent"
+    broken = fake_crane(tmp_path, code=1, err="connection reset")
+    assert TOOLS["main"](["published-digest", "r/x:1", "--crane", broken]) == 1

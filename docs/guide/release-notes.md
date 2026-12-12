@@ -20,6 +20,17 @@ are published together from one commit.
 - A release is made only by the release workflow, started by hand on `main`.
   It refuses a version that the wheel, the chart and the manifest do not all
   state, or a tag that exists. A published version is never replaced.
+- If a release run stops after it pushed the image or the chart but before the
+  GitHub release exists, nothing is half-trusted: the run's second job pushes
+  only what the first job tested, and it asks the registry first. Open the
+  failed run and choose **Re-run failed jobs**. The job skips an image or chart
+  version whose content is exactly the tested one and pushes the rest. A
+  registry answer that is neither "found" nor "not found" (for example a
+  network or permission error) stops the job; run it again. If a version
+  exists in the registry with different content (for example after starting a
+  new run instead of re-running the old one), the job refuses and the
+  repository owner must delete that package version in GitHub Packages before
+  the workflow is run again with the same version.
 - An upgrade is tested from the previous published release to the new one, and
   back with `helm rollback`, before a release is published. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).

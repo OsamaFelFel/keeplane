@@ -326,7 +326,7 @@ a private key, or is over 1 MiB.
   refuses `SSL_CERT_FILE` or `SSL_CERT_DIR` in
   `agentgateway-standalone.extraEnv` while the bundle is set. The gateway pods
   have no `fsGroup`, so the source is mounted world-readable (0444) into the
-  check; it is a public certificate, and only the named key is mounted. 
+  check; it is a public certificate, and only the named key is mounted.
 - **Existing mode.** Only the app uses the bundle: the chart runs no gateway.
   `gateway.caSecret` stays the setting for the customer-run gateway's own CA.
 

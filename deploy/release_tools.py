@@ -4,18 +4,24 @@
     python3 deploy/release_tools.py stamp-chart --image REPO@sha256:DIGEST --output DIR
     python3 deploy/release_tools.py chart-image CHART.tgz
     python3 deploy/release_tools.py previous-version X.Y.Z TAG...
+    python3 deploy/release_tools.py published-digest REFERENCE
 
 check-version reads the version from pyproject.toml, the one place that states
 it, and refuses when the chart, the chart's app version or the component
 manifest name another one. stamp-chart copies the chart and writes the app
 image, by digest, into the copy's default values. The committed chart is
-never edited. Works on Python 3.9 and up.
+never edited. published-digest asks the registry (with crane) for the digest
+of a tag: it prints the digest, prints "absent" only when the registry says
+the tag or repository does not exist, and fails on any other error, so a
+network or permission problem never reads as "not published". Works on Python
+3.9 and up.
 """
 
 import argparse
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -125,6 +131,42 @@ def previous_version(version, tags):
     return ".".join(map(str, max(found))) if found else None
 
 
+NOT_FOUND = re.compile(
+    r"MANIFEST_UNKNOWN|NAME_UNKNOWN|\b404\b|manifest unknown|name unknown",
+    re.IGNORECASE,
+)
+SHA = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def published_digest(reference, crane="crane"):
+    """The digest a registry holds for reference, or None when it is not there.
+
+    None only when the registry reports the tag or repository as unknown. Any
+    other failure (no network, denied, server error) raises ValueError.
+    """
+    try:
+        result = subprocess.run(
+            (crane, "digest", reference),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"Could not ask the registry about {reference}") from error
+    output = result.stdout.strip()
+    if result.returncode == 0:
+        if not SHA.fullmatch(output):
+            raise ValueError(f"The registry gave no digest for {reference}")
+        return output
+    if NOT_FOUND.search(result.stderr):
+        return None
+    raise ValueError(
+        f"Could not tell whether {reference} is published: "
+        + (result.stderr.strip()[-300:] or f"exit code {result.returncode}")
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="action", required=True)
@@ -138,6 +180,9 @@ def main(argv=None):
     previous = sub.add_parser("previous-version")
     previous.add_argument("version")
     previous.add_argument("tags", nargs="*")
+    digest = sub.add_parser("published-digest")
+    digest.add_argument("reference")
+    digest.add_argument("--crane", default="crane", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         if args.action == "check-version":
@@ -150,6 +195,8 @@ def main(argv=None):
             stamp_chart(ROOT / "deploy/helm/keeplane", args.image, args.output)
         elif args.action == "chart-image":
             print(chart_image(args.package))
+        elif args.action == "published-digest":
+            print(published_digest(args.reference, args.crane) or "absent")
         else:
             print(previous_version(args.version, args.tags) or "")
     except (ValueError, OSError, tarfile.TarError) as error:

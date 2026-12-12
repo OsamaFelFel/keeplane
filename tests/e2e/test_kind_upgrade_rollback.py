@@ -100,10 +100,13 @@ def ready():
 
 
 def rolled_out():
-    kubectl("rollout", "status", "deployment/" + RELEASE + "-app", "--timeout=300s")
-    kubectl(
-        "rollout", "status", "statefulset/" + RELEASE + "-gateway", "--timeout=300s"
-    )
+    """Wait for every Deployment and StatefulSet in the namespace to roll out."""
+    names = kubectl(
+        "get", "deployments,statefulsets", "-o", "name", "--no-headers"
+    ).split()
+    assert names, "No Deployment or StatefulSet found in " + NAMESPACE
+    for name in names:
+        kubectl("rollout", "status", name, "--timeout=300s")
 
 
 def running_digests():

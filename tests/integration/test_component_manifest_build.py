@@ -342,3 +342,45 @@ def test_ci_build_job_stamps_checks_and_uploads_the_copy():
     assert "deploy/component-manifest.json" not in job
     assert "contents: write" not in WORKFLOW
     assert "git push" not in WORKFLOW and "git commit" not in WORKFLOW
+
+
+RELEASE_IMAGE = "ghcr.io/example/keeplane-server@sha256:" + "e" * 64
+
+
+def test_release_stamp_names_the_published_image_as_the_default(tmp_path):
+    """MANIFEST-21"""
+    package = chart_package(tmp_path / "keeplane-0.1.0.tgz")
+    output = tmp_path / "release.json"
+    args = (
+        "--commit",
+        COMMIT,
+        "--app-image",
+        RELEASE_IMAGE,
+        "--chart-package",
+        package,
+    )
+    assert run(*args, "--release", "--output", output) == 0
+    stamped = json.loads(output.read_text())
+    assert stamped["release_status"] == "release"
+    assert stamped["app_image"]["default_reference"] == RELEASE_IMAGE
+    assert stamped["app_image"]["pinned"] is True
+    assert stamped["build"]["app_image_digest"] == RELEASE_IMAGE
+    assert stamped["gateway"] == MANIFEST["gateway"]
+    assert run(*args, "--release", "--check", output) == 0
+    # A copy stamped without --release is not a release copy, and the reverse.
+    plain = tmp_path / "plain.json"
+    assert run(*args, "--output", plain) == 0
+    with pytest.raises(SystemExit):
+        run(*args, "--release", "--check", plain)
+    with pytest.raises(SystemExit):
+        run(*args, "--check", output)
+    assert json.loads(MANIFEST_PATH.read_text()) == MANIFEST
+
+
+def test_release_stamp_refuses_an_image_that_is_not_a_digest_reference(tmp_path):
+    """MANIFEST-21"""
+    for image in (IMAGE_ID, "ghcr.io/example/keeplane-server:0.1.0"):
+        with pytest.raises(SystemExit):
+            run("--commit", COMMIT, "--app-image", image, "--release",
+                "--output", tmp_path / "out.json")  # fmt: skip
+    assert not (tmp_path / "out.json").exists()
