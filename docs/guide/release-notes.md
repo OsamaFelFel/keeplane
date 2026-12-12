@@ -51,8 +51,9 @@ are published together from one commit.
 A patch release on the 0.1 line. Settings and chart values are kept: none was
 removed or renamed, and the chart is unchanged. Upgrade from 0.1.1 with
 `helm upgrade`; the server applies four small database migrations when it
-starts: a column on data classes and new columns on the usage totals, all
-nullable. Existing rows read as not recorded.
+starts: a column on data classes (stored answers not allowed by default) and
+new nullable columns on the usage totals, where existing rows read as not
+recorded.
 
 **Caching and context cost.** `keeplane code` now has several ways to lower the
 cost of a long task, each with a switch (see
