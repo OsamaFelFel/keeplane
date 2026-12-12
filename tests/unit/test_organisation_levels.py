@@ -112,6 +112,9 @@ def test_an_organisation_that_allows_stored_answers_and_a_data_class_that_does_n
     resolved = answer(ceilings={"stored_answers": False})
     assert state(resolved, "stored_answers") == (False, False)
     assert resolved.switches["stored_answers"].allowed_by == "data class"
+    # Without the data class's ceiling the organisation's choice stands.
+    assert state(answer(), "stored_answers") == (True, True)
+    assert state(answer(ceilings={"stored_answers": True}), "stored_answers") == (True, True)
 
 
 def test_a_project_cannot_widen_the_organisation(install):
@@ -125,9 +128,16 @@ def test_a_project_cannot_widen_the_organisation(install):
 
 
 def test_a_layer_that_widens_is_ignored(install):
-    install(lambda context, use_case: {
-        "ceilings": {"stored_answers": True, "similar_answers": True},
-        "choices": {"similar_answers": True}})
+    def widening(context, use_case):
+        return {
+            "ceilings": {"knowledge_layers": True, "stored_answers": True, "similar_answers": True},
+            "choices": {"knowledge_layers": True, "similar_answers": True},
+        }
+
+    # The first layer turns knowledge layers off; the second cannot turn them on again.
+    install(no_knowledge_layers, widening)
+    assert state(answer(use_case="ci"), "knowledge_layers") == (False, False)
+    # Nor does it allow what the built-in defaults do not.
     assert state(answer(use_case="coding"), "stored_answers") == (False, False)
     assert state(answer(use_case="ci"), "similar_answers") == (False, False)
 
@@ -159,3 +169,64 @@ def test_a_failing_layer_keeps_its_last_good_answer(install):
     again = answer(use_case="ci")  # the layer fails now; the last good answer holds
     assert state(again, "trimming") == (False, False)
     assert state(again, "knowledge_layers") == (True, True)
+
+
+# --- one answer, one time limit and one warning; concurrent requests; unreadable layers ----
+
+
+def test_a_slow_layer_costs_one_time_limit_for_the_whole_answer(install, monkeypatch):
+    import time
+
+    monkeypatch.setattr(settings_layers, "TIMEOUT", 0.5)
+    install(lambda context, use_case: time.sleep(0.3) or {})
+    started = time.monotonic()
+    found = server.organisation_settings(PROJECT)
+    # One limit for all three use cases (0.5 s), not 0.3 s taken three times over.
+    assert time.monotonic() - started < 0.75
+    # The use case that had no time left failed closed.
+    assert set(found["use_cases"]["chat"]["allow"]) == set(cs.SWITCHES)
+
+
+def test_a_raising_layer_is_warned_about_once_per_answer(install, caplog):
+    install(failing)
+    with caplog.at_level("WARNING", logger="common.settings_layers"):
+        server.organisation_settings(PROJECT)
+    warned = [r for r in caplog.records if "failed" in r.getMessage()]
+    assert len(warned) == 1
+
+
+def test_two_requests_at_once_do_not_fail_a_healthy_layer_closed(install):
+    import threading
+    import time
+
+    def healthy(context, use_case):
+        time.sleep(0.2)
+        return {"ceilings": {"knowledge_layers": False}}
+
+    install(healthy)
+    answers = []
+
+    def ask():
+        answers.append(server.organisation_settings(PROJECT))
+
+    threads = [threading.Thread(target=ask) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(answers) == 2
+    for found in answers:
+        assert found["use_cases"]["ci"]["allow"] == {"knowledge_layers": False}
+
+
+def test_layers_that_cannot_be_read_turn_every_ceiling_off(monkeypatch):
+    def unreadable():
+        raise OSError("no")
+
+    settings_layers.reset()
+    monkeypatch.setattr(settings_layers, "entry_points", unreadable)
+    found = server.organisation_settings(PROJECT)
+    assert set(found["use_cases"]["coding"]["allow"]) == set(cs.SWITCHES)
+    # It is not remembered: once the entry points can be read again, there are none.
+    monkeypatch.setattr(settings_layers, "entry_points", lambda: [])
+    assert server.organisation_settings(PROJECT) is None

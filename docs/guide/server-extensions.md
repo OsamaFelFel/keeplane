@@ -82,7 +82,11 @@ them once for each use case. A layer can only narrow:
 - A layer that raises, returns something else, does not load or runs out of time
   fails closed for that call: its last good answer for the same project and use
   case is applied again, or, if it has none, every ceiling is turned off. The
-  server logs one warning, and asks the layer again on the next call.
-- All layers together have 2 seconds for one call. A layer whose earlier call is
-  still running is not started again.
+  server logs one warning, and asks the layer again on the next call. If the
+  installed layers cannot be read at all, every ceiling is turned off.
+- All layers together have 2 seconds for one answer of the route, which asks for all
+  three use cases; a layer that fails is not asked again for the other use cases of
+  that answer, so it costs one time limit and one warning. A layer whose earlier
+  call has run past its time and is still running is not started again; another
+  request's call that is still within its time does not stop it.
 - At most 3 layers are used, in the order of their entry-point names.
