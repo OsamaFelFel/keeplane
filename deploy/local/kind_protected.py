@@ -181,12 +181,12 @@ def prepare_runtime(runtime):
     runtime.mkdir(mode=0o700, exist_ok=True)
     runtime.chmod(0o700)
 
-    def write(name, value):
+    def write(name, value, end="\n"):
         path = runtime / name
         if not path.exists():
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, "w") as stream:
-                stream.write(value + "\n")
+                stream.write(value + end)
 
     write("first-admin-password", secrets.token_urlsafe(32))
     for kind in ("runtime", "admin"):
@@ -197,8 +197,9 @@ def prepare_runtime(runtime):
             "sha256:" + hashlib.sha256(key.encode()).hexdigest(),
         )
     write("cloud-provider-key", secrets.token_urlsafe(32))
-    # URL-safe characters work for both PostgreSQL and the gateway URI.
-    write("gateway-db-password", secrets.token_urlsafe(32))
+    # URL-safe characters work for both PostgreSQL and the gateway URI. No
+    # newline: the gateway puts this file's text inside its database URL.
+    write("gateway-db-password", secrets.token_urlsafe(32), end="")
 
 
 def context_refusal(context, expected=CONTEXT):
@@ -451,7 +452,7 @@ class Installer:
         )
         self.secret(
             "keeplane-gateway-db",
-            {"password": (runtime / "gateway-db-password").read_bytes()},
+            {"password": (runtime / "gateway-db-password").read_bytes().strip()},
         )
         self.secret(
             "keeplane-tls",
