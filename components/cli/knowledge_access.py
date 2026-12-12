@@ -239,10 +239,16 @@ def loaded_extensions():
         from . import knowledge_tools
     else:
         import knowledge_tools
-    return knowledge_tools.load(TOOLS)
+    return knowledge_tools.load(TOOLS + ("recall", "read", "search"))
 
 
-def note(root, tools=True, extensions=None):
+PREFER_LINE = (
+    "Prefer %s and %s to your own read and search tools: their answers are kept for "
+    "this commit. If an earlier tool output was trimmed, %s gives it back.\n"
+)
+
+
+def note(root, tools=True, extensions=None, cached=False):
     """What the model is told at the start.
 
     With the tools: that the knowledge base is there, one line for each tool, that
@@ -262,6 +268,7 @@ def note(root, tools=True, extensions=None):
             + extension_lines(extensions)
             + ASK_FIRST
             + "\n"
+            + (PREFER_LINE % (SERVER + "_read", SERVER + "_search", SERVER + "_recall") if cached else "")
         )
     parts = [
         "This repo has a knowledge base: a short overview and the build conventions "
@@ -285,9 +292,9 @@ def note(root, tools=True, extensions=None):
     return "".join(parts)
 
 
-def note_source(root, tools=True, extensions=None):
+def note_source(root, tools=True, extensions=None, cached=False):
     """The note in the shape the runtime's instruction plugin carries."""
-    content = note(root, tools, extensions)
+    content = note(root, tools, extensions, cached)
     return {
         "label": NOTE_LABEL,
         "path": NOTE_NAME,
@@ -296,28 +303,37 @@ def note_source(root, tools=True, extensions=None):
     }
 
 
-def server_command(root, index=None):
+def server_command(root, index=None, repo=None, results=None):
     """The command that runs this CLI as `keeplane knowledge serve`.
 
     Always the script by its absolute path (never `-m`, which would put the
-    runtime's working directory, the repo, first on the module path).
+    runtime's working directory, the repo, first on the module path). With
+    ``repo`` and ``results`` (ADR 034) the server also offers recall, read and
+    search; with no ``root`` it offers only those.
     """
     start = [sys.executable, str(Path(__file__).with_name("keeplane.py").resolve())]
-    command = start + ["knowledge", "serve", "--knowledge", str(Path(root).resolve())]
+    command = start + ["knowledge", "serve"]
+    if root is not None:
+        command += ["--knowledge", str(Path(root).resolve())]
     if index is not None:
         command += ["--index", str(Path(index).resolve())]
+    if repo is not None:
+        command += ["--repo", str(Path(repo).resolve())]
+    if results is not None:
+        command += ["--results", str(Path(results).resolve())]
     return command
 
 
-def server_entry(root, index=None):
+def server_entry(root, index=None, repo=None, results=None):
     """The runtime's setting for the local tool server."""
-    return {"type": "local", "command": server_command(root, index), "codemode": False}
+    return {"type": "local", "command": server_command(root, index, repo, results),
+            "codemode": False}
 
 
-def entry_is_reviewed(entry, root, index=None):
-    """True only for exactly the entry `server_entry` gives for this folder."""
+def entry_is_reviewed(entry, root, index=None, repo=None, results=None):
+    """True only for exactly the entry `server_entry` gives for these folders."""
     return (
         isinstance(entry, dict)
         and isinstance(entry.get("command"), list)
-        and entry == server_entry(root, index)
+        and entry == server_entry(root, index, repo, results)
     )

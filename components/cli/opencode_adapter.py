@@ -207,7 +207,7 @@ def relay_address(value):
             and value == url.geturl())
 
 
-def check_settings(config, relay, instruction_plugin=None, knowledge=None, index=None, note_only=False):
+def check_settings(config, relay, instruction_plugin=None, knowledge=None, index=None, note_only=False, tools=None):
     """Refuse runtime settings other than the reviewed gateway-only shape (D185).
 
     Exactly these keys, each with its reviewed value: one provider, `keeplane`,
@@ -220,14 +220,19 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     runtime's own output cap max_tokens too; sharing and snapshots off; web search off; the web-tool and provider
     plugin directives; at most Keeplane's own instruction plugin; and the
     gateway-only provider policy. With ``knowledge`` (Spec 013 K3), also one
-    local tool server, Keeplane's own knowledge server, and nothing else. No key anywhere may name a sign-in, key or
-    credential.
+    local tool server, Keeplane's own knowledge server, and nothing else. With
+    ``tools`` (``{"repo": ..., "results": ...}``, ADR 034), that one server also
+    reads the repo's working tree and the tool-result cache, with or without a
+    knowledge base. No key anywhere may name a sign-in, key or credential.
     """
     if not relay_address(relay):
         raise ValueError("The gateway provider may only use Keeplane's loopback relay.")
-    if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if knowledge and not note_only else set()):
+    served = knowledge if knowledge and not note_only else None
+    if tools is not None and set(tools) != {"repo", "results"}:
+        raise ValueError("Runtime settings may only add Keeplane's own tool server.")
+    if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if served or tools else set()):
         raise ValueError("Runtime settings have a missing or unreviewed key.")
-    if knowledge and not note_only:
+    if served or tools:
         mcp = config["mcp"]
         servers = mcp.get("servers") if isinstance(mcp, dict) else None
         if (
@@ -235,12 +240,16 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
             or set(mcp) != {"servers"}
             or not isinstance(servers, dict)
             or list(servers) != [knowledge_access.SERVER]
-            or not knowledge_access.entry_is_reviewed(servers[knowledge_access.SERVER], knowledge, index)
+            or not knowledge_access.entry_is_reviewed(
+                servers[knowledge_access.SERVER], served, index if served else None, **(tools or {}))
         ):
             raise ValueError("Runtime settings may only add Keeplane's knowledge server.")
-        knowledge_access.check_path(knowledge)
-        if index is not None:
-            knowledge_access.check_path(index, "index path")
+        if served:
+            knowledge_access.check_path(served)
+            if index is not None:
+                knowledge_access.check_path(index, "index path")
+        for name, folder in (tools or {}).items():
+            knowledge_access.check_path(folder, name + " path")
     providers = config["providers"]
     if not isinstance(providers, dict) or list(providers) != [PROVIDER]:
         raise ValueError("Runtime settings must name only the Keeplane gateway as a provider.")
@@ -309,8 +318,13 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, trimming=None, tools=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
+
+    ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
+    and ``tools`` (``{"repo": ..., "results": ...}``) has the tool server also offer
+    recall, read and search over the repo and the tool-result cache (ADR 034). With
+    neither, the settings are exactly what they were before.
 
     ``request_options`` are the model's request settings (Spec 004 ST26); when
     not given they are read from the CLI settings file's ``models`` section.
@@ -366,7 +380,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     with managed(state_dir, binding, session) as state, \
             tempfile.TemporaryDirectory(prefix="keeplane-cli-") as temporary, \
             usage_relay.Relay(gateway, timeout, grant=grant, token=token,
-                              prompt_cache=prompt_cache is True) as relay:
+                              prompt_cache=prompt_cache is True,
+                              **({} if trimming is None else {"trimming": trimming})) as relay:
         profile = Path(temporary)
         environment = {
             name: value
@@ -407,14 +422,18 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             config["providers"][PROVIDER]["headers"] = {
                 "X-Keeplane-Project-ID": account_context["project_id"],
             }
-        if knowledge is not None:
+        if knowledge is not None or tools is not None:
             # No index folder (no Git here): the note only, with no question tools.
-            if index is not None:
+            served = knowledge if knowledge is not None and index is not None else None
+            if served is not None or tools is not None:
                 config["mcp"] = {"servers": {
-                    knowledge_access.SERVER: knowledge_access.server_entry(knowledge, index)}}
+                    knowledge_access.SERVER: knowledge_access.server_entry(
+                        served, index if served is not None else None, **(tools or {}))}}
+        if knowledge is not None:
             # The note rides with the instruction plugin: context text only.
             instruction_snapshot = instruction_snapshot or {"directory": directory, "sources": []}
-            instruction_snapshot["sources"].insert(0, knowledge_access.note_source(knowledge, index is not None))
+            instruction_snapshot["sources"].insert(0, knowledge_access.note_source(
+                knowledge, index is not None, cached=tools is not None and index is not None))
         instruction_plugin = None
         if instruction_snapshot:
             instruction_plugin = str(Path(__file__).with_name("instruction_plugin").resolve())
@@ -424,7 +443,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             })
         check_settings(config, relay.url, instruction_plugin,
                        **({} if knowledge is None else {"knowledge": knowledge, "index": index,
-                                          "note_only": index is None}))
+                                          "note_only": index is None}),
+                       **({} if tools is None else {"tools": tools}))
         configuration = json.dumps(config, ensure_ascii=False)
         if len(configuration.encode("utf-8")) > 120 * 1024:
             raise ValueError("Serialized runtime configuration exceeds 120 KiB; choose smaller instruction files.")
