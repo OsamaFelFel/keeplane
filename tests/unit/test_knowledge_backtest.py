@@ -1052,6 +1052,16 @@ class UsageTests(unittest.TestCase):
         )
         self.assertEqual(kb.parse_usage(usage_answer([])), {})
 
+    def test_the_usage_of_a_timed_out_turn_counts_towards_the_limit(self):
+        # Task 013-22: the answer now holds the turn's tokens and its mark; the
+        # reading before and after the case includes them in the case's cost.
+        before = kb.parse_usage(usage_answer([("m", month(1000, 50))]))
+        after = kb.parse_usage(
+            usage_answer([("m", month(3000, 150, timed_out_turns=1))])
+        )
+        delta = kb.usage_delta(before, after)
+        self.assertEqual((delta["m"].input, delta["m"].output), (2000, 100))
+
     def test_an_older_cli_has_no_kinds_and_a_wrong_sum_has_none_either(self):
         old = month(1000, 50)
         for name in (

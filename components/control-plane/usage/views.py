@@ -83,6 +83,7 @@ def read(request):
                 request.user.pk,
                 zone,
                 kinds=request.headers.get(totals.KINDS_HEADER) == "1",
+                timeouts=request.headers.get(totals.TIMEOUTS_HEADER) == "1",
             )
     except STORAGE:
         return storage_unavailable()

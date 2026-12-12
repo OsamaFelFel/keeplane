@@ -178,6 +178,7 @@ def test_du_s5_no_prompt_or_path_is_stored(app):
         "requests",
         "requests_without_usage",
         "requests_without_kinds",
+        "timed_out_turns",
     }
 
 
