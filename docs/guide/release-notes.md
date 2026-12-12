@@ -46,6 +46,68 @@ are published together from one commit.
   back with `helm rollback`, before a release is published. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
+## 0.1.2
+
+A patch release on the 0.1 line. Settings and chart values are kept: none was
+removed or renamed, and the chart is unchanged. Upgrade from 0.1.1 with
+`helm upgrade`; the server applies three small database additions (a column on
+data classes and two on the usage totals) when it starts.
+
+**Caching and context cost.** `keeplane code` now has several ways to lower the
+cost of a long task, each with a switch (see
+[caching switches](cli-caching.md)):
+
+- **Prompt layout and provider adapters.** The prompt is laid out so that the
+  start of each request stays the same from step to step, and each model provider
+  gets its own adapter. Cache markers are added only for providers that use them,
+  and a provider that reports no cache is counted as "not reported" instead of as
+  a miss.
+- **Trimming old tool output, by provider.** The older tool results are replaced
+  by a short line, and `keeplane_recall` brings one back; the full text is kept on
+  your computer. When a provider cache is in use (an Anthropic model with prompt
+  caching on, or an OpenAI model), trimming waits until a request nears the
+  model's limit, so the cache is not written again. For any other model it starts
+  when older tool output passes 24,000 characters, as before the provider rule.
+- **Tool-result cache.** Reads and searches are kept by commit, so a repeat on
+  the same code is not run again.
+- **Stored answers for CI.** In the `ci` use case, an admin can allow a CI job to
+  keep each successful answer in its own folder and replay it for an exact repeat
+  on the same code. Off by default, and off for any data class that does not allow
+  it.
+- **Use cases and project settings.** `keeplane code --use-case coding|ci`, a
+  strictly checked `.keeplane/caching.json`, and `keeplane caching show`, which
+  prints each switch and the level that set it. A level can narrow what is
+  allowed, never widen it.
+- **Savings report.** `keeplane usage` shows, by provider and model, what each
+  layer saved, and `--json` has the same as `savings`. Costs that cannot be worked
+  out show as "not priced" or "not recorded", never as a guess.
+- **Knowledge backtest.** The [backtest](knowledge-backtest.md) can switch
+  trimming and the result cache on or off. A compare totals only the cases both
+  runs have and lists the others, and a run can take a named list of cases
+  instead of all of them.
+
+**Extension points.** A Python package installed beside Keeplane can add a store
+of tool results (`keeplane.result_stores`), apps for the server under
+`/api/ext/` (`keeplane.server_apps`) and settings layers
+(`keeplane.settings_layers`). A question tool can name the sources of its answer.
+In a `keeplane code` turn, a result store gets the turn's server address and a
+token that is good only for that turn; the sign-in itself is never handed to it.
+Installed settings layers are applied to the organisation level of the caching
+settings. With nothing installed, nothing changes. See
+[server extensions](server-extensions.md) and the
+[coding guide](cli-coding.md).
+
+**Command line.** `keeplane code --trim` and `--no-trim` choose trimming:
+`--no-trim` (or `KEEPLANE_TRIM=0`) turns off trimming and the tool-result cache,
+and `--trim` turns trimming on where a project or the organisation had turned it
+off. `--no-result-cache` keeps no answers of read, search and question tools for
+one task and leaves trimming and recall as they are. `--stored-answers` and
+`--no-stored-answers` control stored answers in CI.
+
+**Changed defaults.** Trimming is on by default and now follows the provider, as
+above; before, a long task sent all its old tool output. Use `--no-trim` to get
+the earlier requests.
+
 ## 0.1.1
 
 A patch release on the 0.1 line. Settings and chart values are unchanged.
