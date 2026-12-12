@@ -105,18 +105,24 @@ them once for each use case. A layer can only narrow:
 
 An installed extension is trusted code, and Keeplane cannot stop it. A call that
 runs past its time limit is given up on, but its thread keeps running until the
-call returns, if it ever does. So that a stuck extension cannot pile up threads,
-Keeplane does not start a second call beside it. This is how often it can happen:
+call returns, if it ever does. Keeplane tries to avoid starting a second call beside
+a stuck one, but cannot always do so (see the settings layer below). This is how often
+it can happen:
 
 - **A result store** (in the CLI, see [the coding guide](cli-coding.md#adding-a-result-store-from-an-installed-package))
   has 2 seconds for each call. After one call times out, the store is not asked
   again, for reads or writes, for the rest of that process (one `keeplane code`
   turn or one tool server). The next process asks it again. A call that fails
-  without a timeout is a miss for that call only.
+  without a timeout is a miss for that call only. If loading the store (its entry
+  point, or its factory) raises, the store is off for the rest of the process, with
+  one warning.
 - **A settings layer** has 2 seconds for one call, shared by all layers. A layer
-  that timed out has its call still running, and is not started again until that
-  call returns; a call that never returns means the layer is never called again
-  in that server process. Meanwhile its last good answer for the project and use
+  that timed out has its call still running, and a later call past its time is not
+  started while that thread is alive, so a call that never returns usually means the
+  layer is not called again in that server process. This is not a guarantee: the
+  server remembers only the latest call of a layer, so under concurrent requests it
+  can forget a stuck thread and call the layer again. Stuck threads can then pile up
+  under load. Meanwhile its last good answer for the project and use
   case is applied, or, with none, every ceiling is turned off. Restarting the
   server clears it. A layer whose call finished late is called again on the next
   request.

@@ -131,7 +131,10 @@ Known limits:
 - A layer that was on and did nothing is a recorded 0, not "not recorded". When
   trimming is on and nothing was trimmed, the report says 0 used and 0 saved. The
   tool server's counts are recorded the same way whenever it ran. Stored answers
-  count 0 hits when they were on and nothing repeated.
+  count 0 hits when they were on and nothing repeated. This holds only for a turn
+  that finished: a turn that timed out or was interrupted sends its model-call
+  counts but none of these zeros and no tool-server counts, so those layers show
+  **not recorded** for it.
 - Trimming is counted on each request that carried a trimmed result, so a long turn
   counts the same trimmed output once per step, as ADR 034 says; it is an estimate
   of tokens, not of what the provider billed.
@@ -236,11 +239,11 @@ never the recalled output.
 To turn everything here off, run `keeplane code --no-trim` or set `KEEPLANE_TRIM=0`.
 Then the requests are exactly as they were and the extra tools are not offered.
 `--trim` is still accepted and changes nothing the default does not already do (it
-turns trimming on for one run where a project's `use_cases` choice had turned it off,
-and does not override a level that does not allow it; see
-[the caching switches](cli-caching.md#trimming-for-one-run)). With
-the tool-result cache off and trimming allowed, the tool server offers only
-`keeplane_recall`. The relay
+turns trimming on for one run where the project file or the organisation had chosen
+it off, and does not override a level that does not allow it; see
+[the caching switches](cli-caching.md#trimming-for-one-run)). The tool server
+starts when trimming is on or the tool-result cache is on; with the cache off and
+trimming on, it offers only `keeplane_recall`. The relay
 counts the trimmed characters and results of each model's requests (and the
 tool server counts recalls, kept-answer hits and misses) locally for the turn.
 

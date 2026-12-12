@@ -48,7 +48,8 @@ allows. It overrides the project file's `use_cases` choice (for example the
 `"trimming": false` above), but not `"allow": {"trimming": false}` in the project
 file or the organisation: a level that does not allow trimming still
 wins, and the CLI says so on standard error. An explicit `--trim` also wins over
-`KEEPLANE_TRIM=0`. `--no-trim` is the opposite: it turns trimming and the
+`KEEPLANE_TRIM=0`. It also overrides the organisation's own off choice, as it does the
+project file's; only a level's `allow` ceiling stops it. `--no-trim` is the opposite: it turns trimming and the
 tool-result cache off for the run, and cannot be used with `--trim`.
 
 ## Provider kinds
@@ -62,7 +63,7 @@ means `other`.
 | `anthropic` | an Anthropic model | cache markers, when provider caching is on for the turn | cache read and cache write | cache mode with caching on, trim mode with it off |
 | `openai` | an OpenAI model | nothing; the provider caches long prompts on its own | the cached input in the answer | cache mode |
 | `openai_compatible` | a custom or self-hosted model on an OpenAI-compatible route | the `x-keeplane-session` header: 32 hex characters of a hash of a random id for the turn, with no user data | the cached input, when the answer has it | trim mode |
-| `other` | any other provider | nothing | all input counted as new | trim mode |
+| `other` | any other provider | nothing | the same cache fields are read as for the other kinds; an answer with none counts all its input as new | trim mode |
 
 The trimming mode is chosen at the start of the turn and does not change within it.
 In **cache mode** old tool output is left as it is, so the provider's cache stays
@@ -73,14 +74,16 @@ be trimmed. The window comes from the model catalog through the server, and is
 128,000 tokens when the server does not say (an older server, or no window in the
 catalog). In **trim mode** the numbers of [the project file](#the-project-file) apply:
 trimming starts above 24,000 characters of older output and moves in steps of 8. An
-older server that does not say the kind gives trim mode, unless cache markers are in
-use.
+older server that does not say the kind gives the kind `other`, so trim mode.
 
 Provider caching "on" means: every level and the data class allow it, the server
 says the model takes cache markers, and so the relay adds them. It only does for
 `anthropic`. For the other kinds the switch changes nothing in the request.
 
-Usage is read from the fields the answer carries, whatever the kind. A request
+Usage is read from the fields the answer carries, whatever the kind: every cache
+spelling is tried for every kind, so a provider that changes its spelling still
+counts. The kind decides only what the relay adds to a request and the trimming mode.
+A request
 whose answer has token counts but no cache field is counted as *cache not
 reported*, and all its input is counted as new input (see
 [`keeplane usage`](cli-usage.md#as-json)). A provider that does no caching at all
