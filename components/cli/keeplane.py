@@ -177,6 +177,12 @@ def knowledge_command(args):
 def lazy_knowledge(args):
     """`serve` and `backtest` live in their own modules, loaded only when used."""
     name = "knowledge_" + args.knowledge_action
+    if args.knowledge_action == "serve" and not (
+        (args.knowledge and args.index) or args.repo or args.results
+    ):
+        print("keeplane knowledge serve: error: give --knowledge and --index, or --repo "
+              "or --results", file=sys.stderr)
+        raise SystemExit(2)
     try:
         if __package__:
             module = importlib.import_module("." + name, __package__)
@@ -276,6 +282,8 @@ def main():
                         help="CI only: replay stored answers for exact repeats "
                              "(needs KEEPLANE_ANSWER_STORE)")
     stored.add_argument("--no-stored-answers", dest="stored_answers", action="store_false")
+    code.add_argument("--no-trim", action="store_true", help=(
+        "Don't trim old tool output or keep tool results (also KEEPLANE_TRIM=0)"))
     code.add_argument("--state-dir", type=Path)
     code.add_argument("--session")
     code.add_argument("prompt")
@@ -327,10 +335,14 @@ def main():
     interfaces.add_argument("--directory", type=Path, default=Path.cwd())
     serve = knowledge_commands.add_parser(
         "serve", help="Answer the model's five questions from the index (read-only)")
-    serve.add_argument("--knowledge", type=Path, metavar="PATH", required=True,
-                       help="The reviewed knowledge folder")
-    serve.add_argument("--index", type=Path, metavar="PATH", required=True,
+    serve.add_argument("--knowledge", type=Path, metavar="PATH",
+                       help="The reviewed knowledge folder (with --index)")
+    serve.add_argument("--index", type=Path, metavar="PATH",
                        help="The index folder")
+    serve.add_argument("--repo", type=Path, metavar="PATH",
+                       help="The repo's working tree: also offer read and search")
+    serve.add_argument("--results", type=Path, metavar="PATH",
+                       help="The tool-result cache folder: also offer recall, and keep answers")
     backtest = knowledge_commands.add_parser(
         "backtest", help="Score the knowledge base against past changes",
         description="Run the backtest. Its options are the backtest module's own.")
@@ -479,6 +491,7 @@ def main():
                         use_case=args.use_case, stored_answers=args.stored_answers,
                         notify=lambda message: print(message, file=sys.stderr),
                         **coding_knowledge(args),
+                        **({"trim": False} if args.no_trim else {}),
                     )
 
             try:

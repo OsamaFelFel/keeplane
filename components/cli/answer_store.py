@@ -14,23 +14,25 @@ streamed, and the usage it first cost). Folders are mode 0700 and files 0600,
 written whole and then renamed; an entry lasts 30 days from when it was
 stored. Nothing here is sent anywhere.
 
-``change_digest`` is this module's own small version of the working-tree
-digest of ADR 034 section 5.
+The commit and the working-tree digest are those of ``repo_files`` (ADR 034
+section 5), shared with the tool-result cache.
 """
 
 import hashlib
 import json
 import os
 import re
-import subprocess
 import time
 from pathlib import Path
+
+if __package__:
+    from . import repo_files
+else:
+    import repo_files
 
 ENVIRONMENT = "KEEPLANE_ANSWER_STORE"
 MAX_AGE = 30 * 24 * 3600
 MAX_ENTRY = 16 * 1024 * 1024
-MAX_CHANGED = 2000
-MAX_HASHED = 64 * 1024 * 1024
 KEY = re.compile(r"[0-9a-f]{64}")
 NOT_CI = "Stored answers are for the CI use case only."
 NO_FOLDER = (
@@ -46,97 +48,6 @@ BAD_FOLDER = (
 
 class StoreError(ValueError):
     pass
-
-
-def git(repo, *arguments, timeout=30):
-    """Git's output for ``arguments`` in ``repo``, or None when it fails."""
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")
-    }
-    environment.update(
-        HOME=os.devnull,
-        GIT_CONFIG_GLOBAL=os.devnull,
-        GIT_CONFIG_NOSYSTEM="1",
-        GIT_TERMINAL_PROMPT="0",
-        GIT_OPTIONAL_LOCKS="0",
-    )
-    try:
-        done = subprocess.run(
-            ["git", "-c", "core.fsmonitor=false", "-C", str(repo), *arguments],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            env=environment,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
-def head(repo):
-    """The HEAD commit, or None when Git can't say."""
-    out = git(repo, "rev-parse", "--verify", "HEAD")
-    found = out.decode("utf-8", "replace").strip() if out else None
-    return found if found and re.fullmatch(r"[0-9a-f]{40,64}", found) else None
-
-
-def file_hash(repo, name):
-    """SHA-256 of a changed file's content ("link:..." for a link, "missing")."""
-    path = os.path.join(str(repo), name)
-    try:
-        if os.path.islink(path):
-            return "link:" + hashlib.sha256(os.readlink(path).encode("utf-8", "surrogateescape")).hexdigest()
-        if os.path.isdir(path):
-            return "directory"
-        digest = hashlib.sha256()
-        size = 0
-        with open(path, "rb") as handle:
-            while True:
-                chunk = handle.read(1024 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > MAX_HASHED:
-                    return None
-                digest.update(chunk)
-        return digest.hexdigest()
-    except FileNotFoundError:
-        return "missing"
-    except OSError:
-        return None
-
-
-def change_digest(repo):
-    """Digest of the working tree's changes, or None when it can't be worked out.
-
-    ``git status --porcelain`` and the content hash of each changed file. None
-    (Git fails, too many changes, a changed file can't be read) means nothing
-    is stored or replayed, since a key would not follow the edits.
-    """
-    status = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-    if status is None:
-        return None
-    names, skip = [], False
-    for entry in status.split(b"\0"):
-        if skip:
-            skip = False  # the origin path of a rename or copy
-            continue
-        if len(entry) > 3:
-            names.append(entry[3:].decode("utf-8", "surrogateescape"))
-            skip = entry[:1] in (b"R", b"C")
-    if len(names) > MAX_CHANGED:
-        return None
-    digest = hashlib.sha256(status)
-    for name in sorted(names):
-        found = file_hash(repo, name)
-        if found is None:
-            return None
-        digest.update(b"\0" + name.encode("utf-8", "surrogateescape") + b"\0")
-        digest.update(found.encode("ascii"))
-    return digest.hexdigest()
 
 
 def request_key(project_id, commit, digest, model, route, body):
@@ -185,8 +96,8 @@ class Store:
 
     def key_for(self, model, route, body):
         """The key for a request now, or None when the tree can't be told apart."""
-        commit = head(self.repo)
-        digest = change_digest(self.repo) if commit else None
+        commit = repo_files.head(self.repo)
+        digest = repo_files.change_digest(self.repo) if commit else None
         if commit is None or digest is None or model is None:
             return None
         return request_key(self.project_id, commit, digest, model, route, body)

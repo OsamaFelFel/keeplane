@@ -112,3 +112,12 @@ def report_file(request):
     from tests.support.reporting import report_path
 
     return report_path(request.node.name + "-" + uuid.uuid4().hex[:8] + ".json")
+
+
+@pytest.fixture(autouse=True)
+def _keeplane_result_cache_in_tmp(tmp_path_factory, monkeypatch):
+    """`keeplane code` keeps tool results on disk (ADR 034): never in a real home folder."""
+    if "KEEPLANE_RESULT_CACHE" not in os.environ:
+        monkeypatch.setenv(
+            "KEEPLANE_RESULT_CACHE", str(tmp_path_factory.mktemp("results") / "cache")
+        )

@@ -9,8 +9,11 @@ The relay listens on 127.0.0.1 only, on a port the system picks. It sends each
 request on to the gateway as it came, with the runtime's own headers, and
 nothing added but the turn's grant in place of the runtime's own one-turn
 token (the runtime never holds the grant) and, when the server allowed it for
-the project, the prompt-cache breakpoints of `with_breakpoints` (D108) and, for
-a self-hosted OpenAI-compatible model only, the session header of ADR 034. It only
+the project, the prompt-cache breakpoints of `with_breakpoints` (D108), for
+a self-hosted OpenAI-compatible model only, the session header of ADR 034 and,
+when asked to, old tool output replaced by a reference line (``result_trim``,
+ADR 034; the trimmed text goes to the developer's tool-result cache, nowhere
+else). It only
 asks for an uncompressed answer, so it can read it. It passes each answer back
 as it arrives, streamed or not, and reads the ``usage`` object from it. It
 keeps nothing else: no prompt, answer or header.
@@ -81,6 +84,8 @@ COUNTS = (
 # Added to a model's row by ``Relay.usage`` once an answer was replayed: the
 # replays, and the usage those answers first cost (no new tokens are counted).
 STORED_COUNTS = ("stored_answer_hits", "saved_input_tokens", "saved_output_tokens")
+# Added to a model's row by ``Relay.usage`` once a request of the turn was trimmed.
+TRIM_COUNTS = ("trimmed_chars", "trimmed_results")
 GATEWAY_UNREACHABLE = (
     b'{"error":{"message":"Keeplane could not reach the gateway.",'
     b'"type":"keeplane_relay"}}'
@@ -328,6 +333,7 @@ class Relay:
         provider_kind=None,
         turn_id=None,
         answers=None,
+        trimming=None,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -358,6 +364,9 @@ class Relay:
         # An ``answer_store.Store`` for a CI turn with stored answers on, or None.
         self.answers = answers
         self.stored = {}  # model -> STORED_COUNTS
+        # A ``result_trim.Settings`` (ADR 034 section 4), or None for no trimming.
+        self.trimming = trimming
+        self.trims = {}  # model -> trimmed_chars, trimmed_results
         url = urlsplit(gateway)
         if (
             url.scheme not in ("http", "https")
@@ -422,9 +431,19 @@ class Relay:
     def usage(self):
         with self.lock:
             rows = {model: dict(row) for model, row in self.counts.items()}
+            # Only a turn that trimmed has the two trimming counts (ADR 034 section 4).
+            for model, trimmed in self.trims.items():
+                if model in rows:
+                    rows[model].update(trimmed)
             for model, extra in self.stored.items():
                 rows.setdefault(model, dict.fromkeys(COUNTS, 0)).update(extra)
             return rows
+
+    def record_trim(self, model, characters, results):
+        with self.lock:
+            row = self.trims.setdefault(model, dict.fromkeys(TRIM_COUNTS, 0))
+            row["trimmed_chars"] += characters
+            row["trimmed_results"] += results
 
     def record_stored(self, model, meta):
         """A replayed answer: no request, no new tokens; what it first cost is saved."""
@@ -495,8 +514,23 @@ class Relay:
                 model = None
         if not isinstance(model, str) or not 0 < len(model) <= 256:
             model = None
+        # Trimming and breakpoints are optimisations: whatever goes wrong in one,
+        # the runtime's request goes on as it was.
+        trimmed_to = None
+        if self.trimming is not None and client.command == "POST":
+            try:
+                done = self.trimming.apply(path, body)
+            except Exception:  # noqa: BLE001
+                done = None
+            if done is not None:
+                body, trimmed_to = done.body, done.last
+                if model is not None and done.results:
+                    self.record_trim(model, done.characters, done.results)
         if self.prompt_cache and client.command == "POST":
-            body = with_breakpoints(path, body)
+            try:
+                body = with_breakpoints(path, body, trimmed_to)
+            except Exception:  # noqa: BLE001
+                pass
         key = None
         if self.answers is not None and client.command == "POST" and body and model:
             # ADR 034 section 6: the request as it is sent to the gateway.
@@ -634,7 +668,7 @@ BREAKPOINTS = 3
 BREAKPOINT = {"mode": "explicit"}
 
 
-def with_breakpoints(path, body):
+def with_breakpoints(path, body, trimmed_to=None):
     """The chat-completions request with explicit prompt-cache breakpoints.
 
     Up to three, each on a message's last non-blank text part (text content
@@ -642,7 +676,10 @@ def with_breakpoints(path, body):
     marked): the last system message, the last message, and the last user or
     assistant message holding text before it. In a tool loop the last message
     is a tool result, so the third marker stays on the conversation's text and
-    the cached prefix keeps growing. The gateway turns them into the
+    the cached prefix keeps growing. When trimming happened (``trimmed_to`` is
+    the index in ``messages`` of the last trimmed tool result, ADR 034 section 4)
+    the order is the last system message, that result, then the last message, so
+    the trimmed start is cached once for each move of the trimmed region. The gateway turns them into the
     provider's cache markers. Every message with text content becomes a
     one-part list, marked or not, so that it looks the same in every step.
     Anything that isn't a JSON chat-completions request, one that already
@@ -662,15 +699,23 @@ def with_breakpoints(path, body):
     if not isinstance(messages, list) or "prompt_cache_breakpoint" in json.dumps(data):
         return body
     rows = [row for row in messages if isinstance(row, dict)]
-    wanted = [
-        [row for row in rows if row.get("role") == "system"][-1:],
-        rows[-1:],
-        [
-            row
-            for row in rows[:-1]
-            if row.get("role") in ("user", "assistant") and text(row)
-        ][-1:],
-    ]
+    system = [row for row in rows if row.get("role") == "system"][-1:]
+    if (
+        type(trimmed_to) is int
+        and 0 <= trimmed_to < len(messages)
+        and isinstance(messages[trimmed_to], dict)
+    ):
+        wanted = [system, [messages[trimmed_to]], rows[-1:]]
+    else:
+        wanted = [
+            system,
+            rows[-1:],
+            [
+                row
+                for row in rows[:-1]
+                if row.get("role") in ("user", "assistant") and text(row)
+            ][-1:],
+        ]
     marked = []
     for group in wanted:
         for message in group:
@@ -690,7 +735,10 @@ def with_breakpoints(path, body):
         content = message.get("content")
         if isinstance(content, str) and content.strip():
             message["content"] = [{"type": "text", "text": content}]
-    return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    try:
+        return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate in the text: keep it as an escape
+        return json.dumps(data, separators=(",", ":")).encode("ascii")
 
 
 def text(message):

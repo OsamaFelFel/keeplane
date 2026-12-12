@@ -39,7 +39,7 @@ def server_says(connected, ceilings=CEILINGS, organisation=None):
 
 
 def write_project(directory, data):
-    (directory / ".keeplane").mkdir()
+    (directory / ".keeplane").mkdir(exist_ok=True)
     (directory / ".keeplane" / "caching.json").write_text(json.dumps(data))
 
 
@@ -167,3 +167,24 @@ def test_caching_show_with_an_expired_sign_in_says_so(connected, monkeypatch, tm
     assert command(monkeypatch, connected, "caching", "show", "--project", str(uuid.uuid4()),
                    "--directory", str(tmp_path)) == 1
     assert "sign-in has expired" in capsys.readouterr().err
+
+
+def test_the_trimming_switch_and_numbers_reach_the_relay(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path
+):
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    trimming = adapter[0].get("trimming")
+    assert trimming is not None and (trimming.keep, trimming.threshold, trimming.batch) == (6, 24000, 8)
+    adapter.clear()
+    write_project(tmp_path, {"version": 1, "trimming": {"keep": 10, "characters": 50000, "batch": 16}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    trimming = adapter[0]["trimming"]
+    assert (trimming.keep, trimming.threshold, trimming.batch) == (10, 50000, 16)
+    adapter.clear()
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": False}}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0].get("trimming") is None and adapter[0].get("tools") is not None
+    adapter.clear()
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": False, "tool_result_cache": False}}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0].get("trimming") is None and adapter[0].get("tools") is None

@@ -204,14 +204,14 @@ def test_sa_12_a_linked_folder_is_refused(tmp_path, repo):
 
 
 def test_sa_13_the_change_digest_follows_edits(repo):
-    first = answer_store.change_digest(repo)
-    assert first == answer_store.change_digest(repo)
+    first = answer_store.repo_files.change_digest(repo)
+    assert first == answer_store.repo_files.change_digest(repo)
     (repo / "a.txt").write_text("changed\n")
-    changed = answer_store.change_digest(repo)
+    changed = answer_store.repo_files.change_digest(repo)
     assert changed != first
     (repo / "a.txt").write_text("one\n")
-    assert answer_store.change_digest(repo) == first
-    assert answer_store.change_digest(repo / "missing") is None
+    assert answer_store.repo_files.change_digest(repo) == first
+    assert answer_store.repo_files.change_digest(repo / "missing") is None
 
 
 # --- `keeplane code` ----------------------------------------------------------------

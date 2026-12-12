@@ -1,6 +1,7 @@
 """Run a local coding turn with the signed-in account in the current repo's project."""
 
 import json
+import os
 import shutil
 import socket
 from pathlib import Path
@@ -17,6 +18,8 @@ if __package__:
         opencode_adapter,
         project_identity,
         provider_keys,
+        result_cache,
+        result_trim,
         settings_file,
         substitution,
         usage,
@@ -48,6 +51,8 @@ else:
     import opencode_adapter
     import project_identity
     import provider_keys
+    import result_cache
+    import result_trim
     import settings_file
     import substitution
     import usage
@@ -702,11 +707,41 @@ def turn_notes(base, index_path, prompt, notify):
     return text
 
 
+def trimming_setup(directory, project_id, trim, notify):
+    """``(Settings, tools)`` for trimming and the tool-result cache, or ``(None, None)``.
+
+    ADR 034 sections 4 and 5. On unless turned off (``trim`` False, or
+    ``KEEPLANE_TRIM=0``). Trimming and the tool server that gives the trimmed
+    output back go together: if the cache can't be made, or a path would be
+    expanded by the runtime, neither is used and the turn is as it was.
+    """
+    if trim is False or (trim is None and os.environ.get("KEEPLANE_TRIM") == "0"):
+        return None, None
+    folder = result_cache.folder_for(project_id)
+    try:
+        for name, path in (("repo path", directory), ("result cache path", folder)):
+            # As given and as resolved: the runtime expands either spelling.
+            knowledge_access.check_path(str(path), name)
+            knowledge_access.check_path(os.path.realpath(str(path)), name)
+        cache = result_cache.Cache(folder)
+    except (substitution.Refused, OSError):
+        if notify:
+            notify("Keeplane couldn't use its tool-result cache here, so old tool output "
+                   "is not trimmed in this task. The task runs anyway.")
+        return None, None
+    result_cache.clear_stats(folder)
+    return (result_trim.Settings(cache, str(directory)),
+            {"repo": str(directory), "results": str(folder)})
+
+
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
-        notify=None, knowledge=None, index=None, use_case="coding",
+        notify=None, knowledge=None, index=None, trim=None, use_case="coding",
         stored_answers=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
+
+    Old tool output is trimmed and tool results are kept by commit (ADR 034) unless
+    ``trim`` is False or ``KEEPLANE_TRIM=0``.
 
     The project comes from the repo, the gateway from the profile, the model
     from the developer's `keeplane use` switch or the server's task-model
@@ -819,6 +854,18 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 start_outage(error, gateway, actor is not None)) from None
         if index_path is not None:
             knowledge_turn_record.clear(index_path)
+        # ADR 034 section 7: the switches and numbers of the levels above.
+        trimming, tools = trimming_setup(
+            directory, project_id,
+            False if not (settings.on("trimming") or settings.on("tool_result_cache"))
+            else trim, report)
+        if trimming is not None:
+            if settings.on("trimming"):
+                trimming.keep = settings.trimming["keep"]
+                trimming.threshold = settings.trimming["characters"]
+                trimming.batch = settings.trimming["batch"]
+            else:
+                trimming = None  # the tool-result cache stays on
         try:
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
@@ -829,6 +876,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                  "project_id": project_id},
                 **({} if answers is None else {"answers": answers}),
                 **({} if base is None else {"knowledge": base, "index": index_path}),
+                **({} if tools is None else {"trimming": trimming, "tools": tools}),
             )
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
@@ -856,6 +904,11 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             if str(error).startswith("This prototype requires OpenCode V2"):
                 raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
             raise
+        if tools is not None:
+            # Recalls and cache hits and misses of the turn's tool server. Kept local
+            # for now: task 015-08 sends them, with the relay's trimmed counts, to the
+            # server for the savings report.
+            result.tool_stats = result_cache.read_stats(tools["results"])
         # ADR 032: what installed packages add after the turn, whatever its outcome.
         notes = turn_notes(base, index_path, prompt, notify)
         # ST11: a 401 or 403 on the developer's own key has the server recheck it
