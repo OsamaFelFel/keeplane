@@ -71,7 +71,11 @@ change it; the change is recorded in Audit like other class changes.
   the project's class allows caching, and adds them only if both are yes. Only
   models served by the Anthropic provider get markers: other providers would be
   sent the extra fields unchanged, and a strict OpenAI-compatible server may
-  refuse them. An unknown model gets none.
+  refuse them. An unknown model gets none, and so does a model on an older
+  server that doesn't say which provider serves it. Other providers are read
+  for the cache they report: OpenAI's own caching shows as cache read, and a
+  provider that reports no cache is counted as **not reported** in
+  [`keeplane usage --json`](cli-usage.md#as-json).
 - Keeplane's check refuses a request that carries markers for a class with
   caching off, whatever sent it. The check is deliberately strict: it reads the
   request text, and refuses any request whose body contains the marker's name

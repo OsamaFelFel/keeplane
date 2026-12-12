@@ -32,6 +32,7 @@ NO_COUNTS = {
     "requests": 0,
     "requests_without_usage": 0,
     "requests_without_kinds": 0,
+    "requests_cache_unreported": 0,
 }
 USAGE = {
     "prompt_tokens": 10,
@@ -181,7 +182,11 @@ def call(
     [
         ("stream", {"input_tokens": 10, "cache_read_tokens": 4, "output_tokens": 5}),
         ("whole", {"input_tokens": 10, "cache_read_tokens": 4, "output_tokens": 5}),
-        ("stream-running", {"input_tokens": 10, "output_tokens": 5}),
+        # ADR 034: usage with no cache field is counted as not reported.
+        (
+            "stream-running",
+            {"input_tokens": 10, "output_tokens": 5, "requests_cache_unreported": 1},
+        ),
     ],
 )
 def test_use_01_relay_counts_each_answer(gateway, mode, expected):
@@ -658,6 +663,7 @@ def test_use_11_report_after_a_turn(server):
             "requests": 3,
             "requests_without_usage": 1,
             "requests_without_kinds": 2,
+            "requests_cache_unreported": 0,
         },
         "large": dict(NO_COUNTS),
     }
@@ -676,6 +682,7 @@ def test_use_11_report_after_a_turn(server):
                 "requests": 3,
                 "requests_without_usage": 1,
                 "requests_without_kinds": 2,
+                "requests_cache_unreported": 0,
             },
         )
     ]
@@ -785,6 +792,7 @@ def test_use_11_keeplane_code_reports_and_keeps_the_turn(server, coding, capsys)
             "requests": 2,
             "requests_without_usage": 0,
             "requests_without_kinds": 0,
+            "requests_cache_unreported": 0,
         }
     ]
     server.report_status = 503
@@ -843,6 +851,7 @@ def one_report(coding, **extra):
         "requests": 2,
         "requests_without_usage": 0,
         "requests_without_kinds": 0,
+        "requests_cache_unreported": 0,
         **extra,
     }
 
@@ -1147,6 +1156,7 @@ def test_use_13_parts_larger_than_the_whole_are_counted_apart():
             "requests": 3,
             "requests_without_usage": 1,
             "requests_without_kinds": 1,
+            "requests_cache_unreported": 0,
         }
     }
     # input_tokens stays the sum of the three kinds.
@@ -1236,6 +1246,9 @@ def test_use_14_json_output(server, monkeypatch, capsys):
     for row in expected["models"]:
         for period in ("today", "this_month"):
             row[period]["timed_out_turns"] = 0  # task 013-22: none from this server
+            # ADR 034: an older answer has no count; null is "not recorded".
+            row[period]["requests_cache_unreported"] = None
+            row[period]["cache_read_not_priced"] = False
     assert json.loads(out) == expected
     assert list(json.loads(out)) == [
         "time_zone",

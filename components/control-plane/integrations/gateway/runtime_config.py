@@ -271,6 +271,7 @@ def overlay(
     send_messages=False,
     gateway_copy=None,
     prompt_cache_check=False,
+    session_routed=(),
 ):
     copy_field(gateway_copy)  # refuse a bad copy name before building anything
     if not isinstance(base, dict) or set(models) != set(targets) or not models:
@@ -406,6 +407,18 @@ def overlay(
             )
             outbound += f', "{header}": request.headers["{header}"]'
         outbound += "}"
+        if model_id in session_routed:
+            # A self-hosted server may route by session (ADR 034): carry the
+            # relay's header through. The expression is a map either way: one
+            # that read a missing header would fail, and a failed `replace`
+            # leaves every caller header in place.
+            header = "x-keeplane-session"
+            outbound = (
+                f'"{header}" in request.headers ? '
+                + outbound[:-1]
+                + f', "{header}": request.headers["{header}"]}} : '
+                + outbound
+            )
         policies.append(
             {
                 "name": {"name": "keeplane-strip-" + suffix, "namespace": ""},

@@ -309,7 +309,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``request_options`` are the model's request settings (Spec 004 ST26); when
@@ -366,7 +366,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     with managed(state_dir, binding, session) as state, \
             tempfile.TemporaryDirectory(prefix="keeplane-cli-") as temporary, \
             usage_relay.Relay(gateway, timeout, grant=grant, token=token,
-                              prompt_cache=prompt_cache is True) as relay:
+                              prompt_cache=prompt_cache is True,
+                              provider_kind=provider_kind) as relay:
         profile = Path(temporary)
         environment = {
             name: value
