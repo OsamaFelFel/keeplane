@@ -90,38 +90,43 @@ def test_sa_05_the_answer_needs_a_sign_in_and_a_project(installed):  # noqa: F81
     assert other.status_code == 403 and "ceilings" not in other.json()
 
 
-def test_sa_06_the_organisation_level_comes_from_an_installed_layer(installed):  # noqa: F811
+def test_sa_06_the_organisation_level_comes_from_an_installed_layer(installed, monkeypatch):  # noqa: F811
+    from common import settings_layers
     from model_registry import caching_settings
 
-    assert caching_settings.installed_layers() == ()
+    settings_layers.reset()
+    monkeypatch.setattr(settings_layers, "entry_points", lambda: [])
     assert caching_settings.organisation_settings(installed.project) is None
     asked = []
 
-    def first(context, use_case):
+    def layer(context, use_case):
         asked.append((context, use_case))
-        return {
-            "ceilings": {"stored_answers": False, "trimming": True, "speed": False},
-            "choices": {"knowledge_layers": False},
-        }
-
-    def second(context, use_case):
         if use_case == "ci":
-            return {"ceilings": {}, "choices": {"stored_answers": True}}
+            return {"choices": {"stored_answers": True, "trimming": False}}
         if use_case == "chat":
-            raise RuntimeError("a layer that fails changes nothing")
-        return {"ceilings": {"knowledge_layers": False}, "choices": {"knowledge_layers": True}}
+            raise RuntimeError("a layer that cannot answer fails closed")
+        return {"ceilings": {"knowledge_layers": False}, "choices": {"tool_result_cache": False}}
 
-    found = caching_settings.organisation_settings(installed.project, [first, second])
-    # Each layer is asked once per use case; ceilings only narrow (true is
-    # ignored), the last choice wins, unknown switches drop.
+    class Point:
+        name, value = "a", "a:layer"
+
+        def load(self):
+            return layer
+
+    settings_layers.reset()
+    monkeypatch.setattr(settings_layers, "entry_points", lambda: [Point()])
+    found = caching_settings.organisation_settings(installed.project)
     assert [row[1] for row in asked] == ["coding", "ci", "chat"]
     assert asked[0][0] == {"project_id": installed.project}
     assert found["use_cases"]["coding"] == {
-        "allow": {"stored_answers": False, "knowledge_layers": False},
-        "on": {"knowledge_layers": True},
+        "allow": {"knowledge_layers": False},
+        "on": {"tool_result_cache": False},
     }
-    assert found["use_cases"]["ci"]["on"] == {"knowledge_layers": False, "stored_answers": True}
-    assert caching_settings.organisation_settings(installed.project, [lambda c, u: None]) is None
+    assert found["use_cases"]["ci"] == {
+        "allow": {}, "on": {"stored_answers": True, "trimming": False}}
+    # No last good answer for chat: every ceiling is off, not skipped.
+    assert set(found["use_cases"]["chat"]["allow"]) == set(caching_settings.SWITCHES)
+    settings_layers.reset()
 
 
 SET_UP = {"coder"}

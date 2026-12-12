@@ -18,8 +18,9 @@ case is applied again if there is one, otherwise every ceiling is turned off (a
 layer is there to restrict, so one that cannot answer must not leave things
 open). The failure is logged, and the layer is asked again on the next call. All
 layers together have ``TIMEOUT`` seconds for one call; a layer still running when
-the time is up has failed, and while an earlier call of it is still running it is
-not started again. At most ``MAX_LAYERS`` layers are used, in the order of their
+the time is up has failed, and an earlier call of it that has run past its time is
+not started again. A route that asks for every use case in one answer gives them one
+shared time limit, and a layer that fails is not asked again for that answer. At most ``MAX_LAYERS`` layers are used, in the order of their
 entry-point names, each seeing what the one before left.
 
 ``apply`` is the function for the route that gives a project its caching
@@ -65,13 +66,19 @@ def failed_to_load(context, use_case):
 
 
 def load():
-    """The accepted layer functions with their names; never raises."""
+    """The accepted layer functions with their names; never raises.
+
+    When the entry points cannot be read it answers with one layer that always fails,
+    so every ceiling is turned off."""
     layers = []
     try:
         points = entry_points()
     except Exception as error:
         log.warning("settings layers could not be read (%s)", type(error).__name__)
-        return layers
+        # Which layers are installed is not known, so none can be trusted to be absent:
+        # fail closed, and look again next time.
+        _cache["unreadable"] = True
+        return [("entry points", failed_to_load)]
     for point in points:
         try:
             loaded = point.load()
@@ -95,9 +102,13 @@ def load():
 
 
 def installed():
-    if "layers" not in _cache:
-        _cache["layers"] = load()
-    return _cache["layers"]
+    if "layers" in _cache:
+        return _cache["layers"]
+    _cache.pop("unreadable", None)
+    layers = load()
+    if not _cache.pop("unreadable", False):
+        _cache["layers"] = layers
+    return layers
 
 
 def reset():
@@ -113,7 +124,9 @@ def call(name, function, context, use_case, deadline):
     """The layer's answer, or None after a warning."""
     running = _cache.setdefault("running", {})
     earlier = running.get(name)
-    if earlier is not None and earlier.is_alive():
+    # An earlier call that is still inside its own time is another request's healthy
+    # call; only one that has run past its time is stuck, and is not started again.
+    if earlier is not None and earlier[0].is_alive() and time.monotonic() >= earlier[1]:
         log.warning("settings layer %s failed (its earlier call is still running)", name)
         return None
     box = {}
@@ -125,7 +138,7 @@ def call(name, function, context, use_case, deadline):
             box["error"] = type(error).__name__
 
     thread = threading.Thread(target=work, daemon=True)
-    running[name] = thread
+    running[name] = (thread, deadline)
     thread.start()
     thread.join(max(deadline - time.monotonic(), 0))
     if thread.is_alive():
@@ -167,13 +180,22 @@ def narrow(current, answer):
     return {"ceilings": ceilings, "choices": choices}
 
 
-def apply(settings, context, use_case):
+def apply(settings, context, use_case, chosen=None, deadline=None, failed=None):
     """The settings after every installed layer, for one project and use case.
 
     ``settings`` is ``{"ceilings": {switch: bool}, "choices": {switch: bool}}``
     and is not changed; it holds every switch (a switch it lacks counts as not
     allowed and off once a layer is installed). The result never allows or turns
     on more than it was given.
+
+    ``chosen``, when given, is a dict that gets the choices the layers made
+    themselves (as against ones the switch had already), the last one winning,
+    so that a caller can tell "turned off" from "not said".
+
+    A caller that asks about several use cases for one answer gives all the calls one
+    ``deadline`` (``time.monotonic() + TIMEOUT``) and one ``failed`` set. A layer that
+    fails is added to it and is not asked again for that answer, so it costs one
+    time limit and one warning in all.
     """
     current = {
         "ceilings": dict(settings.get("ceilings", {})),
@@ -181,15 +203,21 @@ def apply(settings, context, use_case):
     }
     if use_case not in USE_CASES:
         return current
-    deadline = time.monotonic() + TIMEOUT
+    if deadline is None:
+        deadline = time.monotonic() + TIMEOUT
+    failed = set() if failed is None else failed
     last = _cache.setdefault("last", {})
     where = (str(context.get("project_id")), use_case)
     for name, function in installed():
-        if time.monotonic() >= deadline:
+        if name in failed:
+            answer = None  # already failed (and warned about) in this answer
+        elif time.monotonic() >= deadline:
             log.warning("settings layer %s failed (no time left)", name)
             answer = None
         else:
             answer = call(name, function, context, use_case, deadline)
+        if answer is None:
+            failed.add(name)
         if answer is not None:
             last[(name, *where)] = copy.deepcopy(answer)
         else:
@@ -198,4 +226,9 @@ def apply(settings, context, use_case):
                 current = closed(current)
                 continue
         current = narrow(current, answer)
+        given = answer.get("choices")
+        if chosen is not None and isinstance(given, dict):
+            for switch in SWITCHES:
+                if isinstance(given.get(switch), bool):
+                    chosen[switch] = given[switch]
     return current

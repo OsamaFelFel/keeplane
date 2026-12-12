@@ -72,7 +72,8 @@ for the switches `provider_caching`, `trimming`, `tool_result_cache`,
 `common.settings_layers.apply(settings, context, use_case)` runs the installed
 layers; it is the function for the route that works out a project's caching
 settings to call, between the built-in defaults and the project's own levels. The
-layers are loaded when the server starts. A layer can only narrow:
+layers are loaded when the server starts. The server's caching-settings route asks
+them once for each use case. A layer can only narrow:
 
 - A ceiling can turn what is allowed off, never turn it on.
 - A choice is limited to what is allowed: a switch that is not allowed is off,
@@ -81,7 +82,11 @@ layers are loaded when the server starts. A layer can only narrow:
 - A layer that raises, returns something else, does not load or runs out of time
   fails closed for that call: its last good answer for the same project and use
   case is applied again, or, if it has none, every ceiling is turned off. The
-  server logs one warning, and asks the layer again on the next call.
-- All layers together have 2 seconds for one call. A layer whose earlier call is
-  still running is not started again.
+  server logs one warning, and asks the layer again on the next call. If the
+  installed layers cannot be read at all, every ceiling is turned off.
+- All layers together have 2 seconds for one answer of the route, which asks for all
+  three use cases; a layer that fails is not asked again for the other use cases of
+  that answer, so it costs one time limit and one warning. A layer whose earlier
+  call has run past its time and is still running is not started again; another
+  request's call that is still within its time does not stop it.
 - At most 3 layers are used, in the order of their entry-point names.
