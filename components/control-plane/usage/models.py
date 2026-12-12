@@ -27,6 +27,20 @@ class UsageTotal(models.Model):
     # Requests whose answer had usage but no cache field at all (ADR 034). Null
     # for hours recorded before this was counted: "not recorded", not 0.
     requests_cache_unreported = models.BigIntegerField(null=True, blank=True)
+    # Savings counters (ADR 034 section 10). Each is null for hours recorded before
+    # it was counted or reported: "not recorded", never 0.
+    provider_kind = models.CharField(max_length=32, null=True, blank=True)
+    # Characters of tool output the relay trimmed, counted on each request that
+    # carried the trimmed start, and how many results that was.
+    trimmed_chars = models.BigIntegerField(null=True, blank=True)
+    trimmed_results = models.BigIntegerField(null=True, blank=True)
+    recalls = models.BigIntegerField(null=True, blank=True)
+    tool_cache_hits = models.BigIntegerField(null=True, blank=True)
+    tool_cache_misses = models.BigIntegerField(null=True, blank=True)
+    # Stored answers (CI): replays, and the usage those answers first cost.
+    stored_answer_hits = models.BigIntegerField(null=True, blank=True)
+    saved_input_tokens = models.BigIntegerField(null=True, blank=True)
+    saved_output_tokens = models.BigIntegerField(null=True, blank=True)
     # Turns that timed out; their requests are counted above like any others
     # (task 013-22).
     timed_out_turns = models.BigIntegerField(default=0, db_default=0)

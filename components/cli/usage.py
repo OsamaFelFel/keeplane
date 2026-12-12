@@ -47,7 +47,38 @@ NOT_PRICED = "cache_read_not_priced"
 # line (task 013-22). An older server ignores the count and the header; an older
 # CLI never sends the header, so it never gets the field.
 TIMED_OUT = "timed_out_turns"
+# ADR 034 section 10: the savings counters a report may carry, per model, and the
+# header that asks the server for the savings list. A server that doesn't know
+# the counters ignores them; one that doesn't know the header leaves out the list.
+SAVINGS_COUNTS = (
+    "trimmed_chars",
+    "trimmed_results",
+    "recalls",
+    "tool_cache_hits",
+    "tool_cache_misses",
+    "stored_answer_hits",
+    "saved_input_tokens",
+    "saved_output_tokens",
+)
+SAVINGS_LAYERS = (
+    ("provider_cache", "Provider cache"),
+    ("trimming", "Trimming"),
+    ("recall", "Recall"),
+    ("tool_result_cache", "Tool-result cache"),
+    ("stored_answers", "Stored answers"),
+    ("knowledge_layers", "Knowledge layers"),
+)
+SAVINGS_STATUSES = (
+    "priced",
+    "estimate",
+    "not_priced",
+    "not_reported",
+    "not_recorded",
+    "not_measured",
+    "none",
+)
 KINDS_HEADER = {
+    "Keeplane-Usage-Savings": "1",
     "Keeplane-Usage-Kinds": "1",
     "Keeplane-Usage-Timeouts": "1",
     "Keeplane-Usage-Cache-Reports": "1",
@@ -103,21 +134,56 @@ NO_USAGE_ROUTE = (
 )
 
 
-def report_turn(issuer, project_id, credential, counts, timed_out=False):
+def tool_counts(stats):
+    """The savings counters of a turn's tool server (``result_cache.read_stats``)."""
+    if not isinstance(stats, dict):
+        return {}
+    hits, misses = stats.get("cache_hits"), stats.get("cache_misses")
+    total = lambda side: sum(v for v in side.values() if type(v) is int) if isinstance(side, dict) else 0  # noqa: E731
+    recalls = stats.get("recalls")
+    return {
+        "recalls": recalls if type(recalls) is int else 0,
+        "tool_cache_hits": total(hits),
+        "tool_cache_misses": total(misses),
+    }
+
+
+def report_turn(issuer, project_id, credential, counts, timed_out=False,
+                provider_kind=None, tool_stats=None):
     """Send one report per model the turn used; return a warning line or "".
 
     A turn that timed out is reported the same way, marked as timed out.
+
+    Each report also names the provider kind, and carries the relay's trimming and
+    stored-answer counts that the model's row holds (ADR 034 section 10). The turn's
+    tool server counts are not per model: they go with the model with most requests.
 
     A report that fails never fails the turn: the developer is told that
     their usage may be low (ADR 029).
     """
     failed = []
+    tools = tool_counts(tool_stats)
+    busiest = max(
+        (m for m, r in (counts or {}).items() if isinstance(r, dict)),
+        key=lambda m: (counts[m].get("requests") or 0, m),
+        default=None,
+    )
     for model in sorted(counts or {}):
         row = counts[model]
-        if not isinstance(row, dict) or not row.get("requests"):
+        # A turn answered wholly from stored answers made no request but still
+        # saved the usage those answers first cost (ADR 034 section 6).
+        if not isinstance(row, dict) or not (
+            row.get("requests") or row.get("stored_answer_hits")
+        ):
             continue
         payload = {"project_id": project_id, "model": model}
         payload.update({name: row.get(name, 0) for name in COUNTS})
+        if provider_kind is not None:
+            payload["provider_kind"] = provider_kind
+        # Left out when the turn didn't count them: the server reads that as not recorded.
+        payload.update({n: row[n] for n in SAVINGS_COUNTS if n in row})
+        if model == busiest:
+            payload.update(tools)
         if timed_out:
             payload[TIMED_OUT] = 1
         try:
@@ -216,13 +282,55 @@ def valid_period(period, status):
     return cost is None and period["cost_partial"] is False
 
 
+def valid_layer(item):
+    if not isinstance(item, dict) or not {"used", "tokens_saved", "cost_saved", "status"} <= set(item):
+        return False
+    if set(item) - {"used", "tokens_saved", "cost_saved", "status", "misses"}:
+        return False
+    for name in ("used", "tokens_saved", "misses"):
+        value = item.get(name)
+        if value is not None and (type(value) is not int or value < 0):
+            return False
+    cost = item["cost_saved"]
+    if cost is not None and not (isinstance(cost, str) and COST.fullmatch(cost)):
+        return False
+    return item["status"] in SAVINGS_STATUSES
+
+
+def valid_savings(rows):
+    """The savings list: a provider kind and model, then each layer, per period."""
+    if not isinstance(rows, list) or len(rows) > MAX_MODELS:
+        return False
+    names = {name for name, _ in SAVINGS_LAYERS}
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"provider", "model", "today", "this_month"}
+            or not (row["provider"] is None or isinstance(row["provider"], str))
+            or not isinstance(row["model"], str)
+            or not 0 < len(row["model"]) <= 256
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in row["model"])
+        ):
+            return False
+        for period in (row["today"], row["this_month"]):
+            if (
+                not isinstance(period, dict)
+                or set(period) != names
+                or not all(valid_layer(item) for item in period.values())
+            ):
+                return False
+    return True
+
+
 def checked(body):
     """The server's usage answer, or ConnectionError if it isn't one."""
     try:
         data = json.loads(body)
         if (
             not isinstance(data, dict)
-            or set(data) != {"time_zone", "today", "month", "price_list", "models"}
+            or set(data) - {"savings"}
+            != {"time_zone", "today", "month", "price_list", "models"}
+            or not {"time_zone", "today", "month", "price_list", "models"} <= set(data)
             or not isinstance(data["time_zone"], str)
             or not isinstance(data["today"], str)
             or not isinstance(data["month"], str)
@@ -261,6 +369,8 @@ def checked(body):
                 raise ValueError
             names.append(row["model"])
         if len(set(names)) != len(names):
+            raise ValueError
+        if "savings" in data and not valid_savings(data["savings"]):
             raise ValueError
     except (ValueError, TypeError, UnicodeError, RecursionError):
         raise ConnectionError("The server returned invalid usage.") from None
@@ -312,6 +422,70 @@ def cost(status, period):
     if status == "no_list_price":
         return NO_LIST_PRICE
     return dollars(period["estimated_cost"])
+
+
+NOT_RECORDED_KIND = "not recorded"
+SAVING_WORDS = {
+    "not_priced": "not priced",
+    "not_reported": "not reported",
+    "not_recorded": "not recorded",
+    "not_measured": "not measured",
+    "none": "none",
+}
+SAVINGS_HEADING = "Savings this month, by provider and model."
+SAVINGS_NOTE = (
+    "Costs saved are list-price estimates in US dollars. \"estimate\" counts "
+    "trimmed characters at four per token; \"not priced\" means the price list has "
+    "no rate; \"not reported\" means the provider or this version did not report "
+    "it; \"not recorded\" means it was used before it was counted."
+)
+
+
+def saving_cells(item):
+    """(used, tokens saved, cost saved) texts of one layer."""
+    status = item["status"]
+    used = "—" if item["used"] is None else format(item["used"], ",")
+    if item.get("misses") is not None and item["used"] is not None:
+        used += " (" + format(item["misses"], ",") + " misses)"
+    tokens = "—" if item["tokens_saved"] is None else format(item["tokens_saved"], ",")
+    if status in ("priced", "estimate"):
+        text = dollars(item["cost_saved"])
+        return used, tokens, text + (" (estimate)" if status == "estimate" else "")
+    if status == "none":
+        return used, tokens, "—"
+    return used, tokens, SAVING_WORDS[status]
+
+
+def savings_table(rows):
+    """The savings section, or "" when the server sent none (an older server)."""
+    if not rows:
+        return ""
+    cells = [("Provider", "Model", "Layer", "Used", "Tokens saved", "Cost saved")]
+    for row in rows:
+        first = True
+        for name, label in SAVINGS_LAYERS:
+            used, tokens, cost = saving_cells(row["this_month"][name])
+            cells.append(
+                (
+                    (row["provider"] or NOT_RECORDED_KIND) if first else "",
+                    row["model"] if first else "",
+                    label,
+                    used,
+                    tokens,
+                    cost,
+                )
+            )
+            first = False
+    widths = [max(len(c[i]) for c in cells) for i in range(5)]
+    lines = []
+    for c in cells:
+        lines.append(
+            "  ".join(
+                [c[0].ljust(widths[0]), c[1].ljust(widths[1]), c[2].ljust(widths[2]),
+                 c[3].rjust(widths[3]), c[4].rjust(widths[4]), c[5]]
+            ).rstrip()
+        )
+    return SAVINGS_HEADING + "\n\n" + "\n".join(lines) + "\n\n" + SAVINGS_NOTE
 
 
 def table(data, utc=False):
@@ -392,6 +566,9 @@ def table(data, utc=False):
         if row["today"]["cost_partial"] or row["this_month"]["cost_partial"]:
             notes.append(PARTIAL_COST.format(model=row["model"]))
     text = heading + "\n\n" + "\n".join(lines)
+    saved = savings_table(data.get("savings"))
+    if saved:
+        text += "\n\n" + saved
     if notes:
         text += "\n\n" + "\n".join(notes)
     return text
@@ -401,6 +578,8 @@ def with_kinds(data):
     """The answer with the three kind counts in every period (none from an older
     server: all its input is new input)."""
     data = json.loads(json.dumps(data))
+    # Null from a server that doesn't give savings; a list otherwise.
+    data.setdefault("savings", None)
     # Every period of a newer server's answer has the fields; with no models
     # there is nothing to tell, so it counts as not reported.
     data["kinds_reported"] = bool(data["models"]) and all(

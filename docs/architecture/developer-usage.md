@@ -149,6 +149,29 @@ in India (UTC+5:30) the day starts at 18:00 UTC, so the last half hour before
 midnight counts in the next day. Usage in that boundary hour shows in whichever
 day is "today" when it is read.
 
+## Savings counters (task 015-08, ADR 034 section 10)
+
+A report may also carry, per model, the `provider_kind` of the turn and optional
+counts: `trimmed_chars`, `trimmed_results` (from the relay), `recalls`,
+`tool_cache_hits`, `tool_cache_misses` (from the turn's tool server, sent once with
+the model that made most requests), and `stored_answer_hits`,
+`saved_input_tokens`, `saved_output_tokens` (stored answers). Each is a whole number
+capped like the others, left out when the turn did not count it, and is a nullable
+column of the hourly total: an hour with no report that had it reads as "not
+recorded", never 0. The provider kind is one of four fixed words and the latest
+report's is kept. An older server ignores all of them.
+
+With `Keeplane-Usage-Savings: 1` the answer has a `savings` list: one entry per
+provider kind and model, each with `today` and `this_month`, and in them the layers
+`provider_cache`, `trimming`, `recall`, `tool_result_cache`, `stored_answers` and
+`knowledge_layers`. A layer has `used`, `tokens_saved`, `cost_saved` (a string in US
+dollars, or null) and a `status`: `priced`, `estimate`, `not_priced`,
+`not_reported`, `not_recorded`, `not_measured` or `none`. Cost is worked out when read,
+from the shipped price list (provider cache: cache-read tokens times the input rate
+minus the cache-read rate; trimming: characters / 4 times the input rate, an
+estimate; stored answers: saved tokens at the input and output rates). Where a rate
+is missing the cost is null.
+
 ## Retention
 
 Totals older than the previous calendar month are deleted on every report and

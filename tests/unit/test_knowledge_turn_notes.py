@@ -354,7 +354,7 @@ def drive(monkeypatch, tmp_path, base, index, turn):
     monkeypatch.setattr(
         coding, "server_caching_settings", lambda *a: {"ceilings": {}, "organisation": None}
     )
-    monkeypatch.setattr(coding.usage, "report_turn", lambda *a: "")
+    monkeypatch.setattr(coding.usage, "report_turn", lambda *a, **k: "")
     monkeypatch.setattr(
         coding.project_identity,
         "resolve",
@@ -424,7 +424,7 @@ def test_ktn_12_a_timed_out_turn_gets_the_usage_report_and_the_note(
 
     notices, start = drive(monkeypatch, tmp_path, base, index, turn)
 
-    def report(issuer, project, token, counts, timed_out=False):
+    def report(issuer, project, token, counts, timed_out=False, **more):
         reports.append((counts, timed_out))
         return "usage may be low\n"
 

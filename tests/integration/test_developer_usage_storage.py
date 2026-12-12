@@ -180,6 +180,16 @@ def test_du_s5_no_prompt_or_path_is_stored(app):
         "requests_without_kinds",
         "requests_cache_unreported",
         "timed_out_turns",
+        # Counts only (task 015-08).
+        "provider_kind",
+        "trimmed_chars",
+        "trimmed_results",
+        "recalls",
+        "tool_cache_hits",
+        "tool_cache_misses",
+        "stored_answer_hits",
+        "saved_input_tokens",
+        "saved_output_tokens",
     }
 
 

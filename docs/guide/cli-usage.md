@@ -57,6 +57,44 @@ no cache rate in the price list: those tokens are priced at the input rate, and
 no saving is worked out for them. This is in `--json` now; the table gains it
 in a later release.
 
+## Savings by layer, provider and model
+
+Under the usage table, `keeplane usage` shows what each caching layer saved this
+month, for each provider and model (task 015-08). `--json` has the same, for today
+and this month, as `savings`.
+
+```text
+Savings this month, by provider and model.
+
+Provider   Model   Layer                      Used  Tokens saved  Cost saved
+anthropic  cloud   Provider cache               40       900,000  $0.81
+                   Trimming                     12        25,000  $0.025 (estimate)
+                   Recall                        3             —  not measured
+                   Tool-result cache  7 (2 misses)             —  not measured
+                   Stored answers                —             —  not recorded
+                   Knowledge layers              —             —  not reported
+openai     local   Provider cache                5           300  not priced
+```
+
+- **Provider cache**: the tokens read from the provider's cache, saved at the
+  difference between the input price and the cache-read price. A model whose
+  price row has no cache-read rate shows **not priced**: the tokens count, the
+  cost is never guessed. A provider that sends no cache field in its answers
+  shows **not reported**.
+- **Trimming**: the characters the relay trimmed from old tool output, counted at
+  four characters a token, on each request that carried them. It is always an
+  **estimate**, priced at the input price.
+- **Recall** and **Tool-result cache**: how often they were used (and, for the
+  cache, missed). A count is not tokens saved, so the cost shows **not measured**.
+- **Stored answers** (CI): the usage a replayed answer first cost, priced at the
+  model's input and output prices.
+- **Knowledge layers**: **not reported**, because the CLI does not count their
+  calls yet.
+- **not recorded** is a layer that was used before it was counted, or by a CLI that
+  does not report it. It is not the same as none. The provider is the kind the
+  server named for the model (`anthropic`, `openai`, `openai_compatible` or
+  `other`), or "not recorded" for usage from before it was kept.
+
 ## What the cost means
 
 - **A dollar amount** is an estimate: your tokens times the provider's public

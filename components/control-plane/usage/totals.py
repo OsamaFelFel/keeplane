@@ -19,6 +19,7 @@ from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
 from . import costs, origin_hour
+from . import savings as savings_report
 from .models import UsageTotal
 
 COUNTS = (
@@ -46,6 +47,23 @@ TIMEOUTS_HEADER = "Keeplane-Usage-Timeouts"
 # were all recorded before it was counted ("not recorded").
 UNREPORTED = "requests_cache_unreported"
 CACHE_REPORTS_HEADER = "Keeplane-Usage-Cache-Reports"
+# Savings counters (ADR 034 section 10). A report may carry any of them; each is
+# null (not recorded) in the stored hour until a report has it. An older CLI
+# sends none, and an older server ignores them.
+SAVINGS_COUNTS = (
+    "trimmed_chars",
+    "trimmed_results",
+    "recalls",
+    "tool_cache_hits",
+    "tool_cache_misses",
+    "stored_answer_hits",
+    "saved_input_tokens",
+    "saved_output_tokens",
+)
+SAVINGS_HEADER = "Keeplane-Usage-Savings"
+# The provider kinds a report may name (ADR 034 section 3); any other value is "other".
+PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
+MAX_SAVINGS_COUNT = 10**11
 # Caps for one report (one turn, one model). Larger numbers are lowered to these.
 MAX_REQUESTS = 10_000
 MAX_TOKENS_PER_REQUEST = 10_000_000
@@ -79,7 +97,9 @@ def capped(report):
         if type(value) is not int or value < 0:
             raise UsageError(f"Send {name} as a whole number, 0 or more")
         values[name] = value
-    if values["requests"] < 1:
+    # A turn answered wholly from stored answers has no request (ADR 034 section 6).
+    replays = report.get("stored_answer_hits")
+    if values["requests"] < 1 and not (type(replays) is int and replays > 0):
         raise UsageError("Send a report for at least one request")
     if (
         values["cache_write_tokens"] + values["cache_read_tokens"]
@@ -95,6 +115,15 @@ def capped(report):
     stopped = report.get(TIMED_OUT, 0)
     if type(stopped) is not int or not 0 <= stopped <= 1:
         raise UsageError(f"Send {TIMED_OUT} as 0 or 1")
+    saved = {}
+    for name in SAVINGS_COUNTS:
+        value = report.get(name)
+        if value is not None and (type(value) is not int or value < 0):
+            raise UsageError(f"Send {name} as a whole number, 0 or more")
+        saved[name] = None if value is None else min(value, MAX_SAVINGS_COUNT)
+    kind = report.get("provider_kind")
+    if kind is not None:
+        kind = kind if kind in PROVIDER_KINDS else "other"
     requests = min(values["requests"], MAX_REQUESTS)
     without = min(values["requests_without_usage"], requests)
     most_tokens = (requests - without) * MAX_TOKENS_PER_REQUEST
@@ -112,10 +141,10 @@ def capped(report):
             values["requests_without_kinds"], requests - without
         ),
         TIMED_OUT: stopped,
+        **saved,
+        "provider_kind": kind,
         UNREPORTED: (
-            None
-            if unreported is None
-            else min(unreported, requests - without)
+            None if unreported is None else min(unreported, requests - without)
         ),
     }
 
@@ -155,6 +184,11 @@ def add(user_id, model_id, counts, now=None):
         increase[UNREPORTED] = Least(
             Coalesce(F(UNREPORTED), 0) + counts[UNREPORTED], MAX_TOTAL
         )
+    for name in SAVINGS_COUNTS:
+        if counts.get(name) is not None:
+            increase[name] = Least(Coalesce(F(name), 0) + counts[name], MAX_TOTAL)
+    if counts.get("provider_kind") is not None:
+        increase["provider_kind"] = counts["provider_kind"]
     # The cache parts of a total never pass its input, whatever the caps did.
     whole = increase["input_tokens"]
     increase["cache_write_tokens"] = Least(
@@ -208,13 +242,22 @@ def periods(zone, now=None):
     return local, nearest_hour(day), nearest_hour(month)
 
 
-def own_usage(user_id, zone, now=None, kinds=False, timeouts=False, cache_reports=False):
+def own_usage(
+    user_id,
+    zone,
+    now=None,
+    kinds=False,
+    timeouts=False,
+    cache_reports=False,
+    savings=False,
+):
     """The developer's totals and estimated cost per model, today and this month.
 
     The two cache counts and ``requests_without_kinds`` are in each period only
     when ``kinds`` is true, and ``timed_out_turns`` only when ``timeouts`` is.
     ``requests_cache_unreported`` (and the price flag added by ``costs``) only
     when ``cache_reports`` is; the count is null where nothing was recorded.
+    The ``savings`` list (``usage.savings``) only when ``savings`` is.
     """
     local, day_start, month_start = periods(zone, now)
     today = Q(hour__gte=day_start)
@@ -239,10 +282,12 @@ def own_usage(user_id, zone, now=None, kinds=False, timeouts=False, cache_report
             {
                 "model": row["model_id"],
                 "today": {
-                    name: row["today_" + name] for name in (*COUNTS, TIMED_OUT, UNREPORTED)
+                    name: row["today_" + name]
+                    for name in (*COUNTS, TIMED_OUT, UNREPORTED)
                 },
                 "this_month": {
-                    name: row["month_" + name] for name in (*COUNTS, TIMED_OUT, UNREPORTED)
+                    name: row["month_" + name]
+                    for name in (*COUNTS, TIMED_OUT, UNREPORTED)
                 },
             }
             for row in rows
@@ -258,4 +303,8 @@ def own_usage(user_id, zone, now=None, kinds=False, timeouts=False, cache_report
             if not cache_reports:
                 del item[period][UNREPORTED]
                 del item[period][costs.NOT_PRICED]
+    if savings:
+        usage["savings"] = savings_report.by_provider_and_model(
+            user_id, day_start, month_start
+        )
     return usage

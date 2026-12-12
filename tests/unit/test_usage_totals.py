@@ -37,6 +37,9 @@ def test_du_u1_a_valid_report_keeps_its_counts():
         "timed_out_turns": 0,
         # ADR 034: an older CLI doesn't count them, so it is not recorded.
         "requests_cache_unreported": None,
+        # Task 015-08: savings counters an older CLI doesn't send are not recorded.
+        "provider_kind": None,
+        **dict.fromkeys(totals.SAVINGS_COUNTS),
     }
     # Task 013-22: a report may mark a turn that timed out.
     assert totals.capped(report(timed_out_turns=1))["timed_out_turns"] == 1
@@ -225,3 +228,17 @@ def test_du_u8_cache_unreported_is_not_recorded_unless_sent_and_is_capped():
     for bad in (-1, 1.5, "7", True):
         with pytest.raises(totals.UsageError):
             totals.capped(report(requests_cache_unreported=bad))
+
+
+def test_savings_counts_are_optional_whole_numbers_and_the_kind_is_known():
+    kept = totals.capped(
+        report(trimmed_chars=400, recalls=0, provider_kind="openai")
+    )
+    assert (kept["trimmed_chars"], kept["recalls"]) == (400, 0)
+    assert kept["tool_cache_hits"] is None and kept["provider_kind"] == "openai"
+    # A kind Keeplane doesn't know counts as "other", not as an error.
+    assert totals.capped(report(provider_kind="mystery"))["provider_kind"] == "other"
+    for bad in (-1, 1.5, "2", True):
+        with pytest.raises(totals.UsageError):
+            totals.capped(report(stored_answer_hits=bad))
+    assert totals.capped(report(recalls=10**15))["recalls"] == totals.MAX_SAVINGS_COUNT
