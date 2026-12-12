@@ -9,7 +9,7 @@ switch has two parts: whether it is *allowed* (a ceiling) and whether it is *on*
 | Switch | `coding` (default) | `ci` |
 | --- | --- | --- |
 | Provider caching | allowed, on | allowed, on |
-| Trimming old tool output | allowed, on | allowed, on |
+| Trimming old tool output | allowed, **off** | allowed, **off** |
 | Tool-result cache | allowed, on | allowed, on |
 | Stored answers | not allowed | allowed, **off** |
 | Answers for similar questions | not allowed | not allowed |

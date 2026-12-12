@@ -126,6 +126,7 @@ jobs:
           python3 "$cli" knowledge build --help > "$RUNNER_TEMP/build-help.txt"
           python3 "$cli" knowledge serve --help > "$RUNNER_TEMP/serve-help.txt"
           grep -q -e '--knowledge' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --knowledge"; exit 1; }
+          grep -q -e '--trim' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --trim, so trimming can't be turned on"; exit 1; }
           grep -q -e '--no-trim' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --no-trim, so trimming can't be turned off"; exit 1; }
           for name in code build serve; do
             grep -q -e '--index' "$RUNNER_TEMP/$name-help.txt" || { echo "::error::keeplane $name has no --index, so the with run can't use the index"; exit 1; }

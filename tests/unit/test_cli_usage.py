@@ -797,9 +797,7 @@ def test_use_11_keeplane_code_reports_and_keeps_the_turn(server, coding, capsys)
             "requests_without_kinds": 0,
             "requests_cache_unreported": 0,
             "provider_kind": "other",
-            # Trimming was on and trimmed nothing: recorded zeros, not missing.
-            "trimmed_chars": 0,
-            "trimmed_results": 0,
+            # Trimming is off by default, so no trimmed counts are sent.
             # The turn's tool server ran: its counts are recorded, at zero.
             "recalls": 0,
             "tool_cache_hits": 0,

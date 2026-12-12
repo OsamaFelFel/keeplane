@@ -718,10 +718,11 @@ def turn_notes(base, index_path, prompt, notify):
 def trimming_setup(directory, project_id, trim, notify):
     """``(Settings, tools)`` for trimming and the tool-result cache, or ``(None, None)``.
 
-    ADR 034 sections 4 and 5. On unless turned off (``trim`` False, or
-    ``KEEPLANE_TRIM=0``). Trimming and the tool server that gives the trimmed
-    output back go together: if the cache can't be made, or a path would be
-    expanded by the runtime, neither is used and the turn is as it was.
+    ADR 034 sections 4 and 5. The tool-result cache is on unless turned off
+    (``trim`` False, or ``KEEPLANE_TRIM=0``). Whether old output is trimmed is
+    decided by the caching settings (off by default). The tool server that gives
+    trimmed output back goes with the cache: if the cache can't be made, or a path
+    would be expanded by the runtime, neither is used and the turn is as it was.
     """
     if trim is False or (trim is None and os.environ.get("KEEPLANE_TRIM") == "0"):
         return None, None
@@ -748,8 +749,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         stored_answers=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
-    Old tool output is trimmed and tool results are kept by commit (ADR 034) unless
-    ``trim`` is False or ``KEEPLANE_TRIM=0``.
+    Tool results are kept by commit (ADR 034) unless ``trim`` is False or
+    ``KEEPLANE_TRIM=0``. Old tool output is trimmed only when trimming is turned on
+    (``trim`` True, the project file or the organisation); it is off by default.
 
     The project comes from the repo, the gateway from the profile, the model
     from the developer's `keeplane use` switch or the server's task-model
@@ -764,6 +766,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     # ADR 034 section 7: the project's own file and the use case, before anything
     # is sent; the server's levels are added once the project is known to it.
     requested = {} if stored_answers is None else {"stored_answers": stored_answers}
+    if trim is True:
+        requested["trimming"] = True  # only turns on what every level allows
     try:
         early = caching_settings.load(directory, use_case, requested=requested)
     except caching_settings.SettingsError as error:

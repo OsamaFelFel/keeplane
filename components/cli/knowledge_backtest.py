@@ -1287,7 +1287,7 @@ class Runner:
             # checkout (never inside it), private to the user the CLI runs as, and
             # removed with the scratch folder.
             # With the switch off (the default) there is no cache folder, and the CLI is
-            # told not to trim: it trims unless told not to.
+            # told not to trim: trimming is off by default, so on is passed as --trim.
             case_env = dict(self.env)
             case_env.pop("KEEPLANE_RESULT_CACHE", None)  # never one shared by every case
             results = scratch / "results"
@@ -1311,8 +1311,7 @@ class Runner:
                 str(options.timeout),
                 *self.profile,
             ]
-            if options.trimming != "on":
-                command.append("--no-trim")
+            command.append("--trim" if options.trimming == "on" else "--no-trim")
             if condition == "with":
                 command += ["--knowledge", str(self.knowledge)]
                 command += ["--index", str(self.index)]
