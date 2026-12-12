@@ -256,7 +256,7 @@ def relayed(gateway, trimming, body, prompt_cache=False):
     with usage_relay.Relay(gateway.url, grant=GRANT, trimming=trimming,
                            prompt_cache=prompt_cache) as relay:
         assert call(relay.url, body=body)[0] == 200
-        counts = relay.usage()
+    counts = relay.usage()  # after the relay closed: every answer is counted
     return Gateway.seen[0]["body"], counts
 
 
