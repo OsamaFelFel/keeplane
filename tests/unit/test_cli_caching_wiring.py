@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from components.cli import coding, keeplane, opencode_adapter
+from components.cli import coding, keeplane, knowledge_access, opencode_adapter
 from tests.unit.test_cli_project_profile import (  # noqa: F401
     code,
     command,
@@ -188,3 +188,53 @@ def test_the_trimming_switch_and_numbers_reach_the_relay(  # noqa: F811
     write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"trimming": False, "tool_result_cache": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert adapter[0].get("trimming") is None and adapter[0].get("tools") is None
+
+
+def test_the_tool_cache_off_with_trimming_on_keeps_recall_but_not_answers(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path
+):
+    write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"tool_result_cache": False}}})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0].get("trimming") is not None
+    tools = adapter[0]["tools"]
+    assert tools.get("no_cache") is True
+    # The reviewed server entry carries the flag, and the settings check accepts it.
+    entry = knowledge_access.server_entry(None, None, tools["repo"], tools["results"], True)
+    assert "--no-tool-cache" in entry["command"]
+    assert knowledge_access.entry_is_reviewed(
+        entry, None, None, tools["repo"], tools["results"], True)
+    assert not knowledge_access.entry_is_reviewed(
+        entry, None, None, tools["repo"], tools["results"])
+    adapter.clear()
+    # With the switch left on, the server keeps answers as before.
+    write_project(tmp_path, {"version": 1})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert "no_cache" not in adapter[0]["tools"]
+
+
+def test_an_unusable_organisation_object_narrows_and_the_turn_goes_on(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path, capsys
+):
+    server_says(connected, organisation={"turbo": True})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert adapter[0]["prompt_cache"] is False
+    assert "could not be read" in capsys.readouterr().err
+
+
+def test_a_tool_server_without_the_answer_cache_keeps_recall_only(tmp_path):
+    from components.cli import result_tools
+
+    class Refused(Exception):
+        pass
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("one\n")
+    results = tmp_path / "results"
+    for cache_answers in (True, False):
+        tools = result_tools.Tools(Refused, str(repo), str(results), cache_answers)
+        assert "recall" in tools.names
+        calls = []
+        tools.keep("read", {"path": "a.txt"}, ("x",), lambda: calls.append(1) or "text", exact=False)
+        tools.keep("read", {"path": "a.txt"}, ("x",), lambda: calls.append(1) or "text", exact=False)
+        assert len(calls) == (1 if cache_answers else 2)

@@ -81,7 +81,8 @@ the relay keeps each successful answer and replays it for an exact repeat, calli
 no model.
 
 - Turn it on with `keeplane code --use-case ci --stored-answers`, or with
-  `"use_cases": {"ci": {"stored_answers": true}}` in the project file.
+  `"use_cases": {"ci": {"stored_answers": true}}` in the project file (a project
+  file that turns them on under `coding` or `chat` is refused).
 - `KEEPLANE_ANSWER_STORE` must name a folder your CI job keeps between runs (for
   example with its CI cache). If it is missing, `keeplane code` stops before the
   task with a message that says so. The folder is created with mode 0700 and its
@@ -97,6 +98,18 @@ no model.
   cost is shown as the saving on the turn's usage rows (`stored_answer_hits`,
   `saved_input_tokens` and `saved_output_tokens`), and the CLI prints how many
   answers were replayed.
+- The folder must not be inside the repository's working tree, unless Git
+  ignores it: a folder Git shows as changed would change the digest above on every
+  run, so no run could ever match. Keeplane refuses it before the task with a
+  message. Put it outside the repository (for example `$RUNNER_TEMP/answers`), or
+  add it to `.gitignore` or `.git/info/exclude`.
+- An existing folder must belong to the user running the job and have no group or
+  other permissions (mode 0700); Keeplane refuses one that does not, and never
+  changes its mode. An entry that is not the user's own, or is readable by others,
+  is not used.
+- Only an answer that arrived complete and whose token usage was read is kept.
+- Sending a stored answer on to the server is not part of this task; it follows in
+  task 015-08.
 - Stored answers never apply to `coding` or `chat`: `--stored-answers` with them
   is refused ("Stored answers are for the CI use case only.").
 
@@ -104,5 +117,8 @@ no model.
 
 `GET /api/runtime/projects/{id}/caching-settings` returns the data class ceilings
 (`provider_caching`, `stored_answers`) and `organisation` (null unless a settings
-layer is installed). An older server has no such route: the CLI then treats the
-project as having no data class ceilings.
+layer is installed). An older server has no such route: provider caching is then
+decided as before, by the server's prompt-caching answer for the model (none on
+an older server, so no cache markers), and stored answers are not allowed. A
+server answer the CLI cannot use also turns provider caching and stored answers
+off, with a warning, and the task still runs.

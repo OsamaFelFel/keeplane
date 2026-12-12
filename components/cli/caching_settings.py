@@ -65,6 +65,7 @@ TRIMMING_DEFAULTS = {"keep": 6, "characters": 24000, "batch": 8}
 TRIMMING_BOUNDS = {"keep": (6, 50), "characters": (24000, 400000), "batch": (8, 64)}
 
 SIMILAR_REFUSED = "Answers for similar questions are for chat only."
+STORED_REFUSED = "Stored answers are for the CI use case only."
 STORED_ONLY_CI = "Stored answers are for the CI use case only."
 LABELS = {
     "provider_caching": "provider caching",
@@ -176,6 +177,8 @@ def check_project(data):
                 values, FILE.name + ' use case "{}"'.format(case))
             if case != "chat" and project["use_cases"][case].get("similar_answers"):
                 raise SettingsError(SIMILAR_REFUSED)
+            if case != "ci" and project["use_cases"][case].get("stored_answers"):
+                raise SettingsError(STORED_REFUSED)
     if "trimming" in data:
         numbers = data["trimming"]
         if not _is_map(numbers):

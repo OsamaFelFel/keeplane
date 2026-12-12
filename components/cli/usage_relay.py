@@ -15,12 +15,13 @@ when asked to, old tool output replaced by a reference line (``result_trim``,
 ADR 034; the trimmed text goes to the developer's tool-result cache, nowhere
 else). It only
 asks for an uncompressed answer, so it can read it. It passes each answer back
-as it arrives, streamed or not, and reads the ``usage`` object from it. It
-keeps nothing else: no prompt, answer or header.
+as it arrives, streamed or not, and reads the ``usage`` object from it. Apart
+from the token counts it keeps nothing: no prompt, answer or header, except for
+the one case below.
 
 For a CI turn with stored answers on (ADR 034 section 6, ``answer_store``) it
-also keeps each successful answer in the CI job's folder and, for an exact
-repeat of a request, replays it without calling a model.
+also keeps each complete, successful answer in the CI job's folder and, for an
+exact repeat of a request, replays it without calling a model.
 """
 
 import hashlib
@@ -627,15 +628,16 @@ class Relay:
             found = reader.finish() if counted else None
             if counted:
                 self.record(model, found, reader.reported)
-            if finished and keep:
-                # Only an answer that arrived whole is kept, byte for byte.
-                saved = found[0] + found[1] + found[2] if found else 0
+            if finished and keep and found is not None and (whole or answer.chunked):
+                # Only an answer that arrived complete (a length or the chunked
+                # end, never one ended by the connection closing) and whose
+                # usage was read is kept, byte for byte.
                 self.answers.put(
                     key,
                     bytes(keep),
                     answer.getheader("Content-Type") or "application/json",
-                    saved,
-                    found[3] if found else 0,
+                    found[0] + found[1] + found[2],
+                    found[3],
                 )
 
     def replay(self, client, model, found):

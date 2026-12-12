@@ -5,6 +5,7 @@ sign-in; the gateway and the guard declaration are the same fakes the installed
 runtime tests use.
 """
 
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -84,6 +85,9 @@ def test_sa_05_the_answer_needs_a_sign_in_and_a_project(installed):  # noqa: F81
         f"/api/runtime/projects/{installed.project}/caching-settings"
     ).status_code in (401, 403)
     assert settings_answer(installed, "not-a-project").status_code == 403
+    # A real project UUID the caller has no access to is refused the same way.
+    other = settings_answer(installed, str(uuid.uuid4()))
+    assert other.status_code == 403 and "ceilings" not in other.json()
 
 
 def test_sa_06_the_organisation_level_comes_from_an_installed_layer(installed):  # noqa: F811

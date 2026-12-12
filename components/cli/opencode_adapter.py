@@ -228,7 +228,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     if not relay_address(relay):
         raise ValueError("The gateway provider may only use Keeplane's loopback relay.")
     served = knowledge if knowledge and not note_only else None
-    if tools is not None and set(tools) != {"repo", "results"}:
+    if tools is not None and set(tools) - {"no_cache"} != {"repo", "results"}:
         raise ValueError("Runtime settings may only add Keeplane's own tool server.")
     if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if served or tools else set()):
         raise ValueError("Runtime settings have a missing or unreviewed key.")
@@ -249,7 +249,10 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
             if index is not None:
                 knowledge_access.check_path(index, "index path")
         for name, folder in (tools or {}).items():
-            knowledge_access.check_path(folder, name + " path")
+            if name != "no_cache":
+                knowledge_access.check_path(folder, name + " path")
+        if (tools or {}).get("no_cache", True) is not True:
+            raise ValueError("Runtime settings may only add Keeplane's own tool server.")
     providers = config["providers"]
     if not isinstance(providers, dict) or list(providers) != [PROVIDER]:
         raise ValueError("Runtime settings must name only the Keeplane gateway as a provider.")

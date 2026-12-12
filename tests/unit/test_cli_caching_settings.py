@@ -76,16 +76,18 @@ def test_the_project_can_narrow_a_ceiling_for_every_use_case():
 
 
 def test_a_project_cannot_widen_what_is_not_allowed():
-    project = cs.check_project({
-        "version": 1,
-        "allow": {"stored_answers": True},
-        "use_cases": {"coding": {"stored_answers": True}, "chat": {"stored_answers": True}},
-    })
+    project = cs.check_project({"version": 1, "allow": {"stored_answers": True}})
     for case in ("coding", "chat"):
-        resolved = cs.resolve(case, project=project)
-        assert state(resolved, "stored_answers") == (False, False)
-    coding = cs.resolve("coding", project=project)
-    assert any("Stored answers cannot be turned on" in line for line in coding.warnings)
+        assert state(cs.resolve(case, project=project), "stored_answers") == (False, False)
+
+
+def test_a_project_file_refuses_stored_answers_outside_ci():
+    for case in ("coding", "chat"):
+        with pytest.raises(cs.SettingsError, match="CI use case only"):
+            cs.check_project({"version": 1, "use_cases": {case: {"stored_answers": True}}})
+    # Off is fine anywhere, and on is fine for CI.
+    cs.check_project({"version": 1, "use_cases": {"coding": {"stored_answers": False},
+                                                  "ci": {"stored_answers": True}}})
 
 
 def test_a_project_cannot_widen_what_the_data_class_took_away():

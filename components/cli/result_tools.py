@@ -72,11 +72,13 @@ def whole(value, name):
 class Tools:
     """The three tools, over one repo's working tree and one cache folder."""
 
-    def __init__(self, refused, repo=None, results=None):
+    def __init__(self, refused, repo=None, results=None, cache_answers=True):
         self.refused = refused
         self.repo = None if repo is None else repo_files.real_root(repo)
         self.cache = None if results is None else result_cache.Cache(results)
         self.folder = results
+        # False: recall entries stay, but read, search and question answers are not kept.
+        self.cache_answers = cache_answers
         if self.cache is not None:
             self.cache.evict_once()
         self.names = tuple(
@@ -204,7 +206,7 @@ class Tools:
         at its limits, a file Git ignores) the answer is given but not kept.
         """
         head = self.head()
-        if self.cache is None or (exact and (head is None or None in parts)):
+        if self.cache is None or not self.cache_answers or (exact and (head is None or None in parts)):
             return compute()
         key = result_cache.answer_key(tool, arguments, head or "none", *parts)
         found = self.cache.get_answer(key)
@@ -293,7 +295,7 @@ class Tools:
 
     def cached(self, name, value, index_path, compute):
         """``compute()`` for a knowledge or extension tool, kept by commit, index and changes."""
-        if self.cache is None or self.repo is None:
+        if self.cache is None or not self.cache_answers or self.repo is None:
             return compute()
         index = "no-index"
         if index_path is not None:

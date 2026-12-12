@@ -50,7 +50,8 @@ older server has no such route, and `keeplane code` then adds no cache markers.
 with the same 401, 403 and 503 meanings. The ceilings follow the project's data
 class (a project with no class, or data classes turned off, allows both), and
 `organisation` is null unless a settings layer is installed. An older server has
-no such route, and `keeplane code` then applies no data class ceilings. See
+no such route: `keeplane code` then decides provider caching as before (by the
+prompt-caching answer above) and does not allow stored answers. See
 [caching switches](cli-caching.md).
 
 Responses are not cached. The credential currently resolves through Django's

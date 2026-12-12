@@ -203,6 +203,57 @@ def test_sa_12_a_linked_folder_is_refused(tmp_path, repo):
         answer_store.Store(tmp_path / "link", PROJECT, repo)
 
 
+def test_sa_20_a_folder_inside_the_repo_must_be_ignored(tmp_path, repo):
+    inside = repo / "answers"
+    with pytest.raises(answer_store.StoreError, match="outside the repository"):
+        answer_store.open_store("ci", PROJECT, repo, {"KEEPLANE_ANSWER_STORE": str(inside)})
+    assert not inside.exists()
+    # Neither is the repo itself, nor a folder under .git.
+    for folder in (repo, repo / ".git" / "answers"):
+        with pytest.raises(answer_store.StoreError):
+            answer_store.open_store("ci", PROJECT, repo, {"KEEPLANE_ANSWER_STORE": str(folder)})
+    (repo / ".gitignore").write_text("answers/\n")
+    kept = answer_store.open_store("ci", PROJECT, repo, {"KEEPLANE_ANSWER_STORE": str(inside)})
+    assert kept.folder.is_dir()
+    # Outside the repo is fine; so is a link that resolves inside it, as a refusal.
+    outside = answer_store.open_store(
+        "ci", PROJECT, repo, {"KEEPLANE_ANSWER_STORE": str(tmp_path / "elsewhere")})
+    assert outside.folder.is_dir()
+
+
+def test_sa_21_a_folder_open_to_others_is_refused_not_changed(tmp_path, repo):
+    folder = tmp_path / "open"
+    folder.mkdir()
+    folder.chmod(0o755)
+    with pytest.raises(answer_store.StoreError):
+        answer_store.Store(folder, PROJECT, repo)
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o755
+
+
+def test_sa_22_an_entry_with_a_repeated_key_or_open_to_others_is_not_used(gateway, store):
+    Gateway.mode = "whole"
+    with usage_relay.Relay(gateway.url, grant=GRANT, answers=store) as relay:
+        ask(relay)
+    meta = next(store.folder.glob("*.json"))
+    meta.write_text(meta.read_text().replace("{", '{"length": 1, ', 1))
+    with usage_relay.Relay(gateway.url, grant=GRANT, answers=store) as relay:
+        ask(relay)  # a repeated key reads as no entry: the model is called again
+    assert len(Gateway.seen) == 2
+    meta.chmod(0o644)
+    with usage_relay.Relay(gateway.url, grant=GRANT, answers=store) as relay:
+        ask(relay)  # open to others: not used
+    assert len(Gateway.seen) == 3
+
+
+def test_sa_23_an_answer_without_usage_is_not_kept(gateway, store):
+    Gateway.mode = "whole-no-usage"
+    with usage_relay.Relay(gateway.url, grant=GRANT, answers=store) as relay:
+        assert ask(relay)[0] == 200
+        assert ask(relay)[0] == 200
+    assert len(Gateway.seen) == 2
+    assert list(store.folder.iterdir()) == []
+
+
 def test_sa_13_the_change_digest_follows_edits(repo):
     first = answer_store.repo_files.change_digest(repo)
     assert first == answer_store.repo_files.change_digest(repo)
@@ -239,6 +290,13 @@ def test_sa_14_ci_with_stored_answers_but_no_folder_stops_before_anything_is_sen
     assert result == 1
     assert "KEEPLANE_ANSWER_STORE" in capsys.readouterr().err
     assert adapter == []
+
+
+@pytest.fixture(autouse=True)
+def no_git_in_the_wiring_tests(request, monkeypatch):
+    """The `runtime` fixture replaces subprocess.run: Git can't answer in those tests."""
+    if "runtime" in request.fixturenames:
+        monkeypatch.setattr(answer_store.repo_files, "head", lambda repo: None)
 
 
 def allow(connected):

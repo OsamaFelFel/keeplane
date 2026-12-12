@@ -304,6 +304,14 @@ def turn_caching_settings(issuer, project_id, credential, directory, use_case, r
     except (ConnectionError, Unreachable, KeeplaneUnavailable):
         held = {"ceilings": {"provider_caching": False, "stored_answers": False},
                 "organisation": None, "unreadable": True}
+    else:
+        try:
+            caching_settings.check_organisation(held["organisation"])
+            caching_settings.check_ceilings(held["ceilings"])
+        except caching_settings.SettingsError:
+            # An answer Keeplane can't use: never widen, and don't stop the turn.
+            held = {"ceilings": {"provider_caching": False, "stored_answers": False},
+                    "organisation": None, "unreadable": True}
     try:
         resolved = caching_settings.load(directory, use_case, ceilings=held["ceilings"],
                                          organisation=held["organisation"],
@@ -866,6 +874,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 trimming.batch = settings.trimming["batch"]
             else:
                 trimming = None  # the tool-result cache stays on
+        if tools is not None and not settings.on("tool_result_cache"):
+            # Trimming still gives old output back by recall; read, search and
+            # question answers are not kept by the tool server.
+            tools = dict(tools, no_cache=True)
         try:
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,

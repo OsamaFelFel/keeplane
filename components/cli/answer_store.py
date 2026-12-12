@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 from pathlib import Path
 
@@ -40,6 +41,12 @@ NO_FOLDER = (
     "was sent. Set it to a folder your CI job keeps between runs, or turn stored "
     "answers off."
 )
+INSIDE_REPO = (
+    "KEEPLANE_ANSWER_STORE names a folder inside the repository's working tree "
+    "that Git does not ignore, so each stored answer would change the tree and "
+    "no later run could match it. Put the folder outside the repository, or add "
+    "it to .gitignore (or .git/info/exclude), so nothing was sent."
+)
 BAD_FOLDER = (
     "KEEPLANE_ANSWER_STORE must name a folder that is not a link and that this "
     "user can write to, so nothing was sent."
@@ -48,6 +55,14 @@ BAD_FOLDER = (
 
 class StoreError(ValueError):
     pass
+
+
+def no_repeats(pairs):
+    """A JSON object read with a repeated key is no object at all."""
+    names = [name for name, _ in pairs]
+    if len(set(names)) != len(names):
+        raise ValueError("Repeated key.")
+    return dict(pairs)
 
 
 def request_key(project_id, commit, digest, model, route, body):
@@ -87,7 +102,10 @@ class Store:
                 os.makedirs(self.folder, mode=0o700, exist_ok=True)
             if not self.folder.is_dir() or not os.access(self.folder, os.W_OK | os.X_OK):
                 raise StoreError(BAD_FOLDER)
-            os.chmod(self.folder, 0o700)
+            status = self.folder.stat()
+            # An existing folder is used as it is: ours alone, never chmod-ed.
+            if status.st_uid != os.geteuid() or status.st_mode & 0o077:
+                raise StoreError(BAD_FOLDER)
         except OSError:
             raise StoreError(BAD_FOLDER) from None
         self.evict()
@@ -116,9 +134,12 @@ class Store:
             if meta_path.is_symlink() or body_path.is_symlink():
                 return None
             meta_stat = meta_path.stat()
+            if (meta_stat.st_uid != os.geteuid() or body_path.stat().st_uid != os.geteuid()
+                    or meta_stat.st_mode & 0o077 or body_path.stat().st_mode & 0o077):
+                return None
             if self.clock() - meta_stat.st_mtime > MAX_AGE:
                 return None
-            meta = json.loads(meta_path.read_bytes())
+            meta = json.loads(meta_path.read_bytes(), object_pairs_hook=no_repeats)
             body = body_path.read_bytes()
         except (OSError, ValueError, RecursionError):
             return None
@@ -153,13 +174,8 @@ class Store:
         return True
 
     def _write(self, target, data):
-        temporary = target.with_name("." + target.name + "." + str(os.getpid()) + ".tmp")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        handle = os.open(temporary, flags, 0o600)
+        # mkstemp makes a new 0600 file with an unpredictable name, never a followed link.
+        handle, temporary = tempfile.mkstemp(dir=self.folder, prefix="." + target.name + ".", suffix=".tmp")
         try:
             with os.fdopen(handle, "wb") as stream:
                 stream.write(data)
@@ -200,4 +216,21 @@ def open_store(use_case, project_id, repo, environ=None):
     folder = (os.environ if environ is None else environ).get(ENVIRONMENT)
     if not folder:
         raise StoreError(NO_FOLDER)
-    return Store(Path(folder).expanduser(), project_id, repo)
+    folder = Path(folder).expanduser()
+    inside_repo(folder, repo)
+    return Store(folder, project_id, repo)
+
+
+def inside_repo(folder, repo):
+    """Refuse a folder inside the repo's working tree unless Git ignores it."""
+    root = repo_files.real_root(repo)
+    real = os.path.realpath(folder)
+    if real != root and not real.startswith(root.rstrip(os.sep) + os.sep):
+        return
+    if repo_files.head(root) is None:
+        return  # no commit to name: no key is ever made, so nothing is stored here
+    rel = os.path.relpath(real, root)
+    if rel == "." or rel == ".git" or rel.startswith(".git" + os.sep):
+        raise StoreError(INSIDE_REPO)
+    if not repo_files.ignored(root, rel.replace(os.sep, "/") + "/probe"):
+        raise StoreError(INSIDE_REPO)
