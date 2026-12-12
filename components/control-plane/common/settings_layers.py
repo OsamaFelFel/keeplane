@@ -167,13 +167,17 @@ def narrow(current, answer):
     return {"ceilings": ceilings, "choices": choices}
 
 
-def apply(settings, context, use_case):
+def apply(settings, context, use_case, chosen=None):
     """The settings after every installed layer, for one project and use case.
 
     ``settings`` is ``{"ceilings": {switch: bool}, "choices": {switch: bool}}``
     and is not changed; it holds every switch (a switch it lacks counts as not
     allowed and off once a layer is installed). The result never allows or turns
     on more than it was given.
+
+    ``chosen``, when given, is a dict that gets the choices the layers made
+    themselves (as against ones the switch had already), the last one winning,
+    so that a caller can tell "turned off" from "not said".
     """
     current = {
         "ceilings": dict(settings.get("ceilings", {})),
@@ -198,4 +202,9 @@ def apply(settings, context, use_case):
                 current = closed(current)
                 continue
         current = narrow(current, answer)
+        given = answer.get("choices")
+        if chosen is not None and isinstance(given, dict):
+            for switch in SWITCHES:
+                if isinstance(given.get(switch), bool):
+                    chosen[switch] = given[switch]
     return current
