@@ -21,7 +21,7 @@ GitHub Container Registry, from one commit:
 
 | What | Where |
 | --- | --- |
-| App image (PostgreSQL accounts and CLI sign-in) | `ghcr.io/osamafelfel/keeplane-postgres-cli-auth-trial@sha256:<digest>`; the digest is in the release notes and the [component manifest](../architecture/component-manifest.md) attached to the release |
+| App image (PostgreSQL accounts and CLI sign-in) | `ghcr.io/osamafelfel/keeplane-server@sha256:<digest>`; the digest is in the release notes and the [component manifest](../architecture/component-manifest.md) attached to the release |
 | Chart | `oci://ghcr.io/osamafelfel/charts/keeplane`, version as the release |
 | Gateway image | `cr.agentgateway.dev/agentgateway@sha256:…`, from its upstream; the chart's default, pinned by digest |
 
@@ -48,7 +48,7 @@ Copy each image **by digest** so that the digest stays the same, then point
 the two values at your copies. With `crane`:
 
 ```sh
-crane copy ghcr.io/osamafelfel/keeplane-postgres-cli-auth-trial@sha256:<digest> \
+crane copy ghcr.io/osamafelfel/keeplane-server@sha256:<digest> \
   registry.internal.example/keeplane/app:0.1.0
 crane copy cr.agentgateway.dev/agentgateway@sha256:<digest> \
   registry.internal.example/keeplane/gateway:1.6.0

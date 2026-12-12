@@ -14,7 +14,7 @@ are published together from one commit.
 - A release is a Git tag `vX.Y.Z` and a GitHub release with the wheel, the
   packaged chart, the stamped [component manifest](../architecture/component-manifest.md)
   and the licence notices. The image is
-  `ghcr.io/osamafelfel/keeplane-postgres-cli-auth-trial` and the chart
+  `ghcr.io/osamafelfel/keeplane-server` and the chart
   `oci://ghcr.io/osamafelfel/charts/keeplane`, both at that version, with the
   image referenced by digest in the chart's default values.
 - A release is made only by the release workflow, started by hand on `main`.

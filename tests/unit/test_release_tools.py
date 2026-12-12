@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = runpy.run_path(str(ROOT / "deploy/release_tools.py"))
 DIGEST = "sha256:" + "d" * 64
-IMAGE = "ghcr.io/example/keeplane-postgres-cli-auth-trial@" + DIGEST
+IMAGE = "ghcr.io/example/keeplane-server@" + DIGEST
 
 
 def test_rel_04_every_place_states_the_wheel_version():

@@ -81,5 +81,9 @@ FROM postgres-cli-auth-trial AS postgres-cli-auth-detection
 COPY --from=detection-dependencies /detection-dependencies/ /
 ENV KEEPLANE_PERSONAL_DATA_MODEL=en_core_web_lg
 
+# The published server image: PostgreSQL accounts and CLI sign-in. Placed
+# before the default target so the default stays the preview.
+FROM postgres-cli-auth-trial AS server
+
 # The default target: the local preview, with CLI sign-in (ADR 028).
 FROM sign-in AS preview
