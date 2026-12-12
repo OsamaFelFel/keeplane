@@ -1,5 +1,6 @@
 from django.urls import include, path, re_path
 from common import web
+from common.extensions import server_apps
 
 urlpatterns = [
     path("", include("accounts.urls")),
@@ -9,6 +10,7 @@ urlpatterns = [
     path("", include("projects.urls")),
     path("", include("audit.urls")),
     path("", include("usage.urls")),
+    *[path(app.prefix, include(app.urls)) for app in server_apps()],
     path("api/status", web.gateway_status),
     path("health", web.gateway_health),
     path("health/app", web.app_health),

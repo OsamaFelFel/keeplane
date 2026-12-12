@@ -15,5 +15,6 @@ urlpatterns = [
     path("api/user-operations/<str:operation_id>", views.user_operation),
     path("api/edition-note", views.edition_note),
     path("api/edition-note/consume", views.consume_edition_note),
+    path("api/installed-extensions", views.installed_extensions),
     path("sign-out", views.sign_out),
 ]

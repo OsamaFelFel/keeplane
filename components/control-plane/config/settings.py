@@ -6,6 +6,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from common.extensions import server_apps
 from common.gateway_address import public_gateway_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -58,6 +59,8 @@ INSTALLED_APPS = [
     "audit",
     "usage",
 ]
+# Apps that an installed package adds (ADR 034 section 8); none when nothing is installed.
+INSTALLED_APPS += [app.label for app in server_apps()]
 CLI_OAUTH_ENABLED = os.environ.get("KEEPLANE_CLI_OAUTH_ENABLED", "0") == "1"
 if find_spec("oauth2_provider"):
     if version("django-oauth-toolkit") != "3.4.1":
