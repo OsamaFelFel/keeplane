@@ -48,10 +48,11 @@ jobs:
     name: Build and test
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # Read only: nothing here can push or tag. The previous release is pulled
-    # without a login (published images and charts are public).
+    # Read only: nothing here can push or tag. packages: read lets the step
+    # that fetches the previous release log in to read it (read only).
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -170,9 +171,12 @@ jobs:
           echo "CHART=$GITHUB_WORKSPACE/$chart" >> "$GITHUB_ENV"
       - name: Fetch the previous release's chart and image
         if: ${{ env.PREVIOUS != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # No login: this job has no package access, and a published release
-          # is public, as an install following the guide needs.
+          # Read-only login (packages: read), token on stdin, logged out below.
+          printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          printf '%s' "$GITHUB_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           helm pull "oci://ghcr.io/$OWNER/charts/keeplane" --version "$PREVIOUS" --destination "$RUNNER_TEMP/previous"
           previous_chart="$RUNNER_TEMP/previous/keeplane-$PREVIOUS.tgz"
           previous_image=$(python3 deploy/release_tools.py chart-image "$previous_chart")
@@ -183,6 +187,8 @@ jobs:
             echo "INSTALL_CHART=$previous_chart"
             echo "INSTALL_IMAGE=keeplane-registry:5000/keeplane-previous@$previous_digest"
           } >> "$GITHUB_ENV"
+          crane auth logout ghcr.io
+          helm registry logout ghcr.io
       - name: Install the chart on kind (the previous release when there is one, else this chart)
         run: |
           export KEEPLANE_KIND_CHART="${INSTALL_CHART:-$CHART}"
@@ -329,6 +335,8 @@ jobs:
         run: |
           mkdir image-oci
           tar -xf handoff/image-oci.tar -C image-oci
+          # The layout must hold exactly the tested manifest.
+          test "$(python3 -c 'import json; m=json.load(open("image-oci/index.json"))["manifests"]; assert len(m)==1; print(m[0]["digest"])')" = "$DIGEST"
           crane push image-oci "ghcr.io/$OWNER/$IMAGE_NAME:$VERSION"
       - name: Check the pushed image is the tested one
         run: |

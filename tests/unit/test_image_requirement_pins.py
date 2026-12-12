@@ -49,8 +49,10 @@ def pins(name):
         match = re.match(r"^([A-Za-z0-9_.-]+)(?:==(\S+)| @ (\S+))", line)
         if match:
             package = match[1].lower().replace("_", "-")
-            found[package] = (match[2] or match[3],
-                              tuple(sorted(re.findall(r"--hash=sha256:([a-f0-9]{64})", line))))
+            found[package] = (
+                match[2] or match[3],
+                tuple(sorted(re.findall(r"--hash=sha256:([a-f0-9]{64})", line))),
+            )
     return found
 
 
@@ -76,8 +78,11 @@ def test_irp_01_shared_packages_in_one_image_target_pin_one_wheel():
     # The check sees the sets the detection targets combine.
     assert "certifi" in shared["postgres-cli-auth-detection"]
     assert requirement_files("postgres-cli-auth-detection", all_stages) == {
-        "requirements-account-api.txt", "requirements-postgres.txt",
-        "requirements-cli-auth.txt", "requirements-detection.txt"}
+        "requirements-account-api.txt",
+        "requirements-postgres.txt",
+        "requirements-cli-auth.txt",
+        "requirements-detection.txt",
+    }
 
 
 # IRP-02 Shared packages are recorded the same way in both licence inventories.
@@ -88,7 +93,10 @@ def test_irp_02_shared_packages_have_the_same_inventory_record():
         data = json.loads((ROOT / "licenses" / name).read_text())
         return {row["name"].lower().replace("_", "-"): row for row in data["packages"]}
 
-    sign_in, detection = rows("cli-auth-trial.json"), rows("personal-data-detection.json")
+    sign_in, detection = (
+        rows("cli-auth-trial.json"),
+        rows("personal-data-detection.json"),
+    )
     common = set(sign_in) & set(detection)
     assert "certifi" in common
     sign_in_pins = pins("requirements-cli-auth.txt")

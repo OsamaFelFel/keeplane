@@ -99,11 +99,12 @@ def test_pd_11_by_default_checks_carry_metadata_only_as_before():
 def test_pd_11_an_install_set_up_for_detection_sends_guarded_messages():
     entry, selected = checks(True)
     messages = (
-        '"messages": size(request.body) <= 1048576 '
-        "? json(request.body).messages : null"
+        '"messages": size(request.body) <= 1048576 ? json(request.body).messages : null'
     )
     assert entry.endswith(", " + messages + "}")
-    protected, operator = selected.split(' : request.headers["x-keeplane-installed-runtime"]', 1)
+    protected, operator = selected.split(
+        ' : request.headers["x-keeplane-installed-runtime"]', 1
+    )
     assert messages in protected
     assert "messages" not in operator
 

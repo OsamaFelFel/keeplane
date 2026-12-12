@@ -148,8 +148,15 @@ PAIRS = (("keeplane-gateway-0", "status_0"), ("keeplane-gateway-1", "status_1"))
 APP_READ = ("SELECT", {"app"}, "true", "", "PERMISSIVE")
 
 
-def as_set(using=None, check=None, roles=None, command="ALL", app=APP_READ,
-           kind="PERMISSIVE", **more):
+def as_set(
+    using=None,
+    check=None,
+    roles=None,
+    command="ALL",
+    app=APP_READ,
+    kind="PERMISSIVE",
+    **more,
+):
     using = printed(*PAIRS) if using is None else using
     return {
         access.APP_READ_POLICY: app,
@@ -213,7 +220,9 @@ ORDINARY = {
 
 def test_gs_u07_a_paired_role_that_does_not_exist_is_reported_missing():
     """The policy names status_1, but no such role exists any more."""
-    copies = [SimpleNamespace(base_url=f"http://{name}.gateway:15000") for name, _ in PAIRS]
+    copies = [
+        SimpleNamespace(base_url=f"http://{name}.gateway:15000") for name, _ in PAIRS
+    ]
     asked = {}
 
     def memberships(cursor, listed):
@@ -225,19 +234,22 @@ def test_gs_u07_a_paired_role_that_does_not_exist_is_reported_missing():
         return []
 
     rows = SimpleNamespace(filter=lambda **_: [])
-    with patch.multiple(
-        access,
-        table_owner=lambda cursor: ("app", "public", "owner"),
-        policies=lambda cursor: as_set(),
-        row_security=lambda cursor: True,
-        role_attributes=lambda cursor, roles, owner: {
-            name: dict(ORDINARY) for name in roles if name != "status_1"
-        },
-        read_only_roles=lambda cursor, roles: set(roles),
-        memberships=memberships,
-        extra_privileges=extra_privileges,
-        missing_status_writes=lambda cursor, roles: [],
-    ), patch.object(GatewayGuardStatus, "objects", rows):
+    with (
+        patch.multiple(
+            access,
+            table_owner=lambda cursor: ("app", "public", "owner"),
+            policies=lambda cursor: as_set(),
+            row_security=lambda cursor: True,
+            role_attributes=lambda cursor, roles, owner: {
+                name: dict(ORDINARY) for name in roles if name != "status_1"
+            },
+            read_only_roles=lambda cursor, roles: set(roles),
+            memberships=memberships,
+            extra_privileges=extra_privileges,
+            missing_status_writes=lambda cursor, roles: [],
+        ),
+        patch.object(GatewayGuardStatus, "objects", rows),
+    ):
         report, problems, warnings = credential_check._guard_status(
             None, copies, datetime(2026, 11, 2, tzinfo=timezone.utc)
         )

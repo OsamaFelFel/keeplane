@@ -71,7 +71,7 @@ def test_pd_01_mastercard_2_series_cards():
     lo, hi = make_card("2221"), make_card("2720")
     assert len(release_rules.mastercard_2_series(lo)) == 1
     assert len(release_rules.mastercard_2_series(hi)) == 1
-    grouped = " ".join(hi[i:i + 4] for i in range(0, 16, 4))
+    grouped = " ".join(hi[i : i + 4] for i in range(0, 16, 4))
     assert len(release_rules.mastercard_2_series("card " + grouped + " ok")) == 1
     for other in (make_card("2220"), make_card("2721")):
         assert release_rules.mastercard_2_series(other) == []
@@ -86,31 +86,37 @@ def phone(text, value):
 
 
 # PD-02 IP addresses and build numbers are not phones; real phones stay phones.
-@pytest.mark.parametrize("text,value", [
-    ("iptables -A INPUT -s 172.17.119.91/32 -p tcp", "172.17.119.91"),
-    ("Build 1434-937-3750 failed at step 3", "1434-937-3750"),
-    ("release v2024-118-0042 is out", "2024-118-0042"),
-    ("build #2024-118-0042 passed", "2024-118-0042"),
-    ("version: 3.14.1592 shipped", "3.14.1592"),
-    ("first line\nhost 10.0.0.12:8080 down", "10.0.0.12"),
-])
+@pytest.mark.parametrize(
+    "text,value",
+    [
+        ("iptables -A INPUT -s 172.17.119.91/32 -p tcp", "172.17.119.91"),
+        ("Build 1434-937-3750 failed at step 3", "1434-937-3750"),
+        ("release v2024-118-0042 is out", "2024-118-0042"),
+        ("build #2024-118-0042 passed", "2024-118-0042"),
+        ("version: 3.14.1592 shipped", "3.14.1592"),
+        ("first line\nhost 10.0.0.12:8080 down", "10.0.0.12"),
+    ],
+)
 def test_pd_02_ip_and_build_numbers_are_not_phones(text, value):
     assert not release_rules.keep_phone(text, phone(text, value))
 
 
-@pytest.mark.parametrize("text,value", [
-    ("Call me at my job 020 7946 0958", "020 7946 0958"),
-    ("Job: 07700 900123 is my mobile", "07700 900123"),
-    ("version: 555-0142", "555-0142"),
-    ("Contact Rev 07700 900123", "07700 900123"),
-    ("Build team: call 0113 496 0123", "0113 496 0123"),
-    ("build: +44 113 496 0123", "+44 113 496 0123"),
-    ("version 1-555-555-0142", "1-555-555-0142"),
-    ("release 2024-118-0042 by phone", "2024-118-0042"),
-    ("build 555.123.4567", "555.123.4567"),
-    ("Rebuild failed, call 555-0142 now", "555-0142"),
-    ("999.300.400.500 is not an address", "999.300.400.500"),
-])
+@pytest.mark.parametrize(
+    "text,value",
+    [
+        ("Call me at my job 020 7946 0958", "020 7946 0958"),
+        ("Job: 07700 900123 is my mobile", "07700 900123"),
+        ("version: 555-0142", "555-0142"),
+        ("Contact Rev 07700 900123", "07700 900123"),
+        ("Build team: call 0113 496 0123", "0113 496 0123"),
+        ("build: +44 113 496 0123", "+44 113 496 0123"),
+        ("version 1-555-555-0142", "1-555-555-0142"),
+        ("release 2024-118-0042 by phone", "2024-118-0042"),
+        ("build 555.123.4567", "555.123.4567"),
+        ("Rebuild failed, call 555-0142 now", "555-0142"),
+        ("999.300.400.500 is not an address", "999.300.400.500"),
+    ],
+)
 def test_pd_02_real_phones_are_kept(text, value):
     assert release_rules.keep_phone(text, phone(text, value))
 
@@ -121,25 +127,31 @@ def name_finding(text, word, kind="PERSON"):
 
 
 # PD-03 Names in code, traces, package paths and time zones are not personal data.
-@pytest.mark.parametrize("text,word,kind", [
-    ("Run `Okonkwo.parse(x)` again", "Okonkwo", "PERSON"),
-    ('  File "/srv/Amara/app.py", line 3', "Amara", "PERSON"),
-    ("at org.Amara.Sync.run(Sync.java:12)", "Amara", "PERSON"),
-    ("set TZ to Europe/Berlin today", "Europe/Berlin", "ADDRESS"),
-    ("import Reyes from 'reyes'", "Reyes", "PERSON"),
-    ("Kafka keeps lagging", "Kafka", "PERSON"),
-    ("use Dijkstra's algorithm", "Dijkstra's", "PERSON"),
-])
+@pytest.mark.parametrize(
+    "text,word,kind",
+    [
+        ("Run `Okonkwo.parse(x)` again", "Okonkwo", "PERSON"),
+        ('  File "/srv/Amara/app.py", line 3', "Amara", "PERSON"),
+        ("at org.Amara.Sync.run(Sync.java:12)", "Amara", "PERSON"),
+        ("set TZ to Europe/Berlin today", "Europe/Berlin", "ADDRESS"),
+        ("import Reyes from 'reyes'", "Reyes", "PERSON"),
+        ("Kafka keeps lagging", "Kafka", "PERSON"),
+        ("use Dijkstra's algorithm", "Dijkstra's", "PERSON"),
+    ],
+)
 def test_pd_03_code_is_not_personal_data(text, word, kind):
     assert not code_aware.keep(text, name_finding(text, word, kind))
 
 
-@pytest.mark.parametrize("text,word", [
-    (f"Please email {NAME} about it", NAME),
-    ('```\nowner = "Amara Okonkwo"\n```', "Amara Okonkwo"),
-    ("```\nx = 1  # ask Amara Okonkwo\n```", "Amara Okonkwo"),
-    ("Cassandra Okafor approved it", "Cassandra Okafor"),
-])
+@pytest.mark.parametrize(
+    "text,word",
+    [
+        (f"Please email {NAME} about it", NAME),
+        ('```\nowner = "Amara Okonkwo"\n```', "Amara Okonkwo"),
+        ("```\nx = 1  # ask Amara Okonkwo\n```", "Amara Okonkwo"),
+        ("Cassandra Okafor approved it", "Cassandra Okafor"),
+    ],
+)
 def test_pd_03_names_in_prose_literals_and_comments_are_kept(text, word):
     assert code_aware.keep(text, name_finding(text, word))
 
@@ -199,13 +211,16 @@ def test_pd_05_a_2_series_card_holds_without_the_detector_finding_it():
 
 
 # PD-14 Each of the five release-1 kinds found in English prose holds the request.
-@pytest.mark.parametrize("kind,value", [
-    ("PERSON", NAME),
-    ("ADDRESS", "14 Larch Crescent, Bristol"),
-    ("EMAIL", "amara@example.com"),
-    ("PHONE", "020 7946 0958"),
-    ("CARD", "4111 1111 1111 1111"),
-])
+@pytest.mark.parametrize(
+    "kind,value",
+    [
+        ("PERSON", NAME),
+        ("ADDRESS", "14 Larch Crescent, Bristol"),
+        ("EMAIL", "amara@example.com"),
+        ("PHONE", "020 7946 0958"),
+        ("CARD", "4111 1111 1111 1111"),
+    ],
+)
 def test_pd_14_each_kind_of_personal_data_holds(kind, value):
     inspector = ready(Fake({value: kind}))
     verdict = inspector.check(f"Please update the customer record: {value}, thanks")
@@ -265,45 +280,86 @@ def test_pd_06_text_that_was_not_sent_is_held():
 
 # PD-07 All message text is read; anything unreadable holds the request.
 def test_pd_07_request_text_reads_every_text_part():
-    text = request_text([
-        {"role": "system", "content": "Be brief"},
-        {"role": "user", "content": [{"type": "text", "text": "Ask " + NAME}]},
-        {"role": "assistant", "content": None, "tool_calls": [
-            {"id": "1", "type": "function",
-             "function": {"name": "lookup", "arguments": '{"who": "a@example.com"}'}},
-        ]},
-        {"role": "tool", "content": "phone 020 7946 0958", "tool_call_id": "1"},
-    ])
+    text = request_text(
+        [
+            {"role": "system", "content": "Be brief"},
+            {"role": "user", "content": [{"type": "text", "text": "Ask " + NAME}]},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "1",
+                        "type": "function",
+                        "function": {
+                            "name": "lookup",
+                            "arguments": '{"who": "a@example.com"}',
+                        },
+                    },
+                ],
+            },
+            {"role": "tool", "content": "phone 020 7946 0958", "tool_call_id": "1"},
+        ]
+    )
     for piece in ("Be brief", NAME, "lookup", "a@example.com", "020 7946 0958"):
         assert piece in text
 
 
-@pytest.mark.parametrize("messages", [
-    None, [], "text", [1], [{"content": 5}],
-    [{"content": [{"type": "image_url", "image_url": {"url": "data:"}}]}],
-    [{"content": "x", "tool_calls": [{"function": "bad"}]}],
-    # Fields Keeplane doesn't read never pass unchecked.
-    [{"role": "user", "content": "x", "audio": {"data": "AAAA"}}],
-    [{"role": "user", "content": "x", "metadata": {"owner": "Amara"}}],
-    [{"role": "user", "content": [{"type": "text", "text": "x", "extra": "Amara"}]}],
-    [{"role": "assistant", "tool_calls": {"id": "1"}}],
-    [{"role": "assistant", "tool_calls": "call"}],
-    [{"role": "assistant", "tool_calls": [{"id": "1", "function": {"name": "f", "x": "y"}}]}],
-    [{"role": "assistant", "function_call": "lookup"}],
-    [{"role": "assistant", "refusal": 5}],
-    [{"role": 5, "content": "x"}],
-])
+@pytest.mark.parametrize(
+    "messages",
+    [
+        None,
+        [],
+        "text",
+        [1],
+        [{"content": 5}],
+        [{"content": [{"type": "image_url", "image_url": {"url": "data:"}}]}],
+        [{"content": "x", "tool_calls": [{"function": "bad"}]}],
+        # Fields Keeplane doesn't read never pass unchecked.
+        [{"role": "user", "content": "x", "audio": {"data": "AAAA"}}],
+        [{"role": "user", "content": "x", "metadata": {"owner": "Amara"}}],
+        [
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "x", "extra": "Amara"}],
+            }
+        ],
+        [{"role": "assistant", "tool_calls": {"id": "1"}}],
+        [{"role": "assistant", "tool_calls": "call"}],
+        [
+            {
+                "role": "assistant",
+                "tool_calls": [{"id": "1", "function": {"name": "f", "x": "y"}}],
+            }
+        ],
+        [{"role": "assistant", "function_call": "lookup"}],
+        [{"role": "assistant", "refusal": 5}],
+        [{"role": 5, "content": "x"}],
+    ],
+)
 def test_pd_07_unreadable_messages_are_not_checked(messages):
     assert request_text(messages) is None
 
 
 def test_pd_07_legacy_function_calls_and_refusals_are_read():
-    text = request_text([
-        {"role": "assistant", "content": None, "refusal": "I won't email " + NAME,
-         "function_call": {"name": "lookup", "arguments": '{"who": "a@example.com"}'}},
-        {"role": "assistant", "content": [{"type": "refusal", "refusal": "No, 020 7946 0958"}]},
-        {"role": "function", "name": "lookup", "content": "done", "metadata": None},
-    ])
+    text = request_text(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "refusal": "I won't email " + NAME,
+                "function_call": {
+                    "name": "lookup",
+                    "arguments": '{"who": "a@example.com"}',
+                },
+            },
+            {
+                "role": "assistant",
+                "content": [{"type": "refusal", "refusal": "No, 020 7946 0958"}],
+            },
+            {"role": "function", "name": "lookup", "content": "done", "metadata": None},
+        ]
+    )
     for piece in (NAME, "lookup", "a@example.com", "020 7946 0958", "done"):
         assert piece in text
 
@@ -311,7 +367,9 @@ def test_pd_07_legacy_function_calls_and_refusals_are_read():
 def test_pd_07_a_non_list_tool_calls_field_holds_rather_than_errors():
     inspector = ready(Fake())
     for calls in ("call", {"id": "1"}, 7):
-        verdict = inspector.check(request_text([{"role": "assistant", "tool_calls": calls}]))
+        verdict = inspector.check(
+            request_text([{"role": "assistant", "tool_calls": calls}])
+        )
         assert verdict.held and verdict.reason == NOT_SENT
 
 

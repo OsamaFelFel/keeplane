@@ -135,32 +135,56 @@ NOT_FOUND = re.compile(
     r"MANIFEST_UNKNOWN|NAME_UNKNOWN|\b404\b|manifest unknown|name unknown",
     re.IGNORECASE,
 )
+DENIED = re.compile(r"\bDENIED\b", re.IGNORECASE)
 SHA = re.compile(r"sha256:[0-9a-f]{64}")
 
 
-def published_digest(reference, crane="crane"):
-    """The digest a registry holds for reference, or None when it is not there.
+def final_error(stderr):
+    """The last line of stderr that starts with Error:, or an empty string."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    errors = [line for line in lines if line.startswith("Error:")]
+    return errors[-1] if errors else ""
 
-    None only when the registry reports the tag or repository as unknown. Any
-    other failure (no network, denied, server error) raises ValueError.
-    """
+
+def run_crane(crane, *args):
     try:
-        result = subprocess.run(
-            (crane, "digest", reference),
+        return subprocess.run(
+            (crane, *args),
             check=False,
             capture_output=True,
             text=True,
             timeout=120,
         )
     except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError(f"Could not ask the registry about {reference}") from error
+        raise ValueError(f"Could not ask the registry ({' '.join(args)})") from error
+
+
+def published_digest(reference, crane="crane"):
+    """The digest a registry holds for reference, or None when it is not there.
+
+    None only when the registry reports the tag or repository as unknown. Any
+    other failure (no network, denied, server error) raises ValueError. Only the
+    final "Error:" line of crane's output is read. DENIED is absent only when a
+    follow-up tag list of the repository reports it as unknown.
+    """
+    result = run_crane(crane, "digest", reference)
     output = result.stdout.strip()
     if result.returncode == 0:
         if not SHA.fullmatch(output):
             raise ValueError(f"The registry gave no digest for {reference}")
         return output
-    if NOT_FOUND.search(result.stderr):
+    error = final_error(result.stderr)
+    if NOT_FOUND.search(error):
         return None
+    if DENIED.search(error):
+        # A registry may answer DENIED for a package that does not exist yet.
+        # It counts as absent only when an authenticated tag list of the
+        # repository then says the repository is unknown.
+        repository = re.split(r"[:@]", reference.rsplit("/", 1)[-1])[0]
+        repository = reference.rsplit("/", 1)[0] + "/" + repository
+        listing = run_crane(crane, "ls", repository)
+        if listing.returncode != 0 and NOT_FOUND.search(final_error(listing.stderr)):
+            return None
     raise ValueError(
         f"Could not tell whether {reference} is published: "
         + (result.stderr.strip()[-300:] or f"exit code {result.returncode}")

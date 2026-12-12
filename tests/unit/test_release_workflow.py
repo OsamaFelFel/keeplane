@@ -26,10 +26,10 @@ def permissions(block):
 
 def test_rel_10_write_access_is_only_in_the_publish_job():
     assert re.search(r"^permissions:\n  contents: read\n", TEXT, re.MULTILINE)
-    assert permissions(job("build-test")) == {"contents": "read"}
+    assert permissions(job("build-test")) == {"contents": "read", "packages": "read"}
     assert permissions(job("publish")) == {"contents": "write", "packages": "write"}
     assert re.search(r"^    needs: build-test$", job("publish"), re.MULTILINE)
-    assert "write" not in job("build-test").split("steps:")[0]
+    assert "write" not in permissions(job("build-test")).values()
     assert re.search(r"^on:\n  workflow_dispatch:", TEXT, re.MULTILINE)
     assert "pull_request" not in TEXT.split("jobs:")[0].split("\non:")[1]
 
@@ -56,10 +56,20 @@ def test_rel_11_the_publish_job_builds_nothing():
         "crane push",
         "helm push",
         "gh release",
-        "auth login",
-        "registry login",
     ):
         assert forbidden not in build, forbidden
+    # The one login in build-test is the read-only one that fetches the
+    # previous release: token on stdin, never in an argument, logged out after.
+    step = build.split("- name: Fetch the previous release")[1].split("- name:")[0]
+    logins = re.findall(r"^.*(?:auth|registry) login.*$", build, re.MULTILINE)
+    assert len(logins) == 2
+    for line in logins:
+        assert line.lstrip().startswith("printf '%s' \"$GITHUB_TOKEN\" |")
+        assert line.endswith("--password-stdin")
+        assert line in step
+    assert "crane auth logout ghcr.io" in step
+    assert "helm registry logout ghcr.io" in step
+    assert "--password " not in build
 
 
 def test_rel_12_the_existing_version_check_fails_closed_and_can_resume():
@@ -82,3 +92,6 @@ def test_rel_12_the_existing_version_check_fails_closed_and_can_resume():
         in publish
     )
     assert "delete that package version" in publish
+    # The hand-over must hold exactly the tested manifest before it is pushed.
+    assert publish.index('["manifests"]') < publish.index("crane push")
+    assert 'print(m[0]["digest"])' in publish and '= "$DIGEST"' in publish

@@ -152,8 +152,48 @@ def test_rel_09_a_missing_crane_or_a_garbled_answer_is_an_error(tmp_path):
 
 
 def test_rel_09_the_command_prints_absent_or_fails(tmp_path, capsys):
-    absent = fake_crane(tmp_path, code=1, err="MANIFEST_UNKNOWN")
+    absent = fake_crane(tmp_path, code=1, err="Error: MANIFEST_UNKNOWN")
     assert TOOLS["main"](["published-digest", "r/x:1", "--crane", absent]) == 0
     assert capsys.readouterr().out.strip() == "absent"
-    broken = fake_crane(tmp_path, code=1, err="connection reset")
+    broken = fake_crane(tmp_path, code=1, err="Error: connection reset")
     assert TOOLS["main"](["published-digest", "r/x:1", "--crane", broken]) == 1
+
+
+def fake_crane_script(tmp_path, body):
+    script = tmp_path / "crane"
+    script.write_text("#!/bin/sh\n" + body)
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_rel_09_only_the_final_error_line_is_read(tmp_path):
+    crane = fake_crane_script(
+        tmp_path,
+        "echo 'note: tag 404 is a number, MANIFEST_UNKNOWN in a log' >&2\n"
+        "echo 'Error: dial tcp: connection reset' >&2\nexit 1\n",
+    )
+    with pytest.raises(ValueError, match="Could not tell"):
+        TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", crane)
+    crane = fake_crane_script(
+        tmp_path,
+        "echo 'Error: first try failed' >&2\n"
+        "echo 'Error: GET manifests: MANIFEST_UNKNOWN' >&2\nexit 1\n",
+    )
+    assert TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", crane) is None
+
+
+def denied_crane(tmp_path, listing_error):
+    return fake_crane_script(
+        tmp_path,
+        'if [ "$1" = digest ]; then echo "Error: DENIED: denied" >&2; exit 1; fi\n'
+        f'echo "{listing_error}" >&2\nexit 1\n',
+    )
+
+
+def test_rel_09_denied_is_absent_only_when_the_tag_list_says_unknown(tmp_path):
+    unknown = denied_crane(tmp_path, "Error: GET tags/list: NAME_UNKNOWN: not found")
+    assert TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", unknown) is None
+    for error in ("Error: DENIED: denied", "Error: unauthorized", "Error: timeout"):
+        crane = denied_crane(tmp_path, error)
+        with pytest.raises(ValueError, match="Could not tell"):
+            TOOLS["published_digest"]("ghcr.io/x/y:1.0.0", crane)

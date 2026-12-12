@@ -23,7 +23,9 @@ def fixture_runner(digests, existing=False):
             name = command[-1].removeprefix("name==")
             output = "REF TYPE DIGEST SIZE PLATFORMS LABELS\n"
             if name == SOURCE or existing:
-                output += name + " manifest " + digests[command[2]] + " 1KiB linux/amd64 -\n"
+                output += (
+                    name + " manifest " + digests[command[2]] + " 1KiB linux/amd64 -\n"
+                )
         else:
             output = ""
         return SimpleNamespace(stdout=output.encode())
@@ -35,7 +37,9 @@ def test_each_node_uses_the_same_loaded_manifest_without_registry_access():
     run, calls = fixture_runner({"node-a": DIGEST, "node-b": DIGEST})
     assert pin_loaded_image(run, SOURCE, "fixture") == PINNED
     assert [command[-2:] for command in calls if "tag" in command] == [
-        (SOURCE, PINNED), (SOURCE, PINNED)]
+        (SOURCE, PINNED),
+        (SOURCE, PINNED),
+    ]
     assert all("pull" not in command for command in calls)
 
 

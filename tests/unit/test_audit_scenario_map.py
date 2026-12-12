@@ -94,7 +94,7 @@ def test_asm_03_every_named_case_has_a_row_in_its_own_catalog_and_a_test():
         prefix = case.rsplit("-", 1)[0]
         assert prefix in CATALOGS, f"{case} has no known catalog"
         catalog = (TESTS / CATALOGS[prefix]).read_text()
-        assert re.search(
-            rf"^\|\s*{re.escape(case)}\b", catalog, re.MULTILINE
-        ), f"{case} has no row in {CATALOGS[prefix]}"
+        assert re.search(rf"^\|\s*{re.escape(case)}\b", catalog, re.MULTILINE), (
+            f"{case} has no row in {CATALOGS[prefix]}"
+        )
         assert is_tested(case, code), f"{case} has no test"

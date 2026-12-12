@@ -78,8 +78,15 @@ def test_refuses_changed_binding(state, field):
         pass
 
 
-@pytest.mark.parametrize("value", [None, {}, {"issuer": "http://remote.test", "actor_id": "x", "project_id": "y"},
-                                   {"issuer": "https://server.test", "actor_id": None, "project_id": "y"}])
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        {},
+        {"issuer": "http://remote.test", "actor_id": "x", "project_id": "y"},
+        {"issuer": "https://server.test", "actor_id": None, "project_id": "y"},
+    ],
+)
 def test_rejects_invalid_account_bindings(value):
     with pytest.raises(ValueError, match="account binding"):
         account_binding(value)

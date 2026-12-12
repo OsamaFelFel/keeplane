@@ -10,10 +10,25 @@ import pytest
 from tests.e2e import test_model_approval as journey
 
 
-@pytest.mark.parametrize("failure", [None, "creation", "creation_reply", "partial_setup", "restart", "approval_cleanup"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "creation",
+        "creation_reply",
+        "partial_setup",
+        "restart",
+        "approval_cleanup",
+    ],
+)
 def test_dynamic_fixture_preserves_existing_approval(monkeypatch, tmp_path, failure):
-    original = {"approved": True, "key_choice": "none", "approved_classes": [],
-                "owned_by_keeplane": True, "gateway_fingerprint": "original-revision"}
+    original = {
+        "approved": True,
+        "key_choice": "none",
+        "approved_classes": [],
+        "owned_by_keeplane": True,
+        "gateway_fingerprint": "original-revision",
+    }
     registry = {"local-fixture": {}, "second-local": {"original": True}}
     approvals = {"second-local": deepcopy(original)}
     initial_registry, initial_approvals = deepcopy(registry), deepcopy(approvals)
@@ -25,7 +40,9 @@ def test_dynamic_fixture_preserves_existing_approval(monkeypatch, tmp_path, fail
     monkeypatch.setattr(journey.time, "sleep", lambda _: None)
 
     class Browser:
-        opener = SimpleNamespace(open=lambda *_args, **_kwargs: BytesIO(b'<div id="root">'))
+        opener = SimpleNamespace(
+            open=lambda *_args, **_kwargs: BytesIO(b'<div id="root">')
+        )
 
         def login(self, *_args):
             return (200,)
@@ -34,21 +51,54 @@ def test_dynamic_fixture_preserves_existing_approval(monkeypatch, tmp_path, fail
             if not action:
                 return 403, {}, None
             if path == "/api/models":
-                return 200, {"models": [
-                    {"id": name, **deepcopy(approvals.get(name, {
-                        "approved": False, "key_choice": None,
-                        "approved_classes": [], "owned_by_keeplane": False}))}
-                    for name in registry]}, None
+                return (
+                    200,
+                    {
+                        "models": [
+                            {
+                                "id": name,
+                                **deepcopy(
+                                    approvals.get(
+                                        name,
+                                        {
+                                            "approved": False,
+                                            "key_choice": None,
+                                            "approved_classes": [],
+                                            "owned_by_keeplane": False,
+                                        },
+                                    )
+                                ),
+                            }
+                            for name in registry
+                        ]
+                    },
+                    None,
+                )
             if path == "/api/ask":
-                return (200, {"answer": "mock answer"}, None) if payload["model"] in approvals else (403, {}, None)
+                return (
+                    (200, {"answer": "mock answer"}, None)
+                    if payload["model"] in approvals
+                    else (403, {}, None)
+                )
             name = path.split("/")[3]
             if method == "DELETE":
                 if name in temporary and failure == "approval_cleanup":
                     raise RuntimeError("Approval cleanup failed")
-                return (200 if approvals.pop(name, None) else 404), {"gateway_model_preserved": True}, None
-            if payload["key_choice"] == "shared" or "Restricted" in payload["approved_classes"]:
+                return (
+                    (200 if approvals.pop(name, None) else 404),
+                    {"gateway_model_preserved": True},
+                    None,
+                )
+            if (
+                payload["key_choice"] == "shared"
+                or "Restricted" in payload["approved_classes"]
+            ):
                 return 400, {}, None
-            approvals[name] = {"approved": True, "owned_by_keeplane": False, **deepcopy(payload)}
+            approvals[name] = {
+                "approved": True,
+                "owned_by_keeplane": False,
+                **deepcopy(payload),
+            }
             if name in temporary and failure == "partial_setup":
                 raise ConnectionError("Reply lost after saving temporary approval")
             return 200, {}, None

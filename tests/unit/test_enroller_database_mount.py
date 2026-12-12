@@ -34,15 +34,33 @@ def rendered():
         GATEWAY_ADMIN_KEY_HASH="synthetic",
     )
     result = subprocess.run(
-        ["docker", "compose", "-f", "compose.yaml", "-f", "deploy/local/runtime.yaml",
-         "--profile", "*", "config", "--format", "json"],
-        cwd=ROOT, env=environment, capture_output=True, text=True, timeout=60, check=True,
+        [
+            "docker",
+            "compose",
+            "-f",
+            "compose.yaml",
+            "-f",
+            "deploy/local/runtime.yaml",
+            "--profile",
+            "*",
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
     )
     return json.loads(result.stdout)["services"]
 
 
 def account_mounts(service):
-    return [row for row in service.get("volumes", []) if row["source"] == "account-data"]
+    return [
+        row for row in service.get("volumes", []) if row["source"] == "account-data"
+    ]
 
 
 def test_edm01_the_enroller_mounts_only_the_database_folder_read_only(rendered):
@@ -60,7 +78,8 @@ def test_edm01_the_enroller_mounts_only_the_database_folder_read_only(rendered):
     targets = [row["target"] for row in enroller["volumes"]]
     assert "/state" not in targets
     assert not any(
-        target.startswith("/state/") and target != "/state/database" for target in targets
+        target.startswith("/state/") and target != "/state/database"
+        for target in targets
     )
     assert enroller["environment"]["KEEPLANE_DATABASE_READ_ONLY"] == "1"
     assert enroller["environment"]["KEEPLANE_SQLITE_PATH"] == DATABASE
@@ -94,7 +113,11 @@ def settings_process(probe, **values):
     )
     return subprocess.run(
         [sys.executable, "-c", probe],
-        env=environment, capture_output=True, text=True, timeout=60, check=True,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
     )
 
 
@@ -175,8 +198,10 @@ VOLUME = "keeplane-accounts-trial_model-approvals"
 # volume: Docker refuses `docker volume rm` while any container, even a stopped
 # one, uses it.
 FULL_RESET = (
-    ("docker compose -f compose.yaml -f deploy/local/runtime.yaml --profile runtime "
-     "down --remove-orphans"),
+    (
+        "docker compose -f compose.yaml -f deploy/local/runtime.yaml --profile runtime "
+        "down --remove-orphans"
+    ),
     f"docker ps -aq --filter volume={VOLUME} | xargs -r docker rm -f",
     f"docker volume rm {VOLUME}",
 )
@@ -217,16 +242,18 @@ def test_edm05_earlier_preview_files_are_left_unchanged_with_a_notice(
     assert "started it fresh" not in notice and "left them" not in notice
     for name in EARLIER:
         assert (("/state/" + name) in notice) == (name in present), name
-    for words in ("keeplane-accounts-trial preview's stopped ones",
-                  *(f"'{step}'" for step in FULL_RESET)):
+    for words in (
+        "keeplane-accounts-trial preview's stopped ones",
+        *(f"'{step}'" for step in FULL_RESET),
+    ):
         assert words in notice, words
     assert in_order(notice, FULL_RESET)
     # Both guides give the same full reset, in the same order; the first step
     # also stops the enroller.
     for name in GUIDES:
         guide = (ROOT / name).read_text()
-        block = guide[guide.index(FULL_RESET[0]):]
-        block = block[:block.index("```")]
+        block = guide[guide.index(FULL_RESET[0]) :]
+        block = block[: block.index("```")]
         assert [line for line in block.splitlines()[:3]] == list(FULL_RESET), name
 
 
@@ -236,17 +263,26 @@ def test_edm05_the_guides_no_longer_promise_imported_accounts():
     readme = (ROOT / "README.md").read_text()
     for text in (guide, architecture, readme):
         flat = " ".join(text.split())
-        for stale in ("are imported into Django", "Existing accounts and models are kept",
-                      "Their data is imported", "original database files are kept"):
+        for stale in (
+            "are imported into Django",
+            "Existing accounts and models are kept",
+            "Their data is imported",
+            "original database files are kept",
+        ):
             assert stale not in flat, stale
     flat = " ".join(guide.split())
-    for words in ("starts a fresh database there with only the first admin",
-                  "left unused and unchanged", "each start prints a notice"):
+    for words in (
+        "starts a fresh database there with only the first admin",
+        "left unused and unchanged",
+        "each start prints a notice",
+    ):
         assert words in flat, words
 
 
 def test_edm08_the_launcher_removes_the_earlier_previews_containers(monkeypatch):
-    spec = importlib.util.spec_from_file_location("local_up_retire", ROOT / "deploy/local/up.py")
+    spec = importlib.util.spec_from_file_location(
+        "local_up_retire", ROOT / "deploy/local/up.py"
+    )
     up = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(up)
     calls = []
@@ -256,17 +292,31 @@ def test_edm08_the_launcher_removes_the_earlier_previews_containers(monkeypatch)
         return subprocess.CompletedProcess(command, 0, stdout="old-app-1\nold-init-1\n")
 
     monkeypatch.setattr(up.subprocess, "run", listing)
-    monkeypatch.setattr(up, "run", lambda command, **kwargs: calls.append(command) or "")
+    monkeypatch.setattr(
+        up, "run", lambda command, **kwargs: calls.append(command) or ""
+    )
     up.retire_old_preview()
     # Stopped containers count too: they still hold the shared account volume.
     assert calls == [
-        ["docker", "ps", "--all", "--filter",
-         "label=com.docker.compose.project=keeplane-accounts-trial", "--format", "{{.Names}}"],
+        [
+            "docker",
+            "ps",
+            "--all",
+            "--filter",
+            "label=com.docker.compose.project=keeplane-accounts-trial",
+            "--format",
+            "{{.Names}}",
+        ],
         ["docker", "rm", "--force", "old-app-1", "old-init-1"],
     ]
     calls.clear()
-    monkeypatch.setattr(up.subprocess, "run", lambda command, **kwargs: calls.append(command)
-                        or subprocess.CompletedProcess(command, 0, stdout=""))
+    monkeypatch.setattr(
+        up.subprocess,
+        "run",
+        lambda command, **kwargs: (
+            calls.append(command) or subprocess.CompletedProcess(command, 0, stdout="")
+        ),
+    )
     up.retire_old_preview()
     assert len(calls) == 1 and calls[0][:3] == ["docker", "ps", "--all"]
 
@@ -291,7 +341,8 @@ def test_edm07_earlier_accounts_are_not_imported_into_the_fresh_database(
     secret.write_text("s" * 64)
     path = state / "database/keeplane.sqlite3"
     environment = {
-        key: value for key, value in os.environ.items()
+        key: value
+        for key, value in os.environ.items()
         if not key.startswith(("KEEPLANE_", "DJANGO_"))
     }
     environment.update(
@@ -303,9 +354,15 @@ def test_edm07_earlier_accounts_are_not_imported_into_the_fresh_database(
     )
     # The preview's own migration step, with this interpreter.
     script = command[2].replace("python manage.py", f"'{sys.executable}' manage.py")
-    subprocess.run(["sh", "-ec", script], cwd=ROOT / "components/control-plane",
-                   env=environment, capture_output=True, text=True, timeout=300,
-                   check=True)
+    subprocess.run(
+        ["sh", "-ec", script],
+        cwd=ROOT / "components/control-plane",
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=True,
+    )
     with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
         users = [row for (row,) in db.execute("SELECT username FROM accounts_user")]
         models = db.execute("SELECT count(*) FROM accounts_modelapproval").fetchone()
@@ -314,7 +371,9 @@ def test_edm07_earlier_accounts_are_not_imported_into_the_fresh_database(
 
 
 def test_edm06_start_up_repeats_only_this_starts_notice(monkeypatch, tmp_path):
-    spec = importlib.util.spec_from_file_location("local_up", ROOT / "deploy/local/up.py")
+    spec = importlib.util.spec_from_file_location(
+        "local_up", ROOT / "deploy/local/up.py"
+    )
     up = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(up)
     monkeypatch.setattr(up, "RUNTIME", tmp_path)
@@ -327,9 +386,20 @@ def test_edm06_start_up_repeats_only_this_starts_notice(monkeypatch, tmp_path):
 
     monkeypatch.setattr(up, "run", run)
     assert up.earlier_database_notices({}, "2026-11-02T00:00:00Z") == [notice]
-    assert calls == [["docker", "compose", "--env-file", str(tmp_path / ".env"), "logs",
-                      "--no-color", "--no-log-prefix", "--since", "2026-11-02T00:00:00Z",
-                      "account-volume-init"]]
+    assert calls == [
+        [
+            "docker",
+            "compose",
+            "--env-file",
+            str(tmp_path / ".env"),
+            "logs",
+            "--no-color",
+            "--no-log-prefix",
+            "--since",
+            "2026-11-02T00:00:00Z",
+            "account-volume-init",
+        ]
+    ]
     monkeypatch.setattr(up, "run", lambda command, **kwargs: "chown done\n")
     assert up.earlier_database_notices({}, "2026-11-02T00:00:00Z") == []
 
@@ -345,16 +415,39 @@ def test_edm09_the_detection_setting_reaches_every_guard_writer(rendered):
         KEEPLANE_PERSONAL_DATA_DETECTION="1",
     )
     result = subprocess.run(
-        ["docker", "compose", "-f", "compose.yaml", "-f", "deploy/local/runtime.yaml",
-         "--profile", "*", "config", "--format", "json"],
-        cwd=ROOT, env=environment, capture_output=True, text=True, timeout=60, check=True,
+        [
+            "docker",
+            "compose",
+            "-f",
+            "compose.yaml",
+            "-f",
+            "deploy/local/runtime.yaml",
+            "--profile",
+            "*",
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
     )
     turned_on = json.loads(result.stdout)["services"]
     writers = ("app", "runtime-install", "model-enroller")
     for name in writers:
         expected = os.environ.get("KEEPLANE_PERSONAL_DATA_DETECTION") or "0"
-        assert rendered[name]["environment"]["KEEPLANE_PERSONAL_DATA_DETECTION"] == expected, name
-        assert turned_on[name]["environment"]["KEEPLANE_PERSONAL_DATA_DETECTION"] == "1", name
+        assert (
+            rendered[name]["environment"]["KEEPLANE_PERSONAL_DATA_DETECTION"]
+            == expected
+        ), name
+        assert (
+            turned_on[name]["environment"]["KEEPLANE_PERSONAL_DATA_DETECTION"] == "1"
+        ), name
     for name, service in rendered.items():
         if name not in writers:
-            assert "KEEPLANE_PERSONAL_DATA_DETECTION" not in service.get("environment", {}), name
+            assert "KEEPLANE_PERSONAL_DATA_DETECTION" not in service.get(
+                "environment", {}
+            ), name

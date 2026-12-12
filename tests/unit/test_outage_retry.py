@@ -23,7 +23,10 @@ def installed():
         "llm": {
             "models": [],
             "policies": {
-                "apiKey": {"mode": "strict", "keys": [{"keyHash": "sha256:" + "a" * 64}]}
+                "apiKey": {
+                    "mode": "strict",
+                    "keys": [{"keyHash": "sha256:" + "a" * 64}],
+                }
             },
         },
     }
@@ -82,9 +85,7 @@ def test_retry_keeps_the_entry_check_and_adds_no_other_model():
     assert "virtual-model" not in text and "failover" not in text.lower()
     # The selected-model check stays on the model backend, so every retry is
     # checked again before the provider is contacted.
-    selected = [
-        row for row in config["policies"] if "extAuthz" in row["policy"]
-    ]
+    selected = [row for row in config["policies"] if "extAuthz" in row["policy"]]
     assert [row["target"]["backend"]["backend"]["name"] for row in selected] == [
         "llm:model:demo"
     ]
@@ -100,17 +101,21 @@ def served(config, codes=None, backoff="0.5s", timeout="60s"):
     route = protected_route(config)
     entry = compiled_callback(route["policies"]["extAuthz"])
     codes = codes if codes is not None else [429, *range(500, 600)]
-    return entry, route["policies"], [
-        {"extAuthz": entry},
-        {"retry": {"attempts": 2, "backoff": backoff, "codes": codes}},
-        {
-            "timeout": {
-                "requestTimeout": None,
-                "backendRequestTimeout": timeout,
-                "responseIdleTimeout": None,
-            }
-        },
-    ]
+    return (
+        entry,
+        route["policies"],
+        [
+            {"extAuthz": entry},
+            {"retry": {"attempts": 2, "backoff": backoff, "codes": codes}},
+            {
+                "timeout": {
+                    "requestTimeout": None,
+                    "backendRequestTimeout": timeout,
+                    "responseIdleTimeout": None,
+                }
+            },
+        ],
+    )
 
 
 @pytest.mark.parametrize(
@@ -118,7 +123,11 @@ def served(config, codes=None, backoff="0.5s", timeout="60s"):
     [
         (None, "0.5s", "60s"),
         (None, "500ms", "1m"),
-        ([str(c) for c in [429, *range(500, 600)]], {"secs": 0, "nanos": 500000000}, "60s"),
+        (
+            [str(c) for c in [429, *range(500, 600)]],
+            {"secs": 0, "nanos": 500000000},
+            "60s",
+        ),
         (["429 Too Many Requests"] + [str(c) for c in range(500, 600)], "0.5s", "1m0s"),
         (list(reversed([429, *range(500, 600)])), "500ms", {"secs": 60, "nanos": 0}),
     ],
@@ -127,15 +136,30 @@ def served(config, codes=None, backoff="0.5s", timeout="60s"):
 def test_applied_route_with_the_generated_retry_is_accepted(codes, backoff, timeout):
     entry, generated, inline = served(installed(), codes, backoff, timeout)
     assert route_guard(inline, entry, generated) == [{"extAuthz": entry}]
-    assert route_guard(list(reversed(inline)), entry, generated) == [{"extAuthz": entry}]
+    assert route_guard(list(reversed(inline)), entry, generated) == [
+        {"extAuthz": entry}
+    ]
 
 
 @pytest.mark.parametrize(
     "fault",
     [
-        "no-retry", "no-timeout", "other-count", "count-as-text", "missing-code",
-        "extra-code", "code-as-junk", "other-backoff", "bad-duration", "other-timeout",
-        "extra-timeout", "extra-retry-field", "extra", "duplicate", "entry", "shape",
+        "no-retry",
+        "no-timeout",
+        "other-count",
+        "count-as-text",
+        "missing-code",
+        "extra-code",
+        "code-as-junk",
+        "other-backoff",
+        "bad-duration",
+        "other-timeout",
+        "extra-timeout",
+        "extra-retry-field",
+        "extra",
+        "duplicate",
+        "entry",
+        "shape",
     ],
 )
 def test_retry_03_applied_route_without_the_exact_retry_is_refused(fault):

@@ -264,7 +264,9 @@ class ModelRemovalTests(unittest.TestCase):
             "The model is back in the gateway and nothing changed.",
         )
         self.assertEqual(gateway.restores, [RESOURCE["value"]])
-        self.assertEqual([item["value"] for item in gateway.registry], [RESOURCE["value"]])
+        self.assertEqual(
+            [item["value"] for item in gateway.registry], [RESOURCE["value"]]
+        )
         self.assertEqual(catalog.removals, [])
         restored = fingerprint(MODEL, gateway.registry)
         self.assertEqual(catalog.approval["gateway_fingerprint"], restored)
@@ -302,7 +304,9 @@ class ModelRemovalTests(unittest.TestCase):
             catalog = Catalog(key_choice="shared", fail="commit")
             catalog.approval["gateway_fingerprint"] = fingerprint(MODEL, [resource])
             gateway = Gateway([resource])
-            status, _ = remove_model_setup(MODEL, ACTOR, catalog, gateway, None, directory)
+            status, _ = remove_model_setup(
+                MODEL, ACTOR, catalog, gateway, None, directory
+            )
             self.assertEqual(status, 503)
             self.assertTrue(key.exists())
             self.assertEqual(gateway.restores, [resource["value"]])
@@ -320,7 +324,9 @@ class ModelRemovalTests(unittest.TestCase):
             status = 200
 
         def respond(request, timeout):
-            seen.append((request.get_method(), request.full_url, json.loads(request.data)))
+            seen.append(
+                (request.get_method(), request.full_url, json.loads(request.data))
+            )
             return Reply(b"{}")
 
         with tempfile.TemporaryDirectory() as directory:
@@ -372,7 +378,10 @@ class ModelRemovalTests(unittest.TestCase):
             )
             self.assertEqual(
                 (status, result),
-                (200, {"removed_from_keeplane": True, "gateway_model_preserved": False}),
+                (
+                    200,
+                    {"removed_from_keeplane": True, "gateway_model_preserved": False},
+                ),
             )
             self.assertEqual((gateway.restores, catalog.repinned), ([], []))
             self.assertFalse(key.exists())
@@ -396,7 +405,9 @@ class ModelRemovalTests(unittest.TestCase):
                 Gateway(restored_value=changed),
             ),
             "re-pin refused": (
-                Catalog(fail="commit", approve_error=ValueError("Choose valid data classes")),
+                Catalog(
+                    fail="commit", approve_error=ValueError("Choose valid data classes")
+                ),
                 Gateway(),
             ),
             "re-pin storage fails": (
@@ -497,7 +508,8 @@ if __name__ == "__main__":
                 )
                 self.assertEqual(status, 409)
                 self.assertEqual(
-                    result["in_use"], {"levels": ["Simple", "Complex"], "persona_rules": []}
+                    result["in_use"],
+                    {"levels": ["Simple", "Complex"], "persona_rules": []},
                 )
                 self.assertEqual(
                     result["error"],
@@ -511,7 +523,10 @@ if __name__ == "__main__":
     def test_mr_21_level_changed_during_removal_still_keeps_the_model(self):
         for owned in (True, False):
             with self.subTest(owned=owned):
-                catalog, gateway = Catalog(owned=owned, late_in_use=["Standard"]), Gateway()
+                catalog, gateway = (
+                    Catalog(owned=owned, late_in_use=["Standard"]),
+                    Gateway(),
+                )
                 status, result = remove_model_setup(
                     MODEL, ACTOR, catalog, gateway, None, ""
                 )

@@ -19,7 +19,13 @@ import pytest
         (None, "v22.12.0", False, "Docker is unavailable", ["node", "docker"]),
         (None, "v24.0.0", True, "Missing models/", ["node", "docker"]),
     ],
-    ids=["missing-helm", "old-node", "invalid-node", "stopped-docker", "prerequisites-pass"],
+    ids=[
+        "missing-helm",
+        "old-node",
+        "invalid-node",
+        "stopped-docker",
+        "prerequisites-pass",
+    ],
 )
 def test_kind_startup_checks_prerequisites_before_model_or_state_work(
     tmp_path, missing, node_version, docker_ready, message, calls
@@ -35,11 +41,25 @@ def test_kind_startup_checks_prerequisites_before_model_or_state_work(
     (commands / "dirname").symlink_to(shutil.which("dirname"))
     (commands / "python3").symlink_to(sys.executable)
     log = tmp_path / "commands.txt"
-    for name in ("node", "npm", "docker", "kind", "kubectl", "custom-helm", "rg", "shasum", "openssl"):
+    for name in (
+        "node",
+        "npm",
+        "docker",
+        "kind",
+        "kubectl",
+        "custom-helm",
+        "rg",
+        "shasum",
+        "openssl",
+    ):
         if name == missing:
             continue
         script = commands / name
-        content = '#!/bin/sh\nprintf "%s\\n" ' + shlex.quote(name) + ' >> "$KEEPLANE_CHECK_CALLS"\n'
+        content = (
+            '#!/bin/sh\nprintf "%s\\n" '
+            + shlex.quote(name)
+            + ' >> "$KEEPLANE_CHECK_CALLS"\n'
+        )
         if name == "node":
             content += 'printf "%s\\n" ' + shlex.quote(node_version) + "\n"
         elif name == "docker" and docker_ready:
@@ -50,10 +70,19 @@ def test_kind_startup_checks_prerequisites_before_model_or_state_work(
         script.chmod(0o755)
     result = subprocess.run(
         ["/bin/sh", str(launcher)],
-        check=False, cwd=tmp_path, capture_output=True, text=True, timeout=30,
-        env={**os.environ, "PATH": str(commands), "KEEPLANE_HELM_BIN": "custom-helm",
-             "KEEPLANE_CHECK_CALLS": str(log), "KEEPLANE_RUNTIME_DIR": str(runtime),
-             "KEEPLANE_KUBECONFIG": str(tmp_path / "kubeconfig")},
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={
+            **os.environ,
+            "PATH": str(commands),
+            "KEEPLANE_HELM_BIN": "custom-helm",
+            "KEEPLANE_CHECK_CALLS": str(log),
+            "KEEPLANE_RUNTIME_DIR": str(runtime),
+            "KEEPLANE_KUBECONFIG": str(tmp_path / "kubeconfig"),
+        },
     )
     assert result.returncode == 1
     assert message in result.stderr
@@ -62,7 +91,9 @@ def test_kind_startup_checks_prerequisites_before_model_or_state_work(
         assert "Missing models/" not in result.stderr
     assert (log.read_text().splitlines() if log.exists() else []) == calls
     assert not runtime.exists()
-    assert sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()) == [
+    assert sorted(
+        str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()
+    ) == [
         "deploy/local/kind-up.sh",
     ]
 
@@ -80,23 +111,49 @@ def run_launcher_without_qwen(tmp_path, qwen):
         (commands / tool).symlink_to(shutil.which(tool))
     (commands / "python3").symlink_to(sys.executable)
     log = tmp_path / "commands.txt"
-    for name in ("node", "npm", "docker", "kind", "kubectl", "helm", "shasum", "openssl"):
-        content = '#!/bin/sh\nprintf "%s\\n" ' + shlex.quote(name) + ' >> "$KEEPLANE_CHECK_CALLS"\n'
-        content += {"node": 'printf "v22.12.0\\n"\n', "docker": "exit 0\n"}.get(name, "exit 1\n")
+    for name in (
+        "node",
+        "npm",
+        "docker",
+        "kind",
+        "kubectl",
+        "helm",
+        "shasum",
+        "openssl",
+    ):
+        content = (
+            '#!/bin/sh\nprintf "%s\\n" '
+            + shlex.quote(name)
+            + ' >> "$KEEPLANE_CHECK_CALLS"\n'
+        )
+        content += {"node": 'printf "v22.12.0\\n"\n', "docker": "exit 0\n"}.get(
+            name, "exit 1\n"
+        )
         (commands / name).write_text(content)
         (commands / name).chmod(0o755)
     runtime = tmp_path / "runtime"
     result = subprocess.run(
         ["/bin/sh", str(launcher)],
-        check=False, cwd=tmp_path, capture_output=True, text=True, timeout=30,
-        env={**os.environ, "PATH": str(commands), "KEEPLANE_CHECK_CALLS": str(log),
-             "KEEPLANE_RUNTIME_DIR": str(runtime), "KEEPLANE_KIND_QWEN": qwen,
-             "KEEPLANE_KUBECONFIG": str(tmp_path / "kubeconfig")},
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={
+            **os.environ,
+            "PATH": str(commands),
+            "KEEPLANE_CHECK_CALLS": str(log),
+            "KEEPLANE_RUNTIME_DIR": str(runtime),
+            "KEEPLANE_KIND_QWEN": qwen,
+            "KEEPLANE_KUBECONFIG": str(tmp_path / "kubeconfig"),
+        },
     )
     return result, runtime, log
 
 
-def test_kind_startup_without_qwen_skips_the_model_file_and_uses_the_runtime_folder(tmp_path):
+def test_kind_startup_without_qwen_skips_the_model_file_and_uses_the_runtime_folder(
+    tmp_path,
+):
     result, runtime, log = run_launcher_without_qwen(tmp_path, "off")
     assert result.returncode != 0
     assert "Missing models/" not in result.stderr

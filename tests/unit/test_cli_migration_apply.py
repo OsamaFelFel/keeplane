@@ -29,37 +29,70 @@ def planned(project):
     return root, plan
 
 
-def test_cli_review_then_confirmed_copy_preserves_originals(project, monkeypatch, capsys):
+def test_cli_review_then_confirmed_copy_preserves_originals(
+    project, monkeypatch, capsys
+):
     root, plan = project
     (root / ".claude").mkdir()
     (root / ".claude/settings.json").write_text('{"hooks":{"command":"PRIVATE_HOOK"}}')
     before = state(root)
-    monkeypatch.setattr(keeplane, "account", lambda *_: pytest.fail("No account/network in migration"))
-    monkeypatch.setattr("sys.argv", ["keeplane", "init", "--preview", "--directory", str(root),
-                                    "--source", "CLAUDE.md", "--plan", str(plan)])
+    monkeypatch.setattr(
+        keeplane, "account", lambda *_: pytest.fail("No account/network in migration")
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "keeplane",
+            "init",
+            "--preview",
+            "--directory",
+            str(root),
+            "--source",
+            "CLAUDE.md",
+            "--plan",
+            str(plan),
+        ],
+    )
     assert keeplane.main() == 0
     assert state(root) == before and "PRIVATE_" not in capsys.readouterr().out
-    assert "PRIVATE_" not in plan.read_text() and stat.S_IMODE(plan.stat().st_mode) == 0o600
-    monkeypatch.setattr("sys.argv", ["keeplane", "init", "--apply", str(plan), "--directory", str(root)])
+    assert (
+        "PRIVATE_" not in plan.read_text()
+        and stat.S_IMODE(plan.stat().st_mode) == 0o600
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["keeplane", "init", "--apply", str(plan), "--directory", str(root)]
+    )
     assert keeplane.main() == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["mode"] == "partial-instruction-migration" and result["originals"] == "kept"
+    assert (
+        result["mode"] == "partial-instruction-migration"
+        and result["originals"] == "kept"
+    )
     assert (root / "AGENTS.md").read_bytes() == (root / "CLAUDE.md").read_bytes()
     assert stat.S_IMODE((root / "AGENTS.md").stat().st_mode) == 0o600
-    assert {name: value for name, value in state(root).items() if name != "AGENTS.md"} == before
-    assert instructions.snapshot(root, ["AGENTS.md"])["sources"][0]["sha256"] == result["sha256"]
+    assert {
+        name: value for name, value in state(root).items() if name != "AGENTS.md"
+    } == before
+    assert (
+        instructions.snapshot(root, ["AGENTS.md"])["sources"][0]["sha256"]
+        == result["sha256"]
+    )
     with pytest.raises(migration.MigrationError, match="already exists"):
         migration.apply(root, plan)
 
 
-@pytest.mark.parametrize("change", ["changed", "added", "conflict", "target", "symlink", "hardlink", "fifo"])
+@pytest.mark.parametrize(
+    "change", ["changed", "added", "conflict", "target", "symlink", "hardlink", "fifo"]
+)
 def test_changed_or_unsafe_sources_and_target_are_refused(project, change):
     root, plan = planned(project)
     source = root / "CLAUDE.md"
     if change == "changed":
         source.write_text("Changed after preview")
     elif change in {"added", "conflict"}:
-        (root / "QWEN.md").write_bytes(source.read_bytes() if change == "added" else b"Conflicting guidance")
+        (root / "QWEN.md").write_bytes(
+            source.read_bytes() if change == "added" else b"Conflicting guidance"
+        )
     elif change == "target":
         (root / "AGENTS.md").write_text("Keep this existing file")
     else:
@@ -77,8 +110,15 @@ def test_changed_or_unsafe_sources_and_target_are_refused(project, change):
         assert not (root / "AGENTS.md").exists()
 
 
-@pytest.mark.parametrize("field,value", [("target", "../AGENTS.md"), ("source", ".codex/auth.json"),
-                                        ("directory", "/different/repo"), ("unknown", "PRIVATE_VALUE")])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("target", "../AGENTS.md"),
+        ("source", ".codex/auth.json"),
+        ("directory", "/different/repo"),
+        ("unknown", "PRIVATE_VALUE"),
+    ],
+)
 def test_untrusted_plan_cannot_choose_other_writes(project, field, value):
     root, plan = planned(project)
     data = json.loads(plan.read_text())
@@ -90,7 +130,9 @@ def test_untrusted_plan_cannot_choose_other_writes(project, field, value):
 
 
 @pytest.mark.parametrize("timing", ["before-link", "after-link", "directory-sync"])
-def test_failures_before_publish_clean_up_and_after_publish_require_review(project, monkeypatch, timing):
+def test_failures_before_publish_clean_up_and_after_publish_require_review(
+    project, monkeypatch, timing
+):
     root, plan = planned(project)
     reviewed_bytes = (root / "CLAUDE.md").read_bytes()
     original_link, original_sync = os.link, os.fsync
@@ -105,7 +147,11 @@ def test_failures_before_publish_clean_up_and_after_publish_require_review(proje
 
     def sync(descriptor):
         nonlocal failed
-        if timing == "directory-sync" and stat.S_ISDIR(os.fstat(descriptor).st_mode) and not failed:
+        if (
+            timing == "directory-sync"
+            and stat.S_ISDIR(os.fstat(descriptor).st_mode)
+            and not failed
+        ):
             failed = True
             raise OSError("synthetic directory durability failure")
         return original_sync(descriptor)
@@ -116,7 +162,11 @@ def test_failures_before_publish_clean_up_and_after_publish_require_review(proje
         with pytest.raises((migration.MigrationError, OSError)):
             migration.apply(root, plan)
     assert not list(root.glob(".keeplane-init-*.pending"))
-    assert (root / "CLAUDE.md").read_text().startswith("New source" if timing == "after-link" else "PRIVATE_RULE")
+    assert (
+        (root / "CLAUDE.md")
+        .read_text()
+        .startswith("New source" if timing == "after-link" else "PRIVATE_RULE")
+    )
     if timing == "before-link":
         assert not (root / "AGENTS.md").exists()
         migration.apply(root, plan)
@@ -162,7 +212,10 @@ def test_two_confirmations_cannot_overwrite_each_other(project, monkeypatch):
 
     monkeypatch.setattr(os, "link", link)
     with ThreadPoolExecutor(max_workers=2) as workers:
-        assert sorted(workers.map(lambda _: attempt(), range(2))) == ["AGENTS.md", "refused"]
+        assert sorted(workers.map(lambda _: attempt(), range(2))) == [
+            "AGENTS.md",
+            "refused",
+        ]
     assert (root / "AGENTS.md").read_bytes() == (root / "CLAUDE.md").read_bytes()
     assert not list(root.glob(".keeplane-init-*.pending"))
 
@@ -177,7 +230,9 @@ def test_qwen_copy_and_conflicting_plan_refusal(project):
         migration.review(root, "QWEN.md", plan.with_name("second.json"))
 
 
-@pytest.mark.parametrize("content", [b"", b"\0", b"\xff", b"x" * (instructions.LIMIT + 1)])
+@pytest.mark.parametrize(
+    "content", [b"", b"\0", b"\xff", b"x" * (instructions.LIMIT + 1)]
+)
 def test_plan_accepts_only_runtime_supported_text(project, content):
     root, plan = project
     (root / "CLAUDE.md").write_bytes(content)
@@ -186,7 +241,10 @@ def test_plan_accepts_only_runtime_supported_text(project, content):
     assert not plan.exists() and not (root / "AGENTS.md").exists()
 
 
-@pytest.mark.parametrize("change", ["symlink", "hardlink", "permissions", "duplicate", "malformed", "oversized"])
+@pytest.mark.parametrize(
+    "change",
+    ["symlink", "hardlink", "permissions", "duplicate", "malformed", "oversized"],
+)
 def test_saved_plan_is_private_regular_bounded_and_strict(project, change):
     root, plan = planned(project)
     if change in {"symlink", "hardlink"}:
@@ -201,7 +259,9 @@ def test_saved_plan_is_private_regular_bounded_and_strict(project, change):
     elif change == "oversized":
         plan.write_text("x" * 4097)
     else:
-        plan.write_text('{"version":1,"version":1}' if change == "duplicate" else "not json")
+        plan.write_text(
+            '{"version":1,"version":1}' if change == "duplicate" else "not json"
+        )
     with pytest.raises((migration.MigrationError, OSError, ValueError)):
         migration.apply(root, plan)
     assert not (root / "AGENTS.md").exists()

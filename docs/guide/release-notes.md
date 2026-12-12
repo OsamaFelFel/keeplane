@@ -20,13 +20,24 @@ are published together from one commit.
 - A release is made only by the release workflow, started by hand on `main`.
   It refuses a version that the wheel, the chart and the manifest do not all
   state, or a tag that exists. A published version is never replaced.
+- **Owner step after the first release (once).** GitHub creates the two
+  packages private. In GitHub Packages, set `keeplane-server` and
+  `charts/keeplane` to public, then check as an anonymous user (no login):
+  `helm pull oci://ghcr.io/osamafelfel/charts/keeplane --version X.Y.Z` and
+  `crane digest ghcr.io/osamafelfel/keeplane-server:X.Y.Z`. Both must succeed;
+  an install following the guide needs them public.
 - If a release run stops after it pushed the image or the chart but before the
   GitHub release exists, nothing is half-trusted: the run's second job pushes
   only what the first job tested, and it asks the registry first. Open the
   failed run and choose **Re-run failed jobs**. The job skips an image or chart
   version whose content is exactly the tested one and pushes the rest. A
   registry answer that is neither "found" nor "not found" (for example a
-  network or permission error) stops the job; run it again. If a version
+  network or permission error) stops the job; run it again. A first publish can
+  stop with `DENIED` on a package that does not exist yet; the job treats that
+  as absent only when a follow-up tag list of the package says it is unknown.
+  If it still stops with DENIED, the token cannot write the package (for
+  example the package is linked to another repository): in GitHub Packages,
+  open the package settings, give this repository write access, and re-run. If a version
   exists in the registry with different content (for example after starting a
   new run instead of re-running the old one), the job refuses and the
   repository owner must delete that package version in GitHub Packages before

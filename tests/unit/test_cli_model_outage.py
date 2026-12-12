@@ -52,7 +52,12 @@ LOCAL_TOO_BIG_BODY = {
 
 @pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
 def test_code_03_a_model_still_down_after_the_retries_names_the_alternatives(
-    connected, runtime, monkeypatch, tmp_path, capsys, status  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    status,  # noqa: F811
 ):
     connected.model_ids = ["coder", "general", "local"]
     connected.alternatives = ["general", "local"]
@@ -77,7 +82,12 @@ def test_code_03_a_model_still_down_after_the_retries_names_the_alternatives(
 
 @pytest.mark.parametrize("status", [429, 503])
 def test_code_04_no_other_allowed_model_says_so_without_the_no_model_message(
-    connected, runtime, monkeypatch, tmp_path, capsys, status  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    status,  # noqa: F811
 ):
     # Owner decision on governance issue #52: the task was sent and failed.
     failed_turn(monkeypatch, runtime, api_error(status))
@@ -93,12 +103,26 @@ def test_code_04_no_other_allowed_model_says_so_without_the_no_model_message(
 
 
 def test_no_other_allowed_model_names_the_model_that_was_used(
-    connected, runtime, monkeypatch, tmp_path, capsys  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,  # noqa: F811
 ):
     connected.model_ids = ["general"]
     failed_turn(monkeypatch, runtime, api_error(502))
-    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
-                "--model", "general") == 1
+    assert (
+        code(
+            monkeypatch,
+            connected,
+            runtime,
+            str(uuid.uuid4()),
+            tmp_path,
+            "--model",
+            "general",
+        )
+        == 1
+    )
     assert native_model(runtime) == "keeplane/general"
     assert capsys.readouterr().err.endswith(
         "general is unavailable right now and no other model is allowed for this "
@@ -115,7 +139,11 @@ def test_the_no_model_message_itself_is_unchanged():
 
 
 def test_code_05_a_task_too_big_for_the_model_names_the_problem_and_alternatives(
-    connected, runtime, monkeypatch, tmp_path, capsys  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,  # noqa: F811
 ):
     connected.model_ids = ["coder", "large"]
     connected.alternatives = ["large"]
@@ -130,7 +158,11 @@ def test_code_05_a_task_too_big_for_the_model_names_the_problem_and_alternatives
 
 
 def test_code_06_too_big_without_an_alternative_says_no_other_model_is_allowed(
-    connected, runtime, monkeypatch, tmp_path, capsys  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,  # noqa: F811
 ):
     failed_turn(monkeypatch, runtime, TOO_BIG)
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
@@ -160,7 +192,12 @@ def test_code_06_too_big_without_an_alternative_says_no_other_model_is_allowed(
     ids=["message", "body-only"],
 )
 def test_code_07_a_local_runner_s_context_refusal_is_a_task_too_big(
-    connected, runtime, monkeypatch, tmp_path, capsys, event  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    event,  # noqa: F811
 ):
     connected.model_ids = ["coder", "large"]
     connected.alternatives = ["large"]
@@ -175,9 +212,15 @@ def test_code_07_a_local_runner_s_context_refusal_is_a_task_too_big(
 
 
 def test_code_07_a_local_runner_s_context_refusal_with_no_other_model(
-    connected, runtime, monkeypatch, tmp_path, capsys  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,  # noqa: F811
 ):
-    failed_turn(monkeypatch, runtime, api_error(400, LOCAL_TOO_BIG_BODY["error"]["message"]))
+    failed_turn(
+        monkeypatch, runtime, api_error(400, LOCAL_TOO_BIG_BODY["error"]["message"])
+    )
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
     assert capsys.readouterr().err.endswith(
         "This task is too big for coder's context and no other model is allowed for "
@@ -188,7 +231,12 @@ def test_code_07_a_local_runner_s_context_refusal_with_no_other_model(
 
 @pytest.mark.parametrize("status", [404, 503])
 def test_an_older_or_unavailable_server_still_gets_the_reason(
-    connected, runtime, monkeypatch, tmp_path, capsys, status  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    status,  # noqa: F811
 ):
     connected.alternatives_status = status
     failed_turn(monkeypatch, runtime, api_error(503))
@@ -206,7 +254,12 @@ def test_an_older_or_unavailable_server_still_gets_the_reason(
     ids=["itself", "space", "duplicate", "not-a-list", "not-text"],
 )
 def test_malformed_alternatives_are_not_shown(
-    connected, runtime, monkeypatch, tmp_path, capsys, alternatives  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    alternatives,  # noqa: F811
 ):
     connected.alternatives = alternatives
     failed_turn(monkeypatch, runtime, api_error(503))
@@ -225,7 +278,12 @@ def test_malformed_alternatives_are_not_shown(
     ids=["403", "400", "no-status", "not-an-error"],
 )
 def test_other_failures_keep_their_own_output(  # A 401: test_cli_sign_in_again.py
-    connected, runtime, monkeypatch, tmp_path, capsys, event  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    event,  # noqa: F811
 ):
     failed_turn(monkeypatch, runtime, event)
     returncode = code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path)
@@ -235,7 +293,11 @@ def test_other_failures_keep_their_own_output(  # A 401: test_cli_sign_in_again.
 
 
 def test_a_successful_turn_asks_for_no_alternatives(
-    connected, runtime, monkeypatch, tmp_path, capsys  # noqa: F811
+    connected,
+    runtime,
+    monkeypatch,
+    tmp_path,
+    capsys,  # noqa: F811
 ):
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     assert all("/model-alternatives" not in row[1] for row in connected.calls)
@@ -247,5 +309,8 @@ def test_classification_reads_only_error_events():
     assert coding.model_problem(json.dumps(TOO_BIG)) == "too_big"
     named = {"type": "error", "error": {"name": "ContextOverflowError", "data": {}}}
     assert coding.model_problem(json.dumps(named)) == "too_big"
-    assert coding.model_problem(json.dumps({"type": "error", "error": {"status": True}})) is None
+    assert (
+        coding.model_problem(json.dumps({"type": "error", "error": {"status": True}}))
+        is None
+    )
     assert coding.model_problem("") is None
