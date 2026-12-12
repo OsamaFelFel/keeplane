@@ -46,6 +46,15 @@ are published together from one commit.
   back with `helm rollback`, before a release is published. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
+## 0.1.1
+
+A patch release on the 0.1 line. Settings and chart values are unchanged.
+
+- No changes to the CLI, app or chart since 0.1.0; this release exercises the
+  upgrade from a published release and the rollback.
+- **Upgrade:** this is the first version that can be upgraded from a published
+  release (`0.1.0`) and rolled back with `helm rollback`.
+
 ## 0.1.0
 
 The first release.

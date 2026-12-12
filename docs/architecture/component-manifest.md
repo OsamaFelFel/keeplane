@@ -136,12 +136,12 @@ copy is attached to the GitHub release.
 python3 deploy/stamp_component_manifest.py \
   --commit "$(git rev-parse HEAD)" \
   --app-image-from-docker keeplane-preview:local \
-  --chart-package test-results/keeplane-0.1.0.tgz \
+  --chart-package test-results/keeplane-0.1.1.tgz \
   --output test-results/component-manifest.json
 python3 deploy/stamp_component_manifest.py \
   --commit "$(git rev-parse HEAD)" \
   --app-image-from-docker keeplane-preview:local \
-  --chart-package test-results/keeplane-0.1.0.tgz \
+  --chart-package test-results/keeplane-0.1.1.tgz \
   --check test-results/component-manifest.json
 ```
 
