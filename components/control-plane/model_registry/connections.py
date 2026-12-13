@@ -649,21 +649,33 @@ class ConnectionManagement:
                     restored = restore()
                     return 503, key_not_changed(model_id, readback, restored)
         try:
-            for model_id, approval, _ in models:
-                mgmt.catalog.approve(
-                    model_id,
-                    approval["approved_classes"],
-                    revisions[model_id],
-                    None,
-                    owned_by_keeplane=True,
-                    key_choice=approval["key_choice"],
+            # Under the settings lock, read the connection and its models
+            # again: a model added meanwhile used the old key or address, so
+            # nothing is saved and everything is put back.
+            with settings_change():
+                if self.store.get(connection["id"]) != connection or sorted(
+                    self.store.models_of(connection["id"])
+                ) != sorted(model_id for model_id, _, _ in models):
+                    raise ConnectionRefused(409, "The connection changed meanwhile.")
+                for model_id, approval, _ in models:
+                    mgmt.catalog.approve(
+                        model_id,
+                        approval["approved_classes"],
+                        revisions[model_id],
+                        None,
+                        owned_by_keeplane=True,
+                        key_choice=approval["key_choice"],
+                    )
+                row = self.store.update(
+                    connection["id"],
+                    mgmt.actor(),
+                    base_url=address,
+                    key=(new_name, key_fingerprint(replacement))
+                    if new_name
+                    else None,
                 )
-            row = self.store.update(
-                connection["id"],
-                mgmt.actor(),
-                base_url=address,
-                key=(new_name, key_fingerprint(replacement)) if new_name else None,
-            )
+        except ConnectionRefused as error:
+            raise failed(error.message) from None
         except (ValueError, StorageUnavailable):
             raise failed("Keeplane couldn't save the change.") from None
         if new_name and old_name:

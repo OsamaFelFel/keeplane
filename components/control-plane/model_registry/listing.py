@@ -79,6 +79,13 @@ def list_models(get_models, get_resources, catalog, file_config, runner_urls):
     labels = (
         catalog.connection_labels() if hasattr(catalog, "connection_labels") else None
     )
+    on_connection = (
+        catalog.connections_of(
+            [item["id"] for item in listing.get("data", []) if item.get("id")]
+        )
+        if labels is not None
+        else {}
+    )
     models = []
     for item in listing.get("data", []):
         model_id = item.get("id")
@@ -103,7 +110,7 @@ def list_models(get_models, get_resources, catalog, file_config, runner_urls):
                 }
             )
             if approval and labels is not None:
-                connection = labels.get(catalog.connection_of(model_id))
+                connection = labels.get(on_connection.get(model_id))
                 if connection:
                     details.update(
                         provider=connection["name"],

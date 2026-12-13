@@ -243,6 +243,15 @@ class DjangoModelCatalog:
         )
         return str(found) if found else None
 
+    def connections_of(self, model_ids):
+        """The connection id of each model that was added on one, in one query."""
+        return {
+            model_id: str(connection_id)
+            for model_id, connection_id in ModelApproval.objects.filter(
+                pk__in=list(model_ids), connection__isnull=False
+            ).values_list("model_id", "connection_id")
+        }
+
     def connection_labels(self):
         """Each connection's id, name and kind by id, for the model listing."""
         return {

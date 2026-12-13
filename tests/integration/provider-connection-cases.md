@@ -32,3 +32,5 @@ ADR 035 section 2 and 3, task 017-03. Tests are in
 | PC-25 Provider kind | A connection model reports its connection kind to the prompt-caching route. |
 | PC-26 HTTP access | Admin only; changes need the action header and a trusted origin, DELETE included. |
 | PC-27 Slug and provider name | A provider name with `/` and `:` is shown; routes carry the slug id. |
+| PC-28 Model added during a key change | The model is not approved against the old key: it is undone with "Nothing was saved". |
+| PC-29 Key change during a model add | The change is undone and every model keeps the old key file. |

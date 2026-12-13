@@ -662,3 +662,47 @@ def test_pc_27_a_model_with_slash_and_colon_in_its_provider_name_uses_the_slug_i
     ).status_code == 400
     assert http.admin.delete("/api/models/ergo/setup", "{}", **ACTION).status_code == 200
     assert len(key_files(setup)) == 1
+
+
+def test_pc_28_a_model_added_while_the_key_changes_is_not_approved_on_the_old_key(setup):
+    _, connection = add_connection(setup, key=KEY)
+    add_model(setup, connection["id"], "first", "a/b")
+    original = setup.registrar.every_copy_reads
+    state = {"done": False}
+
+    def rotate_meanwhile(*args, **kwargs):
+        if not state["done"]:
+            state["done"] = True
+            assert setup.connections.change(connection["id"], {"key": NEW_KEY})[0] == 200
+        return original(*args, **kwargs)
+
+    setup.registrar.every_copy_reads = rotate_meanwhile
+    status, body = add_model(setup, connection["id"], "second", "c/d")
+    assert status == 409 and "Nothing was saved" in body["error"]
+    assert not ModelApproval.objects.filter(pk="second").exists()
+    assert "second" not in setup.gateway.records
+    (current,) = key_files(setup)
+    assert resources_by_file(setup) == {"first": current}
+
+
+def test_pc_29_a_key_change_is_undone_when_a_model_was_added_meanwhile(setup):
+    _, connection = add_connection(setup, key=KEY)
+    add_model(setup, connection["id"], "first", "a/b")
+    (old,) = key_files(setup)
+    original = setup.registrar.every_copy_reads
+    state = {"done": False}
+
+    def add_meanwhile(*args, **kwargs):
+        if not state["done"]:
+            state["done"] = True
+            assert add_model(setup, connection["id"], "second", "c/d")[0] == 200
+        return original(*args, **kwargs)
+
+    setup.registrar.every_copy_reads = add_meanwhile
+    status, body = setup.connections.change(connection["id"], {"key": NEW_KEY})
+    assert status == 503 and "Nothing was changed" in body["error"]
+    assert key_files(setup) == [old]
+    assert resources_by_file(setup) == {"first": old, "second": old}
+    assert ProviderConnection.objects.get().key_name == old
+    for name in ("first", "second"):
+        assert setup.stores.catalog.get(name)["key_choice"] == "shared"

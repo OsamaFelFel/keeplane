@@ -2,6 +2,7 @@
 
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
+from common.storage import settings_change
 from integrations.gateway.keys import is_managed as managed_provider_key
 
 from model_registry.connections import (
@@ -122,17 +123,31 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
     # "local" unless the model has its own rates.
     origin = "cloud" if connection["key_name"] else "local"
     try:
-        approval = mgmt.catalog.approve(
-            name,
-            classes,
-            revision,
-            mgmt.actor(),
-            owned_by_keeplane=True,
-            key_choice=key_choice,
-            added_from=(origin, connection["kind"], provider_model),
-            connection=connection["id"],
-            rates=rates,
-        )
+        # Under the settings lock, read the connection again: a key or address
+        # change that finished while this model was being checked would leave
+        # it approved against a key file or address that is gone.
+        with settings_change():
+            current = mgmt.connections.get(connection["id"])
+            if current != connection:
+                raise ConnectionRefused(409, "The connection changed meanwhile.")
+            approval = mgmt.catalog.approve(
+                name,
+                classes,
+                revision,
+                mgmt.actor(),
+                owned_by_keeplane=True,
+                key_choice=key_choice,
+                added_from=(origin, connection["kind"], provider_model),
+                connection=connection["id"],
+                rates=rates,
+            )
+    except ConnectionRefused as error:
+        removed = mgmt.undo_cloud_model(name, resource)
+        return 409, {
+            "error": error.message
+            + " "
+            + ("Nothing was saved." if removed else remain)
+        }
     except (ValueError, IdentityError, StorageUnavailable):
         removed = mgmt.undo_cloud_model(name, resource)
         return 503, not_saved(removed)
