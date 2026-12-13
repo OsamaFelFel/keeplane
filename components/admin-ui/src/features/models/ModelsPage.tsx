@@ -82,6 +82,7 @@ export function ModelsPage() {
   const [finding, setFinding] = useState(false)
   const [modelName, setModelName] = useState('')
   const [connections, setConnections] = useState<Connection[] | null>(null)
+  const [connectionsError, setConnectionsError] = useState('')
   const [connectionId, setConnectionId] = useState('')
   const [providerModel, setProviderModel] = useState('')
   const [rates, setRates] = useState({ input: '', output: '', cache_read: '', cache_write: '', date: '', source: '' })
@@ -112,7 +113,7 @@ export function ModelsPage() {
       setClasses(classListing)
       setError('')
       // The connections list is its own request: the models still load without it.
-      api<{ connections: Connection[] }>('/api/connections').then(result => setConnections(result.connections ?? [])).catch(() => setConnections(current => current ?? []))
+      api<{ connections: Connection[] }>('/api/connections').then(result => { setConnections(result.connections ?? []); setConnectionsError('') }).catch(cause => setConnectionsError((cause as Error).message))
       return catalog.models
     } catch (cause) {
       setError((cause as Error).message)
@@ -313,7 +314,7 @@ export function ModelsPage() {
       <p className="mt-4 text-[14px] leading-5 text-muted-foreground">A model added outside Keeplane gets no work until you set it up.</p>
     </section>
 
-    <ConnectionsSection connections={connections} disabled={!!error} onChanged={async () => { await refresh() }} onNotice={setNotice} />
+    <ConnectionsSection connections={connections} loadError={connectionsError} disabled={!!error} onChanged={async () => { await refresh() }} onNotice={setNotice} />
 
     <section className="mt-6 rounded-[8px] border border-border bg-card p-5 md:p-6" aria-labelledby="complexity-heading">
       <h2 id="complexity-heading" className="text-[18px] font-semibold">Complexity</h2>

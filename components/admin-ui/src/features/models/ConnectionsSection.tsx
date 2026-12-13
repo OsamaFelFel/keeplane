@@ -14,8 +14,9 @@ type Dialogs =
   | { kind: 'add' }
   | { kind: 'address' | 'key' | 'remove'; connection: Connection }
 
-export function ConnectionsSection({ connections, disabled, onChanged, onNotice }: {
+export function ConnectionsSection({ connections, loadError, disabled, onChanged, onNotice }: {
   connections: Connection[] | null
+  loadError: string
   disabled: boolean
   onChanged: () => Promise<void>
   onNotice: (text: string) => void
@@ -38,7 +39,7 @@ export function ConnectionsSection({ connections, disabled, onChanged, onNotice 
   function close() { if (!busy) { setDialog(null); setKey('') } }
 
   // The key is sent once, then cleared whatever the answer: it is never shown again.
-  async function send(run: () => Promise<unknown>, done: string) {
+  async function send(run: () => Promise<unknown>, done: string, reloadOnFailure = false) {
     setBusy(true); setDialogError('')
     try {
       await run()
@@ -46,6 +47,8 @@ export function ConnectionsSection({ connections, disabled, onChanged, onNotice 
       await onChanged()
     } catch (cause) {
       setDialogError(cause instanceof ApiError ? cause.message : 'Keeplane did not answer.')
+      // A refused delete, or a server error after the change may have been made, can leave the list stale.
+      if (reloadOnFailure || !(cause instanceof ApiError) || cause.status >= 500) void onChanged()
     } finally { setKey(''); setBusy(false) }
   }
 
@@ -60,7 +63,7 @@ export function ConnectionsSection({ connections, disabled, onChanged, onNotice 
     }
     const target = dialog.connection
     const body = dialog.kind === 'address'
-      ? { base_url: address.trim(), ...(target.has_key ? { key } : {}) }
+      ? { base_url: address.trim(), ...(target.has_key ? { key } : {}), ...(target.has_key && !target.models.length ? { test_model: testModel.trim() } : {}) }
       : { key, ...(!target.models.length ? { test_model: testModel.trim() } : {}) }
     void send(() => api(`/api/connections/${encodeURIComponent(target.id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Keeplane-Action': '1' }, body: JSON.stringify(body),
@@ -72,7 +75,7 @@ export function ConnectionsSection({ connections, disabled, onChanged, onNotice 
     const target = dialog.connection
     void send(() => api(`/api/connections/${encodeURIComponent(target.id)}`, {
       method: 'DELETE', headers: { 'X-Keeplane-Action': '1' },
-    }), `Removed ${target.name}.`)
+    }), `Removed ${target.name}.`, true)
   }
 
   const insecure = !!key && !!address.trim() && !address.trim().toLowerCase().startsWith('https://')
@@ -84,9 +87,10 @@ export function ConnectionsSection({ connections, disabled, onChanged, onNotice 
       <p className="text-[15px] text-muted-foreground">One address and at most one key that many models share. Add models on a connection from Add model.</p>
       <Button variant="outline" disabled={disabled} onClick={() => open({ kind: 'add' })}>Add connection</Button>
     </div>
+    {loadError && <p className="mt-4 text-[15px]" role="alert">Provider connections could not load. {loadError}</p>}
     <div className="keeplane-table-frame mt-4" role="region" aria-label="Provider connections table" tabIndex={0}>
       <Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Kind</TableHead><TableHead>Address</TableHead><TableHead>Key</TableHead><TableHead>Models</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
-        <TableBody>{connections === null ? <TableRow><TableCell colSpan={6}>Loading connections…</TableCell></TableRow> :
+        <TableBody>{connections === null ? <TableRow><TableCell colSpan={6}>{loadError ? 'Connections unavailable' : 'Loading connections…'}</TableCell></TableRow> :
           connections.length === 0 ? <TableRow><TableCell colSpan={6}>No connections yet</TableCell></TableRow> :
           connections.map(item => {
             const block = removeBlock(item)
@@ -127,7 +131,7 @@ export function ConnectionsSection({ connections, disabled, onChanged, onNotice 
             <Input id="connection-key" type="password" autoComplete="new-password" required={dialog?.kind !== 'add'} value={key} disabled={busy} onChange={event => setKey(event.target.value)} />
             <p className="mt-1 text-[14px] leading-5 text-muted-foreground">Keys are never shown again.</p></div>}
           {insecure && <p role="alert" className="text-[15px]">A connection with a key must use an https:// address.</p>}
-          {dialog?.kind === 'key' && current && !current.models.length && <div><Label htmlFor="connection-test-model" className="keeplane-field-label">Model to test the key on</Label>
+          {(dialog?.kind === 'key' || (dialog?.kind === 'address' && current?.has_key)) && current && !current.models.length && <div><Label htmlFor="connection-test-model" className="keeplane-field-label">Model to test the key on</Label>
             <Input id="connection-test-model" required maxLength={256} value={testModel} disabled={busy} onChange={event => setTestModel(event.target.value)} />
             <p className="mt-1 text-[14px] leading-5 text-muted-foreground">No model uses this connection yet, so give the provider's name of a model to test the key on.</p></div>}
           {dialogError && <p role="alert" className="text-[15px]">{dialogError}</p>}

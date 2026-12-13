@@ -134,6 +134,6 @@ with its name, kind, address, whether it has a key and the models using it. It a
 connection (the key goes in a password field, is sent once and is never shown
 again), changes an address (for a connection with a key the screen asks for the key
 again), replaces a key and removes a connection. *Remove* is off, with the reason
-shown, while models use the connection. *Add model* offers *On a connection*: choose
+shown, while models use the connection. *Add model* offers *On a connection* once a connection exists: choose
 the connection, give the Keeplane model id and the provider's model name, and
 optionally the rates with their date and source.

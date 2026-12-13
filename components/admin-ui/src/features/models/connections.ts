@@ -2,7 +2,7 @@ export type Connection = { id: string; name: string; kind: ConnectionKind; base_
 export type ConnectionKind = 'openai_compatible' | 'openai' | 'anthropic'
 
 export const kindNames: Record<ConnectionKind, string> = {
-  openai_compatible: 'OpenAI-style server', openai: 'OpenAI', anthropic: 'Anthropic',
+  openai_compatible: 'OpenAI-compatible server', openai: 'OpenAI', anthropic: 'Anthropic',
 }
 
 // The reason a connection cannot be removed, or '' when it can.
