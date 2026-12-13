@@ -29,11 +29,15 @@ class DjangoModelAuthorization:
         self.identity, self.model_policy = identity, model_policy
         self.project_access = project_access
 
-    def authorize(self, session_token, project_id, model_id, *, personal_data=None):
+    def authorize(
+        self, session_token, project_id, model_id, *, personal_data=None, layers=True
+    ):
         """Resolve fresh server state; return no credential or client policy claim.
 
         ``personal_data`` is the detector's verdict for a gateway request
-        check (Spec 005 ST20); advice paths leave it None. When the request is
+        check (Spec 005 ST20); advice paths leave it None. ``layers`` False skips any
+        installed access layer, for a recheck inside a database transaction whose
+        first check already applied them. When the request is
         held, the result also names the detection class as ``held_class``.
         """
         actor = self.identity.session(session_token)
@@ -54,11 +58,11 @@ class DjangoModelAuthorization:
         left_out = {}
         if personal_data is None:
             eligible, held_class = self.model_policy.eligibility(
-                project_id, None, actor_id, left_out
+                project_id, None, actor_id, left_out, layers
             )[0], None
         else:
             eligible, held_class = self.model_policy.eligibility(
-                project_id, personal_data, actor_id, left_out
+                project_id, personal_data, actor_id, left_out, layers
             )
         if model_id not in eligible:
             if model_id in left_out:

@@ -46,7 +46,12 @@ def registry_rows(body, field):
 
 
 def in_own_transaction():
-    """Whether code, not only a test's wrapper, has opened a transaction."""
+    """Whether code, not only a test's wrapper, has opened a transaction.
+
+    ``_from_testcase`` and ``connection.atomic_blocks`` are Django's own markers
+    (``transaction.Atomic.__enter__`` uses them for its ``durable`` check). They are
+    not public API: recheck this after a Django upgrade.
+    """
     return any(
         not getattr(block, "_from_testcase", False)
         for block in getattr(connection, "atomic_blocks", ())
