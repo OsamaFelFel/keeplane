@@ -13,7 +13,7 @@ reaches the limit.
 
 ```sh
 keeplane benchmark list
-keeplane benchmark run --model <id> [--pair <name>] [--max-usd N] [--unpriced] \
+keeplane benchmark run (--model <id> | --pair <name>) [--max-usd N] [--unpriced] \
   [--suite <name>] [--tasks <id>,<id>] [--json FILE]
 ```
 
@@ -26,8 +26,11 @@ keeplane benchmark run --model <id> [--pair <name>] [--max-usd N] [--unpriced] \
 - `--unpriced` is for a model that has no price (see "Cost").
 - `--tasks` runs only those tasks of the suite. `--json FILE` also writes the
   report as JSON.
-- `--pair` names an advisor and executor pair. A server that has no pairs answers
-  "pairs are not available on this server" and the command stops with status 2.
+- `--pair NAME` runs every task on a [pair](pairs.md): an executor model advised by
+  another. `--pair` alone is enough; `--model` may be given with it only if it is the
+  pair's executor, and any other model stops the command with status 2. A pair the
+  server does not have, or that you may not use, stops it with status 2 before any task.
+  Each task runs `keeplane code --pair NAME`.
 
 The tasks run one at a time, each in a fresh temporary folder that holds only the
 task's starting files and is its own Keeplane project (`git.example.test` is a
@@ -209,3 +212,15 @@ packages are trusted code; with none installed nothing changes.
 
 Both run in a fresh empty folder and without the caller's secret-like environment
 variables, and what they print is not used.
+
+## Running a pair
+
+The price limit counts the real cost of both models of the pair together. Both models
+need a price: if either has none the command stops unless `--unpriced` is given, and
+`--unpriced` is refused when both have prices. The expected cost printed first is worked
+out from the executor's recorded tokens, so the advisor's cost comes on top of it.
+
+The report names the pair and its two models, and shows each task's tokens and cost by
+role (`executor`, `advisor`) and, in the totals, the real cost of each role. In the JSON
+these are `pair`, `executor_model`, `advisor_model`, each task's `roles` and the totals'
+`cost_by_role`. A role's cost is `null` when its model has no price.

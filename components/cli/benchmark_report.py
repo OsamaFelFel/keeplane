@@ -89,6 +89,36 @@ def start(suite, options, planned):
     }
 
 
+def roles_of(delta, roles):
+    """Per role (``executor``, ``advisor``) the tokens and real cost of a task's usage.
+
+    ``delta`` is the usage change per model; a role that made no request is absent.
+    """
+    found = {}
+    for model, change in (delta or {}).items():
+        role = roles.get(model)
+        if role is None:
+            continue
+        cost = change.get("cost")
+        ok = change.get("status") == "estimate" and cost is not None
+        found[role] = {"model": model, "input_tokens": change["input"],
+                       "output_tokens": change["output"],
+                       "cost_usd": str(cost) if ok else None}
+    return found
+
+
+def cost_by_role(rows):
+    """``{"executor": cost or None, "advisor": ...}`` over the tasks; None when any is unknown."""
+    totals = {}
+    for role in ("executor", "advisor"):
+        parts = [r.get("roles", {}).get(role) for r in rows]
+        parts = [p for p in parts if p is not None]
+        costs = [p["cost_usd"] for p in parts]
+        totals[role] = (str(sum((Decimal(c) for c in costs), Decimal(0)))
+                        if costs and all(c is not None for c in costs) else None)
+    return totals
+
+
 def finish(report, stopped):
     """Fill in the totals from the tasks so far (a partial run is a valid report)."""
     rows = report["tasks"]
@@ -113,6 +143,8 @@ def finish(report, stopped):
         "failed_share": round(failed / calls, 3) if calls else None,
         **tokens,
     }
+    if report.get("executor_model"):
+        report["totals"]["cost_by_role"] = cost_by_role(rows)
 
 
 def write_json(path, report):
@@ -141,6 +173,12 @@ def markdown(report):
     lines.append("- Model: %s" % plain(report["model"]))
     if report.get("provider_model"):
         lines.append("- Provider model name: %s" % plain(report["provider_model"]))
+    if report.get("executor_model"):
+        lines.append("- Pair: %s (executor %s, advisor %s)" % (
+            plain(report["pair"]), plain(report["executor_model"]),
+            plain(report["advisor_model"])))
+        if report.get("note"):
+            lines.append("- Note: " + plain(report["note"]))
     lines.append("- Suite: %s, version %s, hash %s"
                  % (plain(suite["id"]), plain(suite["version"]), suite["hash"][:12]))
     lines.append("- Keeplane version: %s" % plain(report["keeplane_version"]))
@@ -173,6 +211,10 @@ def markdown(report):
                                        totals["failed_tool_calls"], totals["tool_calls"]))
     lines += ["", "Finished: %d of %d tasks." % (totals["finished"], report["planned_tasks"]),
               "Real cost: %s." % cost,
+              *(["Real cost by role: executor %s, advisor %s." % tuple(
+                  dollars(totals["cost_by_role"][r]) if totals["cost_by_role"][r] is not None
+                  else "not known" for r in ("executor", "advisor"))]
+                if totals.get("cost_by_role") else []),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
     if report["stopped"]:

@@ -465,11 +465,12 @@ def test_bm_32_a_stopped_run_exits_with_status_two(fake, capsys):
     assert status == 2 and "tool calls fail" in out.out
 
 
-def test_bm_33_a_pair_is_refused_while_the_server_has_none(fake, capsys):
-    status, out = main_with(["benchmark", "run", "--model", "m", "--pair", "p",
+def test_bm_33_a_pair_the_server_does_not_have_is_refused_before_any_task(fake, capsys):
+    status, out = main_with(["benchmark", "run", "--pair", "nope",
                              "--turn-command", "%s %s" % (sys.executable, FAKE),
                              "--keep-privileges"], capsys)
-    assert status == 2 and "pairs are not available on this server" in out.err
+    assert status == 2 and "could not use the pair nope" in out.err
+    assert "There is no pair of that name." in out.err
     assert not (fake / "state.json").exists()
 
 
@@ -665,3 +666,86 @@ def test_bm_49_a_price_answer_the_cli_cannot_use_is_refused(body):
     with mock.patch.object(server_connection, "request", return_value=body):
         with pytest.raises(server_connection.ConnectionError):
             server_connection.model_price("https://k.example", "m", "token")
+
+
+# BM-50 to BM-55: a run on a pair (the fake pair "duo": claude-sonnet-5-5 advised by claude-opus-5).
+def pair_run(**given):
+    return drive(model=None, pair="duo", **given)
+
+
+def test_bm_50_a_pair_run_reports_the_pair_and_the_cost_of_each_role(fake):
+    report, status = pair_run()
+    assert status == 0
+    assert report["pair"] == "duo" and report["model"] == "claude-sonnet-5-5"
+    assert report["executor_model"] == "claude-sonnet-5-5"
+    assert report["advisor_model"] == "claude-opus-5"
+    # Per task: executor 1,000 in and 200 out ($0.004), advisor 300 in and 50 out ($0.0011).
+    row = report["tasks"][0]["roles"]
+    assert row["executor"]["model"] == "claude-sonnet-5-5"
+    assert Decimal(row["executor"]["cost_usd"]) == Decimal("0.004")
+    assert (row["advisor"]["input_tokens"], row["advisor"]["output_tokens"]) == (300, 50)
+    assert Decimal(row["advisor"]["cost_usd"]) == Decimal("0.0011")
+    assert Decimal(report["tasks"][0]["cost_usd"]) == Decimal("0.0051")
+    by_role = report["totals"]["cost_by_role"]
+    assert Decimal(by_role["executor"]) == Decimal("0.02")
+    assert Decimal(by_role["advisor"]) == Decimal("0.0055")
+    assert Decimal(report["totals"]["cost_usd"]) == Decimal("0.0255")
+    text = benchmark_report.markdown(report)
+    assert "Pair: duo (executor claude-sonnet-5-5, advisor claude-opus-5)" in text
+    assert "Real cost by role: executor $0.0200, advisor $0.0055." in text
+
+
+def test_bm_51_a_run_with_no_pair_has_no_role_figures(fake):
+    report, _ = drive()
+    assert "roles" not in report["tasks"][0] and "cost_by_role" not in report["totals"]
+    assert "executor_model" not in report
+
+
+def test_bm_52_the_turn_gets_the_pair_and_not_the_model():
+    assert benchmark_run.pair_arguments("duo") == ["--pair", "duo"]
+    assert benchmark_run.pair_arguments(None) == []
+    one = benchmark_run.Options(model="m", pair="duo")
+    assert benchmark_run.model_arguments(one) == []
+    assert benchmark_run.model_arguments(benchmark_run.Options(model="m")) == ["--model", "m"]
+
+
+def test_bm_53_model_with_a_pair_must_be_the_executor(fake):
+    report, status = drive(model="claude-sonnet-5-5", pair="duo", tasks=["fix-chunk-bug"])
+    assert status == 0 and report["executor_model"] == "claude-sonnet-5-5"
+    with pytest.raises(benchmark_run.Refused, match="not the executor of the pair duo"):
+        drive(model="claude-haiku-5", pair="duo")
+    assert not (fake / "state.json").exists() or "claude-haiku-5" not in json.loads(
+        (fake / "state.json").read_text())
+
+
+def test_bm_54_the_limit_counts_both_models(fake):
+    # The executor alone costs $0.004 a task, both $0.0051: a limit of $0.005 stops a pair
+    # run after its first task, and the executor alone would have run two.
+    report, status = pair_run(max_usd=Decimal("0.005"))
+    assert status == 2 and len(report["tasks"]) == 1
+    assert "limit of $0.0050 was reached" in report["stopped"]
+
+
+def test_bm_55_an_unpriced_model_in_the_pair_is_refused_unless_unpriced(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_PAIR", "claude-sonnet-5-5,local-unpriced")
+    with pytest.raises(benchmark_run.Refused, match="local-unpriced has no price"):
+        pair_run()
+    assert not (fake / "state.json").exists()
+    report, _ = pair_run(unpriced=True, tasks=["fix-chunk-bug"])
+    assert report["limit_usd"] is None and report["token_limit"]
+    assert report["totals"]["cost_usd"] is None
+    monkeypatch.setenv("FAKE_KEEPLANE_PAIR", "claude-sonnet-5-5,claude-opus-5")
+    with pytest.raises(benchmark_run.Refused, match="--unpriced does not apply"):
+        pair_run(unpriced=True)
+
+
+def test_bm_56_neither_model_nor_pair_is_refused(fake):
+    with pytest.raises(benchmark_run.Refused, match="--model, or a pair with --pair"):
+        drive(model=None)
+
+
+def test_bm_57_the_server_s_note_about_another_pair_is_in_the_report(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_NOTE", "Used duo because the other pair is not on the list.")
+    report, _ = pair_run(tasks=["fix-chunk-bug"])
+    assert report["note"].startswith("Used duo")
+    assert "- Note: Used duo because" in benchmark_report.markdown(report)

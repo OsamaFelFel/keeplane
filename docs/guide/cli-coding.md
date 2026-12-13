@@ -647,6 +647,14 @@ Keeplane couldn't record this task's usage of coder, so `keeplane usage` may sho
 A turn that is cancelled, times out, or stops because your sign-in expired
 isn't reported.
 
+### Run a task on a pair of models
+
+`keeplane code --pair NAME` runs the task on a cheaper executor model that a stronger
+advisor model helps: the advisor writes a short plan before the first step and is asked
+again when the executor fails the same step twice, up to the pair's limit. It can't be
+used with `--model`. The turn report shows both models and their roles. See
+[pairing models](pairs.md).
+
 ### When the model is down or the task is too big
 
 If the model answers with a server error (5xx), cannot be reached, times out, or says it is busy

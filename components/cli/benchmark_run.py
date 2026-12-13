@@ -65,14 +65,16 @@ class Refused(Exception):
 
 
 def pair_arguments(pair):
-    """The arguments that give a pair to the coding turn.
+    """The arguments that give the pair to the coding turn.
 
-    The one place that knows whether pairs exist. Until `keeplane code` takes
-    `--pair`, a pair is refused before anything is sent.
+    ``keeplane code`` takes the pair's executor from the pair, so a pair run passes
+    ``--pair`` and no ``--model``.
     """
-    if pair is None:
-        return []
-    raise Refused(PAIRS_UNAVAILABLE)
+    return [] if pair is None else ["--pair", pair]
+
+
+def model_arguments(options):
+    return [] if options.pair is not None else ["--model", options.model]
 
 
 # ---------------------------------------------------------------- processes
@@ -273,6 +275,36 @@ class Cli:
             raise UsageUnavailable("usage failed")
         return parse_usage(out)
 
+    def pair(self, name, cwd):
+        """``{"executor", "advisor", "prices": {model: price or None}, "names": {...}}``.
+
+        Asked in a throwaway Git folder, so the child has a project to ask the server about.
+        """
+        code, out, timed_out = self.run(["benchmark", "pair", "--name", name], cwd, 60)
+        if timed_out or code != 0:
+            why = last_message(out)
+            raise Refused("Keeplane could not use the pair %s, so nothing was run." % name
+                          + (" " + why if why else ""))
+        try:
+            data = json.loads(out.strip().splitlines()[-1])
+            found = {"executor": data["executor"], "advisor": data["advisor"],
+                     "prices": {}, "names": {},
+                     "note": data["note"] if isinstance(data.get("note"), str) else None}
+            for role in ("executor", "advisor"):
+                answer = data[role + "_price"]
+                price = answer["price"]
+                if price is not None:
+                    price = {k: Decimal(price[k]) for k in
+                             ("input_per_million", "output_per_million")}
+                found["prices"][found[role]] = price
+                found["names"][found[role]] = answer.get("provider_model")
+            if not all(isinstance(found[r], str) and found[r] for r in ("executor", "advisor")):
+                raise ValueError
+            return found
+        except (ValueError, KeyError, TypeError, ArithmeticError, IndexError):
+            raise Refused("Keeplane could not read the pair %s, so nothing was run." % name) \
+                from None
+
     def price(self, model, cwd):
         """``(price dict or None, provider model name or None)``."""
         code, out, timed_out = self.run(["benchmark", "price", "--model", model], cwd, 60)
@@ -393,6 +425,7 @@ class Options:
     def __init__(self, **given):
         self.model = None
         self.pair = None
+        self.roles = {}
         self.max_usd = None
         self.unpriced = False
         self.suite = benchmark_suite.READY_MADE
@@ -415,17 +448,35 @@ def say(message):
     print(message, file=sys.stderr, flush=True)
 
 
-def plan(options, suite, tasks, cli, neutral):
-    """The cost figures printed before the first task: ``(limit_usd, token_limit, expected)``."""
-    price, provider_model = cli.price(options.model, neutral)
+def plan(options, suite, tasks, cli, neutral, pair=None):
+    """The cost figures printed before the first task: ``(limit_usd, token_limit, expected)``.
+
+    With a ``pair`` (see ``Cli.pair``) both models must have a price, unless
+    ``--unpriced`` is given; the limit is on the cost of both together, and the
+    expected cost counts the executor's recorded tokens only.
+    """
+    if pair is None:
+        price, provider_model = cli.price(options.model, neutral)
+    else:
+        price, provider_model = pair["prices"][pair["executor"]], pair["names"][pair["executor"]]
+        lacking = [m for m in (pair["executor"], pair["advisor"]) if pair["prices"][m] is None]
+        if lacking and not options.unpriced:
+            raise Refused("%s has no price, so no cost can be worked out and nothing was run. "
+                          "Pass --unpriced to run the pair with no cost figures, under a token "
+                          "limit." % " and ".join(lacking))
+        if not lacking and options.unpriced:
+            raise Refused("Both models of the pair have a price, so --unpriced does not apply; "
+                          "use --max-usd to set the cost limit.")
+        if lacking:
+            price = None
     plan = {"provider_model": provider_model, "limit_usd": None, "token_limit": None,
             "expected_usd": None}
     expected = suite.expected
-    if price is None and not options.unpriced:
+    if pair is None and price is None and not options.unpriced:
         raise Refused("%s has no price, so no cost can be worked out and nothing was run. "
                       "Pass --unpriced to run it with no cost figures, under a token limit."
                       % options.model)
-    if price is not None and options.unpriced:
+    if pair is None and price is not None and options.unpriced:
         raise Refused("%s has a price, so --unpriced does not apply; use --max-usd to set "
                       "the cost limit." % options.model)
     if price is None:
@@ -445,8 +496,9 @@ def plan(options, suite, tasks, cli, neutral):
                                 + price["output_per_million"] * expected["output"]
                                 ) * len(tasks) / Decimal(1_000_000)
         say("Expected cost: about %s for %d tasks (the suite's recorded tokens times the "
-            "model's list rates, no cache discount). Limit: %s."
+            "model's list rates, no cache discount%s). Limit: %s."
             % (benchmark_report.dollars(plan["expected_usd"]), len(tasks),
+               "; the executor's tokens only, the advisor's cost is on top" if pair else "",
                benchmark_report.dollars(limit)))
     else:
         say("Expected cost: not known (this suite records no expected tokens). Limit: %s."
@@ -475,7 +527,7 @@ def run_task(options, suite, task, cli, drop, python):
             before = None
         started = time.monotonic()
         code, out, timed_out = cli.run(
-            ["code", "--model", options.model, "--timeout", str(limit),
+            ["code", *model_arguments(options), "--timeout", str(limit),
              *pair_arguments(options.pair), task["prompt"]], work, limit + GRACE)
         record["seconds"] = round(time.monotonic() - started, 1)
         record["exit_status"] = "timeout" if timed_out else code
@@ -500,6 +552,8 @@ def run_task(options, suite, task, cli, drop, python):
                 record["cost_usd"] = str(sum(costs))
             else:
                 record["cost_note"] = "no list price"
+        if options.pair is not None:
+            record["roles"] = benchmark_report.roles_of(delta, options.roles)
         record["tool_calls"], record["failed_tool_calls"] = benchmark_report.tool_counts(out)
         if task["kind"] == "tests":
             record["passed"], record["total"] = score_tests(
@@ -545,9 +599,12 @@ def run(options):
         if missing:
             raise Refused("Unknown task: " + ", ".join(missing))
         tasks = [t for t in tasks if t["id"] in options.tasks]
-    if not MODEL_NAME.fullmatch(options.model or ""):
+    if options.pair is None and not options.model:
+        raise Refused("Name a model with --model, or a pair with --pair.")
+    if options.model is not None and not MODEL_NAME.fullmatch(options.model):
         raise Refused("Model names start with a letter or digit.")
-    pair_arguments(options.pair)
+    if options.pair is not None and not MODEL_NAME.fullmatch(options.pair):
+        raise Refused("Pair names start with a letter or digit.")
     if os.geteuid() == 0 and not (options.sandbox_users or options.keep_privileges):
         raise Refused("Running as root: pass --sandbox-users inside a disposable container "
                       "(it kills every process of uid 65534 and 65533), or --keep-privileges "
@@ -559,14 +616,32 @@ def run(options):
     command = options.turn_command or [sys.executable, str(CLI)]
     cli = Cli(command, options.home, drop, options.profile)
     python = options.python
-    report = benchmark_report.start(suite, options, len(tasks))
     stop = None
+    pair = None
     with scratch_folder("keeplane-benchmark-start-") as neutral:
         if drop:
             if options.home:
                 hand_over(Path(options.home))
             hand_over(Path(neutral))
-        figures = plan(options, suite, tasks, cli, neutral)
+        if options.pair is not None:
+            probe = Path(neutral) / "pair"
+            probe.mkdir()
+            (probe / "README").write_text("pair check\n")
+            git_init(probe, suite.id, "pair")
+            if drop:
+                hand_over(probe)
+            pair = cli.pair(options.pair, probe)
+            if options.model is not None and options.model != pair["executor"]:
+                raise Refused("--model %s is not the executor of the pair %s (%s). Leave "
+                              "--model out, or name the executor." % (
+                                  options.model, options.pair, pair["executor"]))
+            options.model = pair["executor"]
+            options.roles = {pair["executor"]: "executor", pair["advisor"]: "advisor"}
+        report = benchmark_report.start(suite, options, len(tasks))
+        if pair is not None:
+            report.update(executor_model=pair["executor"], advisor_model=pair["advisor"],
+                          note=pair["note"])
+        figures = plan(options, suite, tasks, cli, neutral, pair)
         report.update(provider_model=figures["provider_model"],
                       limit_usd=_text(figures["limit_usd"]),
                       token_limit=figures["token_limit"],

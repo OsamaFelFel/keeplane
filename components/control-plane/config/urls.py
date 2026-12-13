@@ -11,6 +11,7 @@ urlpatterns = [
     path("", include("audit.urls")),
     path("", include("usage.urls")),
     path("", include("web_access.urls")),
+    path("", include("model_pairs.urls")),
     *url_patterns(),
     path("api/status", web.gateway_status),
     path("health", web.gateway_health),
