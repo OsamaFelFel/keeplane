@@ -168,10 +168,11 @@ How it works:
   the plumbing. `anthropic` models use the `LIVE_ANTHROPIC_API_KEY` secret and the
   shipped price list. All models are approved for the default class.
 - Each key secret is read in the first step only, masked and written to a private
-  file; the setup step reads the key files and they are then removed. The coding
+  file; the setup step reads the key files, and they and the usage header file are removed right after it. The coding
   runtime and the tasks run as unprivileged users in a container that holds no key.
-  The OpenRouter key's own usage (numbers only) is read before and after and shown in
-  the step summary.
+  The OpenRouter key's own usage (numbers only) is read before the run and shown in
+  the step summary; no key is kept on the runner for a reading after it. A request
+  that carries the key refuses every redirect.
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
   --json <file>`. `<N>` is the lower of `max_usd_per_model` and what is left of
   `max_total_usd`. No new model (or the pair) starts once the real costs add up to
@@ -187,7 +188,7 @@ How it works:
 The knowledge base backtest takes the same kind of model: its `provider` input is
 `anthropic` (the default) or `openrouter`, and `provider_model` is the provider's
 name for it. A model on the connection is priced from its rates read that day, so
-the provider's list must give both cache rates or no case is started. Its limit is
+the provider's list must give a cache read rate or no case is started; a missing cache write rate is priced at the input rate (exact for a provider that caches implicitly). Its limit is
 `max_total_usd`, at most 25 as before, and its report shows the number of trimmed
 results for each condition.
 

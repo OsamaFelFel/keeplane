@@ -94,12 +94,13 @@ def provider_kind(value):
 @authentication_classes([RuntimeSessionAuthentication])
 @permission_classes([IsAuthenticated])
 def model_price(request):
-    """A model's list rates, so a benchmark can say what a run is expected to cost.
+    """A model's rates, so a benchmark can say what a run is expected to cost.
 
-    The same rates usage is priced with (``usage.costs.pricing``): input and output
-    in US dollars per million tokens, and the provider's own model name. ``price``
-    is null for a model with no list price (a local runner, or no row). Prices are
-    public list prices, so any signed-in developer may read them.
+    The same rates usage is priced with (``usage.costs.pricing``): the model's own
+    rates when it was added with them, else the shipped list's, input and output in
+    US dollars per million tokens, and the provider's own model name. ``price`` is
+    null for a model with no rates (a local runner, or no row). Any signed-in
+    developer may read them.
     """
     model_id = request.query_params.get("model_id", "")
     if (

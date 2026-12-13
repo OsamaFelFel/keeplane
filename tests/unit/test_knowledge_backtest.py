@@ -1827,11 +1827,11 @@ class RunTests(unittest.TestCase):
         self.assertFalse(r.log.exists())
 
     def test_a_model_whose_price_row_lacks_a_cache_rate_starts_nothing(self):
-        for price in (("1", "1", None, "0.1"), ("1", "1", "1.25", None)):
+        for price in (("1", "1", "1.25", None), ("1", "1", None, None)):
             r = self.rehearse(price=price)
             with self.assertRaises(kb.BacktestError) as caught:
                 r.run()
-            self.assertIn("cache write and cache read", str(caught.exception))
+            self.assertIn("no cache read rate", str(caught.exception))
             self.assertFalse(r.log.exists())
 
     def test_the_with_condition_needs_a_knowledge_base_and_an_index(self):
@@ -2128,19 +2128,26 @@ class BudgetTests(unittest.TestCase):
             with self.assertRaises(kb.BacktestError):
                 kb.plan_budget("25", False, prices, "claude-unknown")
 
-    def test_a_model_without_both_cache_rates_is_refused(self):
-        for write, read in ((None, "0.1"), ("1.25", None), (None, None)):
+    def test_a_model_without_a_cache_read_rate_is_refused(self):
+        for write, read in (("1.25", None), (None, None)):
             with TemporaryDirectory() as tmp:
                 prices = self.prices(tmp, "0.4", write=write, read=read)
                 with self.assertRaises(kb.BacktestError) as caught:
                     prices.require_cache_rates("claude-test")
-                self.assertIn("cache write and cache read", str(caught.exception))
+                self.assertIn("no cache read rate", str(caught.exception))
                 with self.assertRaises(kb.BacktestError):
                     kb.plan_budget("25", False, prices, "claude-test")
                 with self.assertRaises(kb.BacktestError):
                     kb.expected_cost(prices, "claude-test", 20, "with")
                 usage = kb.Usage(10, 1, 10, 0, 0, 0)
                 self.assertIsNone(prices.cost("claude-test", usage))  # no fallback
+
+    def test_a_missing_cache_write_rate_is_priced_at_the_input_rate(self):
+        with TemporaryDirectory() as tmp:
+            prices = self.prices(tmp, "0.4", write=None, read="0.1")
+            prices.require_cache_rates("claude-test")
+            self.assertEqual(prices.rows["claude-test"]["write"], prices.rows["claude-test"]["new"])
+            self.assertIsNotNone(prices.cost("claude-test", kb.Usage(10, 1, 10, 0, 0, 0)))
 
     def test_the_plan_command_prints_json(self):
         with TemporaryDirectory() as tmp:

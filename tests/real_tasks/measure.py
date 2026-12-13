@@ -25,7 +25,8 @@ from datetime import datetime, timezone
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from tests.real_tasks import run as task_run
 
@@ -209,9 +210,17 @@ def check_https(url):
     return url.rstrip("/")
 
 
+class NoRedirects(HTTPRedirectHandler):
+    """Refuse every redirect: a header with the key must go to one host only."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
 def fetch_json(url, header_file=None, timeout=60):
     """GET a JSON document over https; the header file (if any) holds the one
-    ``Authorization`` line. Failures say the kind, never the text."""
+    ``Authorization`` line. A redirect is refused, so the key never goes to
+    another address. Failures say the kind, never the text."""
     check_https(url)
     headers = {"Accept": "application/json"}
     if header_file:
@@ -219,7 +228,8 @@ def fetch_json(url, header_file=None, timeout=60):
         name, _, value = line.partition(":")
         headers[name.strip()] = value.strip()
     try:
-        with urlopen(Request(url, headers=headers), timeout=timeout) as answer:  # noqa: S310
+        opener = build_opener(NoRedirects)
+        with opener.open(Request(url, headers=headers), timeout=timeout) as answer:
             return json.loads(answer.read().decode("utf-8"))
     except Exception as error:  # noqa: BLE001 - say the kind only
         raise Refused(
@@ -386,12 +396,26 @@ def usage_command(options):
     return 0
 
 
-def usage_lines(before, after):
-    """The step summary's lines about the provider key's usage (numbers only)."""
+def usage_lines(before, after=None):
+    """The step summary's lines about the provider key's usage (numbers only).
+
+    With no ``after`` (the key is gone from the runner before the run) only the
+    reading taken before the run is shown.
+    """
 
     def shown(value):
         return "n/a" if value is None else format(value, ".6g")
 
+    if after is None:
+        lines = [
+            "## Provider key usage before the run",
+            "",
+            "| | Before |",
+            "| --- | ---: |",
+        ]
+        for name in ("usage", "usage_daily", "limit_remaining"):
+            lines.append(f"| {name} | {shown(before.get(name))} |")
+        return "\n".join(lines) + "\n"
     lines = [
         "## Provider key usage",
         "",
@@ -419,7 +443,8 @@ def usage_lines_command(options):
         except (OSError, ValueError):
             return {}
 
-    print(usage_lines(load(options.before), load(options.after)), end="")
+    after = load(options.after) if options.after else None
+    print(usage_lines(load(options.before), after), end="")
     return 0
 
 
@@ -560,6 +585,8 @@ def report_text(rows, pair, per_model, total, spent):
         f"real cost counted toward it {dollars(spent)}.",
         "",
         table(rows).rstrip("\n"),
+        "",
+        TOO_FEW,
     ]
     lines += [
         "",
@@ -768,11 +795,6 @@ def price_list_command(options):
     if Decimal(r["input"]) == 0 and Decimal(r["output"]) == 0:
         # A free model has nothing to charge for either kind of cache.
         read, write = read or "0.0000", write or "0.0000"
-    elif read is not None and write is None:
-        # The provider's list prices a cache read but gives no write price: a
-        # provider with no separate write price bills written tokens as input.
-        write = r["input"]
-        source += " (no cache write price is listed: cache write at the input rate)"
     row = {
         "provider": "openai_compatible",
         "model": options.model,
@@ -827,7 +849,7 @@ def main(argv=None):
 
     lines = commands.add_parser("usage-lines")
     lines.add_argument("--before", required=True)
-    lines.add_argument("--after", required=True)
+    lines.add_argument("--after")
     lines.set_defaults(handler=usage_lines_command)
 
     run = commands.add_parser("run")

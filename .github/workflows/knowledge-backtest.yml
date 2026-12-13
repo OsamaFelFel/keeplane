@@ -29,7 +29,9 @@ name: Knowledge base backtest
 # provider connection to https://openrouter.ai/api/v1 with its own rates read from the
 # provider's public /models list on the day (the key is the LIVE_OPENAI_COMPATIBLE_API_KEY
 # secret, read in each job's first step only). The backtest prices it from those rates,
-# so the provider's list must give both cache rates, or no case is started. The report
+# so the provider's list must give a cache read rate, or no case is started; a missing
+# cache write rate is priced at the input rate (exact for a provider that caches
+# implicitly, which bills written tokens as input). The report
 # shows the trimmed results of each condition. The spending limit (max_total_usd, at
 # most 25) is the same one rule for every provider.
 

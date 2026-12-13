@@ -5,7 +5,9 @@ given as data, and the runs are driven with a stand-in that writes reports.
 """
 
 import argparse
+import http.server
 import json
+import threading
 import re
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
+from components.cli import knowledge_backtest as kb
 from tests.real_tasks import live_setup, measure
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -220,7 +223,7 @@ class RatesTests(unittest.TestCase):
             "https://openrouter.ai/api/v1",
         )
         with mock.patch.object(
-            measure, "urlopen", side_effect=OSError("sk-secret-key leaked here")
+            measure, "build_opener", side_effect=OSError("sk-secret-key leaked here")
         ):
             with self.assertRaises(measure.Refused) as caught:
                 measure.fetch_json("https://openrouter.ai/api/v1/models")
@@ -239,14 +242,82 @@ class RatesTests(unittest.TestCase):
             )
             return handle
 
+        opener = mock.Mock()
+        opener.open = fake
+
         with tempfile.TemporaryDirectory() as scratch:
             header = Path(scratch) / "header"
             header.write_text("Authorization: Bearer sk-test-123456\n")
-            with mock.patch.object(measure, "urlopen", fake):
+            with mock.patch.object(measure, "build_opener", return_value=opener):
                 answer = measure.fetch_json("https://openrouter.ai/api/v1/key", header)
         self.assertEqual(answer, {"data": {"usage": 1.5}})
         self.assertEqual(seen["headers"]["Authorization"], "Bearer sk-test-123456")
         self.assertNotIn("sk-test", seen["url"])
+
+    def test_bx_08_a_redirect_is_refused_and_the_key_never_reaches_its_target(self):
+        seen = {"target": [], "first": []}
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen["target"].append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+        address = "http://127.0.0.1:%d/stolen" % target.server_port
+
+        class First(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen["first"].append(self.headers.get("Authorization"))
+                self.send_response(302)
+                self.send_header("Location", address)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        first = http.server.HTTPServer(("127.0.0.1", 0), First)
+        for server in (target, first):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(
+            lambda: [(x.shutdown(), x.server_close()) for x in (target, first)]
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            header = Path(scratch) / "header"
+            header.write_text("Authorization: Bearer sk-test-123456\n")
+            # The local test servers speak plain http; the https rule is tested apart.
+            with mock.patch.object(measure, "check_https", lambda url: url):
+                for header_file in (header, None):
+                    with self.assertRaises(measure.Refused) as caught:
+                        measure.fetch_json(
+                            "http://127.0.0.1:%d/key" % first.server_port, header_file
+                        )
+                    self.assertIn("HTTPError", str(caught.exception))
+                    self.assertNotIn("sk-test", str(caught.exception))
+        self.assertEqual(seen["first"], ["Bearer sk-test-123456", None])
+        self.assertEqual(seen["target"], [])
+
+    def test_a_cache_read_rate_alone_prices_cache_write_at_the_input_rate(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "list.json"
+            row = {
+                "model": "m",
+                "input_per_million": "0.8000",
+                "output_per_million": "3.2000",
+                "cache_read_per_million": "0.2000",
+            }
+            path.write_text(json.dumps({"date": "2026-12-13", "prices": [row]}))
+            prices = kb.Prices(path)
+            prices.require_cache_rates("m")
+            self.assertEqual(prices.rows["m"]["write"], Decimal("0.8000"))
+            row.pop("cache_read_per_million")
+            path.write_text(json.dumps({"date": "2026-12-13", "prices": [row]}))
+            with self.assertRaises(kb.BacktestError):
+                kb.Prices(path).require_cache_rates("m")
 
     def test_the_usage_figures_are_numbers_only(self):
         document = {
@@ -338,9 +409,8 @@ class RatesTests(unittest.TestCase):
                 rows["ergo"]["cache_read_per_million"],
                 rows["ergo"]["cache_write_per_million"],
             ),
-            ("0.2000", "0.8000"),
+            ("0.2000", None),
         )
-        self.assertIn("cache write at the input rate", rows["ergo"]["source"])
         self.assertEqual(
             (
                 rows["muse"]["cache_read_per_million"],
@@ -720,7 +790,7 @@ class ReportTests(unittest.TestCase):
             text,
         )
         self.assertIn("## The pair", text)
-        self.assertEqual(text.count("too few to judge"), 2)
+        self.assertEqual(text.count("too few to judge"), 3)
 
     def test_the_run_command_writes_the_report_summary_and_one_json_per_run(self):
         plan = measure.build_plan(
@@ -941,7 +1011,7 @@ class BenchmarkWorkflowTests(unittest.TestCase):
         for name in ("models:", "pair:", "max_usd_per_model:", "max_total_usd:"):
             self.assertIn("      " + name, code)
         self.assertIn("permissions:\n  contents: read", code)
-        self.assertIn("timeout-minutes: 60", WORKFLOW)
+        self.assertIn("timeout-minutes: 150", WORKFLOW)
         self.assertIn("concurrency:\n  group: benchmark", WORKFLOW)
         self.assertIn("OPENROUTER_BASE_URL: https://openrouter.ai/api/v1", WORKFLOW)
 
@@ -991,16 +1061,16 @@ class BenchmarkWorkflowTests(unittest.TestCase):
         setup = WORKFLOW.split("- name: Add the models and sign a developer in")[
             1
         ].split("- name:")[0]
-        self.assertIn('rm -f "$OPENROUTER_KEY_FILE" "$ANTHROPIC_KEY_FILE"', setup)
-        self.assertNotIn("HEADER", setup)
+        self.assertIn(
+            'rm -f "$OPENROUTER_KEY_FILE" "$ANTHROPIC_KEY_FILE" "$OPENROUTER_HEADER_FILE"',
+            setup,
+        )
         self.assertLess(
             WORKFLOW.index("Record the OpenRouter key's usage before"),
             WORKFLOW.index("Start the Docker preview"),
         )
-        self.assertLess(
-            WORKFLOW.index("Record the OpenRouter key's usage after"),
-            WORKFLOW.index("Remove the key files"),
-        )
+        self.assertNotIn("usage after", WORKFLOW)
+        self.assertIn("timeout-minutes: 150", WORKFLOW)
         self.assertIn(
             'rm -f "$RUNNER_TEMP/openrouter.key" "$RUNNER_TEMP/openrouter.header"',
             WORKFLOW,

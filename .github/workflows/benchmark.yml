@@ -16,9 +16,11 @@ name: Benchmark
 #
 # Keys: LIVE_OPENAI_COMPATIBLE_API_KEY (OpenRouter) and LIVE_ANTHROPIC_API_KEY are
 # read in the first step only, masked and written to private files. The setup step
-# reads the key files and removes them; the runtime and the tasks never see a key.
-# The OpenRouter key's usage is read before and after through a private header file
-# (numbers only) and shown in the step summary.
+# reads the key files and removes them with the header file; the runtime and the
+# tasks never see a key.
+# The OpenRouter key's usage is read before the run through a private header file
+# (numbers only) and shown in the step summary; the header file is removed with the
+# key files right after setup, so no secret stays on the runner during the run.
 
 on:
   workflow_dispatch:
@@ -62,7 +64,7 @@ concurrency:
 jobs:
   benchmark:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 150
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       # RESULTS, DEVELOPER_HOME and STATE_FILE are set from the first step below:
@@ -151,6 +153,9 @@ jobs:
         run: |
           python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
             --header-file "$OPENROUTER_HEADER_FILE" --out "$RESULTS/usage-before.json"
+          python3 -m tests.real_tasks.measure usage-lines \
+            --before "$RESULTS/usage-before.json" > "$RESULTS/usage.md"
+          cat "$RESULTS/usage.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Start the Docker preview with real providers
         if: steps.keys.outputs.run == 'true'
         run: |
@@ -195,8 +200,10 @@ jobs:
           fi
           .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" \
             "${args[@]}" --home "$DEVELOPER_HOME"
-          # The tasks run without the key files: nothing below can read them.
-          rm -f "$OPENROUTER_KEY_FILE" "$ANTHROPIC_KEY_FILE"
+          # Nothing holding a secret stays on the runner past the setup: the key
+          # files and the usage header file go now. The always-run removal at the end
+          # is only a backstop for a setup that failed before this line.
+          rm -f "$OPENROUTER_KEY_FILE" "$ANTHROPIC_KEY_FILE" "$OPENROUTER_HEADER_FILE"
       - name: Download and check the pinned coding runtime
         if: steps.keys.outputs.run == 'true'
         run: |
@@ -242,14 +249,6 @@ jobs:
                 --keeplane "python /opt/cli/keeplane.py" \
                 --developer-home "$DEVELOPER_HOME" --sandbox-users
             '
-      - name: Record the OpenRouter key's usage after
-        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' && steps.plan.outputs.has_connection == 'true' }}
-        run: |
-          python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
-            --header-file "$OPENROUTER_HEADER_FILE" --out "$RESULTS/usage-after.json"
-          python3 -m tests.real_tasks.measure usage-lines \
-            --before "$RESULTS/usage-before.json" --after "$RESULTS/usage-after.json" > "$RESULTS/usage.md"
-          cat "$RESULTS/usage.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Show the results
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         run: |
