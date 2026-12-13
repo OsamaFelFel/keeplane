@@ -103,6 +103,7 @@ def test_dca_03_an_added_class_is_listed_with_its_approved_models(admin):
         "approved_model_ids": ["coder"],
         "prompt_caching": True,
         "stored_answers_allowed": False,
+        "web_access": True,
         "project_count": 0,
     }
     assert list(classes(call)) == STARTERS + ["Restricted"]

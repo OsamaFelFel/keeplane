@@ -148,6 +148,11 @@ DESTINATIONS = {
         "what": "Local model runners the operator lists",
         "guide": "`egress.runners`",
     },
+    "web-destinations": {
+        "when": "runtime",
+        "what": "Admin-approved web destinations, from the server: pages a developer's coding turn opens, off by default",
+        "guide": "approved web destinations",
+    },
     "preview-runners": {
         "when": "preview",
         "what": "The Docker preview's fixed demo runner and guarded test provider",
@@ -238,6 +243,12 @@ CALL_SITES = {
         {"gateway-loopback"},
         "The enroller reads its own copy's admin port on loopback",
     ),
+    "web_access/fetch.py": (
+        {"http.client", "socket", "ssl"},
+        {"web-destinations"},
+        "Opens a page on an admin-approved destination for a coding turn: one checked address, "
+        "HTTPS only, no proxy, no redirect (ADR 036); the list is empty on a new installation",
+    ),
     "collect_runtime_sources.py": (
         {"urllib.request"},
         {"build-sources"},
@@ -304,6 +315,7 @@ CALL_SITE_USERS = {
     "model_registry/use_cases.py": {"model_registry/registration.py"},
     "model_registry/views.py": {"integrations/runners.py"},
     "personal_data/inspection.py": {"personal_data/engine.py"},
+    "web_access/service.py": {"web_access/fetch.py"},
 }
 
 # Every full address written in server code, and what it is.

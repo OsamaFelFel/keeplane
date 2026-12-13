@@ -56,6 +56,21 @@ class DjangoDataClassStore:
         )
         return True if allowed is None else bool(allowed)
 
+    def web_access_allowed(self, project_id):
+        """Whether the project's data class allows web access (ADR 036 section 3).
+
+        On when data classes are off or the project has no class; otherwise the
+        project's class must allow it.
+        """
+        if not self.enabled():
+            return True
+        allowed = (
+            ProjectClass.objects.filter(pk=project_id)
+            .values_list("data_class__web_access", flat=True)
+            .first()
+        )
+        return True if allowed is None else bool(allowed)
+
     def _rows(self):
         return list(
             DataClass.objects.order_by("position", "name").values_list("id", "name")
@@ -66,6 +81,9 @@ class DjangoDataClassStore:
 
     def _stored(self):
         return dict(DataClass.objects.values_list("id", "stored_answers_allowed"))
+
+    def _web(self):
+        return dict(DataClass.objects.values_list("id", "web_access"))
 
     def _approvals(self):
         return list(
@@ -180,12 +198,14 @@ class DjangoDataClassStore:
         )
         caching = self._caching()
         stored = self._stored()
+        web = self._web()
         return [
             {
                 "id": identifier,
                 "name": name,
                 "prompt_caching": caching.get(identifier, True),
                 "stored_answers_allowed": stored.get(identifier, False),
+                "web_access": web.get(identifier, True),
                 "approved_model_ids": [
                     model_id
                     for model_id, classes in approvals
@@ -218,12 +238,14 @@ class DjangoDataClassStore:
             identifier = uuid.uuid4().hex
             caching = self._caching_choice(body, True)
             stored = self._stored_choice(body, False)
+            web = self._web_choice(body, True)
             DataClass.objects.create(
                 id=identifier,
                 name=name,
                 position=0 if last is None else last + 1,
                 prompt_caching=caching,
                 stored_answers_allowed=stored,
+                web_access=web,
             )
             self._set_models(None, name, body["approved_model_ids"])
             if actor:
@@ -232,13 +254,15 @@ class DjangoDataClassStore:
                     *actor,
                     f"Added data class {name}; approved models: {', '.join(body['approved_model_ids']) or 'none'}"
                     + ("" if caching else "; provider prompt caching off")
-                    + ("; stored answers for CI allowed" if stored else ""),
+                    + ("; stored answers for CI allowed" if stored else "")
+                    + ("" if web else "; web access off"),
                 )
         return {
             "id": identifier,
             "name": name,
             "prompt_caching": caching,
             "stored_answers_allowed": stored,
+            "web_access": web,
             "approved_model_ids": body["approved_model_ids"],
             "project_count": 0,
         }
@@ -265,11 +289,19 @@ class DjangoDataClassStore:
             changed_caching = caching != row.prompt_caching
             stored = self._stored_choice(body, row.stored_answers_allowed)
             changed_stored = stored != row.stored_answers_allowed
+            web = self._web_choice(body, row.web_access)
+            changed_web = web != row.web_access
             row.name = name
             row.prompt_caching = caching
             row.stored_answers_allowed = stored
+            row.web_access = web
             row.save(
-                update_fields=["name", "prompt_caching", "stored_answers_allowed"]
+                update_fields=[
+                    "name",
+                    "prompt_caching",
+                    "stored_answers_allowed",
+                    "web_access",
+                ]
             )
             self._set_models(old_name, name, body["approved_model_ids"])
             changes = []
@@ -288,6 +320,8 @@ class DjangoDataClassStore:
                 changes.append(
                     "stored answers for CI " + ("allowed" if stored else "not allowed")
                 )
+            if changed_web:
+                changes.append("web access " + ("allowed" if web else "not allowed"))
             if actor and changes:
                 self.audit.record_in_transaction(
                     "settings",
@@ -300,6 +334,7 @@ class DjangoDataClassStore:
             "name": name,
             "prompt_caching": caching,
             "stored_answers_allowed": stored,
+            "web_access": web,
             "approved_model_ids": body["approved_model_ids"],
             "project_count": count,
         }
@@ -349,6 +384,14 @@ class DjangoDataClassStore:
         if type(body["stored_answers_allowed"]) is not bool:
             raise DataClassError(400, "Choose whether CI may store answers")
         return body["stored_answers_allowed"]
+
+    def _web_choice(self, body, current):
+        """The class's web access setting; absent keeps ``current``."""
+        if "web_access" not in body:
+            return current
+        if type(body["web_access"]) is not bool:
+            raise DataClassError(400, "Choose whether to allow web access")
+        return body["web_access"]
 
     def _validate(self, name, model_ids, current_id=None, effective_model_ids=None):
         if not isinstance(name, str):
