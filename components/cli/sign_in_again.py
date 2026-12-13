@@ -43,6 +43,7 @@ SIGNED_OUT_MESSAGES = {
     "code": SIGNED_OUT,
     "models": SIGNED_OUT,
     "usage": SIGNED_OUT,
+    "benchmark": SIGNED_OUT,
     "keys": SIGNED_OUT,
     "knowledge": SIGNED_OUT,
     "register-project": SIGNED_OUT,
@@ -74,7 +75,7 @@ def signed_in(path):
 
 def expired_message(expired, command, key_action=None):
     """The expired-sign-in line for a command other than ``code``."""
-    if command in {"whoami", "models", "usage", "refresh", "caching"} or (
+    if command in {"whoami", "models", "usage", "refresh", "caching", "benchmark"} or (
         command == "keys" and key_action not in KEY_CHANGES
     ):
         return EXPIRED_READ

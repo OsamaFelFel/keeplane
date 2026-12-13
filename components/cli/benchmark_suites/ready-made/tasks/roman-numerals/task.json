@@ -2,5 +2,11 @@
   "id": "roman-numerals",
   "title": "Implement from a docstring",
   "prompt": "roman.py has a to_roman() function that only raises NotImplementedError. Implement it exactly as its docstring describes. Make the change in roman.py; nothing else is scored.",
+  "kind": "tests",
+  "time_limit_s": 600,
+  "scored_files": [
+    "roman.py"
+  ],
+  "hidden_tests": "hidden_tests.py",
   "tests": 15
 }

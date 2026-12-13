@@ -1,0 +1,620 @@
+"""`keeplane benchmark run|list|price`: run a suite of tasks on a model.
+
+Every task runs in a fresh temporary folder holding only the task's `repo/`,
+through `keeplane code` itself (one turn, in a child process, so the runtime,
+the relay and the gateway are the ones developers meet). Everything that needs
+the sign-in (the turn, `keeplane usage --json`, the model's price) is also a
+child `keeplane` command; this process never reads the profile. That is what
+lets the CI container run the turn as an unprivileged user while the suite stays
+out of its reach. After the turn ends, any process the turn's user left is
+stopped, and only the files the task says are scored are copied into a new
+folder beside the scoring files. Cost is the change in `keeplane usage` over the
+turn, so tasks run one at a time and nobody else should use the account meanwhile.
+"""
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from decimal import Decimal
+from pathlib import Path
+
+if __package__:
+    from . import benchmark_extensions, benchmark_report, benchmark_suite
+else:
+    import benchmark_extensions
+    import benchmark_report
+    import benchmark_suite
+
+CLI = Path(__file__).resolve().with_name("keeplane.py")
+DEFAULT_LIMIT = Decimal("2")
+MAX_LIMIT = Decimal("20")
+UNPRICED_FACTOR = 2
+GRACE = 30  # Seconds a turn gets to stop on its own after its own time limit.
+LOG_LIMIT = 200_000
+REPORT_LIMIT = 1_000_000  # Bytes of JUnit XML read back from a scoring run.
+UNPRIVILEGED = 65534  # The turn: the CLI, the runtime and whatever the model starts.
+SCORER = 65533  # Scoring only: a uid the model's processes never had.
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
+SECRET_NAMES = re.compile(r"api[_-]?key|secret|password|token|^live_", re.IGNORECASE)
+# A made-up remote (never contacted) so each task is its own Keeplane project.
+REMOTE = "https://git.example.test/keeplane-benchmark/{suite}-{task}.git"
+F1_PASS = 0.5
+STOP_CALLS = 5
+STOP_SHARE = 0.8
+PAIRS_UNAVAILABLE = "pairs are not available on this server"
+TOOLS_FAIL = "the model's tool calls fail"
+
+
+class Refused(Exception):
+    """The run is not started or is stopped; ``status`` is the exit status."""
+
+    def __init__(self, message, status=2):
+        super().__init__(message)
+        self.status = status
+
+
+def pair_arguments(pair):
+    """The arguments that give a pair to the coding turn.
+
+    The one place that knows whether pairs exist. Until `keeplane code` takes
+    `--pair`, a pair is refused before anything is sent.
+    """
+    if pair is None:
+        return []
+    raise Refused(PAIRS_UNAVAILABLE)
+
+
+# ---------------------------------------------------------------- processes
+
+
+def clean_environment(environ=None):
+    """The environment for a child `keeplane`: without anything secret-like."""
+    environ = os.environ if environ is None else environ
+    return {k: v for k, v in environ.items() if not SECRET_NAMES.search(k)}
+
+
+def cli_environment(home=None):
+    env = {k: v for k, v in clean_environment().items() if not k.startswith("PYTHON")}
+    if home:
+        env["HOME"] = str(home)
+        env["PATH"] = str(Path(home) / "bin") + os.pathsep + env.get("PATH", "")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def privileges(drop, uid=UNPRIVILEGED):
+    """Arguments that run a child as the given uid/gid with no extra groups."""
+    if not drop:
+        return {}
+    return {"user": uid, "group": uid, "extra_groups": []}
+
+
+def should_drop(sandbox_users, keep_privileges):
+    """Drop to the sandbox users only when told this is the disposable container."""
+    return os.geteuid() == 0 and sandbox_users and not keep_privileges
+
+
+@contextmanager
+def scratch_folder(prefix):
+    """A temporary folder; a failure to remove it is logged, never raised."""
+    folder = tempfile.mkdtemp(prefix=prefix)
+    try:
+        yield folder
+    finally:
+        try:
+            if os.path.islink(folder):
+                raise OSError("the folder was replaced by a link")
+            shutil.rmtree(folder)
+        except OSError:
+            print("Could not remove a scratch folder.", file=sys.stderr, flush=True)
+
+
+def hand_over(path, uid=UNPRIVILEGED):
+    for item in (path, *path.rglob("*")):
+        os.chown(item, uid, uid, follow_symlinks=False)
+
+
+def processes_of(uid):
+    """The pids of live (not zombie) processes whose real uid is ``uid``."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            status = (entry / "status").read_text()
+        except OSError:
+            continue
+        fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+        state = fields.get("State", "").strip()
+        owner = fields.get("Uid", "").split()
+        if owner and owner[0] == str(uid) and not state.startswith("Z"):
+            found.append(int(entry.name))
+    return found
+
+
+def kill_user(uid, seconds=15):
+    """Kill every process of ``uid`` (as ``uid``: ``kill(-1)``), until none is left."""
+    deadline = time.monotonic() + seconds
+    while processes_of(uid):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Processes of uid %d would not stop" % uid)
+        subprocess.run(
+            [sys.executable, "-c", "import os, signal; os.kill(-1, signal.SIGKILL)"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
+            **privileges(True, uid))
+        time.sleep(0.05)
+
+
+def read_source(root, parts, limit=1_000_000):
+    """The bytes of ``root/part/part/...`` or None, never following a link.
+
+    Each folder and the file are opened with O_NOFOLLOW, so a path the model
+    controls can't send a privileged read somewhere else.
+    """
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    opened = []
+    try:
+        opened.append(os.open(root, flags | os.O_DIRECTORY))
+        for number, part in enumerate(parts):
+            last = number == len(parts) - 1
+            opened.append(os.open(part, flags | (os.O_NONBLOCK if last else os.O_DIRECTORY),
+                                  dir_fd=opened[-1]))
+        info = os.fstat(opened[-1])
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        return os.read(opened[-1], limit + 1)
+    except OSError:
+        return None
+    finally:
+        for descriptor in opened:
+            os.close(descriptor)
+
+
+def run_process(command, cwd, env, timeout, drop=False, uid=UNPRIVILEGED):
+    """Run a command in its own process group; (exit code or None, output, timed out)."""
+    process = subprocess.Popen(
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
+        **privileges(drop, uid))
+    try:
+        out, _ = process.communicate(timeout=timeout)
+        return process.returncode, out, False
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        out, _ = process.communicate()
+        return None, out or "", True
+
+
+def scrub(text, environ):
+    for name, value in environ.items():
+        if SECRET_NAMES.search(name) and len(value) >= 8:
+            text = text.replace(value, "[redacted]")
+    return text[-LOG_LIMIT:]
+
+
+# ------------------------------------------------------------ usage and price
+
+
+class UsageUnavailable(Exception):
+    pass
+
+
+def parse_usage(text):
+    """``{model: {tokens by kind, cost, status}}`` for this month, from `usage --json`."""
+    try:
+        data = json.loads(text)
+        found = {}
+        for row in data["models"]:
+            month = row["this_month"]
+            cost = month.get("estimated_cost")
+            found[row["model"]] = {
+                "input": int(month["input_tokens"]),
+                "cache_write": int(month.get("cache_write_tokens", 0)),
+                "cache_read": int(month.get("cache_read_tokens", 0)),
+                "output": int(month["output_tokens"]),
+                "cost": Decimal(cost) if cost is not None else None,
+                "status": row.get("cost_status"),
+            }
+        return found
+    except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+        raise UsageUnavailable("no usage") from None
+
+
+def usage_delta(before, after):
+    """Per model what changed between two readings; None when unreadable."""
+    if before is None or after is None:
+        return None
+    delta = {}
+    for model, now in after.items():
+        old = before.get(model) or {"input": 0, "cache_write": 0, "cache_read": 0,
+                                    "output": 0, "cost": Decimal(0)}
+        change = {k: now[k] - old[k] for k in ("input", "cache_write", "cache_read", "output")}
+        if min(change.values()) < 0:  # The month rolled over mid-run.
+            return None
+        if any(change.values()):
+            cost = None
+            if now["cost"] is not None and old.get("cost") is not None:
+                cost = now["cost"] - old["cost"]
+            elif now["cost"] is not None and old.get("cost") is None and model not in before:
+                cost = now["cost"]
+            change.update(cost=cost, status=now["status"])
+            delta[model] = change
+    return delta
+
+
+class Cli:
+    """Runs `keeplane` commands as the turn's user, with a clean environment."""
+
+    def __init__(self, command, home, drop, profile=None):
+        self.command = command
+        self.profile = ["--profile", str(profile)] if profile else []
+        self.env = cli_environment(home)
+        self.drop = drop
+
+    def run(self, arguments, cwd, timeout):
+        at = 2 if arguments[0] == "benchmark" else 1  # after the subcommand's name
+        arguments = [*arguments[:at], *self.profile, *arguments[at:]]
+        return run_process([*self.command, *arguments], cwd, self.env, timeout, self.drop)
+
+    def usage(self, cwd):
+        code, out, timed_out = self.run(["usage", "--json"], cwd, 60)
+        if timed_out or code != 0:
+            raise UsageUnavailable("usage failed")
+        return parse_usage(out)
+
+    def price(self, model, cwd):
+        """``(price dict or None, provider model name or None)``."""
+        code, out, timed_out = self.run(["benchmark", "price", "--model", model], cwd, 60)
+        if timed_out or code != 0:
+            why = last_message(out)
+            raise Refused("Keeplane could not read this model's price, so nothing was run."
+                          + (" " + why if why else ""), 1)
+        try:
+            data = json.loads(out.strip().splitlines()[-1])
+            price = data["price"]
+            if price is not None:
+                price = {k: Decimal(price[k]) for k in
+                         ("input_per_million", "output_per_million")}
+            name = data.get("provider_model")
+            return price, name if isinstance(name, str) and name else None
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError):
+            raise Refused("Keeplane could not read this model's price, so nothing was run.", 1) from None
+
+
+# ------------------------------------------------------------------- scoring
+
+
+def git_init(directory, suite, task):
+    base = ["git", "-C", str(directory), "-c", "init.defaultBranch=main"]
+    identity = ["-c", "user.name=Keeplane benchmark", "-c", "user.email=benchmark@example.test"]
+    for step in (["init", "-q"], ["remote", "add", "origin", REMOTE.format(suite=suite, task=task)],
+                 ["add", "."], [*identity, "commit", "-q", "-m", "Starting point"]):
+        subprocess.run([*base, *step], check=True, timeout=60, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def snapshot(folder):
+    """``{relative path: sha256}`` of the regular files in a folder, links skipped, .git left out."""
+    found = {}
+    for base, directories, names in os.walk(str(folder), followlinks=False):
+        directories[:] = [d for d in directories if d != ".git"]
+        for name in names:
+            path = os.path.join(base, name)
+            relative = os.path.relpath(path, str(folder)).replace(os.sep, "/")
+            data = read_source(str(folder), relative.split("/"), 5 * 1024 * 1024)
+            if data is not None:
+                found[relative] = hashlib.sha256(data).hexdigest()
+            if len(found) > 20000:
+                return found
+    return found
+
+
+def f1_score(changed, expected):
+    changed, expected = set(changed), set(expected)
+    hit = len(changed & expected)
+    if not hit:
+        return 0.0
+    precision, recall = hit / len(changed), hit / len(expected)
+    return 2 * precision * recall / (precision + recall)
+
+
+def score_tests(work, task, python, timeout, drop):
+    """``(passed, total)`` for a `tests` task, as run.py scored it.
+
+    pytest runs in a new folder holding only the scored files the model produced
+    (read without following a link) and the pristine scoring files, with
+    Keeplane's own pytest.ini, ``python -I``, no conftest, no plugin autoload,
+    and, as root in the container, as a user the model never was. The result is
+    read from a JUnit report with a random name in a folder only that user can
+    write. A test run that never finished, or deleted tests, can't lower the bar:
+    the total is at least the expected count.
+    """
+    expected = int(task["tests"])
+    if drop:
+        kill_user(UNPRIVILEGED)  # Nothing the model started is still running.
+    sources = {name: read_source(str(work.parent), [work.name, *name.split("/")])
+               for name in task["scored_files"]}
+    with scratch_folder("keeplane-score-") as scratch:
+        scratch = Path(scratch)
+        fresh = scratch / "run"
+        fresh.mkdir()
+        for name, data in sources.items():
+            if data is not None:
+                target = fresh / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+        shutil.copytree(str(task["dir"] / "scoring"), str(fresh), dirs_exist_ok=True)
+        ini = scratch / "pytest.ini"
+        ini.write_text("[pytest]\n")
+        reports = scratch / "reports"
+        reports.mkdir()
+        report = reports / (secrets.token_hex(8) + ".xml")
+        if drop:
+            hand_over(scratch, SCORER)  # A different user from the model's.
+        command = [python, "-I", "-m", "pytest", "-q", "-c", str(ini), "--rootdir", str(fresh),
+                   "-p", "no:cacheprovider", "--noconftest", "--junitxml", str(report),
+                   task["hidden_tests"]]
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(scratch),
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+        run_process(command, fresh, env, timeout, drop, SCORER)
+        if drop:
+            kill_user(SCORER)
+        try:
+            raw = read_source(str(scratch), ["reports", report.name], REPORT_LIMIT)
+            if raw is None:
+                raise ValueError("no report")
+            suite = ET.fromstring(raw)
+            suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
+            total = int(suite.get("tests"))
+            bad = sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))
+            passed = total - bad
+        except (OSError, ET.ParseError, AttributeError, TypeError, ValueError):
+            return 0, expected  # pytest never finished: nothing passed.
+    return max(passed, 0), max(total, expected)
+
+
+# ----------------------------------------------------------------------- run
+
+
+class Options:
+    """What a run needs, with the defaults the command line gives."""
+
+    def __init__(self, **given):
+        self.model = None
+        self.pair = None
+        self.max_usd = None
+        self.unpriced = False
+        self.suite = benchmark_suite.READY_MADE
+        self.tasks = []
+        self.json = None
+        self.turn_command = None
+        self.home = None
+        self.profile = None
+        self.python = sys.executable
+        self.timeout = None
+        self.score_timeout = 180
+        self.log_dir = None
+        self.sandbox_users = False
+        self.keep_privileges = False
+        self.quiet = False
+        self.__dict__.update(given)
+
+
+def say(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def plan(options, suite, tasks, cli, neutral):
+    """The cost figures printed before the first task: ``(limit_usd, token_limit, expected)``."""
+    price, provider_model = cli.price(options.model, neutral)
+    plan = {"provider_model": provider_model, "limit_usd": None, "token_limit": None,
+            "expected_usd": None}
+    expected = suite.expected
+    if price is None and not options.unpriced:
+        raise Refused("%s has no price, so no cost can be worked out and nothing was run. "
+                      "Pass --unpriced to run it with no cost figures, under a token limit."
+                      % options.model)
+    if price is not None and options.unpriced:
+        price = None  # asked for no cost figures
+    if price is None:
+        if expected is None:
+            raise Refused("This suite records no expected tokens, so a token limit can't be "
+                          "set, and nothing was run.")
+        plan["token_limit"] = UNPRICED_FACTOR * (expected["input"] + expected["output"]) * len(tasks)
+        say("No cost figures. Token limit: %s tokens (twice the suite's expected tokens for %d tasks)."
+            % (format(plan["token_limit"], ","), len(tasks)))
+        return plan
+    limit = DEFAULT_LIMIT if options.max_usd is None else options.max_usd
+    if not 0 < limit <= MAX_LIMIT:
+        raise Refused("--max-usd must be more than 0 and at most %s." % MAX_LIMIT)
+    plan["limit_usd"] = limit
+    if expected is not None:
+        plan["expected_usd"] = (price["input_per_million"] * expected["input"]
+                                + price["output_per_million"] * expected["output"]
+                                ) * len(tasks) / Decimal(1_000_000)
+        say("Expected cost: about %s for %d tasks (the suite's recorded tokens times the "
+            "model's list rates, no cache discount). Limit: %s."
+            % (benchmark_report.dollars(plan["expected_usd"]), len(tasks),
+               benchmark_report.dollars(limit)))
+    else:
+        say("Expected cost: not known (this suite records no expected tokens). Limit: %s."
+            % benchmark_report.dollars(limit))
+    return plan
+
+
+def run_task(options, suite, task, cli, drop, python):
+    record = {"task": task["id"], "title": task["title"], "kind": task["kind"],
+              "finished": False, "score": None, "passed": None, "total": None,
+              "seconds": None, "exit_status": None, "input_tokens": None,
+              "cache_write_tokens": None, "cache_read_tokens": None,
+              "output_tokens": None, "cost_usd": None, "cost_note": None,
+              "tool_calls": 0, "failed_tool_calls": 0}
+    limit = options.timeout or task["time_limit_s"]
+    with scratch_folder("keeplane-benchmark-") as scratch:
+        work = Path(scratch) / "repo"
+        shutil.copytree(str(task["dir"] / "repo"), str(work), symlinks=True)
+        git_init(work, suite.id, task["id"])
+        if drop:
+            hand_over(Path(scratch))
+        start = snapshot(work) if task["kind"] == "change" else None
+        try:
+            before = cli.usage(work)
+        except UsageUnavailable:
+            before = None
+        started = time.monotonic()
+        code, out, timed_out = cli.run(
+            ["code", "--model", options.model, "--timeout", str(limit),
+             *pair_arguments(options.pair), task["prompt"]], work, limit + GRACE)
+        record["seconds"] = round(time.monotonic() - started, 1)
+        record["exit_status"] = "timeout" if timed_out else code
+        if drop:
+            kill_user(UNPRIVILEGED)
+        try:
+            after = cli.usage(work)
+        except UsageUnavailable:
+            after = None
+        delta = usage_delta(before, after)
+        record["_delta"] = delta
+        if delta is None:
+            record["cost_note"] = "tokens unavailable"
+        else:
+            for key, name in (("input", "input_tokens"), ("cache_write", "cache_write_tokens"),
+                              ("cache_read", "cache_read_tokens"), ("output", "output_tokens")):
+                record[name] = sum(v[key] for v in delta.values())
+            costs = [v["cost"] for v in delta.values()]
+            if not delta:
+                record["cost_note"] = "no tokens recorded"
+            elif all(v["status"] == "estimate" and v["cost"] is not None for v in delta.values()):
+                record["cost_usd"] = str(sum(costs))
+            else:
+                record["cost_note"] = "no list price"
+        record["tool_calls"], record["failed_tool_calls"] = benchmark_report.tool_counts(out)
+        if task["kind"] == "tests":
+            record["passed"], record["total"] = score_tests(
+                work, task, python, options.score_timeout, drop)
+            record["finished"] = record["passed"] == record["total"]
+        else:
+            if drop:
+                kill_user(UNPRIVILEGED)
+            end = snapshot(work)
+            changed = [n for n in set(start) | set(end) if start.get(n) != end.get(n)]
+            record["score"] = round(f1_score(changed, task["files"]), 3)
+            record["finished"] = record["score"] >= F1_PASS
+        if options.log_dir:
+            Path(options.log_dir).mkdir(parents=True, exist_ok=True)
+            name = re.sub(r"[^A-Za-z0-9._-]+", "_", "%s--%s.log" % (task["id"], options.model))
+            (Path(options.log_dir) / name).write_text(scrub(out, os.environ))
+        record["_message"] = last_message(out) if not record["tool_calls"] else ""
+    return record
+
+
+def last_message(output):
+    """The last plain (not JSON) line of a turn's output, for a stop message."""
+    for line in reversed(output.strip().splitlines()):
+        line = line.strip()
+        if line and not line.startswith("{"):
+            return " ".join(line.split())[:160]
+    return ""
+
+
+def run(options):
+    """The whole run; returns ``(report, exit status)``. Raises Refused before any task."""
+    suites, warnings = benchmark_suite.available()
+    for warning in warnings:
+        say(warning)
+    suite = suites.get(options.suite)
+    if suite is None:
+        raise Refused("There is no suite called %s. `keeplane benchmark list` lists them."
+                      % options.suite)
+    tasks = suite.tasks
+    if options.tasks:
+        known = {t["id"] for t in tasks}
+        missing = [n for n in options.tasks if n not in known]
+        if missing:
+            raise Refused("Unknown task: " + ", ".join(missing))
+        tasks = [t for t in tasks if t["id"] in options.tasks]
+    if not MODEL_NAME.fullmatch(options.model or ""):
+        raise Refused("Model names start with a letter or digit.")
+    pair_arguments(options.pair)
+    if os.geteuid() == 0 and not (options.sandbox_users or options.keep_privileges):
+        raise Refused("Running as root: pass --sandbox-users inside a disposable container "
+                      "(it kills every process of uid 65534 and 65533), or --keep-privileges "
+                      "to run everything as root for a rehearsal.", 2)
+    if options.sandbox_users and (options.keep_privileges or os.geteuid() != 0):
+        raise Refused("--sandbox-users needs root, in a disposable container, "
+                      "and excludes --keep-privileges.", 2)
+    drop = should_drop(options.sandbox_users, options.keep_privileges)
+    command = options.turn_command or [sys.executable, str(CLI)]
+    cli = Cli(command, options.home, drop, options.profile)
+    python = options.python
+    report = benchmark_report.start(suite, options, len(tasks))
+    stop = None
+    with scratch_folder("keeplane-benchmark-start-") as neutral:
+        if drop:
+            if options.home:
+                hand_over(Path(options.home))
+            hand_over(Path(neutral))
+        figures = plan(options, suite, tasks, cli, neutral)
+        report.update(provider_model=figures["provider_model"],
+                      limit_usd=_text(figures["limit_usd"]),
+                      token_limit=figures["token_limit"],
+                      expected_cost_usd=_text(figures["expected_usd"]))
+    spent, tokens, quiet_first = Decimal(0), 0, []
+    for task in tasks:
+        say("== %s on %s" % (task["id"], options.model))
+        record = run_task(options, suite, task, cli, drop, python)
+        delta = record.pop("_delta")
+        message = record.pop("_message")
+        report["tasks"].append(record)
+        if record["cost_usd"] is not None:
+            spent += Decimal(record["cost_usd"])
+        tokens += sum(v["input"] + v["output"] for v in (delta or {}).values())
+        say("   %s, %s s, exit %s" % ("finished" if record["finished"] else "not finished",
+                                      record["seconds"], record["exit_status"]))
+        benchmark_report.finish(report, stopped=None)
+        if options.json:
+            benchmark_report.write_json(options.json, report)
+        successes = record["tool_calls"] - record["failed_tool_calls"]
+        quiet_first.append((successes, message, delta))
+        if (record["tool_calls"] >= STOP_CALLS
+                and record["failed_tool_calls"] >= STOP_SHARE * record["tool_calls"]):
+            stop = "Stopped early: %s." % TOOLS_FAIL
+        elif len(report["tasks"]) == 2 and all(s == 0 for s, _, _ in quiet_first):
+            if any(d for _, _, d in quiet_first):
+                stop = "Stopped early: %s." % TOOLS_FAIL
+            else:
+                stop = ("Stopped early: the first two tasks did not reach the model"
+                        + (" (%s)" % quiet_first[-1][1] if quiet_first[-1][1] else "") + ".")
+        elif figures["limit_usd"] is not None and spent >= figures["limit_usd"]:
+            stop = "Stopped: the limit of %s was reached (real cost %s)." % (
+                benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
+        elif figures["token_limit"] is not None and tokens >= figures["token_limit"]:
+            stop = "Stopped: the token limit of %s tokens was reached (%s used)." % (
+                format(figures["token_limit"], ","), format(tokens, ","))
+        if stop:
+            break
+    benchmark_report.finish(report, stopped=stop)
+    return report, (2 if stop else 0)
+
+
+def _text(value):
+    return None if value is None else str(value)
+
+
+def finish_up(report, options):
+    """Write the JSON, hand the report to installed handlers; warnings only."""
+    if options.json:
+        benchmark_report.write_json(options.json, report)
+    for warning in benchmark_extensions.send_results(report):
+        say(warning)

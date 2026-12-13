@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "ready-made",
+  "title": "Ready-made coding tasks",
+  "version": "1",
+  "expected_tokens": {
+    "input": 80000,
+    "output": 8000
+  }
+}

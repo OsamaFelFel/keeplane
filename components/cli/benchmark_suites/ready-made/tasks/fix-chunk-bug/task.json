@@ -2,5 +2,11 @@
   "id": "fix-chunk-bug",
   "title": "Fix a bug",
   "prompt": "chunks.py has a bug: chunk() loses items at the end of the sequence. For example chunk([1, 2, 3, 4, 5], 2) should return [[1, 2], [3, 4], [5]] and chunk([1, 2, 3, 4], 2) should return [[1, 2], [3, 4]]. Find and fix the bug without changing what chunk() accepts or raises. Make the change in chunks.py; nothing else is scored.",
+  "kind": "tests",
+  "time_limit_s": 600,
+  "scored_files": [
+    "chunks.py"
+  ],
+  "hidden_tests": "hidden_tests.py",
   "tests": 9
 }

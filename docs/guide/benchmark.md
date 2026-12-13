@@ -1,0 +1,151 @@
+# Run the ready-made benchmark
+
+`keeplane benchmark run` runs a suite of coding tasks on one model and tells you
+how many it finished, what that cost and how long it took. It uses the same
+runtime, relay and gateway as `keeplane code`, so it measures the model as
+developers will meet it. It runs on any model you may use.
+
+**It spends real money** (the model's provider bills you). The command prints the
+expected cost and its limit before the first task, and stops when the real cost
+reaches the limit.
+
+## The commands
+
+```sh
+keeplane benchmark list
+keeplane benchmark run --model <id> [--pair <name>] [--max-usd N] [--unpriced] \
+  [--suite <name>] [--tasks <id>,<id>] [--json FILE]
+```
+
+- `list` shows the suites the command can run. On its own Keeplane has one,
+  `ready-made`: five small Python tasks with hidden tests. An installed package may
+  add more (see "More suites" below).
+- `--model` is a model `keeplane models` lists. The command signs in as `keeplane
+  code` does; run `keeplane login` first.
+- `--max-usd N` is the most the run may cost, above $0 and at most $20. The default is $2.
+- `--unpriced` is for a model that has no price (see "Cost").
+- `--tasks` runs only those tasks of the suite. `--json FILE` also writes the
+  report as JSON.
+- `--pair` names an advisor and executor pair. A server that has no pairs answers
+  "pairs are not available on this server" and the command stops with status 2.
+
+The tasks run one at a time, each in a fresh temporary folder that holds only the
+task's starting files and is its own Keeplane project (`git.example.test` is a
+made-up address that is never contacted), through one `keeplane code` turn with the
+task's text. Because cost is read from `keeplane usage` before and after each task,
+don't use the same account for anything else while it runs.
+
+## Cost
+
+Before the first task the command prints the **expected cost**: the suite's
+recorded tokens per task times the model's list rates and the number of tasks, with
+no cache discount, and the limit. The rates are the ones `keeplane usage` prices
+with. It is a rough figure, not a promise.
+
+The **real cost** of a task is what `keeplane usage` shows for the tokens the task
+used. The limit is checked after each task, so the last task can end above it by
+up to one task's cost. The run then stops and the report says so.
+
+A model with no price (a local model, or one the list has no row for) is refused,
+because no cost can be worked out. `--unpriced` runs it with no cost figures
+under a **token limit** instead: twice the suite's expected tokens for all its
+tasks, printed first. The run stops when the tokens it used reach that limit.
+
+## What it reports
+
+Markdown on standard output, and with `--json` the same as JSON. For each task:
+finished or not, the score (tests passed, or the F1 of a `change` task), seconds,
+input and output tokens, real cost, tool calls and how many failed. In total: tasks
+finished of the planned tasks, the real cost and the real cost per finished task
+(cost of all tasks divided by the tasks finished, or "none finished"), total time,
+and the share of failed tool calls. The report names the model id, the provider's
+model name when the server gives it, the suite id, version and hash, and the
+Keeplane version.
+
+A failed tool call is a tool call that the runtime's event stream marks as an
+error.
+
+The command exits with 0 when the run completed, whatever the score, and 2 when it
+stopped early or was refused before a task started.
+
+### Early stops
+
+The run stops, saying "the model's tool calls fail", when the first two tasks made
+no successful tool call, or when any task made at least 5 tool calls and at least
+80% of them failed. It also stops at the cost or token limit. The tasks already run
+are in the report, which says it stopped and why.
+
+## Task format 1
+
+A suite is a folder. Keeplane reads only suites in format 1 and refuses another
+format, naming both ("This suite is in format 2, and this Keeplane reads format
+1"). Paths in a suite never leave its folder: no `..`, no absolute paths and no
+links anywhere in it; a suite that breaks this is refused.
+
+```text
+my-suite/
+  suite.json
+  tasks/
+    <task id>/
+      task.json
+      repo/          the starting files the model gets
+      scoring/       (kind "tests") the hidden test file; never given to the model
+```
+
+`suite.json`:
+
+```json
+{"format": 1, "id": "my-suite", "title": "My suite", "version": "1",
+ "expected_tokens": {"input": 80000, "output": 8000}}
+```
+
+`id` is a short lower-case name. `expected_tokens` is the input and output tokens
+one task used, measured; it gives the expected cost and the unpriced token limit.
+
+`tasks/<id>/task.json` has `id` (the folder's name), `title`, `prompt` (the task
+text; text the runtime would expand, `{env:` or `{file:`, is refused),
+`kind` (`tests` or `change`) and `time_limit_s` (10 to 3600).
+
+- **`tests`** also has `"hidden_tests"`, the test file in `scoring/`, `"tests"`, the
+  number of hidden tests it holds, and `"scored_files"`, the files of `repo/` the
+  tests judge. Keeplane runs pytest itself; a suite can't give a command. The task
+  is finished when every hidden test passes, counted against the larger of the
+  number that ran and `tests`, so code that skips or deletes tests does not finish
+  the task. Only the scored files the model produced are scored: a file it adds
+  elsewhere is not.
+- **`change`** also has `"files"`, the files the change really touched. The score is
+  the F1 of the files the model added, changed or deleted against them, and the
+  task is finished when F1 is at least 0.5.
+
+### How the hidden tests stay hidden
+
+The model's folder never holds the scoring files. After the turn ends, any process
+the turn's user left running is stopped. Only the scored files the model produced
+are copied, never following a link, into a new folder beside the pristine test
+file. Keeplane writes its own `pytest.ini`, and pytest runs with `python -I`, no
+`conftest.py` and no plugin autoload, so nothing else the model wrote (a
+`conftest.py`, a `pytest.py`, a `json.py`) takes part.
+
+**On a developer's machine `keeplane code` is not a sandbox**, and the ready-made
+tests are public (they are in the repository and the package). The benchmark is a
+check of how a model works through Keeplane, not proof against a model that goes
+looking for the tests. The real task set's workflow runs it in a container with the
+turn as an unprivileged user and the suite out of its reach
+([Run the real task set](real-task-set.md)).
+
+## More suites and result handlers
+
+Two entry-point groups let an installed package extend the command. Installed
+packages are trusted code; with none installed nothing changes.
+
+- `keeplane.benchmark_suites`: a function that returns a list of suite folders.
+  At most 3 packages are used, each with 10 seconds, in a child process. A source
+  that fails, times out or returns something else is left out with a one-line
+  warning. Every suite is checked against format 1 and one that fails is left out
+  with a warning. A suite can't take the name `ready-made`.
+- `keeplane.benchmark_results`: a handler called with the finished run's report (the
+  JSON `--json` writes), in a child process with 10 seconds, after the report is
+  printed. A failure is a one-line warning, never a failed run.
+
+Both run in a fresh empty folder and without the caller's secret-like environment
+variables, and what they print is not used.

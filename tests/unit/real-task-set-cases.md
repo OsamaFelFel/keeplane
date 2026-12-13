@@ -1,8 +1,9 @@
 # Real task set cases
 
 **Edition:** Open Source. Milestone "A real coding task on a real model", step 3.
-Tests: `test_real_task_set.py`. Nothing here needs Docker, a key or a model: the
-runner is driven with a fake `keeplane` command (`tests/real_tasks/fake_keeplane.py`).
+Tests: `test_real_task_set.py` (the runner, which now calls `keeplane benchmark run`;
+the tasks, scoring and the command are in `benchmark-cases.md`). Nothing here needs
+Docker, a key or a model: the runner is driven with a fake `keeplane` command (`tests/real_tasks/fake_keeplane.py`).
 Run with `.venv/bin/python -m pytest tests/unit/test_real_task_set.py`.
 
 | ID | Plain-English check | Expected result |
