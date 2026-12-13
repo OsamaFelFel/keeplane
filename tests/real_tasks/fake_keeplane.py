@@ -82,14 +82,25 @@ def show(state, as_json=False):
 
 
 def tool_event(identifier, status):
-    print(json.dumps({"type": "tool_use", "part": {
-        "type": "tool", "tool": "edit", "callID": identifier, "state": {"status": status}}}))
+    print(
+        json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "type": "tool",
+                    "tool": "edit",
+                    "callID": identifier,
+                    "state": {"status": status},
+                },
+            }
+        )
+    )
 
 
 def main(argv):
     if "--profile" in argv:  # The benchmark passes the profile on; the fake has none.
         at = argv.index("--profile")
-        argv = argv[:at] + argv[at + 2:]
+        argv = argv[:at] + argv[at + 2 :]
     state_file = Path(os.environ["FAKE_KEEPLANE_STATE"])
     mode = os.environ.get("FAKE_KEEPLANE_MODE", "solve")
     state = json.loads(state_file.read_text()) if state_file.is_file() else {}
@@ -104,8 +115,15 @@ def main(argv):
         if os.environ.get("FAKE_KEEPLANE_PRICE") == "none" or not priced(model):
             price = None
         else:
-            price = {"input_per_million": str(RATES[0]), "output_per_million": str(RATES[1])}
-        print(json.dumps({"model": model, "price": price, "provider_model": "provider/" + model}))
+            price = {
+                "input_per_million": str(RATES[0]),
+                "output_per_million": str(RATES[1]),
+            }
+        print(
+            json.dumps(
+                {"model": model, "price": price, "provider_model": "provider/" + model}
+            )
+        )
         return 0
     if argv[:1] != ["code"]:
         return 2
@@ -127,7 +145,11 @@ def main(argv):
     time.sleep(0.1)  # run.py rounds seconds to 0.1; a run must record a time above 0
     log = os.environ.get("FAKE_KEEPLANE_LOG")
     if log:  # What the folder holds while the turn runs, for a test to read.
-        seen = [str(p.relative_to(Path.cwd())) for p in Path.cwd().rglob("*") if ".git" not in p.parts]
+        seen = [
+            str(p.relative_to(Path.cwd()))
+            for p in Path.cwd().rglob("*")
+            if ".git" not in p.parts
+        ]
         seen += [p.name for p in Path.cwd().parent.iterdir()]
         Path(log).write_text(json.dumps(sorted(seen)))
     for folder in SUITE.iterdir():

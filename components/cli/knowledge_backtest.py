@@ -2120,6 +2120,20 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
                 f"{cost_text(build.get('cost_usd'))}. It is not part of the totals or the pass mark."
             ),
         ]
+    lines += ["", "## Trimmed results by condition", ""]
+    lines += ["| Condition | Cases | Trimmed results |", "| --- | ---: | ---: |"]
+    for condition in CONDITIONS:
+        if by_condition[condition]:
+            lines.append(
+                f"| {condition} | {len(by_condition[condition])} "
+                f"| {number_cell(stat_total(by_condition[condition], 'trimmed_results'))} |"
+            )
+    lines += [
+        "",
+        "A result is trimmed when the relay replaced old tool output with a short note "
+        "(only with trimming on). A run that did not record the count shows "
+        f"{NOT_RECORDED}.",
+    ]
     lines += ["", "## Per case", ""]
     lines += [
         (

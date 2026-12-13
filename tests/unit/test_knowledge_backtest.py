@@ -3489,9 +3489,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("inputs.cases", backtest)
 
     def test_the_secret_is_named_once_in_the_first_step_and_masked(self):
-        self.assertEqual(self.TEXT.count("secrets."), 1)
+        # One secret for each provider, each named once, in the first step only.
+        self.assertEqual(self.TEXT.count("secrets."), 2)
+        self.assertEqual(self.TEXT.count("secrets.LIVE_ANTHROPIC_API_KEY"), 1)
+        self.assertEqual(self.TEXT.count("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY"), 1)
         first_step = self.job("backtest").split("- uses:")[0]
         self.assertIn("secrets.LIVE_ANTHROPIC_API_KEY", first_step)
+        self.assertIn("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY", first_step)
         self.assertIn("::add-mask::", first_step)
         self.assertIn("chmod 600", first_step)
         self.assertIn("::notice", first_step)
@@ -3785,9 +3789,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", trigger)
         for event in ("pull_request", "push:", "schedule", "cron", "workflow_run"):
             self.assertNotIn(event, trigger)
-        # Only the first step of the case jobs sees the secret, and none of the new
-        # inputs goes near it or into a container's key-like names.
-        self.assertEqual(self.TEXT.count("secrets."), 1)
+        # Only the first step of the case jobs sees a secret (one for each
+        # provider), and none of the new inputs goes near it or into a container's
+        # key-like names.
+        self.assertEqual(self.TEXT.count("secrets."), 2)
         for step in ("Build the knowledge base", "Run the cases"):
             text = self.TEXT.split(f"- name: {step}")[1].split("      - name:")[0]
             self.assertNotIn("KEY", text)
@@ -4122,6 +4127,13 @@ class SwitchCombinationTests(unittest.TestCase):
             self.assertEqual((record["trimmed_results"], record["trimmed_chars"]), (3, 100))
         text = (r.out / "report.md").read_text()
         self.assertIn("Trimmed results", text)
+        self.assertIn("## Trimmed results by condition", text)
+        section = text.split("## Trimmed results by condition")[1].split("## Per case")[0]
+        for condition in {x["condition"] for x in r.results["runs"]}:
+            row = [ln for ln in section.splitlines() if ln.startswith(f"| {condition} |")]
+            self.assertEqual(len(row), 1, condition)
+            cases = len([x for x in r.results["runs"] if x["condition"] == condition])
+            self.assertEqual(row[0], f"| {condition} | {cases} | {3 * cases} |")
         plain = self.rehearse()
         plain.run()
         self.assertTrue(all(x["trimmed_results"] == 0 and x["trimmed_chars"] == 0 for x in plain.results["runs"]))

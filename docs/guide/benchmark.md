@@ -141,6 +141,56 @@ looking for the tests. The real task set's workflow runs it in a container with 
 turn as an unprivileged user and the suite out of its reach
 ([Run the real task set](real-task-set.md)).
 
+## Measuring several models
+
+The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the ready-made
+benchmark on several models, one after another, against the real-provider preview,
+and then on an advisor and executor pair. It starts only when someone runs it by
+hand, never on a pull request, a push or a schedule, and it does nothing when the
+repository has no provider key secret. It spends real money.
+
+| Input | Meaning |
+| --- | --- |
+| `models` | Space-separated `id=provider:model` entries, up to 8. The id is the Keeplane model id (lower-case letters, numbers, dots, dashes). The provider is `openrouter` or `anthropic`; the model is the provider's own name, which may hold `/` and `:`. An `anthropic` model uses its own name as its id. For example `ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5`. |
+| `pair` | Optional `name=executor:advisor`, both ids from `models`. It runs only if `keeplane benchmark run --help` lists `--pair` and the server sets pairs; otherwise its rows say "not run: pairs not available". |
+| `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
+| `max_total_usd` | The most the whole run may cost: above 0, at most 15, default 6. |
+
+How it works:
+
+- The `openrouter` models share one `openai_compatible` provider connection to
+  `https://openrouter.ai/api/v1`, with the key from the `LIVE_OPENAI_COMPATIBLE_API_KEY`
+  secret. Each model is added on it with its own rates, read on the day from the
+  provider's public `/models` list (prompt, completion and cache read, and cache
+  write when listed), dated and sourced "openrouter /models". A model the list does
+  not price is refused before anything is paid for. A model whose name ends in
+  `:free` has rates of 0, so the whole workflow can be run once at no cost to check
+  the plumbing. `anthropic` models use the `LIVE_ANTHROPIC_API_KEY` secret and the
+  shipped price list. All models are approved for the default class.
+- Each key secret is read in the first step only, masked and written to a private
+  file; the setup step reads the key files and they are then removed. The coding
+  runtime and the tasks run as unprivileged users in a container that holds no key.
+  The OpenRouter key's own usage (numbers only) is read before and after and shown in
+  the step summary.
+- For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
+  --json <file>`. `<N>` is the lower of `max_usd_per_model` and what is left of
+  `max_total_usd`. No new model (or the pair) starts once the real costs add up to
+  `max_total_usd`; a model with no report counts its whole limit.
+- The report (step summary and artifact, kept 30 days, with every JSON report) is one
+  table: model id, provider model, tasks finished of planned, real cost per finished
+  task, total cost, seconds, share of failed tool calls, and whether the run stopped
+  and why. The pair has its own row. Two yes/no lines follow: did the pair finish more
+  tasks than its executor alone, and did it cost less in total than its advisor model
+  alone. Each ends "Five tasks are too few to judge." and says "not run" or "not
+  known" instead of guessing.
+
+The knowledge base backtest takes the same kind of model: its `provider` input is
+`anthropic` (the default) or `openrouter`, and `provider_model` is the provider's
+name for it. A model on the connection is priced from its rates read that day, so
+the provider's list must give both cache rates or no case is started. Its limit is
+`max_total_usd`, at most 25 as before, and its report shows the number of trimmed
+results for each condition.
+
 ## More suites and result handlers
 
 Two entry-point groups let an installed package extend the command. Installed

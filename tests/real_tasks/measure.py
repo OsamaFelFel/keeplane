@@ -1,0 +1,862 @@
+"""Measure several models, and a pair, with ``keeplane benchmark run``.
+
+The helpers behind ``.github/workflows/benchmark.yml``. Four commands:
+
+    python3 -m tests.real_tasks.measure plan  ...   check the inputs, read each
+        provider model's rates, write the plan (no key is read; it needs no secret)
+    python3 -m tests.real_tasks.measure usage ...   the provider key's usage, numbers only
+    python3 -m tests.real_tasks.measure run   ...   run the plan, one model after
+        another, then the pair, inside the spending limits
+    python3 -m tests.real_tasks.measure price-list ... a one-model price list for
+        the knowledge base backtest
+
+A key is never in an argument or in the environment of a child: ``usage`` reads a
+private header file, and setup reads key files (see ``live_setup.py``). Messages
+name the kind of failure, never an exception's text, a token or a key.
+"""
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+from datetime import datetime, timezone
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+from tests.real_tasks import run as task_run
+
+# A Keeplane model id on a connection (the server's own rule), the provider's
+# model name (may hold "/" and ":"; never braces, which the runtime would expand),
+# and the name of a pair.
+MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
+PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+PAIR_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+PROVIDERS = ("openrouter", "anthropic")
+MAX_MODELS = 8
+DEFAULT_PER_MODEL = Decimal(2)
+MAX_PER_MODEL = Decimal(5)
+DEFAULT_TOTAL = Decimal(6)
+MAX_TOTAL = Decimal(15)
+RATE_SOURCE = "openrouter /models"
+PAIRS_UNAVAILABLE = "pairs are not available"
+PAIR_NOT_RUN = "not run: pairs not available"
+TOO_FEW = "Five tasks are too few to judge."
+CENT = Decimal("0.0001")
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+class Refused(Exception):
+    """An input or a listing that can't be used; the text is safe to print."""
+
+
+# ---------------------------------------------------------------- the inputs
+
+
+def parse_models(text):
+    """``[(id, provider, provider_model)]`` from ``id=provider:model id=...``."""
+    tokens = (text or "").split()
+    if not tokens:
+        raise Refused("models is empty: give id=provider:model, separated by spaces")
+    if len(tokens) > MAX_MODELS:
+        raise Refused(f"At most {MAX_MODELS} models in one run")
+    models, seen = [], set()
+    for token in tokens:
+        name, equals, rest = token.partition("=")
+        provider, colon, provider_model = rest.partition(":")
+        if not equals or not colon:
+            raise Refused(
+                "Each model is id=provider:model, for example "
+                "ergo=openrouter:amazon/ergo-1.0"
+            )
+        if not MODEL_ID.fullmatch(name):
+            raise Refused(
+                "A Keeplane model id is lowercase letters, numbers, dots and "
+                "dashes, starting with a letter or number (up to 63)"
+            )
+        if provider not in PROVIDERS:
+            raise Refused("The provider is openrouter or anthropic")
+        if not PROVIDER_MODEL.fullmatch(provider_model):
+            raise Refused(
+                "A provider model name uses letters, numbers and . _ : / - only"
+            )
+        if provider == "anthropic" and provider_model != name:
+            raise Refused(
+                "An anthropic model uses its own name as its id: "
+                "claude-haiku-4-5=anthropic:claude-haiku-4-5"
+            )
+        if name in seen:
+            raise Refused("A model id is used twice")
+        seen.add(name)
+        models.append((name, provider, provider_model))
+    pairs = [(p, m) for _, p, m in models if p == "openrouter"]
+    if len({m for _, m in pairs}) != len(pairs):
+        raise Refused("A provider model is listed twice")
+    return models
+
+
+def parse_pair(text, models):
+    """``(name, executor, advisor)`` from ``name=executor:advisor``, or None."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    name, equals, rest = text.partition("=")
+    executor, colon, advisor = rest.partition(":")
+    if not equals or not colon or not PAIR_NAME.fullmatch(name):
+        raise Refused("pair is name=executor:advisor, with a lowercase name")
+    ids = {m[0] for m in models}
+    if executor == advisor:
+        raise Refused("A pair needs two different models")
+    if executor not in ids or advisor not in ids:
+        raise Refused("The pair's executor and advisor must both be in models")
+    return name, executor, advisor
+
+
+def parse_limit(text, default, most, name):
+    """A dollar limit above 0 and at most ``most``; empty means ``default``."""
+    text = (text or "").strip()
+    if not text:
+        return default
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise Refused(f"{name} is a number of US dollars") from None
+    if not value.is_finite() or not 0 < value <= most:
+        raise Refused(f"{name} is more than 0 and at most {most}")
+    return value
+
+
+# --------------------------------------------------------------- the rates
+
+
+def per_million(value):
+    """Dollars per million tokens from a per-token price text, or None when absent."""
+    if value is None or value == "":
+        return None
+    try:
+        number = Decimal(str(value)) * 1_000_000
+    except InvalidOperation:
+        raise Refused("A price in the provider's list is not a number") from None
+    if not number.is_finite() or number < 0:
+        raise Refused("A price in the provider's list is not a plain price")
+    return number.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def rates_for(listing, provider_model, today):
+    """The model's rates as the connection route takes them, from ``/models``.
+
+    Input, output and cache read (and cache write when the list has it), in US
+    dollars per million tokens. A ``:free`` model the list does not show is priced
+    at 0. Any other model the list does not show, or shows without a prompt and
+    completion price, is refused: its cost could not be worked out.
+    """
+    entry = next(
+        (
+            row
+            for row in listing
+            if isinstance(row, dict) and row.get("id") == provider_model
+        ),
+        None,
+    )
+    pricing = entry.get("pricing") if isinstance(entry, dict) else None
+    if not isinstance(pricing, dict):
+        if provider_model.endswith(":free"):
+            pricing = {"prompt": "0", "completion": "0"}
+        else:
+            raise Refused("The provider's list has no price for " + provider_model)
+    if pricing.get("overrides"):
+        raise Refused(
+            "The provider's price for "
+            + provider_model
+            + " depends on prompt length; one rate can't price it"
+        )
+    rates = {
+        "input": per_million(pricing.get("prompt")),
+        "output": per_million(pricing.get("completion")),
+    }
+    if rates["input"] is None or rates["output"] is None:
+        raise Refused(
+            "The provider's list has no prompt and completion price for "
+            + provider_model
+        )
+    rates["cache_read"] = per_million(pricing.get("input_cache_read"))
+    rates["cache_write"] = per_million(pricing.get("input_cache_write"))
+    body = {
+        name: format(value, "f") for name, value in rates.items() if value is not None
+    }
+    body["date"] = today
+    body["source"] = RATE_SOURCE
+    return body
+
+
+def check_https(url):
+    parts = urlparse(url)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+        or "{" in url
+    ):
+        raise Refused(
+            "The provider's address must be https:// with no user, query or fragment"
+        )
+    return url.rstrip("/")
+
+
+def fetch_json(url, header_file=None, timeout=60):
+    """GET a JSON document over https; the header file (if any) holds the one
+    ``Authorization`` line. Failures say the kind, never the text."""
+    check_https(url)
+    headers = {"Accept": "application/json"}
+    if header_file:
+        line = Path(header_file).read_text().strip()
+        name, _, value = line.partition(":")
+        headers[name.strip()] = value.strip()
+    try:
+        with urlopen(Request(url, headers=headers), timeout=timeout) as answer:  # noqa: S310
+            return json.loads(answer.read().decode("utf-8"))
+    except Exception as error:  # noqa: BLE001 - say the kind only
+        raise Refused(
+            f"Could not read {urlparse(url).path or '/'} ({type(error).__name__})"
+        ) from None
+
+
+# ------------------------------------------------------------------ the plan
+
+
+def build_plan(
+    models_text,
+    pair_text,
+    per_model_text,
+    total_text,
+    listing,
+    today,
+    pairs_supported=False,
+):
+    """The checked plan: models with rates, the pair and the two limits."""
+    models = parse_models(models_text)
+    pair = parse_pair(pair_text, models)
+    per_model = parse_limit(
+        per_model_text, DEFAULT_PER_MODEL, MAX_PER_MODEL, "max_usd_per_model"
+    )
+    total = parse_limit(total_text, DEFAULT_TOTAL, MAX_TOTAL, "max_total_usd")
+    rows = []
+    for name, provider, provider_model in models:
+        rates = (
+            rates_for(listing, provider_model, today)
+            if provider == "openrouter"
+            else None
+        )
+        rows.append(
+            {
+                "id": name,
+                "provider": provider,
+                "provider_model": provider_model,
+                "rates": rates,
+            }
+        )
+    return {
+        "models": rows,
+        "pair": None
+        if pair is None
+        else {"name": pair[0], "executor": pair[1], "advisor": pair[2]},
+        "pairs_supported": bool(pairs_supported),
+        "max_usd_per_model": format(per_model, "f"),
+        "max_total_usd": format(total, "f"),
+    }
+
+
+def plan_command(options):
+    models = parse_models(options.models)
+    listing = []
+    if any(p == "openrouter" for _, p, _ in models):
+        base = check_https(options.base_url)
+        document = fetch_json(base + "/models")
+        listing = document.get("data") if isinstance(document, dict) else None
+        if not isinstance(listing, list):
+            raise Refused("The provider's list of models is not in the expected form")
+    plan = build_plan(
+        options.models,
+        options.pair,
+        options.max_usd_per_model,
+        options.max_total_usd,
+        listing,
+        datetime.now(timezone.utc).date().isoformat(),
+        options.pairs_supported == "true",
+    )
+    needs = {p for _, p, _ in models}
+    for provider, path in (
+        ("openrouter", options.openrouter_key_file),
+        ("anthropic", options.anthropic_key_file),
+    ):
+        if options.skip_key_check:
+            break
+        if provider in needs and not (path and Path(path).is_file()):
+            raise Refused(
+                {
+                    "openrouter": "A model on openrouter needs the "
+                    "LIVE_OPENAI_COMPATIBLE_API_KEY secret",
+                    "anthropic": "A model on anthropic needs the "
+                    "LIVE_ANTHROPIC_API_KEY secret",
+                }[provider]
+            )
+    out = Path(options.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
+    connection = [
+        {"name": m["id"], "model": m["provider_model"], "rates": m["rates"]}
+        for m in plan["models"]
+        if m["provider"] == "openrouter"
+    ]
+    (out / "connection-models.json").write_text(json.dumps(connection, indent=2) + "\n")
+    anthropic = [m["id"] for m in plan["models"] if m["provider"] == "anthropic"]
+    pair_given = plan["pair"] is not None
+    use_pair = pair_given and plan["pairs_supported"]
+    lines = [
+        "anthropic_args=" + " ".join("--model " + name for name in anthropic),
+        "has_connection=" + ("true" if connection else "false"),
+        "has_anthropic=" + ("true" if anthropic else "false"),
+        "pair_arg="
+        + (
+            "--pair {name}={executor}:{advisor}".format(**plan["pair"])
+            if use_pair
+            else ""
+        ),
+    ]
+    if options.github_output:
+        with open(options.github_output, "a") as stream:
+            stream.write("\n".join(lines) + "\n")
+    summary = [
+        "## Benchmark plan",
+        "",
+        f"- Models: {len(plan['models'])}; limit per model ${plan['max_usd_per_model']}, "
+        f"limit for the run ${plan['max_total_usd']}.",
+    ]
+    for m in plan["models"]:
+        if m["rates"]:
+            r = m["rates"]
+            summary.append(
+                f"- {m['id']} on {m['provider_model']}: input ${r['input']}, output "
+                f"${r['output']}, cache read ${r.get('cache_read', 'none')} per million tokens "
+                f"({r['source']}, {r['date']})."
+            )
+        else:
+            summary.append(f"- {m['id']} on anthropic: the shipped price list.")
+    if pair_given:
+        summary.append(
+            "- Pair: {name} (executor {executor}, advisor {advisor}); {note}.".format(
+                note="the benchmark offers --pair" if use_pair else PAIR_NOT_RUN,
+                **plan["pair"],
+            )
+        )
+    print("\n".join(summary))
+    return 0
+
+
+# ------------------------------------------------------------ the key's usage
+
+
+def usage_numbers(document):
+    """Only the numbers of a ``/key`` answer."""
+    data = document.get("data") if isinstance(document, dict) else None
+    data = data if isinstance(data, dict) else {}
+    out = {}
+    for name in ("usage", "usage_daily", "limit", "limit_remaining"):
+        value = data.get(name)
+        out[name] = (
+            value
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+            else None
+        )
+    return out
+
+
+def usage_command(options):
+    numbers = usage_numbers(
+        fetch_json(check_https(options.base_url) + "/key", options.header_file)
+    )
+    Path(options.out).write_text(json.dumps(numbers) + "\n")
+    print("key usage recorded")
+    return 0
+
+
+def usage_lines(before, after):
+    """The step summary's lines about the provider key's usage (numbers only)."""
+
+    def shown(value):
+        return "n/a" if value is None else format(value, ".6g")
+
+    lines = [
+        "## Provider key usage",
+        "",
+        "| | Before | After |",
+        "| --- | ---: | ---: |",
+    ]
+    for name in ("usage", "usage_daily", "limit_remaining"):
+        lines.append(
+            f"| {name} | {shown(before.get(name))} | {shown(after.get(name))} |"
+        )
+    if before.get("usage") is not None and after.get("usage") is not None:
+        lines += [
+            "",
+            "Used by this run, by the provider's own figure: "
+            + shown(after["usage"] - before["usage"])
+            + ".",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def usage_lines_command(options):
+    def load(path):
+        try:
+            return json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            return {}
+
+    print(usage_lines(load(options.before), load(options.after)), end="")
+    return 0
+
+
+# ------------------------------------------------------------------- running
+
+
+def clean_cell(value, limit=120):
+    return re.sub(r"[\x00-\x1f\x7f|]", " ", str(value))[:limit].strip()
+
+
+def dollars(value):
+    return "$" + format(Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP), "f")
+
+
+def row_from_report(label, provider_model, report):
+    """One table row from a benchmark report."""
+    totals = report.get("totals") or {}
+    return {
+        "label": label,
+        "provider_model": provider_model,
+        "status": "ran",
+        "finished": totals.get("finished"),
+        "planned": report.get("planned_tasks"),
+        "cost_usd": totals.get("cost_usd"),
+        "cost_per_finished_usd": totals.get("cost_per_finished_usd"),
+        "seconds": totals.get("seconds"),
+        "failed_share": totals.get("failed_share"),
+        "failed_tool_calls": totals.get("failed_tool_calls"),
+        "tool_calls": totals.get("tool_calls"),
+        "stopped": report.get("stopped"),
+    }
+
+
+def row_without_report(label, provider_model, status, note):
+    return {
+        "label": label,
+        "provider_model": provider_model,
+        "status": status,
+        "finished": None,
+        "planned": None,
+        "cost_usd": None,
+        "cost_per_finished_usd": None,
+        "seconds": None,
+        "failed_share": None,
+        "failed_tool_calls": None,
+        "tool_calls": None,
+        "stopped": note,
+    }
+
+
+def table(rows):
+    lines = [
+        "| Model | Provider model | Finished | Cost per finished task | Total cost "
+        "| Seconds | Failed tool calls | Stopped |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for r in rows:
+        if r["status"] != "ran":
+            lines.append(
+                f"| {clean_cell(r['label'])} | {clean_cell(r['provider_model'])} "
+                f"| n/a | n/a | n/a | n/a | n/a | {clean_cell(r['stopped'])} |"
+            )
+            continue
+        per = (
+            "none finished"
+            if not r["finished"]
+            else "n/a"
+            if r["cost_per_finished_usd"] is None
+            else dollars(r["cost_per_finished_usd"])
+        )
+        share = (
+            "none made"
+            if r["failed_share"] is None
+            else "%d%% (%d of %d)"
+            % (round(100 * r["failed_share"]), r["failed_tool_calls"], r["tool_calls"])
+        )
+        total = "n/a" if r["cost_usd"] is None else dollars(r["cost_usd"])
+        planned = "?" if r["planned"] is None else r["planned"]
+        lines.append(
+            f"| {clean_cell(r['label'])} | {clean_cell(r['provider_model'])} "
+            f"| {r['finished']}/{planned} | {per} | {total} | {r['seconds']} | {share} "
+            f"| {clean_cell(r['stopped']) if r['stopped'] else 'no'} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def answers(rows, pair):
+    """The two yes/no lines. ``rows`` are the table rows by label."""
+    if pair is None:
+        return []
+    name, executor, advisor = pair
+    by = {r["label"]: r for r in rows}
+    row = by.get("pair " + name)
+    out = []
+
+    def line(question, verdict):
+        out.append(f"- {question} **{verdict}**. {TOO_FEW}")
+
+    first = "Did the pair finish more tasks than its open executor alone?"
+    second = "Did the pair cost less in total than its advisor model alone?"
+    if row is None or row["status"] != "ran":
+        reason = (
+            "not run (pairs not available)"
+            if row is None or row["stopped"] == PAIR_NOT_RUN
+            else "not run (" + clean_cell(row["stopped"], 60) + ")"
+        )
+        line(first, reason)
+        line(second, reason)
+        return out
+    alone = by.get(executor)
+    advisor_alone = by.get(advisor)
+    if alone is None or alone["status"] != "ran" or alone["finished"] is None:
+        line(first, "not known (the executor alone did not run)")
+    else:
+        line(first, "yes" if row["finished"] > alone["finished"] else "no")
+    if (
+        advisor_alone is None
+        or advisor_alone["status"] != "ran"
+        or advisor_alone["cost_usd"] is None
+        or row["cost_usd"] is None
+    ):
+        line(second, "not known (a cost is missing)")
+    else:
+        line(
+            second,
+            "yes"
+            if Decimal(row["cost_usd"]) < Decimal(advisor_alone["cost_usd"])
+            else "no",
+        )
+    return out
+
+
+def report_text(rows, pair, per_model, total, spent):
+    lines = [
+        "# Benchmark: several models",
+        "",
+        f"Limit per model {dollars(per_model)}; limit for the run {dollars(total)}; "
+        f"real cost counted toward it {dollars(spent)}.",
+        "",
+        table(rows).rstrip("\n"),
+    ]
+    lines += [
+        "",
+        "Costs are the real cost `keeplane usage` shows for each task, at the "
+        "rates registered on the connection or in the shipped price list (an "
+        "estimate, never a bill).",
+    ]
+    found = answers(rows, pair)
+    if found:
+        lines += ["", "## The pair", ""] + found
+    return "\n".join(lines) + "\n"
+
+
+def benchmark_options(options, extra):
+    """The namespace ``run.benchmark_command`` reads."""
+    values = {
+        "benchmark": options.benchmark,
+        "keeplane": options.keeplane,
+        "out": options.out,
+        "timeout": options.timeout,
+        "score_timeout": options.score_timeout,
+        "python": options.python,
+        "tasks": options.tasks,
+        "developer_home": options.developer_home,
+        "sandbox_users": options.sandbox_users,
+        "keep_privileges": options.keep_privileges,
+        "max_usd": None,
+        "pair": None,
+    }
+    values.update(extra)
+    return argparse.Namespace(**values)
+
+
+def execute(options, model, pair, limit, report_file):
+    """Run one `keeplane benchmark run`; returns ``(exit code, its error text)``."""
+    env = {
+        k: v
+        for k, v in task_run.clean_environment().items()
+        if not k.startswith("PYTHON")
+    }
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    command = task_run.benchmark_command(
+        benchmark_options(options, {"max_usd": format(limit, "f"), "pair": pair}),
+        model,
+        report_file,
+    )
+    done = subprocess.run(
+        command, env=env, check=False, stderr=subprocess.PIPE, text=True
+    )
+    if done.stderr:
+        print(done.stderr, end="", file=sys.stderr, flush=True)
+    return done.returncode, done.stderr or ""
+
+
+def usable_limit(per_model, total, spent):
+    """The ``--max-usd`` for the next run, or None when the run's limit is used."""
+    remaining = total - spent
+    if remaining <= 0:
+        return None
+    limit = min(per_model, remaining).quantize(CENT, rounding=ROUND_DOWN)
+    return limit if limit > 0 else None
+
+
+def run_plan(plan, options, run_one=execute, pair_ok=False):
+    """Run each model, then the pair, inside both limits.
+
+    ``run_one(options, model, pair, limit, report_file)`` returns ``(exit code,
+    error text)`` and may write the report; tests give a fake one. Returns
+    ``(rows, spent, failed)``.
+    """
+    per_model = Decimal(plan["max_usd_per_model"])
+    total = Decimal(plan["max_total_usd"])
+    out = Path(options.out)
+    (out / "logs").mkdir(parents=True, exist_ok=True)
+    rows, spent, failed = [], Decimal(0), False
+
+    def one(label, provider_model, model, pair, file_name):
+        nonlocal spent, failed
+        limit = usable_limit(per_model, total, spent)
+        if limit is None:
+            rows.append(
+                row_without_report(
+                    label,
+                    provider_model,
+                    "skipped",
+                    "not started: the run's limit was reached",
+                )
+            )
+            return
+        report_file = out / file_name
+        report_file.unlink(missing_ok=True)
+        print(f"== {label}", flush=True)
+        code, error = run_one(options, model, pair, limit, report_file)
+        if not report_file.is_file():
+            if PAIRS_UNAVAILABLE in error:
+                rows.append(
+                    row_without_report(label, provider_model, "refused", PAIR_NOT_RUN)
+                )
+                return
+            if code == 2:
+                rows.append(
+                    row_without_report(
+                        label,
+                        provider_model,
+                        "refused",
+                        "refused before a task started",
+                    )
+                )
+                return
+            spent += limit  # nothing is known: count the whole limit
+            failed = failed or code != 0
+            rows.append(
+                row_without_report(
+                    label, provider_model, "no report", f"no report (exit {code})"
+                )
+            )
+            return
+        report = json.loads(report_file.read_text())
+        row = row_from_report(label, provider_model, report)
+        cost = report.get("totals", {}).get("cost_usd")
+        spent += Decimal(cost) if cost is not None else limit
+        rows.append(row)
+
+    for model in plan["models"]:
+        one(
+            model["id"],
+            model["provider_model"],
+            model["id"],
+            None,
+            model["id"] + ".json",
+        )
+    pair = plan.get("pair")
+    if pair:
+        label = "pair " + pair["name"]
+        provider_model = pair["executor"] + " + " + pair["advisor"]
+        if not (plan.get("pairs_supported") and pair_ok):
+            rows.append(
+                row_without_report(label, provider_model, "refused", PAIR_NOT_RUN)
+            )
+        else:
+            one(
+                label,
+                provider_model,
+                pair["executor"],
+                pair["name"],
+                "pair-" + pair["name"] + ".json",
+            )
+    return rows, spent, failed
+
+
+def run_command(options):
+    if not task_run.outside_repo(options.out):
+        raise Refused("--out must be outside the repository")
+    plan = json.loads(Path(options.plan).read_text())
+    options.keeplane = (
+        shlex.split(options.keeplane)
+        if options.keeplane
+        else [sys.executable, str(task_run.CLI)]
+    )
+    options.benchmark = [sys.executable, str(task_run.CLI)]
+    pair_ok = (
+        bool(options.pair_status)
+        and Path(options.pair_status).is_file()
+        and Path(options.pair_status).read_text().strip() == "ok"
+    )
+    rows, spent, failed = run_plan(plan, options, execute, pair_ok)
+    pair = plan.get("pair")
+    pair_tuple = (pair["name"], pair["executor"], pair["advisor"]) if pair else None
+    per_model, total = (
+        Decimal(plan["max_usd_per_model"]),
+        Decimal(plan["max_total_usd"]),
+    )
+    text = report_text(rows, pair_tuple, per_model, total, spent)
+    out = Path(options.out)
+    (out / "report.md").write_text(text)
+    (out / "summary.json").write_text(
+        json.dumps(
+            {
+                "rows": rows,
+                "answers": answers(rows, pair_tuple),
+                "spent_usd": str(spent),
+                "limits": {
+                    "per_model": plan["max_usd_per_model"],
+                    "total": plan["max_total_usd"],
+                },
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    print(text)
+    return 1 if failed else 0
+
+
+# --------------------------------------------------- the backtest's price list
+
+
+def price_list_command(options):
+    """A price list with one row, the model's, for `knowledge_backtest.py --price-list`."""
+    plan = json.loads(Path(options.plan).read_text())
+    rows = [m for m in plan["models"] if m["id"] == options.model and m["rates"]]
+    if not rows:
+        raise Refused("The plan has no priced model with that id")
+    r = rows[0]["rates"]
+    read, write, source = r.get("cache_read"), r.get("cache_write"), r["source"]
+    if Decimal(r["input"]) == 0 and Decimal(r["output"]) == 0:
+        # A free model has nothing to charge for either kind of cache.
+        read, write = read or "0.0000", write or "0.0000"
+    elif read is not None and write is None:
+        # The provider's list prices a cache read but gives no write price: a
+        # provider with no separate write price bills written tokens as input.
+        write = r["input"]
+        source += " (no cache write price is listed: cache write at the input rate)"
+    row = {
+        "provider": "openai_compatible",
+        "model": options.model,
+        "input_per_million": r["input"],
+        "output_per_million": r["output"],
+        "cache_write_per_million": write,
+        "cache_read_per_million": read,
+        "source": source,
+    }
+    document = {
+        "version": 1,
+        "currency": "USD",
+        "date": r["date"],
+        "note": "Rates read from the provider's list on the run's date.",
+        "prices": [row],
+    }
+    text = json.dumps(document, separators=(",", ":"))
+    if options.out:
+        Path(options.out).write_text(text + "\n")
+    else:
+        print(text)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    plan = commands.add_parser("plan")
+    plan.add_argument("--models", required=True)
+    plan.add_argument("--pair", default="")
+    plan.add_argument("--max-usd-per-model", default="")
+    plan.add_argument("--max-total-usd", default="")
+    plan.add_argument("--base-url", default=OPENROUTER_BASE_URL)
+    plan.add_argument("--pairs-supported", choices=("true", "false"), default="false")
+    plan.add_argument("--openrouter-key-file")
+    plan.add_argument("--anthropic-key-file")
+    plan.add_argument(
+        "--skip-key-check",
+        action="store_true",
+        help="For a job that holds no key and only needs the rates",
+    )
+    plan.add_argument("--out", required=True)
+    plan.add_argument("--github-output")
+    plan.set_defaults(handler=plan_command)
+
+    usage = commands.add_parser("usage")
+    usage.add_argument("--base-url", default=OPENROUTER_BASE_URL)
+    usage.add_argument("--header-file", required=True)
+    usage.add_argument("--out", required=True)
+    usage.set_defaults(handler=usage_command)
+
+    lines = commands.add_parser("usage-lines")
+    lines.add_argument("--before", required=True)
+    lines.add_argument("--after", required=True)
+    lines.set_defaults(handler=usage_lines_command)
+
+    run = commands.add_parser("run")
+    run.add_argument("--plan", required=True)
+    run.add_argument("--out", required=True)
+    run.add_argument("--pair-status")
+    run.add_argument("--keeplane")
+    run.add_argument("--tasks")
+    run.add_argument("--timeout", type=int, default=600)
+    run.add_argument("--score-timeout", type=int, default=180)
+    run.add_argument("--python", default=sys.executable)
+    run.add_argument("--developer-home", type=Path)
+    run.add_argument("--sandbox-users", action="store_true")
+    run.add_argument("--keep-privileges", action="store_true")
+    run.set_defaults(handler=run_command)
+
+    prices = commands.add_parser("price-list")
+    prices.add_argument("--plan", required=True)
+    prices.add_argument("--model", required=True)
+    prices.add_argument("--out")
+    prices.set_defaults(handler=price_list_command)
+
+    options = parser.parse_args(argv)
+    try:
+        return options.handler(options)
+    except Refused as refused:
+        print(f"::error::{refused}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

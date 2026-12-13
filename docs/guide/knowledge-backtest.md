@@ -117,7 +117,9 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `model` | `claude-haiku-4-5` | The model that writes the overview and is scored |
+| `model` | `claude-haiku-4-5` | The Keeplane id of the model that writes the overview and is scored |
+| `provider` | `anthropic` | `anthropic` uses the Anthropic key and the shipped price list; `openrouter` adds the model on a provider connection to `https://openrouter.ai/api/v1` (key: the `LIVE_OPENAI_COMPATIBLE_API_KEY` secret) and prices it from its own rates, read that day from the provider's `/models` list. The list must give both cache rates, or no case is started. The id is then lower-case letters, numbers, dots and dashes |
+| `provider_model` | empty | With `openrouter`, the provider's own model name (for example `qwen/qwen3-coder-next`); empty with `anthropic` |
 | `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without) |
@@ -126,6 +128,9 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `cases` | empty | Optional PR numbers to run instead of all 20, space- or comma-separated, digits only, at most 20, none twice, each one the normal choice picks at the cutoff; they run in this order |
 | `conditions` | `both` | `without` runs only the condition without the knowledge base: no build, no with job, and the whole limit goes to the one job |
 | `compare_run` | empty | The ID of a kept earlier run whose result without the knowledge base the report is compared with (report only) |
+
+The report has a "Trimmed results by condition" table: the number of cases and of
+trimmed results for the condition with and the one without the knowledge base.
 
 **Measuring trimming and the result cache** (ADR 034 section 11). `trimming` on with
 `result_cache` off is allowed: the case gets `keeplane code --no-result-cache`, so

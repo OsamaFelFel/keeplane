@@ -1,0 +1,292 @@
+name: Benchmark
+
+# Measures several models with the ready-made benchmark (`keeplane benchmark run`),
+# one after another, and then an advisor and executor pair, against the real-provider
+# Docker preview. Models on OpenRouter share one provider connection, each with its
+# own rates read from the provider's /models list; Anthropic models use the
+# Anthropic key as the real task set does. It spends real provider money, so it only
+# runs when someone starts it by hand, never on pull requests, pushes or a schedule,
+# and it does nothing when the repository has no provider key secret.
+#
+# Spending: each model has max_usd_per_model (at most 5), the whole run has
+# max_total_usd (at most 15). A model stops at the real cost it was given, and no new
+# model or pair starts once the real costs add up to the run's limit. A model on a
+# ":free" provider name has rates 0, so the whole workflow can be started once at no
+# cost to check the plumbing.
+#
+# Keys: LIVE_OPENAI_COMPATIBLE_API_KEY (OpenRouter) and LIVE_ANTHROPIC_API_KEY are
+# read in the first step only, masked and written to private files. The setup step
+# reads the key files and removes them; the runtime and the tasks never see a key.
+# The OpenRouter key's usage is read before and after through a private header file
+# (numbers only) and shown in the step summary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: >-
+          Space-separated id=provider:model entries. The id is the Keeplane model id
+          (lowercase letters, numbers, dots, dashes); the provider is openrouter or
+          anthropic; the model is the provider's own name (an anthropic model uses its
+          name as the id). For example
+          ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5
+        required: true
+        default: "ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5"
+        type: string
+      pair:
+        description: >-
+          Optional pair as name=executor:advisor, both Keeplane ids listed in models.
+          It runs only when the benchmark command offers --pair and the server sets pairs;
+          otherwise its rows say "not run: pairs not available".
+        required: false
+        default: ""
+        type: string
+      max_usd_per_model:
+        description: Most one model's run may cost in US dollars (above 0, at most 5)
+        required: false
+        default: "2"
+        type: string
+      max_total_usd:
+        description: Most the whole run may cost in US dollars (above 0, at most 15); no new model starts once the real costs reach it
+        required: false
+        default: "6"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+      # RESULTS, DEVELOPER_HOME and STATE_FILE are set from the first step below:
+      # the runner context is not available in job-level env.
+      OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
+      # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
+      # V2 2.0.27, linux x64 baseline musl build, from npm.
+      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
+      RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
+      RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
+    steps:
+      # The only step that sees the secrets. It masks them and writes each to a
+      # file only the runner user can read; later steps get file paths, never values.
+      - name: Find the provider keys
+        id: keys
+        env:
+          LIVE_OPENAI_COMPATIBLE_API_KEY: ${{ secrets.LIVE_OPENAI_COMPATIBLE_API_KEY }}
+          LIVE_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+        run: |
+          set -eu
+          umask 077
+          {
+            echo "RESULTS=$RUNNER_TEMP/benchmark-results"
+            echo "DEVELOPER_HOME=$RUNNER_TEMP/benchmark-home"
+            echo "STATE_FILE=$RUNNER_TEMP/benchmark-state.json"
+            echo "OPENROUTER_KEY_FILE=$RUNNER_TEMP/openrouter.key"
+            echo "OPENROUTER_HEADER_FILE=$RUNNER_TEMP/openrouter.header"
+            echo "ANTHROPIC_KEY_FILE=$RUNNER_TEMP/anthropic.key"
+          } >> "$GITHUB_ENV"
+          found=false
+          if [ -n "$LIVE_OPENAI_COMPATIBLE_API_KEY" ]; then
+            echo "::add-mask::$LIVE_OPENAI_COMPATIBLE_API_KEY"
+            printf '%s' "$LIVE_OPENAI_COMPATIBLE_API_KEY" > "$RUNNER_TEMP/openrouter.key"
+            printf 'Authorization: Bearer %s\n' "$LIVE_OPENAI_COMPATIBLE_API_KEY" > "$RUNNER_TEMP/openrouter.header"
+            chmod 600 "$RUNNER_TEMP/openrouter.key" "$RUNNER_TEMP/openrouter.header"
+            found=true
+          fi
+          if [ -n "$LIVE_ANTHROPIC_API_KEY" ]; then
+            echo "::add-mask::$LIVE_ANTHROPIC_API_KEY"
+            printf '%s' "$LIVE_ANTHROPIC_API_KEY" > "$RUNNER_TEMP/anthropic.key"
+            chmod 600 "$RUNNER_TEMP/anthropic.key"
+            found=true
+          fi
+          if [ "$found" = false ]; then
+            echo "::notice title=Benchmark skipped::No LIVE_OPENAI_COMPATIBLE_API_KEY or LIVE_ANTHROPIC_API_KEY secret is set, so no model was called."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.keys.outputs.run == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.keys.outputs.run == 'true'
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: components/admin-ui/package-lock.json
+      # Before any money: checks every input, reads each OpenRouter model's rates
+      # from the provider's public list and checks the keys the models need exist.
+      # No secret value is read here, only whether a key file exists.
+      - name: Check the inputs and read the rates
+        id: plan
+        if: steps.keys.outputs.run == 'true'
+        env:
+          REQUESTED_MODELS: ${{ inputs.models }}
+          REQUESTED_PAIR: ${{ inputs.pair }}
+          PER_MODEL: ${{ inputs.max_usd_per_model }}
+          TOTAL: ${{ inputs.max_total_usd }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RESULTS"
+          # The pair runs only if this checkout's command offers --pair.
+          pairs=false
+          python3 components/cli/keeplane.py benchmark run --help > "$RUNNER_TEMP/benchmark-help.txt"
+          if grep -q -e '--pair' "$RUNNER_TEMP/benchmark-help.txt"; then pairs=true; fi
+          python3 -m tests.real_tasks.measure plan \
+            --models "$REQUESTED_MODELS" --pair "$REQUESTED_PAIR" \
+            --max-usd-per-model "$PER_MODEL" --max-total-usd "$TOTAL" \
+            --base-url "$OPENROUTER_BASE_URL" --pairs-supported "$pairs" \
+            --openrouter-key-file "$OPENROUTER_KEY_FILE" --anthropic-key-file "$ANTHROPIC_KEY_FILE" \
+            --out "$RESULTS" --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Record the OpenRouter key's usage before
+        if: ${{ steps.keys.outputs.run == 'true' && steps.plan.outputs.has_connection == 'true' }}
+        run: |
+          python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
+            --header-file "$OPENROUTER_HEADER_FILE" --out "$RESULTS/usage-before.json"
+      - name: Start the Docker preview with real providers
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          set -o pipefail
+          mkdir -p "$RESULTS"
+          KEEPLANE_REAL_PROVIDERS=1 python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+          if ! grep -qi 'real provider' "$RESULTS/startup.log"; then
+            echo "::error::The preview did not start in real-provider mode"
+            exit 1
+          fi
+      - name: Install Python test dependencies
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r tests/requirements.txt
+      # Adds the connection and its models (each with its own rates), the Anthropic
+      # models and the pair, and signs a developer in. live_setup reads the key
+      # files itself and records everything it creates in the state file, so the
+      # teardown step below can always remove it.
+      - name: Add the models and sign a developer in
+        if: steps.keys.outputs.run == 'true'
+        env:
+          PYTHONPATH: .:components/control-plane
+          ANTHROPIC_ARGS: ${{ steps.plan.outputs.anthropic_args }}
+          HAS_ANTHROPIC: ${{ steps.plan.outputs.has_anthropic }}
+          HAS_CONNECTION: ${{ steps.plan.outputs.has_connection }}
+          PAIR_ARG: ${{ steps.plan.outputs.pair_arg }}
+        run: |
+          set -eu
+          args=()
+          if [ "$HAS_ANTHROPIC" = true ]; then
+            read -r -a models <<< "$ANTHROPIC_ARGS"
+            args+=("${models[@]}" --anthropic-key-file "$ANTHROPIC_KEY_FILE")
+          fi
+          if [ "$HAS_CONNECTION" = true ]; then
+            args+=(--connection-url "$OPENROUTER_BASE_URL" --connection-key-file "$OPENROUTER_KEY_FILE" \
+              --connection-models "$RESULTS/connection-models.json")
+          fi
+          if [ -n "$PAIR_ARG" ]; then
+            read -r -a pair <<< "$PAIR_ARG"
+            args+=("${pair[@]}" --pair-status "$RESULTS/pair-status")
+          fi
+          .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" \
+            "${args[@]}" --home "$DEVELOPER_HOME"
+          # The tasks run without the key files: nothing below can read them.
+          rm -f "$OPENROUTER_KEY_FILE" "$ANTHROPIC_KEY_FILE"
+      - name: Download and check the pinned coding runtime
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
+          echo "$RUNTIME_ARCHIVE_SHA256  $RUNNER_TEMP/runtime.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/runtime"
+          tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
+          echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
+      - name: Run the models
+        if: steps.keys.outputs.run == 'true'
+        # As in the real task set: the runtime is built for musl, so the tasks run in
+        # Alpine with libstdc++ and host networking to reach the preview. The container
+        # is root only to set things up and to run `keeplane benchmark run`; the turn,
+        # the runtime and the scoring run as uid/gid 65534 (scoring as 65533), and see
+        # only the developer's home, their working copy and the scoring folder. The
+        # checkout is mounted read-only under /root (not readable by that user), the
+        # CLI is copied to /opt/cli without the suite, and the pytest environment is
+        # root-owned and read-only. No key is in this container's environment or
+        # mounted into it, and there is no Docker socket.
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/root/src:ro" -w /root/src \
+            -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
+            -v "$RESULTS:/root/results" \
+            -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
+            -e DEVELOPER_HOME -e PYTHONDONTWRITEBYTECODE=1 \
+            python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
+            sh -euc '
+              apk add --no-cache libstdc++ git >/dev/null
+              chmod 0700 /root
+              [ "$(stat -c %a /root)" = 700 ] && [ "$(stat -c %u /root)" = 0 ]
+              python -m venv /opt/score-venv
+              /opt/score-venv/bin/pip install --quiet pytest
+              mkdir /opt/cli
+              cp -R /root/src/components/cli/. /opt/cli/
+              rm -rf /opt/cli/benchmark_suites
+              chmod -R a+rX,go-w /opt/cli /opt/score-venv
+              mkdir -p "$DEVELOPER_HOME/bin"
+              ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
+              python -m tests.real_tasks.measure run --plan /root/results/plan.json \
+                --out /root/results --pair-status /root/results/pair-status \
+                --python /opt/score-venv/bin/python \
+                --keeplane "python /opt/cli/keeplane.py" \
+                --developer-home "$DEVELOPER_HOME" --sandbox-users
+            '
+      - name: Record the OpenRouter key's usage after
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' && steps.plan.outputs.has_connection == 'true' }}
+        run: |
+          python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
+            --header-file "$OPENROUTER_HEADER_FILE" --out "$RESULTS/usage-after.json"
+          python3 -m tests.real_tasks.measure usage-lines \
+            --before "$RESULTS/usage-before.json" --after "$RESULTS/usage-after.json" > "$RESULTS/usage.md"
+          cat "$RESULTS/usage.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Show the results
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        run: |
+          if [ ! -f "$RESULTS/report.md" ]; then
+            echo "::error::The benchmark wrote no report"
+            exit 1
+          fi
+          cat "$RESULTS/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        with:
+          name: benchmark-${{ github.run_id }}
+          # Reports, the plan, the key usage numbers and the CLI's own logs only:
+          # never a key or a key file.
+          path: |
+            ${{ runner.temp }}/benchmark-results/*.json
+            ${{ runner.temp }}/benchmark-results/report.md
+            ${{ runner.temp }}/benchmark-results/usage.md
+            ${{ runner.temp }}/benchmark-results/logs/
+          retention-days: 30
+      # Always runs: removes the pair, the models (and with them the billed keys),
+      # the developer and the connection, even when the setup or a run failed.
+      - name: Remove the pair, models, developer and connection
+        if: ${{ always() && steps.keys.outputs.run == 'true' }}
+        env:
+          PYTHONPATH: .:components/control-plane
+        run: |
+          if [ -f "$STATE_FILE" ]; then
+            .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" --teardown
+          fi
+      - name: Remove the key files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/openrouter.key" "$RUNNER_TEMP/openrouter.header" "$RUNNER_TEMP/anthropic.key"
+      - name: Stop the disposable application
+        if: ${{ always() && steps.keys.outputs.run == 'true' }}
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile qwen --profile runtime down
+          fi

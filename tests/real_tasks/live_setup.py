@@ -24,16 +24,33 @@ holds the billed key, and the developer. Teardown is safe to repeat.
     python3 -m tests.real_tasks.live_setup --state FILE --teardown
 
 A ``claude*`` model uses the Anthropic key file, any other the OpenAI one.
+
+``--connection-url`` adds one ``openai_compatible`` provider connection (an https
+address, one key read from ``--connection-key-file``) and, for each entry of the
+``--connection-models`` file (``[{"name", "model", "rates"}]``, see
+``measure.py plan``), a model on it with its own rates, approved for the default
+class. ``--pair NAME=EXECUTOR:ADVISOR`` then sets a pair and writes ``ok`` or the
+reason to ``--pair-status``; a server with no pairs does not fail the setup.
+Teardown removes the pair, the models, the developer and the connection.
 """
 
 import argparse
 import json
+import re
 import secrets
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 from tests.real_tasks.run import MODEL_NAME, Prices
+
+# The server's own rule for a model id on a connection, a provider's model name
+# (no braces: the runtime would expand them) and a pair argument.
+MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
+PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+PAIR = re.compile(
+    r"[a-z0-9][a-z0-9-]{0,62}=[a-z0-9][a-z0-9.-]{0,62}:[a-z0-9][a-z0-9.-]{0,62}"
+)
 
 # The preview's app variable that holds each provider's address for the fixture.
 FIXTURE_ADDRESS = {
@@ -86,11 +103,15 @@ def preview_is_real(run_in_app, provider):
     return result.returncode == 0 and not result.stdout.strip()
 
 
+EMPTY = {"models": [], "users": [], "pairs": [], "connection_names": []}
+
+
 def load_state(path):
     try:
-        return json.loads(Path(path).read_text())
+        state = json.loads(Path(path).read_text())
     except (OSError, ValueError):
-        return {"models": [], "users": []}
+        state = {}
+    return {**{name: list(value) for name, value in EMPTY.items()}, **state}
 
 
 def save_state(path, state):
@@ -102,19 +123,164 @@ def save_state(path, state):
 def teardown(state_file):
     """Remove the models (and their key) and the developer; True when clean."""
     state = load_state(state_file)
-    if not state["models"] and not state["users"]:
+    if not any(state[name] for name in EMPTY):
         return True
     from tests.e2e import test_developer_journey as journey
-    from tests.support.client import RUNTIME
+    from tests.support.client import RUNTIME, Browser
 
     failures = []
     password = (RUNTIME / "first-admin-password").read_text().strip()
+    # A pair uses models, and a connection is refused while models use it, so the
+    # order is: pairs, models and developer, then connections.
+    remove_by_admin(
+        Browser, journey.PREVIEW.base, password, failures, pairs=state["pairs"]
+    )
     journey.restore(journey.PREVIEW, password, state, failures)
+    remove_by_admin(
+        Browser,
+        journey.PREVIEW.base,
+        password,
+        failures,
+        connections=state["connection_names"],
+    )
     for failure in failures:
         print("Teardown: " + failure, file=sys.stderr)
     if not failures:
-        save_state(state_file, {"models": [], "users": []})
+        save_state(state_file, {name: [] for name in EMPTY})
     return not failures
+
+
+def remove_by_admin(browser, base, password, failures, pairs=(), connections=()):
+    """Delete the named pairs and connections; a missing one is already gone."""
+    if not pairs and not connections:
+        return
+    try:
+        admin = browser(base)
+        if admin.login("first-admin", password)[0] != 200:
+            raise RuntimeError("sign-in failed")
+        for name in pairs:
+            status, _, _ = admin.fetch(f"/api/pairs/{name}", {}, method="DELETE")
+            if status not in (200, 204, 404):
+                failures.append(f"pair removal returned {status}")
+        if connections:
+            status, listing, _ = admin.fetch("/api/connections")
+            rows = (listing or {}).get("connections", []) if status == 200 else None
+            if rows is None:
+                failures.append(f"connection listing returned {status}")
+            for row in rows or []:
+                if row.get("name") in connections:
+                    status, _, _ = admin.fetch(
+                        f"/api/connections/{row['id']}", {}, method="DELETE"
+                    )
+                    if status not in (200, 404):
+                        failures.append(f"connection removal returned {status}")
+        admin.fetch("/sign-out", method="POST")
+    except Exception as error:  # noqa: BLE001 - report, never hide, an incomplete restore.
+        failures.append(f"removal raised {type(error).__name__}")
+
+
+def read_connection_models(options):
+    """The checked ``--connection-models`` entries (none without a connection)."""
+    if not options.connection_url:
+        if options.connection_models or options.connection_key_file:
+            raise SystemExit("--connection-url is needed with the connection options")
+        return []
+    check_https_address(options.connection_url)
+    if not options.connection_models or not options.connection_key_file:
+        raise SystemExit("--connection-models and --connection-key-file are needed")
+    try:
+        entries = json.loads(Path(options.connection_models).read_text())
+    except (OSError, ValueError):
+        raise SystemExit("--connection-models is not a readable JSON list") from None
+    if not isinstance(entries, list) or not entries:
+        raise SystemExit("--connection-models holds no model")
+    for entry in entries:
+        if (
+            not isinstance(entry, dict)
+            or not MODEL_ID.fullmatch(str(entry.get("name")))
+            or not PROVIDER_MODEL.fullmatch(str(entry.get("model")))
+            or not isinstance(entry.get("rates"), dict)
+        ):
+            raise SystemExit(
+                "A --connection-models entry needs a name, model and rates"
+            )
+    return entries
+
+
+def check_https_address(url):
+    """A key goes to a connection's address only over https."""
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise SystemExit("--connection-url must be an https address")
+
+
+def add_connection(admin, options, state, entries):
+    """One connection with its key, then each model on it with its own rates."""
+    key = options.connection_key_file.read_text().strip()
+    name = "measure-" + secrets.token_hex(4)
+    # Listed first, so teardown finds it even if the add fails midway.
+    state["connection_names"].append(name)
+    save_state(options.state, state)
+    status, made, _ = admin.fetch(
+        "/api/connections",
+        {
+            "name": name,
+            "kind": "openai_compatible",
+            "base_url": options.connection_url,
+            "key": key,
+        },
+        method="POST",
+    )
+    if status != 201:
+        reason = str((made or {}).get("error", ""))[:200]
+        raise SystemExit(
+            f"Adding the connection returned {status}: "
+            + reason.replace(key, "[redacted]")
+        )
+    for entry in entries:
+        state["models"].append(entry["name"])
+        save_state(options.state, state)
+        status, result, _ = admin.fetch(
+            "/api/models",
+            {
+                "name": entry["name"],
+                "model": entry["model"],
+                "connection": made["id"],
+                "approved_classes": ["Public"],
+                "rates": entry["rates"],
+            },
+            method="POST",
+        )
+        if status != 200:
+            reason = str((result or {}).get("error", ""))[:200]
+            raise SystemExit(
+                f"Adding {entry['name']} returned {status}: "
+                + reason.replace(key, "[redacted]")
+            )
+
+
+def set_pair(admin, options, state):
+    """Set the pair; a server without pairs is reported, not a failure."""
+    name, _, rest = options.pair.partition("=")
+    executor, _, advisor = rest.partition(":")
+    state["pairs"].append(name)
+    save_state(options.state, state)
+    status, result, _ = admin.fetch(
+        "/api/pairs",
+        {"name": name, "executor_model": executor, "advisor_model": advisor},
+        method="POST",
+    )
+    note = "ok" if status == 201 else f"not set: the server answered {status}"
+    if options.pair_status:
+        options.pair_status.write_text(note + "\n")
+    print("Pair " + name + ": " + note, file=sys.stderr)
 
 
 def setup(options):
@@ -126,6 +292,8 @@ def setup(options):
         "anthropic": options.anthropic_key_file,
         "openai": options.openai_key_file,
     }
+    options.model = options.model or []
+    connection_models = read_connection_models(options)
     for model in options.model:
         if files[source_of(model)] is None:
             raise SystemExit(f"No key file for {model}")
@@ -181,8 +349,13 @@ def setup(options):
                 f"Adding {model} returned {status}: "
                 + reason.replace(keys[model], "[redacted]")
             )
-    if not preview.wait_for_report(preview.settled(approved + len(options.model)), 300):
+    if connection_models:
+        add_connection(admin, options, state, connection_models)
+    count = len(options.model) + len(connection_models)
+    if not preview.wait_for_report(preview.settled(approved + count), 300):
         raise SystemExit("The model enroller did not enroll the models")
+    if options.pair:
+        set_pair(admin, options, state)
     options.home.mkdir(parents=True)
     developer = preview.Cli(options.home, username, password, options.server)
     code, _, _ = developer.run("login", "--server", options.server, "--timeout", "60")
@@ -200,15 +373,24 @@ def main(argv=None):
     parser.add_argument("--openai-key-file", type=Path)
     parser.add_argument("--home", type=Path, help="A new folder")
     parser.add_argument("--server")
+    parser.add_argument("--connection-url", help="An https provider address")
+    parser.add_argument("--connection-key-file", type=Path)
+    parser.add_argument("--connection-models", type=Path, help="JSON list of models")
+    parser.add_argument("--pair", help="NAME=EXECUTOR:ADVISOR, set after the models")
+    parser.add_argument(
+        "--pair-status", type=Path, help="Where to write ok or the reason"
+    )
     options = parser.parse_args(argv)
     if options.teardown:
         return 0 if teardown(options.state) else 1
-    if not options.model or not options.home:
-        parser.error("--model and --home are required")
+    if (not options.model and not options.connection_url) or not options.home:
+        parser.error("--model or --connection-url, and --home, are required")
+    if options.pair and not PAIR.fullmatch(options.pair):
+        parser.error("--pair is NAME=EXECUTOR:ADVISOR")
     from tests.support.client import BASE
 
     options.server = check_server(options.server or BASE)
-    check_models(options.model)
+    check_models(options.model or [])
     try:
         setup(options)
     except BaseException:
