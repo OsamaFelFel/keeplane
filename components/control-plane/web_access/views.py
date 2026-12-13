@@ -102,7 +102,8 @@ def web_open(request):
     except LookupError:
         return Response({"error": "This turn is not known"}, status=403)
     except STORAGE:
-        # Nothing was fetched without its log row.
+        # The log row is written after the fetch and before the answer is returned: a
+        # failure to write it means no page is returned.
         return unavailable()
     return Response(answer)
 

@@ -62,6 +62,11 @@ def test_wa_01_an_address_is_normalised_before_it_is_matched(url, expected):
         ("https://" + "a" * 64 + ".example/", "not_approved"),
         ("https://x/" + "a" * 3000, "not_https"),
         (None, "not_https"),
+        ("https://example.123/", "not_approved"),
+        ("https://example.0x7f/", "not_approved"),
+        ("https://docs.python.org/a/..;/b", "not_approved"),
+        ("https://docs.python.org/a%00b", "not_approved"),
+        ("https://docs.python.org/%2e%2e;/b", "not_approved"),
     ],
 )
 def test_wa_02_an_address_that_cannot_be_opened_is_refused(url, reason):
@@ -120,7 +125,7 @@ def test_wa_03_an_entry_is_checked_when_it_is_added():
         "0.1.2.3", "224.0.0.1", "240.0.0.1", "255.255.255.255", "fc00::1", "fd12:3456::1",
         "fe80::1", "ff02::1", "::", "fd00:ec2::254", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
         "::ffff:169.254.169.254", "64:ff9b::7f00:1", "64:ff9b::a00:1", "64:ff9b::a9fe:a9fe",
-        "2002:7f00:1::1", "192.0.2.1", "198.51.100.7",
+        "2002:7f00:1::1", "fec0::1", "192.0.2.1", "198.51.100.7",
     ],
 )
 def test_wa_04_a_non_public_address_is_refused(address):

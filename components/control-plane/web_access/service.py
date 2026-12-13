@@ -23,6 +23,7 @@ from .addresses import Refused, matching, parse
 KIND = "web_destinations"
 TURN_LIFETIME = timedelta(hours=12)
 RETENTION = timedelta(days=90)
+MAX_TURNS = 50  # turns kept per developer (ADR 036 section 1)
 LISTED = 600  # characters of the destinations shown to the model
 
 
@@ -64,6 +65,11 @@ def start_turn(user, project_id):
     delete_old(now)
     turn_id = secrets.token_hex(16)
     WebTurn.objects.create(turn_id=turn_id, user_id=str(user.pk), project_id=project_id)
+    # Only the newest MAX_TURNS of a developer's turns are kept.
+    older = WebTurn.objects.filter(user_id=str(user.pk)).order_by("-created_at", "-turn_id")
+    stale = list(older.values_list("pk", flat=True)[MAX_TURNS:])
+    if stale:
+        WebTurn.objects.filter(pk__in=stale).delete()
     return turn_id
 
 
@@ -77,13 +83,24 @@ def turn_of(user, turn_id):
     ).first()
 
 
+def clean_url(url):
+    """The address as asked, safe to store: control characters and lone surrogates replaced, cut."""
+    if not isinstance(url, str):
+        return ""
+    text = "".join(
+        "?" if ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF else c for c in url
+    )
+    return text[:2048]
+
+
 def record(user, project_id, turn_id, url, allowed, reason="", status=None, size=0):
+    url = clean_url(url)
     WebRequest.objects.create(
         user_id=str(user.pk),
         username=(getattr(user, "username", "") or "")[:150],
         project_id=project_id or "",
         turn_id=turn_id or "",
-        url=(url if isinstance(url, str) else "")[:2048],
+        url=url,
         allowed=allowed,
         reason=reason,
         status=status,
@@ -136,10 +153,7 @@ def open_page(user, turn_id, url):
         if not found:
             raise Refused("not_approved", "The destination is not approved.")
         internal = any(entry.internal and not entry.wildcard for entry in found)
-        try:
-            addresses = fetch.resolve(target.host)
-        except OSError:
-            raise Refused("error", "The address could not be looked up.") from None
+        addresses = fetch.lookup(target.host, started)
         if not addresses:
             raise Refused("error", "The address could not be looked up.")
         if any(fetch.refusal(address, internal) for address in addresses):

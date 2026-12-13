@@ -71,3 +71,8 @@ that opens the socket, so nothing reaches the network.
 
 The outbound inventory and its cases (EGR-01 to EGR-03, EGR-15, EGR-19) declare the
 server's approved-destination fetcher and the tool server's calls to the relay.
+
+- WA-60 an unknown character set is read as UTF-8 and quickly.
+- WA-61 an address with lone surrogates or control characters is refused and logged in cleaned form.
+- WA-62 a name lookup that hangs ends at the time limit.
+- WA-63 only the newest 50 turns per developer are kept.

@@ -373,10 +373,10 @@ def test_wa_15_an_internal_entry_reaches_private_addresses_but_never_loopback_or
         approve("example.test", wildcard=True, internal=True)
 
 
-def test_wa_16_the_name_is_resolved_once_and_the_checked_address_is_used(web):
+def test_wa_16_the_name_is_resolved_once_and_the_checked_address_is_used(web, monkeypatch):
     answers = iter([[PUBLIC], ["127.0.0.1"], ["127.0.0.1"]])
     web.state.resolved.clear()
-    fetch.resolve = lambda host: (web.state.resolved.append(host), next(answers))[1]
+    monkeypatch.setattr(fetch, "resolve", lambda host: (web.state.resolved.append(host), next(answers))[1])
     answer = opened(web, f"https://{HOST}/x")
     assert answer["allowed"] is True
     assert web.state.resolved == [HOST]
@@ -695,3 +695,49 @@ def test_wa_34_the_data_class_route_accepts_and_lists_web_access(web, monkeypatc
                   {"name": "Closed", "approved_model_ids": [], "web_access": True})
     assert edited["web_access"] is True
     assert DataClass._meta.get_field("web_access").default is True
+
+
+def test_wa_60_an_unknown_charset_is_read_as_utf8_and_fast():
+    import time as clock
+
+    body = ("é" * 400000).encode("utf-8")
+    started = clock.monotonic()
+    for header in ("text/plain; charset=punycode", "text/plain; charset=idna",
+                   "text/plain; charset=base64", "text/plain; charset=unicode-escape"):
+        assert fetch.decode(body, header) == "é" * 400000
+    assert clock.monotonic() - started < 2
+    assert fetch.decode("é".encode("latin-1"), "text/plain; charset=ISO-8859-1") == "é"
+    assert fetch.decode("é".encode("windows-1252"), "text/plain; charset=windows-1252") == "é"
+
+
+@pytest.mark.parametrize("url", ["https://docs.example.test/\ud800", "https://docs.example.test/a\u0000b",
+                                 "https://docs.example.test/\x07\x1b[0m"])
+def test_wa_61_a_malformed_address_is_refused_and_logged(web, url):
+    approve()
+    turn = begin(web)["turn_id"]
+    answer = open_url(web, turn, url)
+    assert answer.status_code in (200, 400), answer.content
+    if answer.status_code == 200:
+        assert answer.json()["allowed"] is False
+    row = last_row()
+    assert row is not None and row.allowed is False
+    assert "\x00" not in row.url and not any(ord(c) < 32 for c in row.url)
+    assert web.server.seen == []
+
+
+def test_wa_62_the_lookup_counts_against_the_time_limit(web, monkeypatch):
+    monkeypatch.setattr(fetch, "TIMEOUT", 1)
+    monkeypatch.setattr(fetch, "resolve", lambda host: time.sleep(3) or [PUBLIC])
+    started = time.monotonic()
+    answer = opened(web, f"https://{HOST}/x")
+    assert time.monotonic() - started < 2.5
+    assert answer["reason"] == "timeout" and web.server.seen == []
+
+
+def test_wa_63_only_the_newest_50_turns_of_a_developer_are_kept(web):
+    approve()
+    turns = [begin(web)["turn_id"] for _ in range(53)]
+    kept = set(WebTurn.objects.filter(user_id=str(web.user.pk)).values_list("turn_id", flat=True))
+    assert len(kept) == 50 and set(turns[-3:]) <= kept
+    assert open_url(web, turns[-1], f"https://{HOST}/").json()["allowed"] is True
+    assert open_url(web, turns[0], f"https://{HOST}/").status_code == 403

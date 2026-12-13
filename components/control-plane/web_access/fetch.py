@@ -35,6 +35,7 @@ CARRIER_GRADE = ipaddress.ip_network("100.64.0.0/10")
 THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
 SIX_TO_FOUR = ipaddress.ip_network("2002::/16")
+SITE_LOCAL = ipaddress.ip_network("fec0::/10")
 METADATA = (
     ipaddress.ip_address("169.254.169.254"),
     ipaddress.ip_address("fd00:ec2::254"),
@@ -50,6 +51,26 @@ def resolve(host):
         if family in (socket.AF_INET, socket.AF_INET6) and address[0] not in found:
             found.append(address[0])
     return found
+
+
+def lookup(host, started):
+    """``resolve(host)`` within what is left of the 10 seconds; raises ``Refused`` on time out."""
+    box = {}
+
+    def work():
+        try:
+            box["found"] = resolve(host)
+        except BaseException as error:  # noqa: BLE001 - only that it failed is kept
+            box["error"] = type(error).__name__
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(max(TIMEOUT - (time.monotonic() - started), 0))
+    if thread.is_alive():
+        raise Refused("timeout", "The address could not be looked up in time.")
+    if "found" not in box:
+        raise Refused("error", "The address could not be looked up.")
+    return box["found"]
 
 
 def open_socket(address, port, timeout):
@@ -89,6 +110,7 @@ def refusal(value, internal):
         or address.is_multicast
         or address.is_reserved
         or address in METADATA
+        or (address.version == 6 and address in SITE_LOCAL)
         or (address.version == 4 and address in THIS_NETWORK)
     ):
         return True
@@ -106,6 +128,8 @@ class Pinned(http.client.HTTPSConnection):
 
     def connect(self):
         sock = open_socket(self.pinned, PORT, self.timeout)
+        # Kept before the handshake, so the time limit can close it while it runs.
+        self.sock = sock
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
@@ -188,15 +212,24 @@ def media_type(header):
     return (header or "").split(";", 1)[0].strip().lower()
 
 
+# Only these are used; any other name (some codecs are slow or not text at all) is read as UTF-8.
+CHARSETS = frozenset(
+    {"utf-8", "us-ascii", "iso-8859-1", "iso-8859-15", "utf-16", "utf-16le", "utf-16be",
+     "utf-32", "shift_jis", "euc-jp", "euc-kr", "gb18030", "gbk", "big5"}
+    | {"windows-125%d" % number for number in range(10)}
+)
+
+
 def charset(header):
     match = re.search(r"charset\s*=\s*\"?([A-Za-z0-9._:-]{1,40})", header or "", re.I)
-    return match.group(1) if match else "utf-8"
+    name = match.group(1).lower() if match else "utf-8"
+    return name if name in CHARSETS else "utf-8"
 
 
 def decode(data, header):
     try:
         return data.decode(charset(header), errors="replace")
-    except LookupError:
+    except (LookupError, ValueError):
         return data.decode("utf-8", errors="replace")
 
 
@@ -272,6 +305,8 @@ def get(host, address, request_target, context=None, started=None):
             if call.expired:
                 raise Refused("timeout", "The page did not arrive within 10 seconds.") from None
             raise Unreachable from None
+        if call.expired or time.monotonic() - started >= TIMEOUT:
+            raise Refused("timeout", "The page did not arrive within 10 seconds.")
         connection.putrequest("GET", request_target, skip_host=True, skip_accept_encoding=True)
         connection.putheader("Host", host)
         connection.putheader("User-Agent", USER_AGENT)

@@ -63,8 +63,10 @@ def clean_host(value):
     labels = host.split(".")
     if len(host) > MAX_HOST or not all(LABEL.match(label) for label in labels):
         return None
-    # An IP address is not a name: addresses are reached only through names.
-    if all(label.isdigit() for label in labels):
+    # An IP address is not a name: addresses are reached only through names. A last label
+    # that is a number (any base) is how some resolvers read one.
+    last = labels[-1]
+    if all(label.isdigit() for label in labels) or last.isdigit() or last.startswith("0x"):
         return None
     return host
 
@@ -79,6 +81,8 @@ def normal_path(path):
         path = "/"
     if not path.startswith("/") or "\\" in path or BAD_PERCENT.search(path):
         raise ValueError("path")
+    if "%00" in path or re.search(r"(^|/)\.\.;", path):
+        raise ValueError("path")
     if any(ord(c) < 32 or ord(c) == 127 for c in path):
         raise ValueError("path")
 
@@ -87,6 +91,8 @@ def normal_path(path):
         return char if char in UNRESERVED else "%" + match.group(1).upper()
 
     path = quote(PERCENT.sub(fold, path), safe=PATH_SAFE)
+    if re.search(r"(^|/)\.\.;", path):
+        raise ValueError("path")
     # Decoding can reveal a dot segment (``%2e%2e``): it is removed like any other.
     segments = path.split("/")[1:]
     out = []
