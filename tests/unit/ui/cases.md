@@ -138,3 +138,6 @@ kind off; the 1280px and 320px looks are in the
 | WEB-UI-05 | Open the log and filter by since, project and user. | Each row shows its time, user, project, address, allowed, reason, status and bytes; the filters go to the server as query values and the count and page show. |
 | WEB-UI-06 | Choose Next in the log. | The server is asked for page 2. |
 | WEB-UI-07 | Edit a data class. | Web access is on by default; turning it off sends `web_access: false` with the other settings. |
+| CONN-UI-09 | Change the address of a keyed connection no model uses. | The dialog also asks for a model to test the key on and sends it as `test_model`. |
+| CONN-UI-10 | Open Models when the connections list fails to load. | The section says the connections could not load and does not say "No connections yet". |
+| CONN-UI-11 | Remove a connection and the server answers 503. | The reason is shown and the list is read again. |

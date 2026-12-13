@@ -137,3 +137,41 @@ test('CONN-UI-08: adding a model on a connection sends the provider model name a
     rates: { input: '1.5', output: '6', date: '2026-05-01', source: 'provider price page' },
   })
 })
+
+test('CONN-UI-09: a keyed connection with no models asks for a test model when its address changes', async () => {
+  const user = userEvent.setup()
+  const calls = serve({ 'PATCH /api/connections/c1': () => ({ body: {} }) })
+  const original = connections[0].models
+  connections[0].models = []
+  try {
+    render(<ModelsPage />)
+    await user.click(await screen.findByRole('button', { name: 'Change address of OpenRouter' }))
+    const dialog = await screen.findByRole('dialog')
+    const address = within(dialog).getByLabelText('Address')
+    await user.clear(address); await user.type(address, 'https://new.example/v1')
+    await user.type(within(dialog).getByLabelText('Key, entered again'), 'sk-secret-value-123')
+    await user.type(within(dialog).getByLabelText('Model to test the key on'), 'vendor/model-1')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await screen.findByText('Changed the address of OpenRouter.')
+    expect(calls.find(call => call.method === 'PATCH')?.body).toEqual({ base_url: 'https://new.example/v1', key: 'sk-secret-value-123', test_model: 'vendor/model-1' })
+  } finally { connections[0].models = original }
+})
+
+test('CONN-UI-10: when the connections cannot load, the section says so instead of "No connections yet"', async () => {
+  serve({ 'GET /api/connections': () => ({ status: 500, body: { error: 'Boom' } }) })
+  render(<ModelsPage />)
+  expect(await screen.findByText(/Provider connections could not load\. Boom/)).toBeTruthy()
+  expect(screen.queryByText('No connections yet')).toBeNull()
+})
+
+test('CONN-UI-11: a failed remove reloads the list', async () => {
+  const user = userEvent.setup()
+  const calls = serve({ 'DELETE /api/connections/c2': () => ({ status: 503, body: { error: 'Connection removed, but its key file needs cleanup' } }) })
+  render(<ModelsPage />)
+  await user.click(await screen.findByRole('button', { name: 'Remove Spare' }))
+  const dialog = await screen.findByRole('dialog')
+  const before = calls.filter(call => call.path === '/api/connections' && call.method === 'GET').length
+  await user.click(within(dialog).getByRole('button', { name: 'Remove connection' }))
+  expect(await within(dialog).findByText(/key file needs cleanup/)).toBeTruthy()
+  await vi.waitFor(() => expect(calls.filter(call => call.path === '/api/connections' && call.method === 'GET').length).toBeGreaterThan(before))
+})
