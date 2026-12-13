@@ -320,6 +320,8 @@ def main():
     code.add_argument("--name", help="Default: the repo's remote path or folder name")
     code.add_argument("--model", help="This turn only. Default: your `keeplane use` "
                       "choice, then the model Keeplane picks for this project")
+    code.add_argument("--pair", metavar="NAME", help="Run the task on a pair your admin set up: "
+                      "an executor model, advised by another model")
     code.add_argument("--runtime", help="Default: the settings file, then opencode on PATH")
     code.add_argument("--gateway", help="Default: the address your server gave at sign-in, ending in /v1")
     code.add_argument("--directory", type=Path, default=Path.cwd())
@@ -592,6 +594,7 @@ def main():
                         state_dir=args.state_dir, session=args.session,
                         use_case=args.use_case, stored_answers=args.stored_answers,
                         **({"tool_result_cache": False} if args.no_result_cache else {}),
+                        **({"pair": args.pair} if args.pair else {}),
                         notify=lambda message: print(message, file=sys.stderr),
                         **coding_knowledge(args),
                         **({"trim": False} if args.no_trim else {"trim": True} if args.trim else {}),

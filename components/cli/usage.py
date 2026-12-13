@@ -182,8 +182,10 @@ def report_turn(issuer, project_id, credential, counts, timed_out=False,
             continue
         payload = {"project_id": project_id, "model": model}
         payload.update({name: row.get(name, 0) for name in COUNTS})
-        if provider_kind is not None:
-            payload["provider_kind"] = provider_kind
+        # One kind for the turn, or a kind for each model (a pair's two models).
+        kind = provider_kind.get(model) if isinstance(provider_kind, dict) else provider_kind
+        if kind is not None:
+            payload["provider_kind"] = kind
         # Left out when the turn didn't count them: the server reads that as not recorded.
         payload.update({n: row[n] for n in SAVINGS_COUNTS if n in row})
         # The mode trimming ran in (ADR 034 section 4); left out when trimming was off.

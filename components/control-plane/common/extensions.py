@@ -65,6 +65,7 @@ RESERVED = frozenset(
         "projects",
         "audit",
         "usage",
+        "model_pairs",
         "personal_data",
         "integrations",
         "licenses",

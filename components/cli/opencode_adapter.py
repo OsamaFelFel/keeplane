@@ -336,7 +336,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None, pair=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -356,6 +356,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     passes the tool server's page requests on, naming that turn, and the tool server offers the
     two web tools. ``answers`` is a CI turn's ``answer_store.Store``
     (ADR 034 section 6): the relay then keeps answers and replays exact repeats.
+    ``pair`` is a ``model_pair.Turn`` (ADR 035 section 5): the relay then accepts only the
+    pair's two models and gives the executor its advisor's advice, and the prompt goes to
+    the executor with the advisor's plan added. ``model`` is the pair's executor.
     """
     if os.name != "posix":
         raise ValueError("This prototype currently supports macOS and Linux.")
@@ -407,7 +410,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             usage_relay.Relay(gateway, timeout, grant=grant, token=token,
                               prompt_cache=prompt_cache is True,
                               provider_kind=provider_kind, answers=answers,
-                              context_window=context_window,
+                              context_window=context_window, pair=pair,
                               **({} if trimming is None else {"trimming": trimming}),
                               **({} if server is None else {"server": server,
                                                             "ext_routes": (tools is not None) if ext_routes is None else ext_routes}),
@@ -512,6 +515,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         )
         if version.returncode or version.stdout.strip().removeprefix("opencode ").removeprefix("v") != VERSION:
             raise ValueError("This prototype requires OpenCode V2 " + VERSION + ".")
+        if pair is not None:
+            # The advisor's plan, before the executor's first step (ADR 035 section 5).
+            prompt = pair.begin(relay, directory, prompt)
         command = [binary, "run", "--standalone", "--format", "json", "--model", PROVIDER + "/" + model]
         if session:
             command += ["--session", session]

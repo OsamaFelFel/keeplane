@@ -123,6 +123,12 @@ NOT_THIS_TURN = (
 )
 
 
+NOT_IN_PAIR = (
+    b'{"error":{"message":"This turn accepts only the models of its pair.",'
+    b'"type":"keeplane_relay"}}'
+)
+
+
 class RelayError(ValueError):
     pass
 
@@ -394,6 +400,7 @@ class Relay:
         server=None,
         ext_routes=True,
         web_turn=None,
+        pair=None,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -421,6 +428,10 @@ class Relay:
             turn = turn_id if isinstance(turn_id, str) and turn_id else None
             turn = turn or secrets.token_hex(16)
             self.session = hashlib.sha256(turn.encode("utf-8")).hexdigest()[:32]
+        # A ``model_pair.Turn`` for a turn with an advisor (ADR 035 section 5), or None:
+        # the relay then accepts only the pair's two models, and the turn gives each
+        # request its advice.
+        self.pair = pair
         # An ``answer_store.Store`` for a CI turn with stored answers on, or None.
         self.answers = answers
         self.stored = {}  # model -> STORED_COUNTS
@@ -518,8 +529,10 @@ class Relay:
                 rows.setdefault(model, dict.fromkeys(COUNTS, 0)).update(extra)
             # The mode the turn ran in, only when trimming was allowed for it.
             if getattr(self, "trimming", None) is not None:
-                for row in rows.values():
-                    row["trim_mode"] = self.trim_mode
+                advisor = getattr(getattr(self, "pair", None), "advisor", None)
+                for model, row in rows.items():
+                    if model != advisor:  # the advisor's requests are never trimmed
+                        row["trim_mode"] = self.trim_mode
             return rows
 
     def record_trim(self, model, characters, results):
@@ -563,6 +576,39 @@ class Relay:
                 context=ssl.create_default_context(),
             )
         return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+
+    def post_gateway(self, path, payload, headers, timeout):
+        """One whole POST to the gateway with this turn's grant: ``(status, body)``.
+
+        For the requests Keeplane makes itself (the advisor's, ADR 035 section 5), never
+        the runtime's. The answer is read up to ``MAX_ANSWER``; any problem with the
+        connection raises ``OSError``.
+        """
+        connection = self.connection()
+        connection.timeout = min(self.timeout, timeout)
+        with self.lock:
+            self.active.add(connection)
+        try:
+            connection.putrequest(
+                "POST", self.prefix + path, skip_host=True, skip_accept_encoding=True
+            )
+            connection.putheader("Host", self.netloc)
+            connection.putheader("Authorization", self.upstream_authorization)
+            connection.putheader("Content-Type", "application/json")
+            connection.putheader("Accept-Encoding", "identity")
+            for name, value in headers.items():
+                connection.putheader(name, value)
+            connection.putheader("Content-Length", str(len(payload)))
+            connection.endheaders(payload)
+            answer = connection.getresponse()
+            return answer.status, answer.read(MAX_ANSWER + 1)
+        except http.client.HTTPException:
+            raise OSError("The gateway's answer could not be read.") from None
+        finally:
+            connection.close()
+            with self.lock:
+                self.active.discard(connection)
+                self.lock.notify_all()
 
     @staticmethod
     def checked_server(value):
@@ -776,6 +822,14 @@ class Relay:
                 model = None
         if not isinstance(model, str) or not 0 < len(model) <= 256:
             model = None
+        if self.pair is not None and client.command == "POST":
+            # ADR 035 section 5: the two models of the pair, and only those. The advice
+            # (and the question to the advisor when the executor is stuck) is added
+            # before trimming, so the index of the last trimmed result stays right.
+            if not self.pair.accepts(model):
+                reply(client, 403, NOT_IN_PAIR)
+                return
+            body = self.pair.before_forward(self, path, body, model)
         # Trimming and breakpoints are optimisations: whatever goes wrong in one,
         # the runtime's request goes on as it was.
         trimmed_to = None
