@@ -299,6 +299,39 @@ def prompt_caching_answer(server, project_id, model_id, credential):
         return CachingAnswer(False, "other")
 
 
+PRICE_FIELDS = ("input_per_million", "output_per_million")
+
+
+def model_price(server, model_id, credential):
+    """``{"model", "price", "provider_model"}`` for a model: its list rates in US
+    dollars per million tokens (``price`` is None when it has none, or the server
+    is older and has no such route) and the provider's own model name or None."""
+    unknown = {"model": model_id, "price": None, "provider_model": None}
+    try:
+        body = request(server, "/api/runtime/model-price", credential,
+                       query={"model_id": model_id})
+    except ConnectionError as error:
+        if error.status == 404:
+            return unknown
+        raise
+    try:
+        data = json.loads(body)
+        price = data["price"]
+        if price is not None:
+            if not isinstance(price, dict) or not all(
+                    isinstance(price.get(k), str)
+                    and re.fullmatch(r"\d{1,6}(\.\d{1,6})?", price[k]) for k in PRICE_FIELDS):
+                raise ValueError
+            price = {k: price[k] for k in PRICE_FIELDS}
+        name = data.get("provider_model")
+        if data["model_id"] != model_id or not (name is None or (
+                isinstance(name, str) and 0 < len(name) <= 256)):
+            raise ValueError
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeError, RecursionError):
+        raise ConnectionError("The server returned an invalid price.") from None
+    return {"model": model_id, "price": price, "provider_model": name}
+
+
 def prompt_caching(server, project_id, model_id, credential):
     """Whether the turn's model may get prompt-cache markers (D108); see above."""
     return prompt_caching_answer(server, project_id, model_id, credential)[0]

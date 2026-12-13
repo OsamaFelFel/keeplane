@@ -421,6 +421,16 @@ CLI_CALL_SITES = {
         set(),
         "`keeplane code` with the tool-result cache on (the default) or trimming on, and its tool server: runs `git rev-parse` and `git status` with a fixed argument list, no shell, the user's and system's Git configuration off and every network transport disallowed, to read the HEAD commit and the working tree's changes for the tool-result cache keys; connects nowhere",
     ),
+    "benchmark_extensions.py": (
+        {"subprocess"},
+        set(),
+        "`keeplane benchmark`: runs each installed suite source and results handler (entry-point groups `keeplane.benchmark_suites` and `keeplane.benchmark_results`, trusted code) in its own Python process with the current interpreter and a fixed argument list, no shell, 10 seconds at most, then kills it; Keeplane itself connects nowhere here",
+    ),
+    "benchmark_run.py": (
+        {"subprocess"},
+        set(),
+        "`keeplane benchmark run`: starts this CLI's own `code`, `usage --json` and `benchmark price` commands and `git init` in a temporary folder, as child processes with a fixed argument list, no shell, a time limit and a clean environment, and runs pytest on the scored files; connects nowhere itself (the turn goes through the gateway as `keeplane code` does)",
+    ),
     "knowledge_turn_notes.py": (
         {"subprocess"},
         set(),
@@ -452,6 +462,8 @@ CLI_ADDRESS_LITERALS = {
     "http://127.0.0.1:%d%s": "usage-relay",
     # The backtest's case folders name this remote only to be one project; never contacted.
     "https://git.example.test/keeplane-backtest/repo.git": None,
+    # The benchmark's task folders name this remote only to be one project each; never contacted.
+    "https://git.example.test/keeplane-benchmark/{suite}-{task}.git": None,
 }
 
 # What `keeplane code` sets so the coding runtime (OpenCode V2 2.0.27) makes

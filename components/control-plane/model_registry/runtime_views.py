@@ -23,6 +23,7 @@ from common.errors import StorageUnavailable
 from projects.access import organization_project_access
 from projects.services import DjangoProjectStore, ProjectError
 from . import caching_settings
+from .models import ModelApproval
 from .policy import (
     GATEWAY_UNREACHABLE,
     DjangoModelPolicy,
@@ -85,6 +86,52 @@ def provider_kind(value):
     if isinstance(provider, dict) and set(provider) == {"custom"}:
         return "openai_compatible"
     return "other"
+
+
+@never_cache
+@runtime_bearer_only
+@api_view(["GET"])
+@authentication_classes([RuntimeSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def model_price(request):
+    """A model's list rates, so a benchmark can say what a run is expected to cost.
+
+    The same rates usage is priced with (``usage.costs.pricing``): input and output
+    in US dollars per million tokens, and the provider's own model name. ``price``
+    is null for a model with no list price (a local runner, or no row). Prices are
+    public list prices, so any signed-in developer may read them.
+    """
+    model_id = request.query_params.get("model_id", "")
+    if (
+        request.body
+        or set(request.query_params) != {"model_id"}
+        or len(request.query_params.getlist("model_id")) != 1
+        or not 0 < len(model_id) <= 256
+        or any(ord(c) < 32 or ord(c) == 127 for c in model_id)
+    ):
+        return Response({"error": "Send one model ID"}, status=400)
+    from usage import costs
+
+    origin = (
+        ModelApproval.objects.filter(pk=model_id)
+        .values("origin", "provider", "provider_model")
+        .first()
+        or {}
+    )
+    _, listed = costs.pricing(origin, costs.price_list())
+    price = None
+    if listed is not None:
+        price = {
+            "input_per_million": str(listed.input_per_million),
+            "output_per_million": str(listed.output_per_million),
+        }
+    return Response(
+        {
+            "model_id": model_id,
+            "price": price,
+            "provider_model": origin.get("provider_model") or None,
+        }
+    )
 
 
 @never_cache

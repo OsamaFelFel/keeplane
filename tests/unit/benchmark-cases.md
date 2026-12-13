@@ -1,0 +1,46 @@
+# Benchmark cases
+
+**Edition:** Open Source. ADR 035 section 4 and 7, task 017-04. Tests:
+`test_benchmark.py` (the command, the suite, scoring, cost, stops and the two
+extension points), `tests/integration/test_model_price_route.py` (the price route).
+Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
+(`tests/real_tasks/fake_keeplane.py`) and the extension is
+`tests/support/sample_benchmark_ext/`.
+
+| ID | Plain-English check | Expected result |
+| --- | --- | --- |
+| BM-01 | Load the ready-made suite. | Format 1, id `ready-made`, five `tests` tasks with prompt, scored files and expected tokens; the model's folder holds no tests. |
+| BM-02 | Look for reference solutions in the suite. | None ship with it; they are under `tests/real_tasks/solutions/`. |
+| BM-03 | Score each task's start and each reference solution. | The start fails some hidden tests; the solution passes all of them. |
+| BM-04 | Load a suite in format 2. | Refused, naming format 2 and format 1. |
+| BM-05 | Load suites with `..`, absolute paths, an unknown kind or `{env:`/`{file:` in a prompt. | Each is refused. |
+| BM-06 | Load a suite with a link inside it, or that is a link. | Refused. |
+| BM-07 | A `tests` task with a hidden file path that leaves the folder. | Refused. |
+| BM-08 | Score a folder that holds a `conftest.py`, `pytest.py` and `json.py` beside the solution. | Only the scored files and the hidden tests are in the scoring folder. |
+| BM-09 | Plant shadows and score the unsolved start. | The score is what the untouched code earns. |
+| BM-10 | Overwrite the hidden test in the working copy. | The pristine test is used. |
+| BM-11 | Replace a scored file, or the working copy, with a link. | Counted as missing; nothing is read through the link. |
+| BM-12 | Code that stops the tests. | Not finished; the total is never below the expected count. |
+| BM-13 | List the folder during the turn. | No scoring, hidden or solution file is there. |
+| BM-14, 15 | A `change` task where the model changed some files. | The score is the F1 of the files against the task's; finished from 0.5. |
+| BM-16 | Run the suite on a priced model. | Finished, real cost, cost per finished task, time and tool calls per task and in total, with the model, provider name, suite id, version, hash and Keeplane version. |
+| BM-17 | A run where nothing finishes. | "none finished", no division by zero. |
+| BM-18 | Start a run. | The expected cost and the limit are printed before the first task. |
+| BM-19 | Set a limit the run reaches. | The run stops, exit 2, and the report says it stopped at the limit. |
+| BM-20 | A limit of 0, below 0 or above $20. | Refused. |
+| BM-21 | A model with no price. | Refused unless `--unpriced`; nothing is run. |
+| BM-22 | `--unpriced`. | No cost figures; the token limit (twice the expected tokens for all tasks) is printed first and ends the run. |
+| BM-23 | `--unpriced` on a priced model. | No cost figures and a token limit. |
+| BM-24, 25 | Usage that can't be read, or a task that recorded no tokens. | Tokens unknown / no cost, never $0; the task is still scored. |
+| BM-26 | A task with 5 tool calls that all fail. | The run stops with "the model's tool calls fail". |
+| BM-27 | The first two tasks with no successful tool call. | The run stops with "the model's tool calls fail". |
+| BM-28 | A run whose tool calls work. | All tasks run, exit 0. |
+| BM-28b | A turn past its time. | Killed, recorded as `timeout`; the run goes on. |
+| BM-29 | Event streams with tool parts (done, error, repeated, not events). | Calls and errors are counted once per call. |
+| BM-30 to 35 | `list`, `run`, a stopped run, `--pair`, an unknown suite, task or unpriced model, signed out. | The report, exit 0; a stop or refusal exits 2 (`--pair`: "pairs are not available on this server"); signed out says so. |
+| BM-36 to 39 | Suite sources: one adds a suite, a bad one, a failing, slow or wrong one, five installed. | Suites are checked; each failure is a one-line warning with no detail; at most 3 are used; `ready-made` can't be replaced. |
+| BM-40, 41 | A results handler, a failing one and a slow one. | The handler gets the report; a failure is a one-line warning, never a failed run. |
+| BM-42 | No extension installed. | Nothing is added. |
+| BM-43 to 47 | Secret-like variables, the container flags, running as root, the turn's uid, a process left behind. | Never passed on; users are dropped and killed only when the container is declared; as root the turn runs as 65534 and leftovers are killed. |
+| BM-48, 49 | The CLI reads a price answer. | Rates and provider name; an older server means no price; an unusable answer is refused. |
+| MP-01 to 04 | The price route. | Rates and provider model name for a listed cloud model, null otherwise, one model id required, a sign-in required. |

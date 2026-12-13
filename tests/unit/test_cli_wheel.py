@@ -40,6 +40,12 @@ def test_offline_wheel_install_commands_and_instruction_resources(tmp_path, issu
         ROOT / "components/cli/instruction_plugin" / name
         for name in ("index.js", "package.json")
     ]
+    suite_files = sorted(
+        p
+        for p in (ROOT / "components/cli/benchmark_suites").rglob("*")
+        if p.is_file()
+    )
+    sources += suite_files
     for source in sources:
         target = stage / source.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -102,7 +108,12 @@ def test_offline_wheel_install_commands_and_instruction_resources(tmp_path, issu
         resources = {
             "keeplane_cli/instruction_plugin/index.js",
             "keeplane_cli/instruction_plugin/package.json",
+        } | {
+            "keeplane_cli/" + str(path.relative_to(ROOT / "components/cli"))
+            for path in suite_files
         }
+        # The reference solutions stay under tests/ and are not shipped.
+        assert not [name for name in files if "solution" in name]
         assert {
             name for name in files if name.startswith("keeplane_cli/")
         } == code | resources

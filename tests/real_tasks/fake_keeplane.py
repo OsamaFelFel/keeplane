@@ -1,10 +1,14 @@
 """A stand-in for the `keeplane` command, for tests and dry runs of the runner.
 
-It speaks only what the runner uses: ``usage`` prints the real usage table
-(built by the CLI's own formatter) from a small state file, and ``code``
-"solves" the task by copying its reference solution in, then adds tokens to
-the model's total. ``FAKE_KEEPLANE_STATE`` names the state file;
-``FAKE_KEEPLANE_MODE`` is ``solve`` (default), ``nothing``, ``tamper`` (also
+It speaks only what the runner uses: ``FAKE_KEEPLANE_TOUCH`` (comma-separated names) writes those files and
+``FAKE_KEEPLANE_LOG`` names a file that gets the folder's listing during the turn.
+``usage`` prints the real usage table
+(built by the CLI's own formatter) or ``--json`` from a small state file, ``benchmark
+price`` prints a price (``FAKE_KEEPLANE_PRICE``: ``none`` for no price), and ``code``
+"solves" the task by copying its reference solution (``solutions/<id>``) in, then adds
+tokens to the model's total, prints tool events and a closing line. ``FAKE_KEEPLANE_STATE`` names the state file;
+``FAKE_KEEPLANE_MODE`` is ``solve`` (default; one successful tool call), ``tools-fail``
+(five tool calls, all errors), ``no-tools`` (answers with no tool call), ``nothing``, ``tamper`` (also
 overwrites the scoring test), ``hang``, ``fail``, ``no-usage``, ``silent`` (answers but records no
 tokens), ``leave`` (solves, and leaves a detached background process) or ``shadow`` (leaves a pytest.py and json.py that write a perfect
 score, and fixes nothing). No network,
@@ -25,9 +29,22 @@ sys.path.insert(0, str(REPO))
 from components.cli import usage
 
 TOKENS = (1_000, 200)  # Per run, whatever the model.
+RATES = (2, 10)  # Dollars per million input and output tokens, for a priced model.
+SUITE = REPO / "components/cli/benchmark_suites/ready-made/tasks"
+SOLUTIONS = REPO / "tests/real_tasks/solutions"
 
 
-def period(tokens_in, tokens_out):
+def priced(model):
+    return "unpriced" not in model
+
+
+def cost_of(model, counts):
+    if not priced(model):
+        return None
+    return str((RATES[0] * counts[0] + RATES[1] * counts[1]) / 1_000_000)
+
+
+def period(tokens_in, tokens_out, cost=None):
     return {
         "input_tokens": tokens_in,
         "cache_write_tokens": 0,
@@ -36,7 +53,7 @@ def period(tokens_in, tokens_out):
         "requests": 1,
         "requests_without_usage": 0,
         "requests_without_kinds": 0,
-        "estimated_cost": None,
+        "estimated_cost": cost,
         "cost_partial": False,
     }
 
@@ -45,9 +62,9 @@ def show(state, as_json=False):
     models = [
         {
             "model": name,
-            "cost_status": "local",
-            "today": period(*counts),
-            "this_month": period(*counts),
+            "cost_status": "estimate" if priced(name) else "no_list_price",
+            "today": period(*counts, cost_of(name, counts)),
+            "this_month": period(*counts, cost_of(name, counts)),
         }
         for name, counts in sorted(state.items())
     ]
@@ -64,7 +81,15 @@ def show(state, as_json=False):
         print(usage.table(data, utc=True))
 
 
+def tool_event(identifier, status):
+    print(json.dumps({"type": "tool_use", "part": {
+        "type": "tool", "tool": "edit", "callID": identifier, "state": {"status": status}}}))
+
+
 def main(argv):
+    if "--profile" in argv:  # The benchmark passes the profile on; the fake has none.
+        at = argv.index("--profile")
+        argv = argv[:at] + argv[at + 2:]
     state_file = Path(os.environ["FAKE_KEEPLANE_STATE"])
     mode = os.environ.get("FAKE_KEEPLANE_MODE", "solve")
     state = json.loads(state_file.read_text()) if state_file.is_file() else {}
@@ -73,6 +98,14 @@ def main(argv):
             print("This Keeplane server doesn't show usage yet.", file=sys.stderr)
             return 1
         show(state, as_json=argv[1:] == ["--json"])
+        return 0
+    if argv[:2] == ["benchmark", "price"]:
+        model = argv[argv.index("--model") + 1]
+        if os.environ.get("FAKE_KEEPLANE_PRICE") == "none" or not priced(model):
+            price = None
+        else:
+            price = {"input_per_million": str(RATES[0]), "output_per_million": str(RATES[1])}
+        print(json.dumps({"model": model, "price": price, "provider_model": "provider/" + model}))
         return 0
     if argv[:1] != ["code"]:
         return 2
@@ -92,12 +125,24 @@ def main(argv):
         print("The model did not answer.", file=sys.stderr)
         return 3
     time.sleep(0.1)  # run.py rounds seconds to 0.1; a run must record a time above 0
-    for folder in (REPO / "tests/real_tasks/tasks").iterdir():
+    log = os.environ.get("FAKE_KEEPLANE_LOG")
+    if log:  # What the folder holds while the turn runs, for a test to read.
+        seen = [str(p.relative_to(Path.cwd())) for p in Path.cwd().rglob("*") if ".git" not in p.parts]
+        seen += [p.name for p in Path.cwd().parent.iterdir()]
+        Path(log).write_text(json.dumps(sorted(seen)))
+    for folder in SUITE.iterdir():
         task = folder / "task.json"
         if task.is_file() and json.loads(task.read_text())["prompt"] == prompt:
-            if mode not in ("nothing", "shadow"):
-                shutil.copytree(folder / "solution", Path.cwd(), dirs_exist_ok=True)
+            if mode not in ("nothing", "shadow", "tools-fail", "no-tools"):
+                shutil.copytree(SOLUTIONS / folder.name, Path.cwd(), dirs_exist_ok=True)
             break
+    for name in filter(None, os.environ.get("FAKE_KEEPLANE_TOUCH", "").split(",")):
+        Path(name).write_text("changed\n")
+    if mode == "tools-fail":
+        for number in range(5):
+            tool_event("c%d" % number, "error")
+    elif mode != "no-tools":
+        tool_event("c0", "completed")
     if mode == "shadow":
         Path("pytest.py").write_text(
             "import sys\n"

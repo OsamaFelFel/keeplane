@@ -164,9 +164,10 @@ jobs:
           TASKS: ${{ inputs.tasks }}
         # The runtime is built for musl, so the tasks run in Alpine with
         # libstdc++, host networking to reach the preview on loopback. The
-        # container is root only to set things up: `keeplane code`, the runtime
-        # and the scoring run as uid/gid 65534 with no extra groups, and see
-        # only the developer's home, their working copy and the scoring folder.
+        # container is root only to set things up and to run `keeplane benchmark
+        # run`: `keeplane code`, the runtime and the scoring run as uid/gid 65534
+        # (scoring as 65533) with no extra groups, and see only the developer's
+        # home, their working copy and the scoring folder.
         # The checkout is mounted read-only under /root (not readable by that
         # user), so the preview's credentials, the hidden tests and the reference
         # solutions are out of reach; the CLI is copied to /opt/cli, and the
@@ -190,6 +191,9 @@ jobs:
               /opt/score-venv/bin/pip install --quiet pytest
               mkdir /opt/cli
               cp -R /root/src/components/cli/. /opt/cli/
+              # The benchmark command runs from the checkout (as root), so the
+              # suite with its hidden tests is not in the copy the turn runs from.
+              rm -rf /opt/cli/benchmark_suites
               chmod -R a+rX,go-w /opt/cli /opt/score-venv
               mkdir -p "$DEVELOPER_HOME/bin"
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"

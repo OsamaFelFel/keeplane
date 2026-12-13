@@ -27,4 +27,11 @@ package-dir = {keeplane_cli = "components/cli"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-keeplane_cli = ["instruction_plugin/index.js", "instruction_plugin/package.json"]
+keeplane_cli = [
+  "instruction_plugin/index.js",
+  "instruction_plugin/package.json",
+  "benchmark_suites/*/suite.json",
+  "benchmark_suites/*/tasks/*/task.json",
+  "benchmark_suites/*/tasks/*/repo/*",
+  "benchmark_suites/*/tasks/*/scoring/*",
+]

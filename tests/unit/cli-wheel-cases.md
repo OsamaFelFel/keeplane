@@ -3,7 +3,7 @@
 | Case | Expected result |
 | --- | --- |
 | Offline build and fresh virtual environment install | No package index or runtime dependency required; source tree absent from import paths. |
-| Wheel contents and metadata | Only Keeplane modules, two instruction plugin resources and package metadata; original Apache license retained. |
+| Wheel contents and metadata | Only Keeplane modules, two instruction plugin resources, the ready-made benchmark suite (with its hidden tests, never a reference solution) and package metadata; original Apache license retained. |
 | Installed executable | Main, login/device, refresh and coding help retain the existing flags. |
 | Installed device/profile/refresh/logout commands | Actual synthetic HTTP exchange, correct fixed client and current actor; private state and redacted output. |
 | Installed instruction plugin lookup | Adapter-relative installed files exist under the new environment and match source hashes. |

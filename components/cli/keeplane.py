@@ -3,8 +3,10 @@
 import argparse
 import importlib
 import json
+import shlex
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 if __package__:
@@ -29,7 +31,7 @@ if __package__:
     )
     from .credential_profile import ProfileError, default_path, opened, saved_server
     from .project_registration import register
-    from .server_connection import ConnectionError, SignInExpired, account, models
+    from .server_connection import ConnectionError, SignInExpired, account, model_price, models
 else:
     import account_session
     import browser_login
@@ -50,11 +52,15 @@ else:
     import usage
     from credential_profile import ProfileError, default_path, opened, saved_server
     from project_registration import register
-    from server_connection import ConnectionError, SignInExpired, account, models
+    from server_connection import ConnectionError, SignInExpired, account, model_price, models
 
 # Commands that send something with the saved sign-in (ST29 "Sign out").
 SIGNED_IN_COMMANDS = {"code", "keys", "whoami", "refresh", "logout",
                       "register-project", "models", "use", "usage"}
+# `benchmark price` uses the sign-in. `benchmark run` doesn't read it itself: its
+# child `keeplane` commands do (so the CI container can run them as another user),
+# and the first of them says when the developer is signed out.
+BENCHMARK_SIGNED_IN = {"price"}
 
 # Spec 004 ST17 (D150): the developer's switch for this repo's project.
 SWITCHED = ("This repo's next tasks use {model}. "
@@ -234,6 +240,55 @@ def knowledge_build_command(args):
     return "\n".join(lines + ["Knowledge base: " + str(folder)])
 
 
+def benchmark_command(args):
+    """`keeplane benchmark list|run|price`; the exit status (0, 2 for a stop or refusal)."""
+    if __package__:
+        from . import benchmark_run, benchmark_report, benchmark_suite
+    else:
+        import benchmark_run
+        import benchmark_report
+        import benchmark_suite
+    if args.benchmark_action == "list":
+        try:
+            suites, warnings = benchmark_suite.available()
+        except benchmark_suite.SuiteError:
+            print("The ready-made suite could not be read.", file=sys.stderr)
+            return 1
+        for warning in warnings:
+            print(warning, file=sys.stderr)
+        for suite in suites.values():
+            print("%s\t%s\tversion %s\t%d tasks" % (
+                benchmark_report.plain(suite.id), benchmark_report.plain(suite.title),
+                benchmark_report.plain(suite.version), len(suite.tasks)))
+        return 0
+    if args.benchmark_action == "price":
+        with opened(args.profile) as profile:
+            credential = profile.load()
+            answer = model_price(credential.issuer, args.model, credential.access_token)
+        print(json.dumps(answer))
+        return 0
+    options = benchmark_run.Options(
+        model=args.model, pair=args.pair, max_usd=args.max_usd, unpriced=args.unpriced,
+        suite=args.suite, tasks=[t for t in (args.tasks or "").split(",") if t],
+        json=args.json, profile=args.profile,
+        turn_command=shlex.split(args.turn_command) if args.turn_command else None,
+        home=args.developer_home, python=args.python or sys.executable,
+        timeout=args.task_timeout, score_timeout=args.score_timeout,
+        log_dir=args.log_dir, sandbox_users=args.sandbox_users,
+        keep_privileges=args.keep_privileges)
+    try:
+        report, status = benchmark_run.run(options)
+        benchmark_run.finish_up(report, options)
+    except benchmark_run.Refused as refused:
+        print(str(refused), file=sys.stderr)
+        return refused.status
+    except benchmark_suite.SuiteError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    print(benchmark_report.markdown(report), end="")
+    return status
+
+
 def repo_project(project_id, name=None, *, need_name=False):
     """--project when given, otherwise the project of the repo in this folder."""
     if project_id is not None and not need_name:
@@ -369,6 +424,38 @@ def main():
         except (ImportError, AttributeError):
             print("This command isn't available yet.", file=sys.stderr)
             raise SystemExit(2) from None
+    benchmark = commands.add_parser(
+        "benchmark", help="Run a benchmark suite on a model, as developers will meet it",
+        description="Run tasks with hidden tests through `keeplane code` and report "
+                    "how many a model finishes, what that cost and how long it took.")
+    benchmark_commands = benchmark.add_subparsers(dest="benchmark_action", required=True)
+    benchmark_commands.add_parser("list", help="List the suites that can run")
+    bench_run = benchmark_commands.add_parser(
+        "run", help="Run a suite on one model",
+        description="Run each task of a suite in a fresh folder through `keeplane code`.")
+    bench_run.add_argument("--model", required=True, help="A model `keeplane models` lists")
+    bench_run.add_argument("--pair", help="An advisor and executor pair")
+    bench_run.add_argument("--max-usd", type=Decimal, metavar="N",
+                           help="Stop when the real cost reaches N dollars. Default: 2, most: 20")
+    bench_run.add_argument("--unpriced", action="store_true", help=(
+        "Run a model that has no price, with no cost figures, under a token limit "
+        "of twice the suite's expected tokens"))
+    bench_run.add_argument("--suite", default="ready-made", help="Default: ready-made")
+    bench_run.add_argument("--tasks", help="Only these task ids, comma-separated")
+    bench_run.add_argument("--json", type=Path, metavar="FILE", help="Also write the report as JSON")
+    # Used by the real task set's workflow and the tests; not part of the guide's options.
+    bench_run.add_argument("--turn-command", help=argparse.SUPPRESS)
+    bench_run.add_argument("--developer-home", type=Path, help=argparse.SUPPRESS)
+    bench_run.add_argument("--python", help=argparse.SUPPRESS)
+    bench_run.add_argument("--task-timeout", type=int, help=argparse.SUPPRESS)
+    bench_run.add_argument("--score-timeout", type=int, default=180, help=argparse.SUPPRESS)
+    bench_run.add_argument("--log-dir", type=Path, help=argparse.SUPPRESS)
+    bench_run.add_argument("--sandbox-users", action="store_true", help=argparse.SUPPRESS)
+    bench_run.add_argument("--keep-privileges", action="store_true", help=argparse.SUPPRESS)
+    bench_price = benchmark_commands.add_parser("price", help=argparse.SUPPRESS)
+    bench_price.add_argument("--model", required=True)
+    for sub in (bench_run, bench_price):
+        sub.add_argument("--profile", help="Default: ~/.config/keeplane/account")
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")
     key_commands = keys.add_subparsers(dest="key_action", required=True)
     key_list = key_commands.add_parser("list", help="List allowed models and your saved key status")
@@ -416,7 +503,8 @@ def main():
         # Clearing a switch is local, so it needs no sign-in.
         needs_sign_in = (args.command in SIGNED_IN_COMMANDS and not (
             args.command == "use" and args.auto)) or (
-            args.command == "knowledge" and knowledge_signed_in(args))
+            args.command == "knowledge" and knowledge_signed_in(args)) or (
+            args.command == "benchmark" and args.benchmark_action in BENCHMARK_SIGNED_IN)
         if needs_sign_in and not sign_in_again.signed_in(args.profile):
             if args.command == "logout":
                 print(sign_in_again.ALREADY_SIGNED_OUT)
@@ -482,6 +570,8 @@ def main():
                                          args.directory, args.use_case)
         elif args.command == "usage":
             output = usage.show(args.profile, as_json=args.json)
+        elif args.command == "benchmark":
+            return benchmark_command(args)
         elif args.command == "knowledge":
             output = knowledge_command(args)
             if type(output) is int:  # an exit status from serve or backtest

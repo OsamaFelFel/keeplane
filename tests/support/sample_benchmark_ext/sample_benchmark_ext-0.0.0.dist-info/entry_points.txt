@@ -1,0 +1,5 @@
+[keeplane.benchmark_suites]
+suites = sample_benchmark_ext_points:suites
+
+[keeplane.benchmark_results]
+results = sample_benchmark_ext_points:keep
