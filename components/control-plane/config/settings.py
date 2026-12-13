@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     "projects",
     "audit",
     "usage",
+    "web_access",
 ]
 # Apps that an installed package adds (ADR 034 section 8); none when nothing is installed.
 INSTALLED_APPS += [app.label for app in server_apps()]

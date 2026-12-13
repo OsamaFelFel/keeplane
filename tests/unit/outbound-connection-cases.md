@@ -12,7 +12,7 @@ connection means declaring it there, in the guide and, for a server runtime
 destination, in the chart's egress settings.
 
 EGR-01 to EGR-07 and EGR-15 to EGR-17 read the code
-(`test_outbound_inventory.py`); EGR-10 to EGR-14 and EGR-18 run it under a
+(`test_outbound_inventory.py`); EGR-10 to EGR-14, EGR-18 and EGR-19 run it under a
 socket guard that refuses every connection and name lookup except declared
 loopback test endpoints (`tests/integration/test_outbound_connections.py`).
 Both run in the backend checks:
@@ -36,6 +36,7 @@ Both run in the backend checks:
 | EGR-16 | Read the guide's developer-computer section. | It names the server and gateway options, the loopback listener, the sign-in page, each switch the coding runtime gets, `models.opencode.ai`, proxies, and that there is no web search or web fetch. |
 | EGR-17 | Start a coding turn, with and without a reviewed instruction file, with a stand-in runtime and a developer's shell that sets a proxy, a provider key, a model catalogue address, a runtime settings file and `OPENCODE_DISABLE_AUTOUPDATE=0`. | The runtime gets the model catalogue, update and repository-settings switches on and an update policy of `disable`; it inherits only `PATH`, language and TLS certificate settings (no proxy, key or other runtime setting); its settings name only the gateway, as the one provider, through the built-in provider, with sharing off and no other key; web search is off (`"websearch": false`) and the web fetch tool, the web search tool and every hosted search provider are turned off, even with search provider keys (`EXA_API_KEY` and others) in the shell, none of which reaches the runtime; every built-in provider plugin is turned off (so the runtime offers no ChatGPT, OpenAI, Copilot or other sign-in and discovers no local runner) and its provider policy denies every provider but the gateway; the instruction plugin is the local folder, with no dependencies, importing only Node built-ins and making no request. |
 | EGR-18 | Under the guard, with a loopback test server and a developer's shell that sets a proxy, run `keeplane whoami`, `keeplane models`, `keeplane code` (stand-in runtime) and `keeplane logout`. | Every connection goes to the test server; nothing else is contacted and no name is looked up; the runtime is started once without the proxy or the provider key. |
+| EGR-19 | On a default install, ask the web access service for a page with no approved destination, then approve one host and ask for a page on it and on another host, under the socket guard. | With no entry nothing is looked up or connected to; with one entry only that host is looked up, every request is logged, and none is allowed here because the guard refuses the connection. |
 
 Not covered here:
 

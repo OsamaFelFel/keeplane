@@ -589,11 +589,13 @@ number setting, the message says you set it "to something that isn't a
 number" (or, for `reasoning_effort`, "something that isn't one of" the
 allowed words), so a key put in the wrong place never appears on screen.
 
-`keeplane code` has no web search and no web fetch: the model cannot search
+`keeplane code` has no web search and no web fetch of its own: the model cannot search
 the web or open a web page during a turn, even if your shell holds a search
 provider key: the runtime's built-in web
 tools and hosted search providers are turned off, so a turn never sends its
-content to a service your admin did not set up. The only places a turn reaches
+content to a service your admin did not set up. The one exception is an admin's
+[approved web destinations](web-access.md): when your project may use them, the
+model gets `keeplane_web_open` for pages there, fetched and logged by the server. The only places a turn reaches
 are your Keeplane server and the gateway (through the CLI's own usage relay,
 described under [token usage](#token-usage)); see
 [Developers' computers](outbound-connections.md#developers-computers).

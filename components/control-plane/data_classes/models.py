@@ -35,6 +35,9 @@ class DataClass(models.Model):
     # ADR 034 section 6: a ceiling for stored answers in CI. Off unless the
     # class allows them; a project with no class is not held back by it.
     stored_answers_allowed = models.BooleanField(default=False, db_default=False)
+    # ADR 036 section 3: a project of this class may open pages on the approved
+    # web destinations unless the class forbids it.
+    web_access = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         db_table = "accounts_dataclass"

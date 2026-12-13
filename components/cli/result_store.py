@@ -114,6 +114,12 @@ def configure(server_url, token):
         _context.pop("value", None)
 
 
+def relay_context():
+    """The ``StoreContext`` of this turn's relay, or None. For Keeplane's own tools that
+    call the server through it (web access); a store gets the context from its factory."""
+    return _context.get("value")
+
+
 def configure_relay(url, token):
     """Give stores a context from the address of the turn's loopback relay and the one-turn
     token the runtime was started with. Anything else (another address, no token) configures

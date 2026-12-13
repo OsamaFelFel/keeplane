@@ -342,6 +342,32 @@ def caching_settings(server, project_id, credential):
     return {"ceilings": ceilings, "organisation": data["organisation"]}
 
 
+def web_turn(server, project_id, credential):
+    """The turn's ID when web access is on for the project (ADR 036), else None.
+
+    The server records the turn (its project is checked then, and read from that
+    record later); an older server has no such route (404), and web access is an extra,
+    so an answer the CLI can't use is "off" too.
+    """
+    try:
+        project_id = str(uuid.UUID(str(project_id)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    try:
+        body = request(server, "/api/runtime/web/turn", credential, method="POST",
+                       payload={"project_id": project_id})
+        data = json.loads(body)
+        turn = data.get("turn_id") if isinstance(data, dict) else None
+    except SignInExpired:
+        raise
+    except (ConnectionError, Unreachable, KeeplaneUnavailable, ValueError, TypeError,
+            UnicodeError, RecursionError):
+        return None
+    if isinstance(data, dict) and data.get("on") is True and isinstance(turn, str) and re.fullmatch(r"[0-9a-f]{32}", turn):
+        return turn
+    return None
+
+
 def model_choice(server, project_id, model_id, credential):
     """Ask which allowed model a task should use; the gateway still checks it."""
     try:

@@ -56,6 +56,7 @@ MAX_REQUIREMENT = 1000  # characters of kb_locate's argument: a pasted requireme
 MAX_MATCHES = 10  # matches in one answer (ADR 031 section 3)
 MAX_OUTPUT = 8000  # characters in one tool answer (about 2k tokens)
 SHOWN_QUERY = 80  # characters of the question repeated in an answer
+WEB_TOOLS = ("keeplane_web_open", "keeplane_web_search")  # reserved names (ADR 036)
 INDEX_FILE = "index.json"
 OVERVIEW_PARTS = ("overview", "conventions")
 
@@ -165,9 +166,10 @@ class Refused(Exception):
 class Knowledge:
     """The knowledge base folder, opened once, and the index folder it is paired with."""
 
-    def __init__(self, path, index, repo=None, results=None, cache_answers=True):
+    def __init__(self, path, index, repo=None, results=None, cache_answers=True, web=False):
         self.fd = None
         self.tools = None
+        self.web = None
         self.index = None
         self.extensions = {}
         self.knowledge_path = self.index_path = None
@@ -175,7 +177,9 @@ class Knowledge:
         if path is None:
             # No knowledge base: only the tools of ``result_tools``.
             self.start_tools(repo, results, cache_answers)
+            self.start_web(web)
             self.offered = set(self.tools.names) if self.tools else set()
+            self.offered |= self.web.names if self.web else set()
             return
         # The folder is opened once, here; everything later is below this
         # descriptor, so swapping the folder for a link afterwards changes nothing.
@@ -212,9 +216,12 @@ class Knowledge:
             for row in self.extensions.values()
         ]
         self.start_tools(repo, results, cache_answers)
+        self.start_web(web)
         self.offered = set(ARGUMENT) | set(self.extensions)
         if self.tools:
             self.offered |= set(self.tools.names)
+        if self.web:
+            self.offered |= self.web.names
 
     def start_tools(self, repo, results, cache_answers=True):
         """The recall, read and search tools, only when asked for (ADR 034)."""
@@ -226,6 +233,17 @@ class Knowledge:
             import result_tools
         self.tools = result_tools.Tools(Refused, repo, results, cache_answers)
         self.listing += self.tools.listing()
+
+    def start_web(self, web):
+        """The two web tools, only when asked for and when the server says they are on (ADR 036)."""
+        if web:
+            # Loaded only here: it holds the calls to the turn's relay.
+            if __package__:
+                from . import web_tools
+            else:
+                import web_tools
+            self.web = web_tools.Web(Refused)
+            self.listing += self.web.listing()
 
     def close(self):
         if self.fd is not None:
@@ -274,7 +292,7 @@ def load_extensions():
     try:
         # The three tools of ``result_tools`` are reserved too.
         return knowledge_tools.load(
-            tuple(row["name"] for row in TOOLS) + ("recall", "read", "search")
+            tuple(row["name"] for row in TOOLS) + ("recall", "read", "search") + WEB_TOOLS
         )
     finally:
         sys.stdout = saved
@@ -470,8 +488,11 @@ def call(server, params):
         or not isinstance(arguments, dict)
     ):
         raise KeyError(name)
+    limit = MAX_OUTPUT
     try:
-        if server.tools is not None and name in server.tools.names:
+        if server.web is not None and name in server.web.names:
+            text, limit = server.web.answer(name, arguments), server.web.limit
+        elif server.tools is not None and name in server.tools.names:
             text = server.tools.answer(name, arguments)
         else:
             text = ask(server, name, arguments)
@@ -481,7 +502,7 @@ def call(server, params):
     except (OSError, ValueError, RecursionError, MemoryError):
         text, error = "The index could not be read. Search the code directly.", True
     # The text came from the repo: the runtime would expand `{env:` and `{file:`.
-    text = cut(substitution.neutralise(text))
+    text = cut(substitution.neutralise(text), limit)
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
@@ -554,7 +575,8 @@ def lines(stream):
         yield raw
 
 
-def serve(knowledge, index, source=None, sink=None, repo=None, results=None, cache_answers=True):
+def serve(knowledge, index, source=None, sink=None, repo=None, results=None, cache_answers=True,
+          web=False):
     """Answer requests until the input ends. Returns 0.
 
     As a real process (no ``sink`` given) the JSON-RPC writer gets a private copy
@@ -572,7 +594,7 @@ def serve(knowledge, index, source=None, sink=None, repo=None, results=None, cac
         os.dup2(2, 1)
         sys.stdout = sys.stderr
     try:
-        server = Knowledge(knowledge, index, repo, results, cache_answers)
+        server = Knowledge(knowledge, index, repo, results, cache_answers, web)
         try:
             return talk_on(server, source, sink)
         finally:
@@ -635,17 +657,19 @@ def run(args):
     if args.knowledge is not None and args.index is None:
         print("Cannot serve: --knowledge needs --index.", file=sys.stderr)
         return 2
-    if args.knowledge is None and args.repo is None and args.results is None:
+    web = bool(getattr(args, "web", False))
+    if args.knowledge is None and args.repo is None and args.results is None and not web:
         print("Cannot serve: give --knowledge and --index, or --repo or --results.", file=sys.stderr)
         return 2
     configure_store(getattr(args, "store_url", None))
     return main(args.knowledge, args.index, args.repo, args.results,
-                not getattr(args, "no_tool_cache", False))
+                not getattr(args, "no_tool_cache", False), web)
 
 
-def main(knowledge, index, repo=None, results=None, cache_answers=True):
+def main(knowledge, index, repo=None, results=None, cache_answers=True, web=False):
     try:
-        return serve(knowledge, index, repo=repo, results=results, cache_answers=cache_answers)
+        return serve(knowledge, index, repo=repo, results=results, cache_answers=cache_answers,
+                     web=web)
     except BrokenPipeError:
         return 0
     except (OSError, ValueError) as error:

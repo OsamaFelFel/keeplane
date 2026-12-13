@@ -41,6 +41,7 @@ if __package__:
         prompt_caching,
         prompt_caching_answer,
         request,
+        web_turn as server_web_turn,
     )
 else:
     import answer_store
@@ -74,6 +75,7 @@ else:
         prompt_caching,
         prompt_caching_answer,
         request,
+        web_turn as server_web_turn,
     )
 
 
@@ -865,6 +867,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             cache = cache and settings.on("provider_caching")
             if base is not None and not settings.on("knowledge_layers"):
                 base, index_path = None, None  # a level above turned it off
+            # ADR 036: the server records the turn when web access is on for the project.
+            web_turn = server_web_turn(credential.issuer, project_id, credential.access_token)
             answers = None
             if settings.on("stored_answers"):
                 # ADR 034 section 6: the folder is required, checked before the turn.
@@ -897,6 +901,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             # Trimming still gives old output back by recall; read, search and
             # question answers are not kept by the tool server.
             tools = dict(tools, no_cache=True)
+        # The routes of an installed result store stay closed unless one is in use.
+        store_routes = (tools is not None and not tools.get("no_cache")
+                        and store_installed())
         try:
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
@@ -908,8 +915,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 **({} if answers is None else {"answers": answers}),
                 **({} if base is None else {"knowledge": base, "index": index_path}),
                 **({} if tools is None else {"trimming": trimming, "tools": tools}),
-                **({} if tools is None or tools.get("no_cache") or not store_installed()
-                   else {"server": credential.issuer}),
+                **({} if web_turn is None else {"web_turn": web_turn}),
+                **({"server": credential.issuer, "ext_routes": store_routes}
+                   if web_turn is not None or store_routes else {}),
             )
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None

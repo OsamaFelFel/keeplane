@@ -148,6 +148,11 @@ DESTINATIONS = {
         "what": "Local model runners the operator lists",
         "guide": "`egress.runners`",
     },
+    "web-destinations": {
+        "when": "runtime",
+        "what": "Admin-approved web destinations, from the server: pages a developer's coding turn opens, off by default",
+        "guide": "approved web destinations",
+    },
     "preview-runners": {
         "when": "preview",
         "what": "The Docker preview's fixed demo runner and guarded test provider",
@@ -238,6 +243,12 @@ CALL_SITES = {
         {"gateway-loopback"},
         "The enroller reads its own copy's admin port on loopback",
     ),
+    "web_access/fetch.py": (
+        {"http.client", "socket", "ssl"},
+        {"web-destinations"},
+        "Opens a page on an admin-approved destination for a coding turn: one checked address, "
+        "HTTPS only, no proxy, no redirect (ADR 036); the list is empty on a new installation",
+    ),
     "collect_runtime_sources.py": (
         {"urllib.request"},
         {"build-sources"},
@@ -304,6 +315,7 @@ CALL_SITE_USERS = {
     "model_registry/use_cases.py": {"model_registry/registration.py"},
     "model_registry/views.py": {"integrations/runners.py"},
     "personal_data/inspection.py": {"personal_data/engine.py"},
+    "web_access/service.py": {"web_access/fetch.py"},
 }
 
 # Every full address written in server code, and what it is.
@@ -336,7 +348,7 @@ ADDRESS_LITERALS = {
 # only to addresses the developer gives it; it has no address of its own.
 CLI_DESTINATIONS = {
     "keeplane-server": {
-        "what": "The Keeplane server the developer signs in to: sign-in, refresh, account, projects, models, keys, sign-out, and, when a result store is installed, calls to an installed server app under /api/ext/ (sent through the usage relay)",
+        "what": "The Keeplane server the developer signs in to: sign-in, refresh, account, projects, models, keys, sign-out, and, when a result store is installed, calls to an installed server app under /api/ext/ (sent through the usage relay) and, when web access is on for the project, the page requests of the tool server and the turn record (ADR 036)",
         "guide": "`keeplane login --server`",
     },
     "sign-in-callback": {
@@ -392,7 +404,12 @@ CLI_CALL_SITES = {
     "usage_relay.py": (
         {"http.client", "socket", "socketserver", "ssl"},
         {"usage-relay", "gateway", "keeplane-server"},
-        "One turn's loopback relay: sends each runtime request on to the gateway (its one-turn token swapped for the turn's grant), reads each answer's usage; adds provider prompt-cache breakpoints to chat requests only when the server allowed it for the project; when a result store is installed, also sends GET and POST calls under /api/ext/ from the tool server on to the signed-in Keeplane server (the turn's sign-in added, only Content-Type and the body returned, 5 seconds, 10 MiB); no proxy, no redirects",
+        "One turn's loopback relay: sends each runtime request on to the gateway (its one-turn token swapped for the turn's grant), reads each answer's usage; adds provider prompt-cache breakpoints to chat requests only when the server allowed it for the project; when a result store is installed, also sends GET and POST calls under /api/ext/ from the tool server on to the signed-in Keeplane server (the turn's sign-in added, only Content-Type and the body returned, 5 seconds, 10 MiB); when the server recorded the turn as allowed to open web pages (ADR 036), also two exact routes, /web/open (only the page address, sent with the turn's ID, 20 seconds, 512 KiB) and /web/status; no proxy, no redirects",
+    ),
+    "web_tools.py": (
+        {"http.client"},
+        {"usage-relay"},
+        "The tool server's two web tools (ADR 036): the on/off question and each page request go to the turn's own loopback relay with the one-turn token (5 and 25 seconds); the tool server never connects to the web itself, and the relay sends the call on to the signed-in server",
     ),
     "knowledge_map.py": (
         {"subprocess"},

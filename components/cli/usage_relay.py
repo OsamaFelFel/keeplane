@@ -28,6 +28,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import re
 import secrets
 import socket
 import socketserver
@@ -68,6 +69,16 @@ SERVER_ROUTE = "/keeplane-server"
 SERVER_PATH = "/api/ext/"
 MAX_SERVER_ANSWER = 10 * 1024 * 1024
 SERVER_METHODS = ("GET", "POST")
+# Web access (ADR 036): two exact routes, for Keeplane's own tool server. The relay sends
+# only the page address to the server, with the turn's own record named in a header.
+WEB_OPEN = SERVER_ROUTE + "/web/open"
+WEB_STATUS = SERVER_ROUTE + "/web/status"
+WEB_SERVER_PATHS = {WEB_OPEN: ("POST", "/api/runtime/web/open"),
+                    WEB_STATUS: ("GET", "/api/runtime/web/status")}
+WEB_TURN_HEADER = "X-Keeplane-Turn"
+WEB_DEADLINE = 20.0  # seconds: the server's own 10 second fetch and the checks around it
+MAX_WEB_ANSWER = 512 * 1024
+MAX_WEB_URL = 2048
 SERVER_REFUSED_HEADER = "x-keeplane-action"
 SERVER_DEADLINE = 5.0  # seconds for the whole call to the server
 # A whole (not streamed) answer is read for its usage up to this size.
@@ -303,10 +314,11 @@ class Reader:
 class Call:
     """One call to the server, and whether its deadline has run out."""
 
-    def __init__(self):
+    def __init__(self, deadline=None):
         self.lock = threading.Lock()
         self.expired = False
         self.connection = None
+        self.deadline = SERVER_DEADLINE if deadline is None else deadline
 
     def cut(self):
         """End a call that ran out of time: closing the socket ends any read in progress."""
@@ -327,7 +339,7 @@ class Call:
 
     def over(self, started):
         with self.lock:
-            return self.expired or time.monotonic() - started >= SERVER_DEADLINE
+            return self.expired or time.monotonic() - started >= self.deadline
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -380,6 +392,8 @@ class Relay:
         trimming=None,
         context_window=None,
         server=None,
+        ext_routes=True,
+        web_turn=None,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -438,6 +452,14 @@ class Relay:
         # The Keeplane server's address, for the routes of installed server apps
         # (``/keeplane-server/api/ext/...``), or None for no such route.
         self.server_url = self.checked_server(server)
+        # Whether the tool server's calls of installed server apps (``/api/ext/``) go on.
+        self.ext_routes = ext_routes is True
+        # The ID the server gave the turn when web access is on for it (ADR 036), or None.
+        if web_turn is not None and not (
+            isinstance(web_turn, str) and re.fullmatch(r"[0-9a-f]{32}", web_turn)
+        ):
+            raise RelayError("The relay's web turn must be the server's turn ID.")
+        self.web_turn = web_turn
         self.lock = threading.Condition()
         self.counts = {}
         self.active = set()
@@ -578,6 +600,7 @@ class Relay:
             return
         if (
             self.server_url is None
+            or not self.ext_routes
             or not path.startswith(SERVER_PATH)
             or "?" in path
             or "#" in path
@@ -594,28 +617,39 @@ class Relay:
             client.send_error(413)
             client.close_connection = True
             return
+        self.call_server(client, path, body)
+
+    def call_server(self, client, path, body, headers=(), deadline=None,
+                    limit=None, passed=("Content-Type", "Accept")):
+        """One call to the signed-in server and its answer sent back to the tool server.
+
+        ``path`` is the server's own path; ``headers`` are added to the call. The turn's
+        sign-in is added here and never leaves this process otherwise.
+        """
+        deadline = SERVER_DEADLINE if deadline is None else deadline
+        limit = MAX_SERVER_ANSWER if limit is None else limit
         url = self.server_url
         upstream = None
         started = time.monotonic()
         stopper = None
-        call = Call()
+        call = Call(deadline)
         try:
             if url.scheme == "https":
                 upstream = http.client.HTTPSConnection(
-                    url.hostname, url.port, timeout=SERVER_DEADLINE,
+                    url.hostname, url.port, timeout=deadline,
                     context=ssl.create_default_context())
             else:
                 upstream = http.client.HTTPConnection(
-                    url.hostname, url.port, timeout=SERVER_DEADLINE)
+                    url.hostname, url.port, timeout=deadline)
             # One deadline for the whole call, not for each read: a slow answer that
             # drips bytes is cut off when it runs out.
             call.connection = upstream
-            stopper = threading.Timer(SERVER_DEADLINE, call.cut)
+            stopper = threading.Timer(deadline, call.cut)
             stopper.daemon = True
             stopper.start()
             # Connect first, with the time that is left, and never reopen a cut
             # connection: nothing is sent once the deadline has passed.
-            upstream.timeout = max(SERVER_DEADLINE - (time.monotonic() - started), 0.01)
+            upstream.timeout = max(deadline - (time.monotonic() - started), 0.01)
             upstream.connect()
             upstream.auto_open = 0
             if call.over(started):
@@ -626,15 +660,17 @@ class Relay:
                 skip_host=True, skip_accept_encoding=True)
             upstream.putheader("Host", url.netloc)
             upstream.putheader("Authorization", self.upstream_authorization)
-            for name in ("Content-Type", "Accept"):
+            for name in passed:
                 if client.headers.get(name):
                     upstream.putheader(name, client.headers[name])
+            for name, value in headers:
+                upstream.putheader(name, value)
             upstream.putheader("Accept-Encoding", "identity")
             if body is not None:
                 upstream.putheader("Content-Length", str(len(body)))
             upstream.endheaders(body)
             answer = upstream.getresponse()
-            data = answer.read(MAX_SERVER_ANSWER + 1)
+            data = answer.read(limit + 1)
         except (OSError, http.client.HTTPException):
             reply(client, 502, GATEWAY_UNREACHABLE)
             return
@@ -644,9 +680,9 @@ class Relay:
             if upstream is not None:
                 upstream.close()
         if (
-            len(data) > MAX_SERVER_ANSWER
+            len(data) > limit
             or 300 <= answer.status < 400
-            or time.monotonic() - started > SERVER_DEADLINE
+            or time.monotonic() - started > deadline
         ):
             reply(client, 502, GATEWAY_UNREACHABLE)
             return
@@ -660,6 +696,46 @@ class Relay:
             client.wfile.flush()
         except OSError:
             client.close_connection = True
+
+    def forward_web(self, client):
+        """``/web/open`` and ``/web/status`` of the tool server (ADR 036 section 1).
+
+        Only for a turn the server recorded as allowed to open pages (``web_turn``).
+        For ``open`` the body must be one JSON object holding only ``url``; the server is
+        sent just that, with the turn's ID, and takes the project from its own record.
+        """
+        method, server_path = WEB_SERVER_PATHS[client.path]
+        if client.command != method:
+            client.send_error(405)
+            return
+        if any(name.lower() == SERVER_REFUSED_HEADER for name in client.headers.keys()):
+            client.send_error(403)
+            return
+        if self.server_url is None or self.web_turn is None:
+            client.send_error(404)
+            return
+        try:
+            body = request_body(client)
+        except RelayError:
+            client.send_error(413)
+            client.close_connection = True
+            return
+        if method == "POST":
+            try:
+                given = json.loads(body or b"")
+            except (ValueError, RecursionError):
+                given = None
+            url = given.get("url") if isinstance(given, dict) and set(given) == {"url"} else None
+            if not isinstance(url, str) or not 0 < len(url) <= MAX_WEB_URL:
+                client.send_error(400)
+                return
+            body = json.dumps({"url": url}).encode("utf-8")
+        else:
+            body = None
+        headers = [(WEB_TURN_HEADER, self.web_turn)]
+        if method == "POST":
+            headers.append(("Content-Type", "application/json"))
+        self.call_server(client, server_path, body, headers, WEB_DEADLINE, MAX_WEB_ANSWER, ())
 
     def ours(self, client):
         values = client.headers.get_all("Authorization") or []
@@ -675,6 +751,9 @@ class Relay:
             return
         if client.path.startswith(SERVER_ROUTE + SERVER_PATH):
             self.forward_server(client)
+            return
+        if client.path in WEB_SERVER_PATHS:
+            self.forward_web(client)
             return
         path = client.path
         if not path.startswith("/") or not (

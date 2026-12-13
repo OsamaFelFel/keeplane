@@ -467,3 +467,36 @@ def test_egr_14_the_detector_loads_and_checks_without_the_network():
         found = detector.find("Mail amara.okonkwo@example.com about the build")
     assert any(row["type"] == "EMAIL" for row in found)
     assert guard.attempts == [] and guard.refused == []
+
+
+# EGR-19 Web access opens no connection, and looks up no name, until an admin approves a
+# destination, and then only that host (ADR 036).
+def test_egr_19_a_default_install_has_no_web_destination(domain_services, monkeypatch):
+    import uuid
+
+    from accounts.models import User
+    from projects.services import DjangoProjectStore
+    from web_access import service
+    from web_access.models import ApprovedDestination, WebRequest, WebTurn
+
+    monkeypatch.setattr(service, "DATA_CLASSES", domain_services.classes)
+    user = User.objects.get(username="first-admin")
+    project = str(uuid.uuid4())
+    DjangoProjectStore().register_use(user.pk, project, "Web")
+    assert ApprovedDestination.objects.count() == 0
+    guard = OutboundGuard(set())
+    with guard.active():
+        assert service.status(user, project) == {"on": False, "destinations": []}
+        assert service.start_turn(user, project) is None
+        WebTurn.objects.create(turn_id="a" * 32, user_id=str(user.pk), project_id=project)
+        for url in ("https://docs.python.org/", "https://localhost/", "http://127.0.0.1:80/"):
+            answer = service.open_page(user, "a" * 32, url)
+            assert answer["allowed"] is False
+        assert guard.refused == []  # no lookup, no connection
+        ApprovedDestination.objects.create(host="docs.python.org", created_by="t")
+        service.open_page(user, "a" * 32, "https://other.example/")
+        service.open_page(user, "a" * 32, "https://docs.python.org/3/")
+        # Only the approved host is looked up (and the guard refuses even that here).
+        assert [host for host, _ in guard.refused] == ["docs.python.org"]
+    assert WebRequest.objects.filter(allowed=True).count() == 0
+    assert WebRequest.objects.count() == 5
