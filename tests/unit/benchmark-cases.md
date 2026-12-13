@@ -43,6 +43,9 @@ Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
 | BM-42 | No extension installed. | Nothing is added. |
 | BM-43 to 47 | Secret-like variables, the container flags, running as root, the turn's uid, a process left behind. | Never passed on; users are dropped and killed only when the container is declared; as root the turn runs as 65534 and leftovers are killed. |
 | BM-48, 49 | The CLI reads a price answer. | Rates and provider name; an older server means no price; an unusable answer is refused. |
+| BM-58 | `benchmark run` with and without `--profile`. | Children get a profile only when one was typed, so a child run as another user finds its own home's default. |
+| BM-59 | A command fails with a file, value or type error. | One line with a reason word from the error's class; nothing from its text. |
+| MP-06, 07 | The real price route read through the CLI's price command, for a listed model and a connection model. | The benchmark gets the rates and provider name. |
 | MP-01 to 04 | The price route. | Rates and provider model name for a listed cloud model, null otherwise, one model id required, a sign-in required. |
 | BM-33 | A pair the server does not have. | Refused before any task, with status 2 and the server's reason. |
 | BM-50 to 56 | A run on a pair. | The report names the pair and both models and shows cost by role; no role figures without a pair; `--model` must equal the executor; the limit counts both models; an unpriced model needs `--unpriced`; neither model nor pair is refused. |

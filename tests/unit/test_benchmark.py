@@ -749,3 +749,43 @@ def test_bm_57_the_server_s_note_about_another_pair_is_in_the_report(fake, monke
     report, _ = pair_run(tasks=["fix-chunk-bug"])
     assert report["note"].startswith("Used duo")
     assert "- Note: Used duo because" in benchmark_report.markdown(report)
+
+# ------------------------------------------- the profile children use, and failures
+
+
+def captured_options(capsys, arguments):
+    """The options `benchmark run` builds for ``arguments`` (the run itself is stopped)."""
+    seen = []
+
+    def stop(options):
+        seen.append(options)
+        raise benchmark_run.Refused("stopped")
+
+    with mock.patch.object(benchmark_run, "run", side_effect=stop):
+        main_with(["benchmark", "run", "--model", "m", *arguments], capsys)
+    return seen[0]
+
+
+def test_bm_58_children_get_a_profile_only_when_one_was_given(capsys):
+    assert captured_options(capsys, []).profile is None
+    assert captured_options(capsys, ["--profile", "/some/profile"]).profile == "/some/profile"
+    # With no profile given the child reads its own home's default, never the
+    # default of the user that runs `benchmark run` (a root-only folder).
+    cli = benchmark_run.Cli(["keeplane"], "/home/dev", False, None)
+    assert "--profile" not in cli.profile
+
+
+@pytest.mark.parametrize("error, kind", [
+    (PermissionError("/root/secret-path"), "permission denied"),
+    (FileNotFoundError("/root/secret-path"), "file not found"),
+    (OSError("/root/secret-path"), "file or network error"),
+    (ValueError("/root/secret-path"), "unexpected value"),
+    (TypeError("/root/secret-path"), "unexpected value type"),
+])
+def test_bm_59_the_generic_failure_names_a_reason_and_nothing_from_the_error(
+        capsys, error, kind):
+    with mock.patch.object(benchmark_run, "run", side_effect=error):
+        status, out = main_with(["benchmark", "run", "--model", "m"], capsys)
+    assert status == 1
+    assert out.err.strip() == (
+        "Cannot complete this Keeplane command securely (reason: %s)." % kind)
