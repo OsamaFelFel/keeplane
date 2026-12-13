@@ -279,7 +279,7 @@ class Cli:
         if timed_out or code != 0:
             why = last_message(out)
             raise Refused("Keeplane could not read this model's price, so nothing was run."
-                          + (" " + why if why else ""), 1)
+                          + (" " + why if why else ""))
         try:
             data = json.loads(out.strip().splitlines()[-1])
             price = data["price"]
@@ -289,7 +289,7 @@ class Cli:
             name = data.get("provider_model")
             return price, name if isinstance(name, str) and name else None
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError):
-            raise Refused("Keeplane could not read this model's price, so nothing was run.", 1) from None
+            raise Refused("Keeplane could not read this model's price, so nothing was run.") from None
 
 
 # ------------------------------------------------------------------- scoring
@@ -426,7 +426,8 @@ def plan(options, suite, tasks, cli, neutral):
                       "Pass --unpriced to run it with no cost figures, under a token limit."
                       % options.model)
     if price is not None and options.unpriced:
-        price = None  # asked for no cost figures
+        raise Refused("%s has a price, so --unpriced does not apply; use --max-usd to set "
+                      "the cost limit." % options.model)
     if price is None:
         if expected is None:
             raise Refused("This suite records no expected tokens, so a token limit can't be "
@@ -596,6 +597,11 @@ def run(options):
             else:
                 stop = ("Stopped early: the first two tasks did not reach the model"
                         + (" (%s)" % quiet_first[-1][1] if quiet_first[-1][1] else "") + ".")
+        elif figures["limit_usd"] is not None and (
+                delta is None or (delta and record["cost_usd"] is None)):
+            stop = "Stopped: the cost could not be read, so the limit can't be kept."
+        elif figures["token_limit"] is not None and delta is None:
+            stop = "Stopped: the tokens could not be read, so the limit can't be kept."
         elif figures["limit_usd"] is not None and spent >= figures["limit_usd"]:
             stop = "Stopped: the limit of %s was reached (real cost %s)." % (
                 benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))

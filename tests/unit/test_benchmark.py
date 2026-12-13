@@ -325,16 +325,56 @@ def test_bm_22_an_unpriced_run_has_no_cost_and_a_token_limit_of_twice_the_expect
                for r in report["tasks"])
 
 
-def test_bm_23_a_model_priced_by_the_server_but_run_unpriced_gets_no_cost_figures(fake, capsys):
-    report, _ = drive(unpriced=True, tasks=["fix-chunk-bug"])
-    assert report["token_limit"] == 2 * 88000 and report["expected_cost_usd"] is None
+def test_bm_23_unpriced_on_a_model_that_has_a_price_is_refused(fake):
+    with pytest.raises(benchmark_run.Refused, match="--max-usd"):
+        drive(unpriced=True, tasks=["fix-chunk-bug"])
+    assert not (fake / "state.json").exists()
 
 
-def test_bm_24_unreadable_usage_leaves_tokens_unknown_but_still_scores(fake):
-    report, _ = drive(mode="no-usage", tasks=["fix-chunk-bug"])
+def test_bm_24_unreadable_usage_stops_a_priced_run_with_the_cost_could_not_be_read(fake):
+    report, status = drive(mode="no-usage", tasks=["fix-chunk-bug", "roman-numerals"])
     row = report["tasks"][0]
     assert row["input_tokens"] is None and row["cost_note"] == "tokens unavailable"
     assert row["finished"]
+    assert status == 2 and len(report["tasks"]) == 1
+    assert "the cost could not be read" in report["stopped"]
+
+
+def test_bm_24b_an_unreadable_token_count_stops_an_unpriced_run(fake):
+    report, status = drive(model="local-unpriced", unpriced=True, mode="no-usage",
+                           tasks=["fix-chunk-bug", "roman-numerals"])
+    assert status == 2 and len(report["tasks"]) == 1
+    assert "tokens could not be read" in report["stopped"]
+
+
+def test_bm_24c_tokens_used_with_no_readable_cost_stop_a_priced_run(fake, monkeypatch):
+    real = benchmark_run.usage_delta
+
+    def unpriced(before, after):
+        delta = real(before, after)
+        for row in (delta or {}).values():
+            row["cost"], row["status"] = None, "no_list_price"
+        return delta
+
+    monkeypatch.setattr(benchmark_run, "usage_delta", unpriced)
+    report, status = drive(tasks=["fix-chunk-bug", "roman-numerals"])
+    assert status == 2 and len(report["tasks"]) == 1
+    assert "the cost could not be read" in report["stopped"]
+
+
+def test_bm_24d_a_price_that_cannot_be_read_is_a_refusal_with_status_two(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_MODE", "no-usage-price")
+    with mock.patch.object(benchmark_run.Cli, "run", return_value=(1, "boom", False)):
+        with pytest.raises(benchmark_run.Refused) as error:
+            drive(tasks=["fix-chunk-bug"])
+    assert error.value.status == 2
+
+
+@pytest.mark.parametrize("field,value", [("files", ["-x.py"]), ("files", ["-"])])
+def test_bm_24e_file_names_starting_with_a_dash_are_refused(tmp_path, field, value):
+    folder = write_suite(tmp_path / "s", [change_task(**{field: value})])
+    with pytest.raises(benchmark_suite.SuiteError):
+        benchmark_suite.load(folder)
 
 
 def test_bm_25_a_run_that_recorded_no_tokens_has_no_cost_not_zero(fake):

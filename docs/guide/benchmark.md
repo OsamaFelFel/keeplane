@@ -44,12 +44,17 @@ with. It is a rough figure, not a promise.
 
 The **real cost** of a task is what `keeplane usage` shows for the tokens the task
 used. The limit is checked after each task, so the last task can end above it by
-up to one task's cost. The run then stops and the report says so.
+up to one task's cost. The run then stops and the report says so. If a task used
+tokens but its cost can't be read (usage unreadable, a model with no price among
+the models used, or the month rolled over), the run stops with "the cost could not
+be read", exit 2, because the limit can't be kept.
 
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures
 under a **token limit** instead: twice the suite's expected tokens for all its
-tasks, printed first. The run stops when the tokens it used reach that limit.
+tasks, printed first. The run stops when the tokens it used reach that limit, or
+when the tokens can't be read. `--unpriced` on a model that has a price is refused;
+use `--max-usd`. A price that can't be read stops the run before any task (exit 2).
 
 ## What it reports
 
@@ -72,15 +77,17 @@ stopped early or was refused before a task started.
 
 The run stops, saying "the model's tool calls fail", when the first two tasks made
 no successful tool call, or when any task made at least 5 tool calls and at least
-80% of them failed. It also stops at the cost or token limit. The tasks already run
+80% of them failed. If the first two tasks did not reach the model at all (nothing
+was sent), it stops saying so and shows the last message. It also stops at the cost
+or token limit. The tasks already run
 are in the report, which says it stopped and why.
 
 ## Task format 1
 
 A suite is a folder. Keeplane reads only suites in format 1 and refuses another
 format, naming both ("This suite is in format 2, and this Keeplane reads format
-1"). Paths in a suite never leave its folder: no `..`, no absolute paths and no
-links anywhere in it; a suite that breaks this is refused.
+1"). Paths in a suite never leave its folder: no `..`, no absolute paths, no names
+starting with `-` in file lists and no links anywhere in it; a suite that breaks this is refused.
 
 ```text
 my-suite/
@@ -100,7 +107,8 @@ my-suite/
 ```
 
 `id` is a short lower-case name. `expected_tokens` is the input and output tokens
-one task used, measured; it gives the expected cost and the unpriced token limit.
+one task is expected to use (the ready-made suite's 80,000 input and 8,000 output
+are an estimate, not yet measured); it gives the expected cost and the unpriced token limit.
 
 `tasks/<id>/task.json` has `id` (the folder's name), `title`, `prompt` (the task
 text; text the runtime would expand, `{env:` or `{file:`, is refused),
@@ -144,7 +152,7 @@ packages are trusted code; with none installed nothing changes.
   warning. Every suite is checked against format 1 and one that fails is left out
   with a warning. A suite can't take the name `ready-made`.
 - `keeplane.benchmark_results`: a handler called with the finished run's report (the
-  JSON `--json` writes), in a child process with 10 seconds, after the report is
+  JSON `--json` writes), in a child process with 10 seconds, before the report is
   printed. A failure is a one-line warning, never a failed run.
 
 Both run in a fresh empty folder and without the caller's secret-like environment

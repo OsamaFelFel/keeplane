@@ -36,7 +36,7 @@ class SuiteError(ValueError):
 def safe_relative(text):
     """A path inside a folder: relative, no `..`, no empty parts, no backslash."""
     if (not isinstance(text, str) or not 0 < len(text) <= 200 or "\0" in text
-            or "\\" in text or text.startswith("/")):
+            or "\\" in text or text.startswith(("/", "-"))):
         return False
     return all(part not in ("", ".", "..") for part in text.split("/"))
 

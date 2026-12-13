@@ -31,6 +31,7 @@ UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
 # purpose, after checking that it ignores the session cookie.
 BEARER_ONLY = {
     "/api/runtime/usage",
+    "/api/runtime/model-price",
     "/api/runtime/web/open",
     "/api/runtime/web/status",
     "/api/runtime/web/turn",
