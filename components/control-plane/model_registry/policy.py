@@ -3,6 +3,7 @@
 This is an internal policy query, not authentication or a gateway dispatch gate.
 """
 
+from common import access_layers
 from common.storage import storage_service
 from data_classes.models import DataClass, ProjectClass, Settings
 from django.db import connection, transaction
@@ -115,6 +116,25 @@ class DjangoModelPolicy:
             return self._decide(project_id, None, None, None)[0]
 
     def _decide(self, project_id, personal_data, model_ids, resources):
+        """The policy decision, narrowed by any installed access layer.
+
+        The layers run after the locked decision, never inside its transaction. They
+        can only remove models, so a model one leaves out is not eligible
+        ("not allowed by an installed policy"); with none installed nothing changes.
+        """
+        eligible, held_class = self._decide_locked(
+            project_id, personal_data, model_ids, resources
+        )
+        if eligible and access_layers.installed():
+            allowed, _ = access_layers.restrict(
+                {"project_id": project_id, "user_id": None},
+                "models",
+                sorted(eligible),
+            )
+            eligible = frozenset(allowed)
+        return eligible, held_class
+
+    def _decide_locked(self, project_id, personal_data, model_ids, resources):
         """The locked policy decision; ``model_ids`` None means without the gateway."""
         with transaction.atomic():
             if connection.vendor == "postgresql":

@@ -185,3 +185,39 @@ def test_storage_failure_produces_no_eligibility_decision(policy, monkeypatch):
     monkeypatch.setattr(Settings.objects, "select_for_update", fail)
     with pytest.raises(StorageUnavailable):
         service.eligible_model_ids("project-a")
+
+
+def test_an_installed_access_layer_removes_a_model_from_eligibility(policy, monkeypatch):
+    from common import access_layers
+
+    service, _, _ = policy
+    asked = []
+
+    class Point:
+        name = "layer"
+
+        def load(self):
+            def restrict(context, kind, offered):
+                asked.append((context, kind, list(offered)))
+                return [name for name in offered if name != "private-model"]
+
+            return restrict
+
+    access_layers.reset()
+    monkeypatch.setattr(access_layers, "entry_points", lambda: [Point()])
+    try:
+        assert service.eligible_model_ids("unclassified") == {"public-model"}
+        assert service.eligibility("unclassified")[0] == {"public-model"}
+        assert asked[0] == (
+            {"project_id": "unclassified", "user_id": None},
+            "models",
+            ["private-model", "public-model"],
+        )
+        monkeypatch.setattr(access_layers, "entry_points", lambda: [])
+        access_layers.reset()
+        assert service.eligible_model_ids("unclassified") == {
+            "public-model",
+            "private-model",
+        }
+    finally:
+        access_layers.reset()
