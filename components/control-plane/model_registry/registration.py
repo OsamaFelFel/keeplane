@@ -529,7 +529,9 @@ class ModelManagement:
                 503,
                 {
                     "error": "The gateway didn't register it. "
-                    + ("Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY)
+                    + (
+                        "Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY
+                    )
                 },
             )
         revision, reason = self.confirm_cloud_model(
@@ -586,7 +588,7 @@ class ModelManagement:
         previous = self.catalog.get(model_id)
         if (
             previous
-            and previous.get("connection_id")
+            and getattr(self.catalog, "connection_of", lambda _: None)(model_id)
             and (choice != previous["key_choice"] or body.get("replace_shared_key"))
         ):
             # Its key belongs to the connection, shared by every model on it.
@@ -934,7 +936,9 @@ class ModelManagement:
                 if self.undo_new_model(name, resource["params"]):
                     return self.reply(
                         503,
-                        {"error": "The gateway didn't register it. Nothing was saved."},
+                        {
+                            "error": "The gateway didn't register it. Nothing was saved."
+                        },
                     )
                 if status >= 500:
                     return self.reply(
@@ -957,7 +961,9 @@ class ModelManagement:
                     # Spec 004 ST10 and D170: say "Nothing was saved." only
                     # when the gateway entry this request wrote is gone.
                     "error": "The model didn't answer through the gateway. "
-                    + ("Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY)
+                    + (
+                        "Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY
+                    )
                 },
             )
         readback = self.every_copy_reads(name, model_revision)

@@ -102,8 +102,8 @@ def list_models(get_models, get_resources, catalog, file_config, runner_urls):
                     else False,
                 }
             )
-            if approval and approval.get("connection_id") and labels is not None:
-                connection = labels.get(str(approval["connection_id"]))
+            if approval and labels is not None:
+                connection = labels.get(catalog.connection_of(model_id))
                 if connection:
                     details.update(
                         provider=connection["name"],

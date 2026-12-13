@@ -44,8 +44,9 @@ file is deleted; on a failure the earlier definitions are put back. Removing a
 model leaves the connection's key, and removing a connection needs no model on
 it.
 
-Cost uses the model's own rates first, then the shipped list by provider kind and
-`provider_model`, then "no list price". `openai_compatible` is a provider with no
+Cost uses the model's own rates first, then the shipped list matched on the
+provider kind and `provider_model` exactly (the provider's name, which may hold
+`/` and `:`; never the Keeplane id), then "no list price". `openai_compatible` is a provider with no
 cache discount, so trimming is on for it.
 
 ## Removal

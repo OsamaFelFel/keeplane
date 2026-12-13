@@ -39,6 +39,9 @@ class CheckGateway(Gateway):
         self.keys_dir = Path(keys_dir)
         self.refuse = set()
 
+    def models(self):
+        return self.request("/v1/models")
+
     def delete_model(self, model_id):
         del self.records[model_id]
         return 200, {}
@@ -375,7 +378,9 @@ def test_pc_17_connection_changes_are_audited_without_a_key(setup):
 
     AuditOption.objects.update_or_create(pk="settings", defaults={"enabled": True})
     _, connection = add_connection(setup, key=KEY)
-    setup.connections.change(connection["id"], {"key": NEW_KEY})
+    setup.connections.change(
+        connection["id"], {"key": NEW_KEY, "test_model": "a/b"}
+    )
     setup.connections.remove(connection["id"])
     texts = list(AuditRecord.objects.values_list("description", flat=True))
     assert any(t.startswith("Added connection OpenRouter") for t in texts)
@@ -501,3 +506,159 @@ def test_pc_21_the_database_refuses_an_incomplete_connection_model(setup):
             ModelApproval.objects.create(model_id=f"bad{index}", **{**base, **extra})
     with pytest.raises(IntegrityError), transaction.atomic():
         ProviderConnection.objects.create(name="D", kind="nope", base_url=ADDRESS)
+
+
+def test_pc_22_a_key_is_not_added_to_or_removed_from_a_connection_that_has_models(setup):
+    _, keyless = add_connection(setup, base_url="http://qwen:8080/v1")
+    add_model(setup, keyless["id"], "own", "q")
+    before = copy.deepcopy(setup.gateway.records)
+    status, body = setup.connections.change(
+        keyless["id"], {"base_url": "https://own.test/v1", "key": KEY}
+    )
+    assert status == 409 and key_files(setup) == []
+    assert setup.gateway.records == before
+    assert ProviderConnection.objects.get().key_name == ""
+    _, keyed = add_connection(setup, name="Keyed", key=KEY)
+    add_model(setup, keyed["id"], "far", "a/b")
+    for empty in ({"key": ""}, {"key": None}):
+        assert setup.connections.change(keyed["id"], empty)[0] == 400
+    assert ProviderConnection.objects.get(name="Keyed").key_name
+
+
+def test_pc_23_a_keyless_connection_with_no_models_may_take_a_key_after_a_test(setup):
+    _, connection = add_connection(setup, base_url="http://qwen:8080/v1")
+    status, body = setup.connections.change(
+        connection["id"], {"base_url": ADDRESS, "key": KEY}
+    )
+    assert status == 400 and "test_model" in body["error"] and key_files(setup) == []
+    status, body = setup.connections.change(
+        connection["id"], {"base_url": ADDRESS, "key": KEY, "test_model": "a/b"}
+    )
+    assert status == 200 and body["has_key"] and len(key_files(setup)) == 1
+    assert not [n for n in setup.gateway.records if n.startswith("keeplane-keycheck-")]
+
+
+def test_pc_24_the_key_of_a_connection_with_no_models_is_tested_before_it_is_kept(setup):
+    _, connection = add_connection(setup, key=KEY)
+    (old,) = key_files(setup)
+    original_save = connections_module.save_provider_key
+
+    def refusing(directory, value):
+        path = original_save(directory, value)
+        setup.gateway.refuse.add(Path(path).name)
+        return path
+
+    connections_module.save_provider_key = refusing
+    try:
+        status, _ = setup.connections.change(
+            connection["id"], {"key": NEW_KEY, "test_model": "a/b"}
+        )
+    finally:
+        connections_module.save_provider_key = original_save
+    assert status == 503 and key_files(setup) == [old]
+    assert setup.connections.change(connection["id"], {"key": NEW_KEY})[0] == 400
+
+
+def test_pc_25_a_connection_models_provider_kind_is_its_connections(setup):
+    from model_registry.runtime_views import provider_kind
+
+    for kind, expected in (
+        ("openai_compatible", "openai_compatible"),
+        ("openai", "openai"),
+        ("anthropic", "anthropic"),
+    ):
+        _, connection = add_connection(setup, name=kind, kind=kind, key=KEY)
+        add_model(setup, connection["id"], "m-" + kind.replace("_", "-"), "a/b")
+        value = setup.gateway.records["m-" + kind.replace("_", "-")]["value"]
+        assert provider_kind(value) == expected
+
+
+@pytest.fixture
+def http(setup, monkeypatch):
+    from django.test import Client
+    from model_registry import use_cases, views
+
+    stores = setup.stores
+    monkeypatch.setattr("common.api.IDENTITY", stores.identity)
+    monkeypatch.setattr(use_cases, "CATALOG", stores.catalog)
+    monkeypatch.setattr(use_cases, "DATA_CLASSES", stores.classes)
+    monkeypatch.setattr(use_cases, "MODEL_GATEWAY", setup.gateway)
+    monkeypatch.setattr(use_cases, "RUNNER_URLS", {"http://qwen:8080"})
+    monkeypatch.setattr(views, "CATALOG", stores.catalog)
+    monkeypatch.setattr(views, "MODEL_GATEWAY", setup.gateway)
+    monkeypatch.setenv("PROVIDER_KEY_DIR", str(setup.keys))
+    admin = Client(HTTP_HOST="127.0.0.1")
+    admin.cookies["keeplane_session"] = stores.identity.login(
+        "first-admin", "first-test-password-123"
+    )
+    stores.identity.create_user(
+        {"username": "dev-one", "role": "developer", "password": "dev-one-password-1"}
+    )
+    developer = Client(HTTP_HOST="127.0.0.1")
+    developer.cookies["keeplane_session"] = stores.identity.login(
+        "dev-one", "dev-one-password-1"
+    )
+    return SimpleNamespace(admin=admin, developer=developer, anonymous=Client(HTTP_HOST="127.0.0.1"))
+
+
+ACTION = {"HTTP_X_KEEPLANE_ACTION": "1", "content_type": "application/json"}
+
+
+def test_pc_26_the_routes_are_for_admins_and_changes_need_the_admin_ui(http, setup):
+    for client, status in ((http.anonymous, 401), (http.developer, 403)):
+        assert client.get("/api/connections").status_code == status
+        assert (
+            client.post("/api/connections", json.dumps({}), **ACTION).status_code
+            == status
+        )
+        assert client.get(f"/api/connections/{uuid.uuid4()}").status_code == status
+        assert client.delete(f"/api/connections/{uuid.uuid4()}", **ACTION).status_code == status
+    body = json.dumps({"name": "OpenRouter", "kind": "openai", "base_url": ADDRESS, "key": KEY})
+    # No action header, or a foreign origin: refused before anything is saved.
+    assert http.admin.post("/api/connections", body, content_type="application/json").status_code == 403
+    assert (
+        http.admin.post("/api/connections", body, HTTP_ORIGIN="https://evil.test", **ACTION).status_code
+        == 403
+    )
+    assert key_files(setup) == [] and not ProviderConnection.objects.exists()
+    created = http.admin.post("/api/connections", body, **ACTION)
+    assert created.status_code == 201 and KEY not in created.content.decode()
+    identifier = created.json()["id"]
+    assert http.admin.get(f"/api/connections/{identifier}").json()["has_key"] is True
+    # PATCH and DELETE need the action header too.
+    patch = json.dumps({"key": NEW_KEY, "test_model": "a/b"})
+    assert http.admin.patch(f"/api/connections/{identifier}", patch, content_type="application/json").status_code == 403
+    assert http.admin.delete(f"/api/connections/{identifier}", "{}", content_type="application/json").status_code == 403
+    assert ProviderConnection.objects.count() == 1 and len(key_files(setup)) == 1
+    assert http.admin.patch(f"/api/connections/{identifier}", patch, **ACTION).status_code == 200
+    assert http.admin.delete(f"/api/connections/{identifier}", "{}", **ACTION).status_code == 200
+    assert key_files(setup) == []
+
+
+def test_pc_27_a_model_with_slash_and_colon_in_its_provider_name_uses_the_slug_in_urls(http, setup):
+    created = http.admin.post(
+        "/api/connections",
+        json.dumps({"name": "OR", "kind": "openai_compatible", "base_url": ADDRESS, "key": KEY}),
+        **ACTION,
+    ).json()
+    added = http.admin.post(
+        "/api/models",
+        json.dumps({"name": "ergo", "connection": created["id"], "model": "amazon/ergo-1.0:free"}),
+        **ACTION,
+    )
+    assert added.status_code == 200, added.content
+    listed = http.admin.get("/api/models").json()["models"]
+    entry = next(item for item in listed if item["id"] == "ergo")
+    assert entry["upstream_model"] == "amazon/ergo-1.0:free"
+    assert entry["connection"]["name"] == "OR" and entry["approved"]
+    # Setup and removal routes carry the slug id only.
+    assert http.admin.post(
+        "/api/models/ergo/setup", json.dumps({"key_choice": "shared"}), **ACTION
+    ).status_code == 200
+    assert http.admin.post(
+        "/api/models",
+        json.dumps({"name": "amazon/ergo", "connection": created["id"], "model": "x"}),
+        **ACTION,
+    ).status_code == 400
+    assert http.admin.delete("/api/models/ergo/setup", "{}", **ACTION).status_code == 200
+    assert len(key_files(setup)) == 1

@@ -56,9 +56,7 @@ def models(request):
         if status == 200:
             set_up = set_up_ids(listing)
             listing["levels"] = complexity_levels(CATALOG, set_up)
-            listing["persona_rules"] = persona_rule_rows(
-                CATALOG.persona_rules(), set_up
-            )
+            listing["persona_rules"] = persona_rule_rows(CATALOG.persona_rules(), set_up)
             listing["personas"] = persona_choices()
             # Spec 004 D110: Edit offers No key for an own-key model only here.
             listing["customer_run_gateway"] = (
@@ -242,7 +240,7 @@ def connection(request, connection_id):
         except StorageUnavailable:
             return failure(503, "Keeplane settings storage is unavailable")
         return Response(body, status=status)
-    denied = action_error(request) if request.method == "PATCH" else None
+    denied = action_error(request)
     if denied:
         return denied
     if request.method == "DELETE":

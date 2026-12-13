@@ -270,23 +270,6 @@ class DjangoConnections:
             connection_id=connection_id, provider_model=provider_model
         ).exists()
 
-    def labels(self):
-        """Each connection's name and kind by id, for listings."""
-        return {
-            str(pk): {"id": str(pk), "name": name, "kind": kind}
-            for pk, name, kind in ProviderConnection.objects.values_list(
-                "pk", "name", "kind"
-            )
-        }
-
-    def kind_of_model(self, model_id):
-        """The connection kind of a model, or None when it has no connection."""
-        return (
-            ModelApproval.objects.filter(pk=model_id, connection__isnull=False)
-            .values_list("connection__kind", flat=True)
-            .first()
-        )
-
     def create(self, name, kind, base_url, key_name, fingerprint, actor):
         with settings_change():
             if ProviderConnection.objects.filter(name__iexact=name).exists():
@@ -487,7 +470,7 @@ class ConnectionManagement:
             raise ConnectionRefused(404, "Connection not found")
         if (
             not body
-            or set(body) - {"base_url", "key"}
+            or set(body) - {"base_url", "key", "test_model"}
             or any(value is None or value == "" for value in body.values())
         ):
             raise ConnectionRefused(400, "Send a new address or a replacement key")
@@ -495,6 +478,26 @@ class ConnectionManagement:
         if replacement is not None:
             self.refuse_key_on_customer_gateway()
             replacement = key_text(replacement)
+        has_models = bool(self.store.models_of(connection["id"]))
+        if replacement is not None and not connection["key_name"] and has_models:
+            # The models were approved without a key; a key added now would be
+            # sent to the address with an approval that says it is not.
+            raise ConnectionRefused(
+                409,
+                "Models already use this connection without a key. Remove them "
+                "before adding a key.",
+            )
+        test_model = body.get("test_model")
+        if test_model is not None and (has_models or replacement is None):
+            raise ConnectionRefused(
+                400, "A test model is for a new key on a connection with no models"
+            )
+        if replacement is not None and not has_models and not plain_text(test_model, 256):
+            raise ConnectionRefused(
+                400,
+                "No model uses this connection yet. Give test_model, a provider "
+                "model name to test the key on.",
+            )
         keyed = bool(connection["key_name"]) or replacement is not None
         address = check_address(
             body.get("base_url", connection["base_url"]), keyed, mgmt.runner_urls
@@ -547,11 +550,17 @@ class ConnectionManagement:
                 value["auth"] = {"key": {"value": {"file": file_after}}}
             updated.append(value)
 
-        if models:
+        if models or replacement is not None:
             # A unique model on the connection proves the new address and key
             # before any model in service is touched.
             check_name = "keeplane-keycheck-" + uuid.uuid4().hex
-            check = json.loads(json.dumps(updated[0]))
+            check = (
+                json.loads(json.dumps(updated[0]))
+                if models
+                else gateway_resource(
+                    dict(connection, base_url=address), check_name, test_model, file_after
+                )
+            )
             check["id"] = check["name"] = check_name
             check_status, _ = mgmt.gateway.request(
                 "/api/config/resources/llm.model",

@@ -83,7 +83,6 @@ class DjangoModelCatalog:
                 "approved_classes",
                 "gateway_fingerprint",
                 "owned_by_keeplane",
-                "connection_id",
             )
             .first()
         )
@@ -183,9 +182,6 @@ class DjangoModelCatalog:
                 raise ValueError("Choose valid data classes")
             ordered = [name for name in known if name in classes]
             previous = self.get(model_id)
-            if previous:
-                # Not part of what an admin changes, so not part of a no-op test.
-                previous.pop("connection_id")
             values = {
                 "key_choice": key_choice,
                 "approved_classes": ordered,
@@ -237,6 +233,15 @@ class DjangoModelCatalog:
             "approved_classes": ordered,
             "owned_by_keeplane": bool(owned_by_keeplane),
         }
+
+    def connection_of(self, model_id):
+        """The id of the connection a model was added on, or None."""
+        found = (
+            ModelApproval.objects.filter(pk=model_id)
+            .values_list("connection_id", flat=True)
+            .first()
+        )
+        return str(found) if found else None
 
     def connection_labels(self):
         """Each connection's id, name and kind by id, for the model listing."""

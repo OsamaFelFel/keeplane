@@ -146,7 +146,7 @@ class ModelApproval(models.Model):
                     | (
                         models.Q(
                             origin="cloud",
-                            provider__in=CloudProvider.values,
+                            provider__in=["openai", "anthropic"],
                             connection__isnull=True,
                             origin_recorded_at__isnull=False,
                         )

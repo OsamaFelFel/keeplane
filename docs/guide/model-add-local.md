@@ -106,7 +106,9 @@ name is added once per connection.
 **Price per model.** Add `rates` to a model on a connection: `input` and `output`
 (US dollars per million tokens), optionally `cache_read` and `cache_write`, with
 the `date` you copied them and their `source`. A model's own rates are used
-first, then the shipped list, then "no list price". Two models on one
+first, then the shipped list, then "no list price". The list is matched on the
+connection's kind and the provider model name exactly as you entered it
+(including any `/` or `:`), not on the Keeplane model id. Two models on one
 connection are priced each by its own rates.
 
 **Changing a connection.** Send `base_url` and/or `key` to `PATCH
@@ -115,6 +117,10 @@ api/connections/<id>`.
 - Changing the address of a connection that has a key needs the key entered again
   in the same request, so a key never follows a changed address to a new host. The
   new address gets the same checks as a new connection.
+- A key cannot be added to a connection with no key while models use it (they
+  were approved without one), and a key cannot be removed from a connection.
+  On a connection with no models, give `test_model` (a provider model name) with
+  a new key so it is tested the same way.
 - Replacing a key writes the new file, tests it on a temporary
   `keeplane-keycheck-*` model on the connection, checks that every gateway copy
   reads it, points every model on the connection at it in one request, then

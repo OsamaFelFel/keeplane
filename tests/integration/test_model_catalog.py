@@ -28,7 +28,6 @@ def test_personal_choice_is_stored_without_any_provider_key(domain_services):
     assert catalog.get("personal-model") == {
         "key_choice": "personal", "approved_classes": [],
         "gateway_fingerprint": "definition-one", "owned_by_keeplane": False,
-        "connection_id": None,
     }
     with pytest.raises(ValueError, match="supported provider key"):
         catalog.approve("invalid-model", [], "definition-one", key_choice="invalid")

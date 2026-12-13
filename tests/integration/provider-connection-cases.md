@@ -26,3 +26,9 @@ ADR 035 section 2 and 3, task 017-03. Tests are in
 | PC-19 Keyless price | A keyless model with rates is priced; without, local. |
 | PC-20 Rates | Dated, sourced, input and output together, four decimals, no braces. |
 | PC-21 Constraint | The database refuses a connection model that is cloud without a shared key, local with one, or incomplete. |
+| PC-22 Key with models | A key is not added to a keyless connection that has models (409), and cannot be removed from a keyed one. |
+| PC-23 Key on an empty connection | Needs `test_model`; the key is tested on a temporary model before it is kept. |
+| PC-24 Failed test on an empty connection | Old key stays; no test model means no key change. |
+| PC-25 Provider kind | A connection model reports its connection kind to the prompt-caching route. |
+| PC-26 HTTP access | Admin only; changes need the action header and a trusted origin, DELETE included. |
+| PC-27 Slug and provider name | A provider name with `/` and `:` is shown; routes carry the slug id. |
