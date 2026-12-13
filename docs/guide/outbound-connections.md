@@ -50,7 +50,7 @@ flowchart LR
 | App | The managed gateway Service and each copy on TCP 4000 | Every model call, model change and copy read-back; `/health` and the admin status page | Allowed by the app egress policy in managed mode |
 | App | A customer-run gateway (`gateway.url` and every `gateway.copyUrls`) | The same calls, in existing mode | `egress.suppliedGateway` |
 | App | The provider address of a Personal model an admin set up | When an admin sets the model up (a probe without any key) and when a developer saves or rechecks their own key for it | `egress.modelEndpoints` |
-| App | Approved web destinations, from the server: a page a developer's coding turn asked to open on a host an admin approved | Only when an admin adds a destination in [web access](web-access.md); the list is empty, and nothing is contacted, on a new installation. Each request goes to one checked address, on port 443 only | `egress.modelEndpoints` (or your own rule) for each approved host |
+| App | Approved web destinations, from the server: a page a developer's coding turn asked to open on a host an admin approved | Only when an admin adds a destination in [web access](web-access.md); the list is empty, and nothing is contacted, on a new installation. Each request goes to one checked address, on port 443 only | Not in the chart: add a rule of your own for each approved host (TCP 443) |
 | App | A runner listed in `app.runnerUrls` | Only when an admin lists a runner's models or adds a runner model | `egress.runners` |
 | Migration Job | PostgreSQL | Before install and upgrade | `egress.postgres` |
 | Preflight Job (existing mode) | The customer-run gateway | Before install and upgrade | `egress.suppliedGateway` |
@@ -60,10 +60,12 @@ flowchart LR
 
 Which Pod makes the web requests: the app Pod, as each copy of the app answers
 the request it receives. A network policy that closes the app's egress must allow
-port 443 to each host of the approved web destinations; the chart has no separate setting for
-them, so list them in `egress.modelEndpoints` (the same list the app already
-uses for provider addresses) or add your own policy. Approved addresses are
-checked again by the app before each request, whatever the network allows.
+TCP 443 to the addresses of the approved web destinations. The chart's egress
+settings take addresses (CIDRs) or selectors, not host names, and has no separate
+setting for these, so add your own NetworkPolicy for the app Pods (the chart's
+`egress.modelEndpoints` also feeds the gateway's policy, so it is not the place for
+them). The app checks each request again before it is made, whatever the network
+allows.
 
 The managed gateway copies themselves connect to the registered model
 providers and runners (`egress.modelEndpoints`), the gateway database in

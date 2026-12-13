@@ -901,6 +901,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             # Trimming still gives old output back by recall; read, search and
             # question answers are not kept by the tool server.
             tools = dict(tools, no_cache=True)
+        # The routes of an installed result store stay closed unless one is in use.
+        store_routes = (tools is not None and not tools.get("no_cache")
+                        and store_installed())
         try:
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
@@ -913,10 +916,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 **({} if base is None else {"knowledge": base, "index": index_path}),
                 **({} if tools is None else {"trimming": trimming, "tools": tools}),
                 **({} if web_turn is None else {"web_turn": web_turn}),
-                **({"server": credential.issuer}
-                   if web_turn is not None
-                   or (tools is not None and not tools.get("no_cache") and store_installed())
-                   else {}),
+                **({"server": credential.issuer, "ext_routes": store_routes}
+                   if web_turn is not None or store_routes else {}),
             )
         except (FileNotFoundError, PermissionError):
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None

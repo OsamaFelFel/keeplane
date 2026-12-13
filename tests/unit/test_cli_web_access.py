@@ -387,6 +387,10 @@ def test_wa_54_a_turn_with_a_web_turn_starts_the_tool_server_and_the_relay_route
         with urllib.request.urlopen(request, timeout=5) as done:
             seen.append(done.status)
         seen.append(argv)
+        with pytest.raises(HTTPError) as closed:
+            urllib.request.urlopen(urllib.request.Request(
+                store + "/api/ext/x", headers={"Authorization": "Bearer " + token}), timeout=5)
+        seen.append(closed.value.code)
         return opencode_adapter.subprocess.CompletedProcess(command, 0, "done\n", "")
 
     monkeypatch.setattr(opencode_adapter, "coding_turn", turn)
@@ -406,6 +410,8 @@ def test_wa_54_a_turn_with_a_web_turn_starts_the_tool_server_and_the_relay_route
     # The relay reached the signed-in server's web route with the turn's ID and the sign-in.
     reached = [c for c in connected.calls if c[1] == "/api/runtime/web/status"]
     assert seen[1] == 200 and len(reached) == 1
+    # No result store is installed: the routes of installed server apps stay closed.
+    assert seen[3] == 404 and not [c for c in connected.calls if "/api/ext/" in c[1]]
     assert reached[0][2]["Authorization"] == "Bearer " + connected.access
     assert reached[0][2]["X-Keeplane-Turn"] == TURN
 

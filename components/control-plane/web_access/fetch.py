@@ -211,6 +211,8 @@ def read_body(response, started, call):
             raise Refused("timeout", "The page did not arrive within 10 seconds.")
         chunk = response.read(min(CHUNK, MAX_BODY + 1 - len(data)))
         if not chunk:
+            if call.expired or time.monotonic() - started >= TIMEOUT:
+                raise Refused("timeout", "The page did not arrive within 10 seconds.")
             return bytes(data)
         data += chunk
         if len(data) > MAX_BODY:

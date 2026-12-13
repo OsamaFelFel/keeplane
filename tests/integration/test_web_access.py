@@ -133,6 +133,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         elif self.path.startswith("/long"):
             kind, body = "text/plain", b"y" * 50000
+        elif self.path.startswith("/drip"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                for _ in range(40):
+                    self.wfile.write(b"z")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+            self.close_connection = True
+            return
         elif self.path.startswith("/slow"):
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
@@ -418,6 +432,12 @@ def test_wa_20_a_slow_page_is_cut_off_at_the_time_limit(web, monkeypatch):
     assert time.monotonic() - started < 4
     assert answer["allowed"] is False and answer["reason"] == "timeout"
     assert last_row().reason == "timeout"
+
+
+def test_wa_20_a_cut_off_page_with_no_length_is_not_returned_as_a_page(web, monkeypatch):
+    monkeypatch.setattr(fetch, "TIMEOUT", 1)
+    answer = opened(web, f"https://{HOST}/drip")
+    assert answer["allowed"] is False and answer["reason"] == "timeout"
 
 
 def test_wa_21_a_status_that_is_not_success_gives_no_content(web):
