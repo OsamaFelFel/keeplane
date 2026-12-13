@@ -119,7 +119,7 @@ export function ConnectionsSection({ connections, disabled, onChanged, onNotice 
               </select></div>
           </>}
           {(dialog?.kind === 'add' || dialog?.kind === 'address') && <div><Label htmlFor="connection-address" className="keeplane-field-label">Address</Label>
-            <Input id="connection-address" type="url" required value={address} disabled={busy} placeholder="https://models.example.com/v1" onChange={event => setAddress(event.target.value)} />
+            <Input id="connection-address" type="url" required value={address} disabled={busy} placeholder="Starts with https://" onChange={event => setAddress(event.target.value)} />
             <p className="mt-1 text-[14px] leading-5 text-muted-foreground">A connection with a key must use an https:// address, so the key is only sent over a protected connection.</p></div>}
           {dialog?.kind === 'address' && current?.has_key && <p className="text-[14px] leading-5 text-muted-foreground">This connection has a key. To change its address, enter the key again below: a key never follows a changed address to a new host.</p>}
           {(dialog?.kind === 'key' || dialog?.kind === 'add' || (dialog?.kind === 'address' && current?.has_key)) && <div>
