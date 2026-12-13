@@ -133,7 +133,8 @@ def main(argv):
             print("There is no pair of that name.", file=sys.stderr)
             return 1
         executor, advisor = pair_models()
-        answer = {"executor": executor, "advisor": advisor}
+        answer = {"executor": executor, "advisor": advisor, "name": "duo",
+                  "note": os.environ.get("FAKE_KEEPLANE_NOTE")}
         for role, model in (("executor", executor), ("advisor", advisor)):
             answer[role + "_price"] = {"model": model, "price": price_of(model),
                                        "provider_model": "provider/" + model}

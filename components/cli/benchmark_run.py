@@ -288,7 +288,8 @@ class Cli:
         try:
             data = json.loads(out.strip().splitlines()[-1])
             found = {"executor": data["executor"], "advisor": data["advisor"],
-                     "prices": {}, "names": {}}
+                     "prices": {}, "names": {},
+                     "note": data["note"] if isinstance(data.get("note"), str) else None}
             for role in ("executor", "advisor"):
                 answer = data[role + "_price"]
                 price = answer["price"]
@@ -638,7 +639,8 @@ def run(options):
             options.roles = {pair["executor"]: "executor", pair["advisor"]: "advisor"}
         report = benchmark_report.start(suite, options, len(tasks))
         if pair is not None:
-            report.update(executor_model=pair["executor"], advisor_model=pair["advisor"])
+            report.update(executor_model=pair["executor"], advisor_model=pair["advisor"],
+                          note=pair["note"])
         figures = plan(options, suite, tasks, cli, neutral, pair)
         report.update(provider_model=figures["provider_model"],
                       limit_usd=_text(figures["limit_usd"]),

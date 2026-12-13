@@ -742,3 +742,10 @@ def test_bm_55_an_unpriced_model_in_the_pair_is_refused_unless_unpriced(fake, mo
 def test_bm_56_neither_model_nor_pair_is_refused(fake):
     with pytest.raises(benchmark_run.Refused, match="--model, or a pair with --pair"):
         drive(model=None)
+
+
+def test_bm_57_the_server_s_note_about_another_pair_is_in_the_report(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_NOTE", "Used duo because the other pair is not on the list.")
+    report, _ = pair_run(tasks=["fix-chunk-bug"])
+    assert report["note"].startswith("Used duo")
+    assert "- Note: Used duo because" in benchmark_report.markdown(report)

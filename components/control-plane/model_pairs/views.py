@@ -97,6 +97,7 @@ def pairs(request):
     )
     if denied:
         return denied
+
     def add():
         try:
             with settings_change():
@@ -165,6 +166,7 @@ def pair_detail(request, name):
     denied = checked(executor, advisor, changed, user)
     if denied:
         return denied
+
     def change():
         with settings_change():
             current = ModelPair.objects.filter(name=name).first()

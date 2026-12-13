@@ -96,7 +96,7 @@ the turn report says so:
 ```
 Pair cheap-with-strong:
   executor cheap-model: 41,200 tokens in, 2,310 out in 17 requests
-  advisor  strong-model: 5,310 tokens in, 640 out in 3 requests
+  advisor  strong-model: 5,310 tokens in, 640 out in 4 requests
 Advice was asked 4 of 4 times, the plan included.
 The advice limit was reached, so the executor carried on alone.
 `keeplane usage` shows each model's tokens and cost apart.

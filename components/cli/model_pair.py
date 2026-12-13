@@ -172,9 +172,11 @@ def exit_status(text):
 def failed(tool, result):
     """Whether a tool result says its call failed (the one place that reads it).
 
-    The error-flag branches serve requests in the Anthropic format; the
-    openai-compatible path sends ``{"role": "tool", "content": <string>}``, where the
-    runtime writes a failed shell call as ``Exited with code N``.
+    The relay reads chat-completions requests, where a result arrives as
+    ``{"role": "tool", "content": <string>}`` and a failed shell call reads
+    ``Exited with code N``; that exit-status rule is the one that applies to them. The
+    error-flag and error-part branches read the structured results of other message
+    formats (Anthropic-style ``is_error``) and do not fire on chat-completions input.
 
     Failed: the result carries an error flag (``is_error``, ``isError``, ``error``,
     ``status: "error"`` or an error part), or its text starts with ``Error:``, or, for

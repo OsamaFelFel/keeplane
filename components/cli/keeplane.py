@@ -250,7 +250,8 @@ def benchmark_pair(args):
         register(credential.issuer, project_id, name, credential.access_token)
         chosen = model_pair.start(credential.issuer, project_id, args.name,
                                   credential.access_token)
-        answer = {"executor": chosen.executor, "advisor": chosen.advisor}
+        answer = {"executor": chosen.executor, "advisor": chosen.advisor,
+                  "name": chosen.name, "note": chosen.note}
         for role in ("executor", "advisor"):
             answer[role + "_price"] = model_price(credential.issuer, getattr(chosen, role),
                                                   credential.access_token)

@@ -177,6 +177,8 @@ def markdown(report):
         lines.append("- Pair: %s (executor %s, advisor %s)" % (
             plain(report["pair"]), plain(report["executor_model"]),
             plain(report["advisor_model"])))
+        if report.get("note"):
+            lines.append("- Note: " + plain(report["note"]))
     lines.append("- Suite: %s, version %s, hash %s"
                  % (plain(suite["id"]), plain(suite["version"]), suite["hash"][:12]))
     lines.append("- Keeplane version: %s" % plain(report["keeplane_version"]))
