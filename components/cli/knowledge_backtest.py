@@ -815,27 +815,35 @@ class Prices:
     """Per-million list prices by model name, from the shipped price list.
 
     Each kind of input has its own rate: new input, cache write and cache
-    read. The backtest refuses a model whose row lacks either cache rate
-    (``require_cache_rates``); it never prices a kind at another kind's rate.
+    read. The backtest needs a cache read rate (``require_cache_rates`` refuses
+    a model without one). A row with a cache read rate and no cache write rate
+    prices cache write at the row's input rate: a provider that caches
+    implicitly bills written tokens as ordinary input, so this is exact for it.
+    A kind is never priced at any other kind's rate.
     """
 
     def __init__(self, path=PRICE_LIST):
         try:
             data = json.loads(Path(path).read_text())
             self.date = data.get("date")
-            self.rows = {
-                row["model"]: {
-                    "new": Decimal(row["input_per_million"]),
-                    "write": Decimal(row["cache_write_per_million"])
-                    if row.get("cache_write_per_million") is not None
-                    else None,
-                    "read": Decimal(row["cache_read_per_million"])
+            self.rows = {}
+            for row in data["prices"]:
+                new = Decimal(row["input_per_million"])
+                read = (
+                    Decimal(row["cache_read_per_million"])
                     if row.get("cache_read_per_million") is not None
-                    else None,
+                    else None
+                )
+                if row.get("cache_write_per_million") is not None:
+                    write = Decimal(row["cache_write_per_million"])
+                else:
+                    write = new if read is not None else None
+                self.rows[row["model"]] = {
+                    "new": new,
+                    "write": write,
+                    "read": read,
                     "output": Decimal(row["output_per_million"]),
                 }
-                for row in data["prices"]
-            }
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
             raise BacktestError(
                 "Could not read the price list; pass --price-list."
@@ -852,9 +860,9 @@ class Prices:
         row = self.rows.get(model)
         if row is None:
             raise BacktestError(f"No list price for {model} (no case was started).")
-        if row["write"] is None or row["read"] is None:
+        if row["read"] is None:
             raise BacktestError(
-                f"The price list has no cache write and cache read rates for {model}, "
+                f"The price list has no cache read rate for {model}, "
                 "so its cost by kind can't be worked out (no case was started)."
             )
 
@@ -2120,6 +2128,20 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
                 f"{cost_text(build.get('cost_usd'))}. It is not part of the totals or the pass mark."
             ),
         ]
+    lines += ["", "## Trimmed results by condition", ""]
+    lines += ["| Condition | Cases | Trimmed results |", "| --- | ---: | ---: |"]
+    for condition in CONDITIONS:
+        if by_condition[condition]:
+            lines.append(
+                f"| {condition} | {len(by_condition[condition])} "
+                f"| {number_cell(stat_total(by_condition[condition], 'trimmed_results'))} |"
+            )
+    lines += [
+        "",
+        "A result is trimmed when the relay replaced old tool output with a short note "
+        "(only with trimming on). A run that did not record the count shows "
+        f"{NOT_RECORDED}.",
+    ]
     lines += ["", "## Per case", ""]
     lines += [
         (

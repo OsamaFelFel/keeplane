@@ -24,14 +24,37 @@ name: Knowledge base backtest
 # without the knowledge base (no build, no with job, the whole limit to one job),
 # and compare_run adds a report-only comparison with a kept run's result without the
 # knowledge base, on the cases both runs have. Nothing is reused from compare_run and no paid job is skipped.
+#
+# A model on an OpenAI-style provider (provider openrouter): the model is added on one
+# provider connection to https://openrouter.ai/api/v1 with its own rates read from the
+# provider's public /models list on the day (the key is the LIVE_OPENAI_COMPATIBLE_API_KEY
+# secret, read in each job's first step only). The backtest prices it from those rates,
+# so the provider's list must give a cache read rate, or no case is started; a missing
+# cache write rate is priced at the input rate (exact for a provider that caches
+# implicitly, which bills written tokens as input). The report
+# shows the trimmed results of each condition. The spending limit (max_total_usd, at
+# most 25) is the same one rule for every provider.
 
 on:
   workflow_dispatch:
     inputs:
       model:
-        description: Model to build the overview with and to score
+        description: Keeplane id of the model to build the overview with and to score (for provider openrouter, lowercase letters, numbers, dots and dashes)
         required: false
         default: claude-haiku-4-5
+        type: string
+      provider:
+        description: Where the model runs. anthropic uses the Anthropic key and the shipped price list; openrouter adds it on a provider connection with rates read from the provider's list
+        required: false
+        default: anthropic
+        type: choice
+        options:
+          - anthropic
+          - openrouter
+      provider_model:
+        description: The provider's own model name, for provider openrouter only (for example qwen/qwen3-coder-next); leave empty for anthropic
+        required: false
+        default: ""
         type: string
       max_total_usd:
         description: Spending limit in US dollars for the whole run (at most 25; the build gets 0.50 and the rest is split equally between the with and without jobs, or all goes to the with job when baseline_run reuses a kept run, or all to the without job with conditions without, which has no build; a job stops at once when it can no longer finish inside its share)
@@ -98,6 +121,7 @@ env:
   RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
   RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
   KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+  OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
   TARGET_URL: https://github.com/apache/dolphinscheduler
   TARGET_BRANCH: dev
 
@@ -119,6 +143,8 @@ jobs:
       expected_cost: ${{ steps.plan.outputs.expected_cost }}
       limit: ${{ steps.plan.outputs.limit }}
       named: ${{ steps.plan.outputs.named }}
+      price_list: ${{ steps.plan.outputs.price_list }}
+      connection_models: ${{ steps.plan.outputs.connection_models }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -143,6 +169,8 @@ jobs:
         id: plan
         env:
           REQUESTED_MODEL: ${{ inputs.model }}
+          PROVIDER: ${{ inputs.provider }}
+          PROVIDER_MODEL: ${{ inputs.provider_model }}
           REQUESTED_LIMIT: ${{ inputs.max_total_usd }}
           REQUESTED_CUTOFF: ${{ inputs.cutoff }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
@@ -158,9 +186,24 @@ jobs:
           case "$NAMED_CASES" in
             *[!0-9,\ ]*) echo "::error::cases is PR numbers: digits, spaces and commas only"; exit 1 ;;
           esac
-          case "$REQUESTED_MODEL" in
-            claude*) ;;
-            *) echo "::error::Only Anthropic (claude*) models are supported here"; exit 1 ;;
+          case "$PROVIDER" in
+            anthropic)
+              case "$REQUESTED_MODEL" in
+                claude*) ;;
+                *) echo "::error::With provider anthropic only Anthropic (claude*) models are supported"; exit 1 ;;
+              esac
+              [ -z "$PROVIDER_MODEL" ] || { echo "::error::provider_model is for provider openrouter"; exit 1; }
+              ;;
+            openrouter)
+              case "$REQUESTED_MODEL" in
+                ""|[!a-z0-9]*|*[!a-z0-9.-]*) echo "::error::With provider openrouter the model id is lowercase letters, numbers, dots and dashes, starting with a letter or number"; exit 1 ;;
+              esac
+              [ "${#REQUESTED_MODEL}" -le 63 ] || { echo "::error::The model id is at most 63 characters"; exit 1; }
+              case "$PROVIDER_MODEL" in
+                ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._:/-]*) echo "::error::provider_model is the provider's model name: letters, numbers and . _ : / - only"; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::provider is anthropic or openrouter"; exit 1 ;;
           esac
           case "$REQUESTED_MODEL" in
             ""|-*|*[!A-Za-z0-9._:-]*) echo "::error::Model names start with a letter or number and use only letters, numbers and . _ : -"; exit 1 ;;
@@ -217,8 +260,23 @@ jobs:
           esac
           reuse=""
           if [ -n "$BASELINE_RUN" ]; then reuse="--reuse-baseline"; fi
+          # A model on the OpenRouter connection is priced from its own rates, read
+          # now from the provider's public list (no key is used here) and passed on
+          # to every job as a small price list, so all jobs price it the same way.
+          price_arg=""
+          if [ "$PROVIDER" = openrouter ]; then
+            python3 -m tests.real_tasks.measure plan --models "$REQUESTED_MODEL=openrouter:$PROVIDER_MODEL" \
+              --base-url "$OPENROUTER_BASE_URL" --skip-key-check --out "$RUNNER_TEMP/measure" > /dev/null
+            python3 -m tests.real_tasks.measure price-list --plan "$RUNNER_TEMP/measure/plan.json" \
+              --model "$REQUESTED_MODEL" --out "$RUNNER_TEMP/price-list.json"
+            price_arg="--price-list $RUNNER_TEMP/price-list.json"
+            {
+              echo "price_list=$(jq -c . "$RUNNER_TEMP/price-list.json")"
+              echo "connection_models=$(jq -c . "$RUNNER_TEMP/measure/connection-models.json")"
+            } >> "$GITHUB_OUTPUT"
+          fi
           # shellcheck disable=SC2086
-          python3 components/cli/knowledge_backtest.py --plan $reuse \
+          python3 components/cli/knowledge_backtest.py --plan $reuse $price_arg \
             --condition "$CONDITIONS_INPUT" --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
             --named-cases "$NAMED_CASES" \
             --max-total-usd "$REQUESTED_LIMIT" --model "$REQUESTED_MODEL" > "$RUNNER_TEMP/plan.json"
@@ -344,13 +402,19 @@ jobs:
       matrix:
         condition: ${{ fromJSON(needs.plan.outputs.conditions) }}
     steps:
-      # The only step that sees the secret. It masks it, writes it to a file only
+      # The only step that sees a secret. It masks it, writes it to a file only
       # the runner user can read and passes on the file's path, never the value.
+      # Only the chosen provider's key is written.
       - name: Find the provider key
         id: keys
         env:
           LIVE_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          LIVE_OPENAI_COMPATIBLE_API_KEY: ${{ secrets.LIVE_OPENAI_COMPATIBLE_API_KEY }}
           REQUESTED_MODEL: ${{ inputs.model }}
+          PROVIDER: ${{ inputs.provider }}
+          PROVIDER_MODEL: ${{ inputs.provider_model }}
+          CONNECTION_MODELS: ${{ needs.plan.outputs.connection_models }}
+          PRICE_LIST_JSON: ${{ needs.plan.outputs.price_list }}
           REQUESTED_CUTOFF: ${{ inputs.cutoff }}
           JOB_SHARE: ${{ needs.plan.outputs.job_share }}
           LIMIT: ${{ needs.plan.outputs.limit }}
@@ -360,9 +424,24 @@ jobs:
         run: |
           set -eu
           umask 077
-          case "$REQUESTED_MODEL" in
-            claude*) ;;
-            *) echo "::error::Only Anthropic (claude*) models are supported here"; exit 1 ;;
+          case "$PROVIDER" in
+            anthropic)
+              case "$REQUESTED_MODEL" in
+                claude*) ;;
+                *) echo "::error::With provider anthropic only Anthropic (claude*) models are supported"; exit 1 ;;
+              esac
+              [ -z "$PROVIDER_MODEL" ] || { echo "::error::provider_model is for provider openrouter"; exit 1; }
+              ;;
+            openrouter)
+              case "$REQUESTED_MODEL" in
+                ""|[!a-z0-9]*|*[!a-z0-9.-]*) echo "::error::With provider openrouter the model id is lowercase letters, numbers, dots and dashes, starting with a letter or number"; exit 1 ;;
+              esac
+              [ "${#REQUESTED_MODEL}" -le 63 ] || { echo "::error::The model id is at most 63 characters"; exit 1; }
+              case "$PROVIDER_MODEL" in
+                ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._:/-]*) echo "::error::provider_model is the provider's model name: letters, numbers and . _ : / - only"; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::provider is anthropic or openrouter"; exit 1 ;;
           esac
           case "$REQUESTED_MODEL" in
             ""|-*|*[!A-Za-z0-9._:-]*) echo "::error::Model names start with a letter or number and use only letters, numbers and . _ : -"; exit 1 ;;
@@ -394,14 +473,27 @@ jobs:
             echo
             echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE$(if [ "$RESERVE" != 0.00 ]; then echo " (the build is held to \$$RESERVE)"; fi). The limit is enforced before each case with a 25% margin over the dearest case and after each case by a projection of the cases left; a case cannot be stopped mid-run."
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ -z "$LIVE_ANTHROPIC_API_KEY" ]; then
-            echo "::notice title=Knowledge base backtest skipped::No LIVE_ANTHROPIC_API_KEY secret is set, so no model was called."
+          if [ "$PROVIDER" = openrouter ]; then
+            secret_name=LIVE_OPENAI_COMPATIBLE_API_KEY
+            key_value="$LIVE_OPENAI_COMPATIBLE_API_KEY"
+            key_file="$RUNNER_TEMP/openrouter.key"
+          else
+            secret_name=LIVE_ANTHROPIC_API_KEY
+            key_value="$LIVE_ANTHROPIC_API_KEY"
+            key_file="$RUNNER_TEMP/anthropic.key"
+          fi
+          if [ -z "$key_value" ]; then
+            echo "::notice title=Knowledge base backtest skipped::No $secret_name secret is set, so no model was called."
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "::add-mask::$LIVE_ANTHROPIC_API_KEY"
-          printf '%s' "$LIVE_ANTHROPIC_API_KEY" > "$RUNNER_TEMP/anthropic.key"
-          chmod 600 "$RUNNER_TEMP/anthropic.key"
+          echo "::add-mask::$key_value"
+          printf '%s' "$key_value" > "$key_file"
+          chmod 600 "$key_file"
+          # What the connection and the pricing need; neither holds a secret.
+          printf '%s' "$CONNECTION_MODELS" > "$RUNNER_TEMP/connection-models.json"
+          printf '%s' "$PRICE_LIST_JSON" > "$RUNNER_TEMP/price-list.json"
+          echo "PRICE_LIST_FILE=$RUNNER_TEMP/price-list.json" >> "$GITHUB_ENV"
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "model=$REQUESTED_MODEL" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -410,6 +502,15 @@ jobs:
           persist-credentials: false
           # The kept run's commit must be reachable for the diff check.
           fetch-depth: 0
+      # A model on the connection has a one-row list of its own rates; any other
+      # model is priced from the shipped list.
+      - name: Choose the price list
+        if: steps.keys.outputs.run == 'true'
+        run: |
+          set -eu
+          if [ ! -s "$PRICE_LIST_FILE" ]; then
+            cp components/control-plane/model_registry/prices/list-prices.json "$PRICE_LIST_FILE"
+          fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: steps.keys.outputs.run == 'true'
         with:
@@ -515,16 +616,27 @@ jobs:
         env:
           PYTHONPATH: .:components/control-plane
           MODEL: ${{ steps.keys.outputs.model }}
+          PROVIDER: ${{ inputs.provider }}
         run: |
           set -eu
           # live_setup itself refuses to send a key unless the preview's app
-          # reports an empty fixture address, and records everything it creates in
-          # the state file so the teardown step below can always remove it.
-          .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" \
-            --model "$MODEL" --anthropic-key-file "$RUNNER_TEMP/anthropic.key" \
-            --home "$DEVELOPER_HOME"
+          # reports an empty fixture address (Anthropic) or the address is https
+          # (the connection), and records everything it creates in the state file
+          # so the teardown step below can always remove it. The key is passed as a
+          # file path, never as a value.
+          if [ "$PROVIDER" = openrouter ]; then
+            .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" \
+              --connection-url "$OPENROUTER_BASE_URL" \
+              --connection-key-file "$RUNNER_TEMP/openrouter.key" \
+              --connection-models "$RUNNER_TEMP/connection-models.json" \
+              --home "$DEVELOPER_HOME"
+          else
+            .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" \
+              --model "$MODEL" --anthropic-key-file "$RUNNER_TEMP/anthropic.key" \
+              --home "$DEVELOPER_HOME"
+          fi
           # Nothing below can read the key file.
-          rm -f "$RUNNER_TEMP/anthropic.key"
+          rm -f "$RUNNER_TEMP/anthropic.key" "$RUNNER_TEMP/openrouter.key"
       - name: Download and check the pinned coding runtime
         if: steps.keys.outputs.run == 'true'
         run: |
@@ -637,7 +749,7 @@ jobs:
           python3 components/cli/knowledge_backtest.py \
             --build-usage "$INPUTS/build-usage-before.json" "$INPUTS/build-usage-after.json" \
             --reserve "$RESERVE" \
-            --price-list components/control-plane/model_registry/prices/list-prices.json
+            --price-list "$PRICE_LIST_FILE"
       - name: Run the cases
         if: steps.keys.outputs.run == 'true'
         env:
@@ -664,6 +776,7 @@ jobs:
             -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
             -v "$RESULTS:/root/results" \
             -v "$INPUTS:/root/inputs:ro" \
+            -v "$PRICE_LIST_FILE:/root/price-list.json:ro" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
             -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e TRIMMING -e RESULT_CACHE -e NAMED -e PYTHONDONTWRITEBYTECODE=1 \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
@@ -682,7 +795,7 @@ jobs:
                 --repo /root/target --model "$MODEL" --condition "$CONDITION" \
                 --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" --named-cases "$NAMED" \
                 --max-cost "$JOB_SHARE" --timeout 300 --out /root/results/run \
-                --price-list /root/src/components/control-plane/model_registry/prices/list-prices.json \
+                --price-list /root/price-list.json \
                 --keeplane "python /opt/cli/keeplane.py" \
                 --developer-home "$DEVELOPER_HOME" --sandbox-users
             '
@@ -747,7 +860,7 @@ jobs:
           if-no-files-found: ignore
       # Always runs: removes the model (and with it the billed key) and the
       # developer the setup created, even when the build or the cases failed.
-      - name: Remove the models and the developer
+      - name: Remove the models, the developer and the connection
         if: ${{ always() && steps.keys.outputs.run == 'true' }}
         env:
           PYTHONPATH: .:components/control-plane
@@ -757,7 +870,7 @@ jobs:
           fi
       - name: Remove the key file
         if: always()
-        run: rm -f "$RUNNER_TEMP/anthropic.key"
+        run: rm -f "$RUNNER_TEMP/anthropic.key" "$RUNNER_TEMP/openrouter.key"
       - name: Stop the disposable application
         if: ${{ always() && steps.keys.outputs.run == 'true' }}
         run: |
@@ -787,6 +900,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BACKTEST_RESULT: ${{ needs.backtest.result }}
+          PRICE_LIST_JSON: ${{ needs.plan.outputs.price_list }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
           COMPARE_RUN: ${{ inputs.compare_run }}
         run: |
@@ -858,6 +972,13 @@ jobs:
             extra="$extra --compare-run $COMPARE_RUN --compare-dir $parts/compare --this-key $parts/without/baseline-key.json --compare-commit $kept_commit --harness-repo ."
           fi
           earlier=$(find "$keys" -name baseline-key.json | sort)
+          # The list the cases were priced from: the model's own rates when it ran on
+          # the OpenRouter connection, else the shipped list.
+          price_list=components/control-plane/model_registry/prices/list-prices.json
+          if [ -n "$PRICE_LIST_JSON" ]; then
+            price_list="$RUNNER_TEMP/price-list.json"
+            printf '%s' "$PRICE_LIST_JSON" > "$price_list"
+          fi
           usage=""
           if [ -f "$parts/with/build-usage-after.json" ]; then
             usage="--build-usage $parts/with/build-usage-before.json $parts/with/build-usage-after.json"
@@ -865,7 +986,7 @@ jobs:
           # shellcheck disable=SC2086
           python3 components/cli/knowledge_backtest.py --report "$@" $usage $extra \
             --run-id "$GITHUB_RUN_ID" --earlier-keys $earlier \
-            --price-list components/control-plane/model_registry/prices/list-prices.json \
+            --price-list "$price_list" \
             --out "$out"
           if [ -f "$parts/with/cases.md" ]; then cp "$parts/with/cases.md" "$out/cases.md"; fi
           if [ -d "$parts/with/knowledge" ]; then cp -R "$parts/with/knowledge" "$out/knowledge"; fi

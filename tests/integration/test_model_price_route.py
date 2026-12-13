@@ -5,7 +5,7 @@ Real Django storage and sign-in; the gateway fakes are the installed runtime tes
 
 import pytest
 from django.utils import timezone
-from model_registry.models import ModelApproval
+from model_registry.models import ModelApproval, ProviderConnection
 
 from tests.integration.test_installed_runtime import installed  # noqa: F401
 
@@ -38,6 +38,21 @@ def test_mp_02_a_model_with_no_list_price_gives_null(installed):  # noqa: F811
     )
     assert ask(installed).json()["price"] is None
     assert ask(installed, model="not-a-model").json()["price"] is None
+
+
+def test_mp_05_a_model_on_a_connection_gives_its_own_rates(installed):  # noqa: F811
+    connection = ProviderConnection.objects.create(
+        name="C", kind="openai_compatible", base_url="https://openrouter.ai/api/v1"
+    )
+    ModelApproval.objects.filter(pk="private").update(
+        origin="cloud", provider="openai_compatible", provider_model="amazon/ergo-1.0",
+        key_choice="shared", connection=connection, origin_recorded_at=timezone.now(),
+        rate_input="1.0000", rate_output="3.0000", rate_cache_read="0.0300",
+        rate_date="2026-12-13", rate_source="openrouter /models",
+    )
+    body = ask(installed).json()
+    assert body["provider_model"] == "amazon/ergo-1.0"
+    assert body["price"] == {"input_per_million": "1.0000", "output_per_million": "3.0000"}
 
 
 @pytest.mark.parametrize("model", [None, "", "a" * 257])

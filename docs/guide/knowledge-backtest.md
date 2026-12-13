@@ -73,8 +73,9 @@ limit you give it (at most $25).
   separately and are not part of the pass mark.
 - **Real cost** is each kind at its own rate from the model's row of the shipped
   price list (`cache_write_per_million`, `cache_read_per_million`); it is never
-  a bill. A model whose row lacks either cache rate is refused before anything
-  is paid for. If any case has requests that lacked the kinds
+  a bill. A model whose row lacks a cache read rate is refused before anything
+  is paid for; a row with a cache read rate and no cache write rate prices cache
+  write at the row's input rate (exact for a provider that caches implicitly). If any case has requests that lacked the kinds
   (`requests_without_kinds` above zero), or the usage has no kinds (an older CLI
   or server), that case has no cost and the run has no verdict: list price is
   never used instead. If `keeplane usage` says some requests did not report
@@ -117,7 +118,9 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `model` | `claude-haiku-4-5` | The model that writes the overview and is scored |
+| `model` | `claude-haiku-4-5` | The Keeplane id of the model that writes the overview and is scored |
+| `provider` | `anthropic` | `anthropic` uses the Anthropic key and the shipped price list; `openrouter` adds the model on a provider connection to `https://openrouter.ai/api/v1` (key: the `LIVE_OPENAI_COMPATIBLE_API_KEY` secret) and prices it from its own rates, read that day from the provider's `/models` list. The list must give a cache read rate, or no case is started; a missing cache write rate is priced at the input rate (exact for a provider that caches implicitly). The id is then lower-case letters, numbers, dots and dashes |
+| `provider_model` | empty | With `openrouter`, the provider's own model name (for example `qwen/qwen3-coder-next`); empty with `anthropic` |
 | `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without) |
@@ -126,6 +129,9 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `cases` | empty | Optional PR numbers to run instead of all 20, space- or comma-separated, digits only, at most 20, none twice, each one the normal choice picks at the cutoff; they run in this order |
 | `conditions` | `both` | `without` runs only the condition without the knowledge base: no build, no with job, and the whole limit goes to the one job |
 | `compare_run` | empty | The ID of a kept earlier run whose result without the knowledge base the report is compared with (report only) |
+
+The report has a "Trimmed results by condition" table: the number of cases and of
+trimmed results for the condition with and the one without the knowledge base.
 
 **Measuring trimming and the result cache** (ADR 034 section 11). `trimming` on with
 `result_cache` off is allowed: the case gets `keeplane code --no-result-cache`, so
@@ -210,7 +216,7 @@ with prompt caching assumed: 85% of the input read again, 10% stored for reuse
 and 5% new, each at its own list rate (the constants `EXPECTED_COST_WITH` and
 `EXPECTED_COST_WITHOUT`, priced with the model's three rates: new input, cache
 write and cache read; the shares are an assumption from ADR 031 section 7). A
-model whose price row lacks a cache rate is refused. The projection stop after
+model whose price row lacks a cache read rate is refused (a missing cache write rate is priced at the input rate). The projection stop after
 each case uses the real cost. A plan whose expected cost for a condition passes
 its share is refused before anything is paid for. Two rules stop a job early:
 
