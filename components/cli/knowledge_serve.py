@@ -37,13 +37,12 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import knowledge_text, knowledge_turn_record, result_store, substitution, web_tools
+    from . import knowledge_text, knowledge_turn_record, result_store, substitution
 else:
     import knowledge_text
     import knowledge_turn_record
     import result_store
     import substitution
-    import web_tools
 
 SERVER_NAME = "keeplane-knowledge"
 SERVER_VERSION = "3"
@@ -57,6 +56,7 @@ MAX_REQUIREMENT = 1000  # characters of kb_locate's argument: a pasted requireme
 MAX_MATCHES = 10  # matches in one answer (ADR 031 section 3)
 MAX_OUTPUT = 8000  # characters in one tool answer (about 2k tokens)
 SHOWN_QUERY = 80  # characters of the question repeated in an answer
+WEB_TOOLS = ("keeplane_web_open", "keeplane_web_search")  # reserved names (ADR 036)
 INDEX_FILE = "index.json"
 OVERVIEW_PARTS = ("overview", "conventions")
 
@@ -237,6 +237,11 @@ class Knowledge:
     def start_web(self, web):
         """The two web tools, only when asked for and when the server says they are on (ADR 036)."""
         if web:
+            # Loaded only here: it holds the calls to the turn's relay.
+            if __package__:
+                from . import web_tools
+            else:
+                import web_tools
             self.web = web_tools.Web(Refused)
             self.listing += self.web.listing()
 
@@ -287,7 +292,7 @@ def load_extensions():
     try:
         # The three tools of ``result_tools`` are reserved too.
         return knowledge_tools.load(
-            tuple(row["name"] for row in TOOLS) + ("recall", "read", "search") + web_tools.NAMES
+            tuple(row["name"] for row in TOOLS) + ("recall", "read", "search") + WEB_TOOLS
         )
     finally:
         sys.stdout = saved
@@ -486,7 +491,7 @@ def call(server, params):
     limit = MAX_OUTPUT
     try:
         if server.web is not None and name in server.web.names:
-            text, limit = server.web.answer(name, arguments), web_tools.MAX_OUTPUT
+            text, limit = server.web.answer(name, arguments), server.web.limit
         elif server.tools is not None and name in server.tools.names:
             text = server.tools.answer(name, arguments)
         else:

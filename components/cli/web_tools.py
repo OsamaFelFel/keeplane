@@ -93,6 +93,8 @@ def relay_call(method, path, body=None):
 class Web:
     """The web tools for this turn: what to offer and how to answer."""
 
+    limit = MAX_OUTPUT
+
     def __init__(self, refused):
         self.refused = refused
         self.names = set()

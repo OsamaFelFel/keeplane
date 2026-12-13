@@ -619,13 +619,15 @@ class Relay:
             return
         self.call_server(client, path, body)
 
-    def call_server(self, client, path, body, headers=(), deadline=SERVER_DEADLINE,
-                    limit=MAX_SERVER_ANSWER, passed=("Content-Type", "Accept")):
+    def call_server(self, client, path, body, headers=(), deadline=None,
+                    limit=None, passed=("Content-Type", "Accept")):
         """One call to the signed-in server and its answer sent back to the tool server.
 
         ``path`` is the server's own path; ``headers`` are added to the call. The turn's
         sign-in is added here and never leaves this process otherwise.
         """
+        deadline = SERVER_DEADLINE if deadline is None else deadline
+        limit = MAX_SERVER_ANSWER if limit is None else limit
         url = self.server_url
         upstream = None
         started = time.monotonic()
