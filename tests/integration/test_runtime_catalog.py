@@ -188,3 +188,35 @@ def test_gateway_and_storage_outages_do_not_return_stale_catalog(catalog, monkey
 def test_non_loopback_http_installation_refuses_credentials(catalog):
     with override_settings(PUBLIC_ORIGIN="http://keeplane.example.test"):
         assert get(catalog).status_code == 503
+
+
+def test_an_access_layer_sees_the_signed_in_user_on_the_models_route(
+    catalog, monkeypatch
+):
+    from common import access_layers
+
+    asked = []
+
+    class Point:
+        name = "layer"
+
+        def load(self):
+            def restrict(context, kind, offered):
+                asked.append((context, kind))
+                return []
+
+            return restrict
+
+    catalog.stores.classes.set_enabled(False)
+    access_layers.reset()
+    monkeypatch.setattr(access_layers, "entry_points", lambda: [Point()])
+    try:
+        assert get(catalog).json()["models"] == []
+    finally:
+        access_layers.reset()
+    assert asked == [
+        (
+            {"project_id": catalog.project, "user_id": str(catalog.actor["id"])},
+            "models",
+        )
+    ]

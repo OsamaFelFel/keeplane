@@ -204,7 +204,9 @@ def project_provider_keys(request, project_id):
                 raise AuthenticationFailed("Sign in to Keeplane")
             if not organization_project_access(str(owner.pk), project_id):
                 raise PermissionDenied("This project is unavailable")
-            allowed = runtime_views.model_policy().eligible_model_ids(project_id)
+            allowed = runtime_views.model_policy().eligible_model_ids(
+                project_id, user_id=str(owner.pk)
+            )
             choices = dict(
                 ModelApproval.objects.filter(pk__in=allowed).values_list(
                     "pk", "key_choice"

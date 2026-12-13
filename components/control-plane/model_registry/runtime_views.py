@@ -53,7 +53,9 @@ def project_models(request, project_id):
     if not organization_project_access(str(request.user.pk), project_id):
         return Response({"error": "This project is unavailable"}, status=403)
     try:
-        models = model_policy().eligible_model_ids(project_id)
+        models = model_policy().eligible_model_ids(
+            project_id, user_id=str(request.user.pk)
+        )
     except GatewayUnavailable:
         return gateway_unreachable()
     except (ModelPolicyUnavailable, StorageUnavailable):

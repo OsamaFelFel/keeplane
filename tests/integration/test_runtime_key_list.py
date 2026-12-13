@@ -128,7 +128,7 @@ def test_incomplete_policy_snapshot_returns_no_partial_metadata(listing, monkeyp
         runtime_keys.runtime_views,
         "model_policy",
         lambda: SimpleNamespace(
-            eligible_model_ids=lambda _: frozenset({"private", "unknown"})
+            eligible_model_ids=lambda _, **kw: frozenset({"private", "unknown"})
         ),
     )
     response = get(listing)

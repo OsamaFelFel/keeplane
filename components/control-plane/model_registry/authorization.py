@@ -51,13 +51,23 @@ class DjangoModelAuthorization:
         actor_id, project_id = str(actor["id"]), str(project.pk)
         if self.project_access(actor_id, project_id) is not True:
             raise ModelAccessDenied(403, "This project is unavailable")
+        left_out = {}
         if personal_data is None:
-            eligible, held_class = self.model_policy.eligible_model_ids(project_id), None
+            eligible, held_class = self.model_policy.eligibility(
+                project_id, None, actor_id, left_out
+            )[0], None
         else:
             eligible, held_class = self.model_policy.eligibility(
-                project_id, personal_data
+                project_id, personal_data, actor_id, left_out
             )
         if model_id not in eligible:
+            if model_id in left_out:
+                reason = left_out[model_id]
+                raise ModelAccessDenied(
+                    403,
+                    "Not allowed by an installed policy"
+                    + (f": {reason}" if reason else ""),
+                )
             if held_class is not None:
                 raise ModelAccessDenied(
                     403,

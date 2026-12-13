@@ -169,7 +169,9 @@ class DjangoModelChoice:
         including shared or the developer's own key availability. The order is
         model ID until complexity routing (task 004-03) sets a preference.
         """
-        for candidate in sorted(self.policy.eligible_model_ids(project_id) - set(skip)):
+        for candidate in sorted(
+            self.policy.eligible_model_ids(project_id, user_id=owner_id) - set(skip)
+        ):
             if self._usable(owner_id, candidate):
                 try:
                     # Recheck the developer, project and class for the final choice.

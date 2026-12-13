@@ -128,8 +128,13 @@ starts. A layer can only narrow:
 
 The server uses it for `models`: the models a developer may use for a project are
 those the model policy allows that no layer has left out, so a model a layer
-removes is not eligible. The check runs after the policy has read its stored
-settings, never while it holds them.
+removes is not eligible. The layer is told the signed-in developer's id wherever
+the server knows it (the models list, model choice and routing, and the check of a
+developer's request). The check runs after the policy has read its stored
+settings, never while it holds them. A request for a model a layer removed is refused
+with "Not allowed by an installed policy", followed by the layer's reason if it gave
+one. Recording usage is never narrowed: a model's spend is recorded whatever a layer
+says.
 
 ## Known limits of timeouts
 

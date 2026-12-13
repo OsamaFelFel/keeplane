@@ -134,7 +134,9 @@ class TaskRouting:
             skip.add(model_id)
         owner_id, project_id = self._actor(session_token, project_id)
         result["project_id"] = project_id
-        eligible = self.choice.policy.eligible_model_ids(project_id) - skip
+        eligible = (
+            self.choice.policy.eligible_model_ids(project_id, user_id=owner_id) - skip
+        )
         for chosen_by, candidate in self._defaults(persona, level, eligible):
             if self._permitted(session_token, owner_id, project_id, candidate, eligible):
                 result["model_id"], result["chosen_by"] = candidate, chosen_by
