@@ -112,10 +112,10 @@ def model_price(request):
         return Response({"error": "Send one model ID"}, status=400)
     from usage import costs
 
+    # The same fields usage is priced from, so a model on a connection gives the
+    # rates it was added with.
     origin = (
-        ModelApproval.objects.filter(pk=model_id)
-        .values("origin", "provider", "provider_model")
-        .first()
+        ModelApproval.objects.filter(pk=model_id).values(*costs.ORIGIN_FIELDS).first()
         or {}
     )
     _, listed = costs.pricing(origin, costs.price_list())
