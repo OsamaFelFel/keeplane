@@ -144,5 +144,4 @@ would let the model quote in its answers. Pages are marked as outside content; t
 model is told not to follow instructions in them, but treat what it does after reading
 a page like anything else it does: review the diff.
 
-
 The server keeps the newest 50 turn records per developer and deletes older ones. A page's text is decoded only with a fixed list of common character sets; any other name is read as UTF-8. The time limit of 10 seconds includes the name lookup and the secure handshake.
