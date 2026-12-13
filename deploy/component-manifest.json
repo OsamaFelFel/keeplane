@@ -107,7 +107,7 @@
       "audit": "0001_initial",
       "data_classes": "0004_stored_answers_allowed",
       "gateway_publications": "0002_definitionpublication",
-      "model_registry": "0011_model_origin_hour",
+      "model_registry": "0012_provider_connection",
       "projects": "0001_initial",
       "usage": "0006_trim_mode"
     },

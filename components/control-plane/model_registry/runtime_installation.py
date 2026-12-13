@@ -298,7 +298,11 @@ class DjangoRuntimeInstallation:
             session_routed={
                 row["id"]
                 for row in resources
-                if row["id"] in models and isinstance(row["value"]["provider"], dict)
+                if row["id"] in models
+                and isinstance(row["value"]["provider"], dict)
+                # A model with a key is a provider's server, not the
+                # organisation's own: it gets no session header.
+                and not row["value"].get("auth")
             },
         )
         expected = deepcopy(generated)

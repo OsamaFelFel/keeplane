@@ -10,7 +10,8 @@ reasoning tokens count as ordinary output tokens. ``input_tokens`` is all
 input, so new input is what is left after the two cache kinds. Each model gets
 one ``cost_status``:
 
-- ``estimate``: a cloud model Keeplane added with a row in the price list;
+- ``estimate``: a cloud model Keeplane added with its own rates, or with a row
+  in the price list;
 - ``local``: a model Keeplane added from a local runner, never priced;
 - ``no_list_price``: any other model, including a cloud model with no row and a
   model whose provider Keeplane didn't record.
@@ -85,13 +86,42 @@ def priced_tokens(user_id, model_id, since, day_start, month_start):
     )
 
 
+ORIGIN_FIELDS = (
+    "model_id",
+    "origin",
+    "provider",
+    "provider_model",
+    "origin_recorded_at",
+    "origin_hour_priced",
+    "rate_input",
+    "rate_output",
+    "rate_cache_read",
+    "rate_cache_write",
+)
+
+
+def own_price(origin):
+    """The model's own rates, set when the admin added it, or None."""
+    if origin.get("rate_input") is None or origin.get("rate_output") is None:
+        return None
+    return prices.ListPrice(
+        origin["rate_input"],
+        origin["rate_output"],
+        origin.get("rate_cache_write"),
+        origin.get("rate_cache_read"),
+    )
+
+
 def pricing(origin, listed):
     """The cost status and list price for a model's recorded origin.
 
     ``origin`` is the model's approval row, or empty when there is none (a
     model removed since). Only a cloud model with an exact provider and model
-    name row is priced; a local model never is, whatever its name.
+    name row is priced, unless the model carries its own rates, which are used
+    first, even for a keyless connection's model, and need no list; a local model never is, whatever its name.
     """
+    if own_price(origin):
+        return ESTIMATE, own_price(origin)
     if origin.get("origin") == ModelOrigin.LOCAL:
         return LOCAL, None
     if origin.get("origin") == ModelOrigin.CLOUD and listed:
@@ -113,14 +143,7 @@ def add_estimates(user_id, usage, day_start, month_start):
         row["model_id"]: row
         for row in ModelApproval.objects.filter(
             pk__in=[item["model"] for item in usage["models"]]
-        ).values(
-            "model_id",
-            "origin",
-            "provider",
-            "provider_model",
-            "origin_recorded_at",
-            "origin_hour_priced",
-        )
+        ).values(*ORIGIN_FIELDS)
     }
     for item in usage["models"]:
         origin = origins.get(item["model"], {})

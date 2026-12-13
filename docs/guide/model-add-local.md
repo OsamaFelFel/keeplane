@@ -69,3 +69,62 @@ shows how to configure the bundled demo runner.
 
 Temperature and output limits are request parameters. The planned client passes
 those through the gateway; Add model does not edit or restart a customer's runner.
+
+## Provider connections
+
+A provider connection is one address and at most one key that many models
+share. Use one for a provider such as OpenRouter, or for your own model server,
+instead of entering the address and key for every model. The admin API has
+`api/connections` (list and add) and `api/connections/<id>` (read, change and
+remove). Each is for admins only, and no route, log or audit record ever shows a
+key. A connection reports only whether it has a key.
+
+A connection has:
+
+- a name;
+- a kind: `openai_compatible` (any server that speaks the OpenAI-style
+  chat-completions interface, such as OpenRouter or your own server), `openai`
+  or `anthropic`;
+- an address, such as `https://openrouter.ai/api/v1`;
+- an optional key, kept in a file with the other shared keys.
+
+**The address.** A connection with a key must use `https://`, so the key is only
+sent over a protected connection. A connection with no key may use `http://`
+only when its address is an enabled runner address, as local runners are. The
+address holds no user or password, query or fragment, and is stored without a
+trailing `/`. A customer-run gateway takes no keys, so it refuses a connection
+with a key.
+
+**Adding a model on a connection.** Add the model with `connection` set to the
+connection's id and `model` set to the provider's own model name, which may hold
+`/` and `:` (for example `amazon/ergo-1.0`). The Keeplane model id (`name`) is
+lowercase letters, numbers, dots and dashes, up to 63 characters; routes, key
+files and prices use it, never the provider's name. Each model has its own
+approval, data classes and choice, like any other model. The same provider model
+name is added once per connection.
+
+**Price per model.** Add `rates` to a model on a connection: `input` and `output`
+(US dollars per million tokens), optionally `cache_read` and `cache_write`, with
+the `date` you copied them and their `source`. A model's own rates are used
+first, then the shipped list, then "no list price". The list is matched on the
+connection's kind and the provider model name exactly as you entered it
+(including any `/` or `:`), not on the Keeplane model id. Two models on one
+connection are priced each by its own rates.
+
+**Changing a connection.** Send `base_url` and/or `key` to `PATCH
+api/connections/<id>`.
+
+- Changing the address of a connection that has a key needs the key entered again
+  in the same request, so a key never follows a changed address to a new host. The
+  new address gets the same checks as a new connection.
+- A key cannot be added to a connection with no key while models use it (they
+  were approved without one), and a key cannot be removed from a connection.
+  On a connection with no models, give `test_model` (a provider model name) with
+  a new key so it is tested the same way.
+- Replacing a key writes the new file, tests it on a temporary
+  `keeplane-keycheck-*` model on the connection, checks that every gateway copy
+  reads it, points every model on the connection at it in one request, then
+  deletes the old file. If any step fails nothing changes.
+
+**Removing.** A connection is refused (409) while any model uses it. Removing a
+model never deletes its connection's key.

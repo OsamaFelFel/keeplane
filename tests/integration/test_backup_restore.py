@@ -477,7 +477,10 @@ def test_br08_restored_approval_fails_closed_when_the_gateway_differs(scenario):
 def test_br09_older_schema_needs_migrate_before_serving(scenario):
     older = scenario["older_report"]
     assert not older["passed"] and "records" not in older
-    assert older["migrations"]["pending"] == ["model_registry.0011_model_origin_hour"]
+    assert older["migrations"]["pending"] == [
+        "model_registry.0011_model_origin_hour",
+        "model_registry.0012_provider_connection",
+    ]
     assert "migrate" in older["problems"][0]
     migrated = scenario["older_migrated_report"]
     assert migrated["passed"], migrated["problems"]

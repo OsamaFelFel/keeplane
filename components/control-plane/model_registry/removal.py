@@ -56,13 +56,25 @@ def _restore(model_id, approval, resource, catalog, gateway, file_config):
     return "restored_personal" if approval["key_choice"] == "personal" else "restored"
 
 
-def _removed(model_id, approval, resource, provider_key_dir, copies, file_config):
+def _removed(
+    model_id,
+    approval,
+    resource,
+    provider_key_dir,
+    copies,
+    file_config,
+    on_connection=False,
+):
     # The approval is already gone, and every copy's checks read it, so the
     # model is refused everywhere before this readback. The shared key file is
     # removed even when a copy still lists the model: that copy then has no
     # key to use.
-    key_removed = approval["key_choice"] != "shared" or remove_provider_key(
-        provider_key_dir, provider_key_file(resource)
+    # A model on a connection never owns its key file: the connection's other
+    # models still use it.
+    key_removed = (
+        approval["key_choice"] != "shared"
+        or on_connection
+        or remove_provider_key(provider_key_dir, provider_key_file(resource))
     )
     readback = copies.confirm(model_id, None, file_config)
     if not readback.complete:
@@ -79,6 +91,7 @@ def remove_model_setup(
     approval = catalog.get(model_id)
     if approval is None:
         return 404, {"error": "Model setup not found"}
+    on_connection = bool(getattr(catalog, "connection_of", lambda _: None)(model_id))
     # A level an admin changed or a persona rule keeps its model (Spec 004
     # ST23, D121). This early answer sends nothing to the gateway;
     # catalog.remove checks again under the settings lock.
@@ -139,7 +152,13 @@ def remove_model_setup(
         if current is None:
             # The commit landed even though it reported a failure.
             return _removed(
-                model_id, approval, resource, provider_key_dir, copies, file_config
+                model_id,
+                approval,
+                resource,
+                provider_key_dir,
+                copies,
+                file_config,
+                on_connection,
             )
         if current != approval:
             # Someone changed the setup since; writing back could undo that.
@@ -150,5 +169,11 @@ def remove_model_setup(
         # Another request removed it first; this one deleted nothing.
         return 404, {"error": "Model setup not found"}
     return _removed(
-        model_id, approval, resource, provider_key_dir, copies, file_config
+        model_id,
+        approval,
+        resource,
+        provider_key_dir,
+        copies,
+        file_config,
+        on_connection,
     )
