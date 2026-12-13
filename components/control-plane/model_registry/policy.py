@@ -45,12 +45,22 @@ def registry_rows(body, field):
     return rows
 
 
+def in_own_transaction():
+    """Whether code, not only a test's wrapper, has opened a transaction."""
+    return any(
+        not getattr(block, "_from_testcase", False)
+        for block in getattr(connection, "atomic_blocks", ())
+    )
+
+
 @storage_service
 class DjangoModelPolicy:
     def __init__(self, gateway, file_config=None):
         self.gateway, self.file_config = gateway, file_config
 
-    def eligible_model_ids(self, project_id, personal_data=None, user_id=None):
+    def eligible_model_ids(
+        self, project_id, personal_data=None, user_id=None, layers=True
+    ):
         """Read policy on each call; never accept a client-provided data class.
 
         The caller must authenticate the developer and authorize project access
@@ -59,7 +69,9 @@ class DjangoModelPolicy:
         ``personal_data`` is only for the gateway's request checks; see
         ``eligibility``.
         """
-        return self.eligibility(project_id, personal_data, user_id)[0]
+        return self.eligibility(
+            project_id, personal_data, user_id, layers=layers
+        )[0]
 
     def detection_on(self):
         """Whether request checks must inspect content now (read without a lock).
@@ -147,6 +159,11 @@ class DjangoModelPolicy:
             project_id, personal_data, model_ids, resources
         )
         if layers and eligible and access_layers.installed():
+            if in_own_transaction():
+                # A layer can take seconds; never while a caller holds row locks.
+                raise RuntimeError(
+                    "Access layers must not run inside a database transaction"
+                )
             allowed, given = access_layers.restrict(
                 {"project_id": project_id, "user_id": user_id},
                 "models",

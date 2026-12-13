@@ -1,7 +1,7 @@
 # Server extensions
 
 A Python package installed into the server's environment can add to it in three
-ways. Both are loaded from entry points when the server starts, and both are
+ways. All are loaded from entry points when the server starts, and all are
 trusted code that runs as the server: install only packages you trust. With
 nothing installed, nothing changes.
 
@@ -131,7 +131,9 @@ those the model policy allows that no layer has left out, so a model a layer
 removes is not eligible. The layer is told the signed-in developer's id wherever
 the server knows it (the models list, model choice and routing, and the check of a
 developer's request). The check runs after the policy has read its stored
-settings, never while it holds them. A request for a model a layer removed is refused
+settings, never while it holds them (a layer asked inside a database transaction is a
+programming error and raises). Choosing a fallback model asks the layers a few
+times, once for the list and once for each candidate checked. A request for a model a layer removed is refused
 with "Not allowed by an installed policy", followed by the layer's reason if it gave
 one. Recording usage is never narrowed: a model's spend is recorded whatever a layer
 says.

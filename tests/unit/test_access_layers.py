@@ -167,3 +167,29 @@ def test_aly_11_unreadable_entry_points(monkeypatch):
     assert restrict() == ([], {})
     monkeypatch.setattr(access_layers, "entry_points", lambda: [])
     assert restrict() == (OFFERED, {})
+
+
+# ALY-12 The layers share one deadline: a second layer left too little time fails closed.
+def test_aly_12_shared_deadline(register, monkeypatch, caplog):
+    monkeypatch.setattr(access_layers, "TIMEOUT", 0.6)
+    register({"a": "ONLY_A"})
+    assert restrict() == (["a-model"], {})
+    access_layers.reset()
+    register({"a": "SLEEPY", "b": "SLEEPY_TOO"}, distribution="sample-access-two")
+    with caplog.at_level("WARNING", logger="common.access_layers"):
+        assert restrict() == ([], {})
+    assert "access layer b failed (timed out)" in caplog.text
+    assert "access layer a failed" not in caplog.text
+
+
+# ALY-13 A call still running past its time is not started again.
+def test_aly_13_a_stuck_call_is_not_started_again(register, monkeypatch, caplog):
+    monkeypatch.setattr(access_layers, "TIMEOUT", 0.2)
+    register({"a": "STUCK"})
+    starts = importlib.import_module("sample_access").STARTS
+    starts.clear()
+    assert restrict() == ([], {})
+    with caplog.at_level("WARNING", logger="common.access_layers"):
+        assert restrict() == ([], {})
+    assert starts == [1]
+    assert "earlier call is still running" in caplog.text

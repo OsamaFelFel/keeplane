@@ -76,3 +76,27 @@ KEEP_ALL = keep_all
 DROP_PAIR = drop_pair
 OBJECT = Object()
 NOT_CALLABLE = 5
+
+
+def sleepy(context, kind, offered):
+    time.sleep(0.4)
+    return list(offered)
+
+
+def sleepy_too(context, kind, offered):
+    time.sleep(0.4)
+    return list(offered)
+
+
+STARTS = []
+
+
+def stuck(context, kind, offered):
+    STARTS.append(1)
+    time.sleep(2)
+    return list(offered)
+
+
+SLEEPY = sleepy
+SLEEPY_TOO = sleepy_too
+STUCK = stuck

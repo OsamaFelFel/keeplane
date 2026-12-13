@@ -6,6 +6,7 @@ import uuid
 
 from accounts.authentication import RuntimeSessionAuthentication, runtime_bearer_only
 from accounts.models import User
+from common import access_layers
 from common.api import MODEL_GATEWAY
 from common.errors import StorageUnavailable
 from django.db import DatabaseError, transaction
@@ -204,8 +205,9 @@ def project_provider_keys(request, project_id):
                 raise AuthenticationFailed("Sign in to Keeplane")
             if not organization_project_access(str(owner.pk), project_id):
                 raise PermissionDenied("This project is unavailable")
+            # The access layers can be slow: they run after this transaction.
             allowed = runtime_views.model_policy().eligible_model_ids(
-                project_id, user_id=str(owner.pk)
+                project_id, layers=False
             )
             choices = dict(
                 ModelApproval.objects.filter(pk__in=allowed).values_list(
@@ -234,4 +236,11 @@ def project_provider_keys(request, project_id):
             ]
     except (DatabaseError, StorageUnavailable, ModelPolicyUnavailable):
         return Response({"error": "Key registration list is unavailable"}, status=503)
+    if access_layers.installed():
+        kept, _ = access_layers.restrict(
+            {"project_id": project_id, "user_id": str(request.user.pk)},
+            "models",
+            [row["id"] for row in rows],
+        )
+        rows = [row for row in rows if row["id"] in set(kept)]
     return Response({"project_id": project_id, "models": rows})

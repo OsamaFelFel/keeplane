@@ -168,6 +168,10 @@ class DjangoModelChoice:
         allowed for the project's class, and pass this mode's runtime gate,
         including shared or the developer's own key availability. The order is
         model ID until complexity routing (task 004-03) sets a preference.
+
+        Any installed access layer is asked for the list here and again when each
+        candidate is rechecked by ``authorize``, so a fallback costs a few layer
+        calls, each within the layers' own time limit.
         """
         for candidate in sorted(
             self.policy.eligible_model_ids(project_id, user_id=owner_id) - set(skip)
