@@ -297,6 +297,7 @@ def test_signed_in_coding_registers_checks_catalog_and_passes_project_context(
         ("GET", f"/api/runtime/projects/{project}/model-choice?model_id=coder"),
         ("GET", f"/api/runtime/projects/{project}/caching-settings"),
         ("GET", f"/api/runtime/projects/{project}/prompt-caching?model_id=coder"),
+        ("POST", "/api/runtime/web/turn"),
     ]
     native_command, options = runtime[1][0]
     environment = options["env"]

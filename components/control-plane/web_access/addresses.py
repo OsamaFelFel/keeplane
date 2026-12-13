@@ -1,6 +1,6 @@
 """Addresses and the approved list: parse, normalise and match (ADR 036 section 2).
 
-Only ``https://`` on port 443 is ever fetched. The host is lower-cased and IDNA
+Only the https scheme on port 443 is ever fetched. The host is lower-cased and IDNA
 encoded; an address with a user or password part, an IP address as host, or a path
 that still holds an encoded ``/`` or ``\\`` after normalising is refused.
 """

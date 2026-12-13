@@ -303,7 +303,8 @@ def note_source(root, tools=True, extensions=None, cached=False):
     }
 
 
-def server_command(root, index=None, repo=None, results=None, no_cache=False, store_url=None):
+def server_command(root, index=None, repo=None, results=None, no_cache=False, store_url=None,
+                   web=False):
     """The command that runs this CLI as `keeplane knowledge serve`.
 
     Always the script by its absolute path (never `-m`, which would put the
@@ -326,21 +327,26 @@ def server_command(root, index=None, repo=None, results=None, no_cache=False, st
     if store_url is not None:
         # The turn's own loopback relay: where a result store reaches the server.
         command += ["--store-url", store_url]
+    if web:
+        # ADR 036: the server's own two web tools, offered only when the server says
+        # web access is on for the turn's project.
+        command += ["--web"]
     return command
 
 
-def server_entry(root, index=None, repo=None, results=None, no_cache=False, store_url=None):
+def server_entry(root, index=None, repo=None, results=None, no_cache=False, store_url=None,
+                 web=False):
     """The runtime's setting for the local tool server."""
     return {"type": "local",
-            "command": server_command(root, index, repo, results, no_cache, store_url),
+            "command": server_command(root, index, repo, results, no_cache, store_url, web),
             "codemode": False}
 
 
 def entry_is_reviewed(entry, root, index=None, repo=None, results=None, no_cache=False,
-                      store_url=None):
+                      store_url=None, web=False):
     """True only for exactly the entry `server_entry` gives for these folders."""
     return (
         isinstance(entry, dict)
         and isinstance(entry.get("command"), list)
-        and entry == server_entry(root, index, repo, results, no_cache, store_url)
+        and entry == server_entry(root, index, repo, results, no_cache, store_url, web)
     )

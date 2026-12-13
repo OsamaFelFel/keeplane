@@ -50,12 +50,20 @@ flowchart LR
 | App | The managed gateway Service and each copy on TCP 4000 | Every model call, model change and copy read-back; `/health` and the admin status page | Allowed by the app egress policy in managed mode |
 | App | A customer-run gateway (`gateway.url` and every `gateway.copyUrls`) | The same calls, in existing mode | `egress.suppliedGateway` |
 | App | The provider address of a Personal model an admin set up | When an admin sets the model up (a probe without any key) and when a developer saves or rechecks their own key for it | `egress.modelEndpoints` |
+| App | Approved web destinations, from the server: a page a developer's coding turn asked to open on a host an admin approved | Only when an admin adds a destination in [web access](web-access.md); the list is empty, and nothing is contacted, on a new installation. Each request goes to one checked address, on port 443 only | `egress.modelEndpoints` (or your own rule) for each approved host |
 | App | A runner listed in `app.runnerUrls` | Only when an admin lists a runner's models or adds a runner model | `egress.runners` |
 | Migration Job | PostgreSQL | Before install and upgrade | `egress.postgres` |
 | Preflight Job (existing mode) | The customer-run gateway | Before install and upgrade | `egress.suppliedGateway` |
 | Model enroller | Its own gateway copy at `127.0.0.1:4000` and the copy's admin port `127.0.0.1:15000` | Every few seconds; both stay inside the copy's Pod | None needed: loopback |
 | Model enroller | PostgreSQL (read-only approvals and its own guard-status row) | Every few seconds | `egress.postgres`, added to the gateway egress policy |
 | `check_credentials` (run in an app Pod) | The database server and an `https` gateway address | When you run it: it reads the certificate each one presents | Same as the app |
+
+Which Pod makes the web requests: the app Pod, as each copy of the app answers
+the request it receives. A network policy that closes the app's egress must allow
+port 443 to each host of the approved web destinations; the chart has no separate setting for
+them, so list them in `egress.modelEndpoints` (the same list the app already
+uses for provider addresses) or add your own policy. Approved addresses are
+checked again by the app before each request, whatever the network allows.
 
 The managed gateway copies themselves connect to the registered model
 providers and runners (`egress.modelEndpoints`), the gateway database in
@@ -74,6 +82,10 @@ if its certificate comes from a private CA, add that CA with
 
 Keeplane uses an HTTP proxy only where noted:
 
+- A web page opened for a coding turn (see [web access](web-access.md)) is
+  fetched directly: the app ignores `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`
+  for it, never follows a redirect, and connects only to the address it checked.
+  Where all outbound traffic must pass a proxy, leave the approved list empty.
 - The provider-key check, the Personal provider probe and the read of a gateway
   copy's applied configuration never use a proxy, and never follow a redirect.
   On an isolated network the app must reach those providers directly, so list
@@ -127,6 +139,7 @@ flowchart LR
   runtime -- "model calls; a result store's calls, when one is installed" --> relay
   relay -- "the same calls, unchanged" --> gateway
   relay -- "a result store's calls, when installed" --> server
+  relay -- "page requests, when web access is on" --> server
 ```
 
 | From | To | When |
@@ -140,6 +153,7 @@ flowchart LR
 | The fact index (`keeplane knowledge build` builds it) | Nothing | Reads files and history from Git's objects at one commit (`git ls-tree`, `git cat-file`, `git log`, with every network transport switched off, the user's and system's Git configuration off and no lazy fetch), so a partial clone's missing files stay missing. Writes only inside the Git folder (or `--index`). No model and no connection |
 | `keeplane knowledge serve` | Nothing | It answers on standard input and output only, reads the index's files and opens no network connection, except the calls of an installed result store to the turn's relay (see the next rows). With trimming or the tool-result cache on (the cache is on by default for `keeplane code`) it also reads files inside the repo's working tree (never ignored ones when searching) and the tool-result cache folder, and runs `git` to read the HEAD commit and the working tree's changes (no network). When a knowledge base exists, `keeplane code` also runs `git rev-parse` (no network) to find the clone's Git folder and its commit |
 | Usage relay (in the CLI) | The gateway address the server gave at sign-in, or the one given to `keeplane code --gateway` | Each model call in a coding turn, sent on with the turn's grant in place of the runtime's one-turn token. When the server says the project's data class allows [provider prompt caching](data-classes-local.md#provider-prompt-caching), the relay also adds cache breakpoints to chat requests (Anthropic models only). For a self-hosted OpenAI-compatible model it adds one header, `x-keeplane-session`, a hash of a random id for the turn, with no user data. With trimming on (the default; by provider, so with a provider cache in use only near the model's limit), the relay also replaces old tool output in chat requests with a short reference line and saves the full text in the tool-result cache on this computer ([details](cli-usage.md#old-tool-output-and-kept-tool-results)). The relay reads only the token counts in each answer, for [usage](cli-usage.md). In a CI job that turned on [stored answers](cli-caching.md), it also keeps each successful answer in the folder named by `KEEPLANE_ANSWER_STORE` and replays it for an exact repeat; that folder is never sent anywhere. Nothing outside the computer connects to it; another local user can reach its port during a turn, but a request without that turn's token is refused (403) and never sent on |
+| The tool server (started by the coding runtime), for web access | The CLI's usage relay on `127.0.0.1`, under `/keeplane-server/web` | Only when the server says [web access](web-access.md) is on for the project (an admin approved a destination, the project's data class allows it). `keeplane_web_open` sends a page address and nothing else to the relay with the turn's one-turn token; the relay adds your sign-in and the turn's ID and calls `/api/runtime/web/open` on the server (20 seconds, at most 512 KiB back, no redirect followed). The tool server and your computer never connect to the web: the server does, to the approved destination only. The runtime's own web tools stay off |
 | The tool server (started by the coding runtime) | The CLI's usage relay on `127.0.0.1`, the same address as the runtime's, under `/keeplane-server` | Only when a result store is installed (a package that adds one through the `keeplane.result_stores` extension point) and the tool server runs. It carries the store's calls to the installed server app's routes under `/api/ext/`, with the turn's one-turn token. Nothing else leaves the computer from this path |
 | Usage relay (in the CLI), for those calls | The Keeplane server of the profile in use (`--profile` included) | The same calls, GET and POST under `/api/ext/` only, with the developer's sign-in added by the relay (the tool server never holds it). No redirect is followed, only `Content-Type` and the body are returned (at most 10 MiB), a call has 5 seconds in all, and a request that carries the admin-change header is refused. See [adding a result store](cli-coding.md#adding-a-result-store-from-an-installed-package) |
 
@@ -176,7 +190,9 @@ off everything the runtime would otherwise reach on its own:
   page the model names. `keeplane code` turns off both tools and every hosted
   search provider, so a turn never sends its content to a service no admin
   set up, even when the developer's shell holds a search provider key. A
-  Keeplane coding turn cannot look things up on the web.
+  Keeplane coding turn cannot look things up on the web by itself. When an admin
+  [approves web destinations](web-access.md), Keeplane's own tool can open pages on
+  those destinations only, through the server, which checks and logs each request.
 
 ## How this is checked
 

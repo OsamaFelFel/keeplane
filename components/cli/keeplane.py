@@ -178,7 +178,7 @@ def lazy_knowledge(args):
     """`serve` and `backtest` live in their own modules, loaded only when used."""
     name = "knowledge_" + args.knowledge_action
     if args.knowledge_action == "serve" and not (
-        (args.knowledge and args.index) or args.repo or args.results
+        (args.knowledge and args.index) or args.repo or args.results or args.web
     ):
         print("keeplane knowledge serve: error: give --knowledge and --index, or --repo "
               "or --results", file=sys.stderr)
@@ -354,6 +354,7 @@ def main():
     serve.add_argument("--no-tool-cache", action="store_true",
                        help="With --results: offer recall but keep no read, search or question answers")
     serve.add_argument("--store-url", metavar="URL", help=argparse.SUPPRESS)
+    serve.add_argument("--web", action="store_true", help=argparse.SUPPRESS)
     backtest = knowledge_commands.add_parser(
         "backtest", help="Score the knowledge base against past changes",
         description="Run the backtest. Its options are the backtest module's own.")

@@ -102,6 +102,14 @@ same request on the same code, so a project in a class that leaves it off never
 stores an answer, whatever else allows it. A project with no class is not held
 back. See [caching switches and stored answers](cli-caching.md).
 
+### Web access
+
+A class also has *Web access*, on by default. When an admin turns it off, a project in
+that class gets no web tools in `keeplane code`, and the server refuses a page request
+from it whatever the approved list says, logging it as `data_class`. A project with no
+class is not held back. The setting is `web_access` on `api/data-classes`. See
+[web access](web-access.md).
+
 ## Detect personal data in requests
 
 Detection is off until you turn it on, and works only while data classes are

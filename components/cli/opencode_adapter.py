@@ -207,7 +207,7 @@ def relay_address(value):
             and value == url.geturl())
 
 
-def check_settings(config, relay, instruction_plugin=None, knowledge=None, index=None, note_only=False, tools=None, store_url=None):
+def check_settings(config, relay, instruction_plugin=None, knowledge=None, index=None, note_only=False, tools=None, store_url=None, web=False):
     """Refuse runtime settings other than the reviewed gateway-only shape (D185).
 
     Exactly these keys, each with its reviewed value: one provider, `keeplane`,
@@ -223,23 +223,30 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     local tool server, Keeplane's own knowledge server, and nothing else. With
     ``tools`` (``{"repo": ..., "results": ...}``, ADR 034), that one server also
     reads the repo's working tree and the tool-result cache, with or without a
-    knowledge base. No key anywhere may name a sign-in, key or credential.
+    knowledge base. With ``web`` (ADR 036), that one server, started with its web flag
+    and given only the relay's address, may also offer the two web tools. The runtime's
+    own web tools stay off in every case. No key anywhere may name a sign-in, key or
+    credential.
     """
     if not relay_address(relay):
         raise ValueError("The gateway provider may only use Keeplane's loopback relay.")
     served = knowledge if knowledge and not note_only else None
     if tools is not None and set(tools) - {"no_cache"} != {"repo", "results"}:
         raise ValueError("Runtime settings may only add Keeplane's own tool server.")
-    if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if served or tools else set()):
+    if web is not False and web is not True:
+        raise ValueError("Runtime settings may only add Keeplane's own tool server.")
+    if not isinstance(config, dict) or set(config) != SETTINGS_KEYS | ({"mcp"} if served or tools or web else set()):
         raise ValueError("Runtime settings have a missing or unreviewed key.")
     if store_url is not None and not (
-        (served or tools)
+        (served or tools or web)
         and relay_address(store_url)
         and store_url.endswith(usage_relay.SERVER_ROUTE)
         and urlsplit(store_url).netloc == urlsplit(relay).netloc
     ):
         raise ValueError("Runtime settings may only point the tool server at the relay.")
-    if served or tools:
+    if web and store_url is None:
+        raise ValueError("Runtime settings may only point the tool server at the relay.")
+    if served or tools or web:
         mcp = config["mcp"]
         servers = mcp.get("servers") if isinstance(mcp, dict) else None
         if (
@@ -249,7 +256,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
             or list(servers) != [knowledge_access.SERVER]
             or not knowledge_access.entry_is_reviewed(
                 servers[knowledge_access.SERVER], served, index if served else None,
-                store_url=store_url, **(tools or {}))
+                store_url=store_url, web=web, **(tools or {}))
         ):
             raise ValueError("Runtime settings may only add Keeplane's knowledge server.")
         if served:
@@ -329,7 +336,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -344,7 +351,10 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     exactly what they were before. ``server`` is the Keeplane server the turn is signed in to:
     with it (and the tool server), an installed result store reaches that server's own routes
     through the turn's relay, which adds the sign-in; the tool server is given only the relay's
-    address and the one-turn token the runtime already has. ``answers`` is a CI turn's ``answer_store.Store``
+    address and the one-turn token the runtime already has. ``web_turn`` is the ID the server gave
+    this turn when web access is on for its project (ADR 036); with it (and ``server``) the relay
+    passes the tool server's page requests on, naming that turn, and the tool server offers the
+    two web tools. ``answers`` is a CI turn's ``answer_store.Store``
     (ADR 034 section 6): the relay then keeps answers and replays exact repeats.
     """
     if os.name != "posix":
@@ -399,7 +409,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                               provider_kind=provider_kind, answers=answers,
                               context_window=context_window,
                               **({} if trimming is None else {"trimming": trimming}),
-                              **({} if server is None else {"server": server})) as relay:
+                              **({} if server is None else {"server": server,
+                                                            "ext_routes": tools is not None}),
+                              **({} if web_turn is None else {"web_turn": web_turn})) as relay:
         profile = Path(temporary)
         environment = {
             name: value
@@ -441,17 +453,20 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 "X-Keeplane-Project-ID": account_context["project_id"],
             }
         store_url = None
-        if server is not None and tools is not None:
+        web = web_turn is not None
+        if web and server is None:
+            raise ValueError("Web access needs the signed-in server.")
+        if server is not None and (tools is not None or web):
             store_url = "http://127.0.0.1:%d%s" % (
                 relay.server.server_address[1], usage_relay.SERVER_ROUTE)
-        if knowledge is not None or tools is not None:
+        if knowledge is not None or tools is not None or web:
             # No index folder (no Git here): the note only, with no question tools.
             served = knowledge if knowledge is not None and index is not None else None
-            if served is not None or tools is not None:
+            if served is not None or tools is not None or web:
                 config["mcp"] = {"servers": {
                     knowledge_access.SERVER: knowledge_access.server_entry(
                         served, index if served is not None else None,
-                        store_url=store_url, **(tools or {}))}}
+                        store_url=store_url, web=web, **(tools or {}))}}
         if knowledge is not None:
             # The note rides with the instruction plugin: context text only.
             instruction_snapshot = instruction_snapshot or {"directory": directory, "sources": []}
@@ -469,7 +484,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                        **({} if knowledge is None else {"knowledge": knowledge, "index": index,
                                           "note_only": index is None}),
                        **({} if tools is None else {"tools": tools}),
-                       **({} if store_url is None else {"store_url": store_url}))
+                       **({} if store_url is None else {"store_url": store_url}),
+                       **({"web": True} if web else {}))
         configuration = json.dumps(config, ensure_ascii=False)
         if len(configuration.encode("utf-8")) > 120 * 1024:
             raise ValueError("Serialized runtime configuration exceeds 120 KiB; choose smaller instruction files.")
