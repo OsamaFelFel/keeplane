@@ -62,6 +62,23 @@ def approval_not_saved(undone):
     return {"error": f"Keeplane couldn't save the model approval. {tail}"}
 
 
+def answered(answer):
+    """True when the provider gave a real answer to the one-token check.
+
+    A reply with content is one. So is a reply that ran out of its single token
+    before any content: a model that must reason first (a provider's mandatory
+    reasoning) spends the token on that and ends with ``length``. A reply that
+    ended for any other reason with nothing in it is not an answer.
+    """
+    choices = answer.get("choices") if isinstance(answer, dict) else None
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+        return False
+    if choice["message"].get("content"):
+        return True
+    return choice.get("finish_reason") in ("length", "max_tokens")
+
+
 class ModelManagement:
     def __init__(
         self,
@@ -286,11 +303,7 @@ class ModelManagement:
                             timeout=30,
                             connection_retries=3,
                         )
-                        if (
-                            answer_status == 200
-                            and answer.get("choices")
-                            and answer["choices"][0].get("message", {}).get("content")
-                        ):
+                        if answer_status == 200 and answered(answer):
                             return revision, None
                         if answer_status in (401, 403):
                             if retry_refused and delay != 3.2:

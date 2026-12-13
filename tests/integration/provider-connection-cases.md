@@ -34,3 +34,4 @@ ADR 035 section 2 and 3, task 017-03. Tests are in
 | PC-27 Slug and provider name | A provider name with `/` and `:` is shown; routes carry the slug id. |
 | PC-28 Model added during a key change | The model is not approved against the old key: it is undone with "Nothing was saved". |
 | PC-29 Key change during a model add | The change is undone and every model keeps the old key file. |
+| PC-30 Reasoning model | A one-token check that ends with `length` and no content (a model that must reason first) counts as an answer; an empty reply that ended any other way, or has no message, does not, and nothing is saved. |

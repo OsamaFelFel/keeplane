@@ -38,6 +38,7 @@ class CheckGateway(Gateway):
         super().__init__()
         self.keys_dir = Path(keys_dir)
         self.refuse = set()
+        self.answer = {"choices": [{"message": {"content": "OK"}}]}
 
     def models(self):
         return self.request("/v1/models")
@@ -52,7 +53,7 @@ class CheckGateway(Gateway):
             name = value.get("auth", {}).get("key", {}).get("value", {}).get("file")
             if name and Path(name).name in self.refuse:
                 return 401, {"error": "refused"}
-            return 200, {"choices": [{"message": {"content": "OK"}}]}
+            return 200, self.answer
         return super().request(path, body, method, **options)
 
 
@@ -706,3 +707,24 @@ def test_pc_29_a_key_change_is_undone_when_a_model_was_added_meanwhile(setup):
     assert ProviderConnection.objects.get().key_name == old
     for name in ("first", "second"):
         assert setup.stores.catalog.get(name)["key_choice"] == "shared"
+
+
+def test_pc_30_a_reasoning_model_that_spends_its_one_token_thinking_still_answered(setup):
+    _, connection = add_connection(setup, key=KEY)
+    reasoning = {"choices": [{"message": {"content": None}, "finish_reason": "length"}]}
+    setup.gateway.answer = reasoning
+    status, body = add_model(setup, connection["id"], "think", "meta/muse-ember-1.1:free")
+    assert status == 200, body
+    for index, answer in enumerate(
+        (
+            {"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]},
+            {"choices": [{"message": {"content": ""}}]},
+            {"choices": []},
+            {"choices": [{"finish_reason": "length"}]},
+            {},
+        )
+    ):
+        setup.gateway.answer = answer
+        status, body = add_model(setup, connection["id"], f"bad{index}", f"a/b{index}")
+        assert status == 503 and "didn't answer" in body["error"], (answer, body)
+        assert f"bad{index}" not in setup.gateway.records
