@@ -170,8 +170,9 @@ How it works:
 - Each key secret is read in the first step only, masked and written to a private
   file; the setup step reads the key files, and they and the usage header file are removed right after it. The coding
   runtime and the tasks run as unprivileged users in a container that holds no key.
-  The OpenRouter key's own usage (numbers only) is read before the run and shown in
-  the step summary; no key is kept on the runner for a reading after it. A request
+  The OpenRouter key's own usage and limit (numbers only) are read before the run;
+  a second job, `usage-after`, which has its own first step for the key, reads them
+  again after the run and shows before, after and the difference in the step summary. A request
   that carries the key refuses every redirect.
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
   --json <file>`. `<N>` is the lower of `max_usd_per_model` and what is left of

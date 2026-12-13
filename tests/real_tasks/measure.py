@@ -377,7 +377,7 @@ def usage_numbers(document):
     data = document.get("data") if isinstance(document, dict) else None
     data = data if isinstance(data, dict) else {}
     out = {}
-    for name in ("usage", "usage_daily", "limit", "limit_remaining"):
+    for name in ("usage", "limit"):
         value = data.get(name)
         out[name] = (
             value
@@ -413,7 +413,7 @@ def usage_lines(before, after=None):
             "| | Before |",
             "| --- | ---: |",
         ]
-        for name in ("usage", "usage_daily", "limit_remaining"):
+        for name in ("usage", "limit"):
             lines.append(f"| {name} | {shown(before.get(name))} |")
         return "\n".join(lines) + "\n"
     lines = [
@@ -422,7 +422,7 @@ def usage_lines(before, after=None):
         "| | Before | After |",
         "| --- | ---: | ---: |",
     ]
-    for name in ("usage", "usage_daily", "limit_remaining"):
+    for name in ("usage", "limit"):
         lines.append(
             f"| {name} | {shown(before.get(name))} | {shown(after.get(name))} |"
         )

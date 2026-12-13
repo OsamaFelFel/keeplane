@@ -19,7 +19,10 @@ from components.cli import knowledge_backtest as kb
 from tests.real_tasks import live_setup, measure
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = (ROOT / ".github/workflows/benchmark.yml").read_text()
+FULL_WORKFLOW = (ROOT / ".github/workflows/benchmark.yml").read_text()
+# The measure job; the usage-after job is tested apart.
+WORKFLOW = FULL_WORKFLOW.split("\n  usage-after:")[0]
+USAGE_AFTER = FULL_WORKFLOW.split("\n  usage-after:")[1]
 BACKTEST = (ROOT / ".github/workflows/knowledge-backtest.yml").read_text()
 
 LISTING = [
@@ -331,13 +334,13 @@ class RatesTests(unittest.TestCase):
         }
         self.assertEqual(
             measure.usage_numbers(document),
-            {"usage": 3.25, "usage_daily": 1, "limit": None, "limit_remaining": None},
+            {"usage": 3.25, "limit": None},
         )
         self.assertEqual(
             measure.usage_numbers("junk"),
-            dict.fromkeys(("usage", "usage_daily", "limit", "limit_remaining")),
+            dict.fromkeys(("usage", "limit")),
         )
-        text = measure.usage_lines({"usage": 3.25}, {"usage": 4.0, "usage_daily": 0.75})
+        text = measure.usage_lines({"usage": 3.25}, {"usage": 4.0})
         self.assertIn("Used by this run, by the provider's own figure: 0.75.", text)
         self.assertNotIn("sk-", text)
 
@@ -1109,6 +1112,39 @@ class BenchmarkWorkflowTests(unittest.TestCase):
     def test_inputs_reach_scripts_through_the_environment_not_the_script_text(self):
         for script in re.findall(r"run: \|\n((?:          .*\n|\n)+)", WORKFLOW):
             self.assertNotIn("${{ inputs.", script)
+
+
+class UsageAfterJobTests(unittest.TestCase):
+    def test_a_second_job_reads_the_keys_usage_after_the_run(self):
+        self.assertIn("needs: benchmark", USAGE_AFTER)
+        self.assertIn("always()", USAGE_AFTER.split("runs-on:")[0])
+        self.assertIn("permissions:\n      contents: read", USAGE_AFTER)
+        self.assertIn(
+            "usage_before: ${{ steps.usage_before.outputs.numbers }}", FULL_WORKFLOW
+        )
+        self.assertIn(
+            "USAGE_BEFORE: ${{ needs.benchmark.outputs.usage_before }}", USAGE_AFTER
+        )
+        self.assertIn("--after", USAGE_AFTER)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', USAGE_AFTER)
+
+    def test_its_first_step_is_the_only_one_that_sees_the_secret_and_the_file_is_removed(
+        self,
+    ):
+        self.assertEqual(USAGE_AFTER.count("${{ secrets."), 1)
+        self.assertEqual(
+            FULL_WORKFLOW.count("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY"), 2
+        )
+        first = USAGE_AFTER.split("      - uses: actions/checkout")[0]
+        self.assertIn("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY", first)
+        self.assertIn("::add-mask::", first)
+        self.assertIn("chmod 600", first)
+        self.assertNotIn("curl", USAGE_AFTER)
+        self.assertGreaterEqual(USAGE_AFTER.count("rm -f"), 2)
+        self.assertEqual(FULL_WORKFLOW.count("permissions:"), 2)
+
+    def test_only_the_usage_and_limit_numbers_are_passed_on(self):
+        self.assertIn("jq -c '{usage, limit}'", WORKFLOW)
 
 
 class BacktestWorkflowTests(unittest.TestCase):

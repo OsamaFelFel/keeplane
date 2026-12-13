@@ -65,6 +65,9 @@ jobs:
   benchmark:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    outputs:
+      # The key's usage numbers (usage and limit only) read before the run.
+      usage_before: ${{ steps.usage_before.outputs.numbers }}
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       # RESULTS, DEVELOPER_HOME and STATE_FILE are set from the first step below:
@@ -149,13 +152,12 @@ jobs:
             --openrouter-key-file "$OPENROUTER_KEY_FILE" --anthropic-key-file "$ANTHROPIC_KEY_FILE" \
             --out "$RESULTS" --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Record the OpenRouter key's usage before
+        id: usage_before
         if: ${{ steps.keys.outputs.run == 'true' && steps.plan.outputs.has_connection == 'true' }}
         run: |
           python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
             --header-file "$OPENROUTER_HEADER_FILE" --out "$RESULTS/usage-before.json"
-          python3 -m tests.real_tasks.measure usage-lines \
-            --before "$RESULTS/usage-before.json" > "$RESULTS/usage.md"
-          cat "$RESULTS/usage.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "numbers=$(jq -c '{usage, limit}' "$RESULTS/usage-before.json")" >> "$GITHUB_OUTPUT"
       - name: Start the Docker preview with real providers
         if: steps.keys.outputs.run == 'true'
         run: |
@@ -266,7 +268,6 @@ jobs:
           path: |
             ${{ runner.temp }}/benchmark-results/*.json
             ${{ runner.temp }}/benchmark-results/report.md
-            ${{ runner.temp }}/benchmark-results/usage.md
             ${{ runner.temp }}/benchmark-results/logs/
           retention-days: 30
       # Always runs: removes the pair, the models (and with them the billed keys),
@@ -289,3 +290,54 @@ jobs:
             docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
               --profile qwen --profile runtime down
           fi
+
+  # Reads the OpenRouter key's usage once more after the run and shows before, after
+  # and the difference. It has its own first step for the key (read, masked, 0600
+  # file) and removes the file when done.
+  usage-after:
+    needs: benchmark
+    if: ${{ always() && needs.benchmark.outputs.usage_before != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
+    steps:
+      - name: Keep the key in a private file
+        env:
+          LIVE_OPENAI_COMPATIBLE_API_KEY: ${{ secrets.LIVE_OPENAI_COMPATIBLE_API_KEY }}
+        run: |
+          set -eu
+          umask 077
+          echo "OPENROUTER_HEADER_FILE=$RUNNER_TEMP/openrouter.header" >> "$GITHUB_ENV"
+          if [ -z "$LIVE_OPENAI_COMPATIBLE_API_KEY" ]; then
+            echo "::notice title=Usage after skipped::No LIVE_OPENAI_COMPATIBLE_API_KEY secret is set."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$LIVE_OPENAI_COMPATIBLE_API_KEY"
+          printf 'Authorization: Bearer %s\n' "$LIVE_OPENAI_COMPATIBLE_API_KEY" > "$RUNNER_TEMP/openrouter.header"
+          chmod 600 "$RUNNER_TEMP/openrouter.header"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        id: key
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.key.outputs.run == 'true'
+        with:
+          persist-credentials: false
+      - name: Record the key's usage after and show the difference
+        if: steps.key.outputs.run == 'true'
+        env:
+          USAGE_BEFORE: ${{ needs.benchmark.outputs.usage_before }}
+        run: |
+          set -eu
+          printf '%s' "$USAGE_BEFORE" > "$RUNNER_TEMP/usage-before.json"
+          python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
+            --header-file "$OPENROUTER_HEADER_FILE" --out "$RUNNER_TEMP/usage-after.json"
+          rm -f "$OPENROUTER_HEADER_FILE"
+          python3 -m tests.real_tasks.measure usage-lines \
+            --before "$RUNNER_TEMP/usage-before.json" --after "$RUNNER_TEMP/usage-after.json" \
+            >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/openrouter.header"
