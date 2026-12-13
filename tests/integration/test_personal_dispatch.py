@@ -174,3 +174,44 @@ def test_current_policy_and_key_errors_hide_credential_details(dispatch, monkeyp
     assert KEY not in str(error.value) and str(dispatch.owned.root) not in str(
         error.value
     )
+
+
+@pytest.fixture
+def layer(monkeypatch):
+    from common import access_layers
+
+    def install(restrict):
+        class Point:
+            name = "layer"
+
+            def load(self):
+                return restrict
+
+        access_layers.reset()
+        monkeypatch.setattr(access_layers, "entry_points", lambda: [Point()])
+
+    yield install
+    access_layers.reset()
+
+
+def test_an_allow_all_access_layer_does_not_break_own_key_dispatch(dispatch, layer):
+    asked = []
+
+    def restrict(context, kind, offered):
+        asked.append(context)
+        return list(offered)
+
+    layer(restrict)
+    result = resolve(dispatch)
+    assert result.model_id == "model"
+    # Asked once, before the key store's transaction; the recheck inside it skips layers.
+    assert len(asked) == 1
+    assert dispatch.reads
+
+
+def test_a_narrowing_access_layer_still_refuses_own_key_dispatch(dispatch, layer):
+    layer(lambda context, kind, offered: [])
+    with pytest.raises(ModelAccessDenied) as denied:
+        resolve(dispatch)
+    assert denied.value.message.startswith("Not allowed by an installed policy")
+    assert not dispatch.reads

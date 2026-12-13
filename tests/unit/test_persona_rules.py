@@ -74,7 +74,7 @@ class Choice:
         self.policy = self
         self.authorization = self
 
-    def eligible_model_ids(self, project_id):
+    def eligible_model_ids(self, project_id, **kw):
         return frozenset(self.eligible)
 
     def _usable(self, owner_id, model_id):

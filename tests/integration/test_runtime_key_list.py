@@ -8,7 +8,7 @@ from accounts.models import User
 from data_classes.models import ProjectClass
 from django.db import DatabaseError
 from django.test import override_settings
-from model_registry import runtime_keys
+from model_registry import runtime_keys, runtime_views
 from model_registry.models import DeveloperProviderKey, ModelApproval
 from projects.services import DjangoProjectStore
 
@@ -128,7 +128,7 @@ def test_incomplete_policy_snapshot_returns_no_partial_metadata(listing, monkeyp
         runtime_keys.runtime_views,
         "model_policy",
         lambda: SimpleNamespace(
-            eligible_model_ids=lambda _: frozenset({"private", "unknown"})
+            eligible_model_ids=lambda _, **kw: frozenset({"private", "unknown"})
         ),
     )
     response = get(listing)
@@ -190,3 +190,61 @@ def test_outages_return_no_partial_list(listing, monkeypatch):
     response = get(listing)
     assert response.status_code == 503
     assert b"private database" not in response.content
+
+
+def install_layer(monkeypatch, restrict):
+    from common import access_layers
+
+    class Point:
+        name = "layer"
+
+        def load(self):
+            return restrict
+
+    access_layers.reset()
+    monkeypatch.setattr(access_layers, "entry_points", lambda: [Point()])
+
+
+def test_an_access_layer_runs_after_the_transaction_and_sees_the_user(
+    listing, monkeypatch
+):
+    from common import access_layers
+    from model_registry.policy import in_own_transaction
+
+    seen = []
+
+    def restrict(context, kind, offered):
+        seen.append((context, kind, list(offered), in_own_transaction()))
+        return [name for name in offered if name != "public"]
+
+    ListingStores = listing.stores
+    ListingStores.classes.set_enabled(False)
+    install_layer(monkeypatch, restrict)
+    try:
+        response = get(listing)
+    finally:
+        access_layers.reset()
+    assert response.json()["models"] == [row("private", True, "missing")]
+    assert seen == [
+        (
+            {"project_id": listing.project, "user_id": str(listing.actor["id"])},
+            "models",
+            ["private", "public"],
+            False,
+        )
+    ]
+
+
+def test_a_layer_asked_inside_a_transaction_is_refused(listing, monkeypatch):
+    from common import access_layers
+    from django.db import transaction
+
+    install_layer(monkeypatch, lambda context, kind, offered: offered)
+    policy = runtime_views.model_policy()
+    try:
+        with transaction.atomic():
+            with pytest.raises(RuntimeError):
+                policy.eligible_model_ids(listing.project)
+            assert policy.eligible_model_ids(listing.project, layers=False) is not None
+    finally:
+        access_layers.reset()

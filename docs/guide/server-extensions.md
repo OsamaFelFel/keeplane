@@ -1,7 +1,7 @@
 # Server extensions
 
-A Python package installed into the server's environment can add to it in two
-ways. Both are loaded from entry points when the server starts, and both are
+A Python package installed into the server's environment can add to it in three
+ways. All are loaded from entry points when the server starts, and all are
 trusted code that runs as the server: install only packages you trust. With
 nothing installed, nothing changes.
 
@@ -101,6 +101,43 @@ them once for each use case. A layer can only narrow:
   request's call that is still within its time does not stop it.
 - At most 3 layers are used, in the order of their entry-point names.
 
+## Access layers
+
+A package registers entry points under the group `keeplane.access_layers`. Each
+loads a function, or an object with a `restrict` function, called as
+`restrict(context, kind, offered)`. `context` is a dict with `project_id` and
+`user_id`; either may be None. `kind` says what is offered: `models`,
+`model_pairs`, `role:executor`, `role:advisor` or `web_destinations`. `offered` is
+a list. The layer returns the items it leaves in, as a list, or a pair of that
+list and a dict that gives a short reason for items left out.
+
+`common.access_layers.restrict(context, kind, offered)` runs the installed layers
+and returns the allowed list and the reasons. The layers are loaded when the server
+starts. A layer can only narrow:
+
+- Anything it returns that was not offered is ignored, and what is left keeps the
+  order it was offered in.
+- Each layer is given what the one before left, in the order of the entry-point
+  names. At most 3 layers are used.
+- A reason is cut to 200 characters and has control characters removed.
+- A layer that raises, returns something else, does not load or runs out of time
+  fails closed for that call: nothing is allowed. The server logs one warning,
+  without the error's text, and asks the layer again on the next call. All layers
+  together have 2 seconds for one call.
+- With no layer installed, the offered list comes back unchanged.
+
+The server uses it for `models`: the models a developer may use for a project are
+those the model policy allows that no layer has left out, so a model a layer
+removes is not eligible. The layer is told the signed-in developer's id wherever
+the server knows it (the models list, model choice and routing, and the check of a
+developer's request). The check runs after the policy has read its stored
+settings, never while it holds them (a layer asked inside a database transaction is a
+programming error and raises). Choosing a fallback model asks the layers a few
+times, once for the list and once for each candidate checked. A request for a model a layer removed is refused
+with "Not allowed by an installed policy", followed by the layer's reason if it gave
+one. Recording usage is never narrowed: a model's spend is recorded whatever a layer
+says.
+
 ## Known limits of timeouts
 
 An installed extension is trusted code, and Keeplane cannot stop it. A call that
@@ -126,6 +163,9 @@ it can happen:
   case is applied, or, with none, every ceiling is turned off. Restarting the
   server clears it. A layer whose call finished late is called again on the next
   request.
+- **An access layer** has 2 seconds for one call, shared by all layers. One that
+  runs past its time fails closed for that call, and a later call is not started
+  while that earlier call is still running past its time.
 - **A server app** is tried in a child process under one 15-second deadline, and
   a child still running then is killed with its whole process group, so it
   leaves nothing behind.

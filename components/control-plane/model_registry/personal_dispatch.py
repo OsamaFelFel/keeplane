@@ -49,7 +49,11 @@ class DjangoPersonalDispatch:
         def current_owner(owner):
             # The store holds the same owner lock as key writes and account
             # withdrawal. Recheck project/class/model policy before secret reads.
-            current = self.authorization.authorize(session_token, project_id, model_id)
+            # Inside the store's transaction: the first check above already ran
+            # any access layer, and a layer must not run while rows are locked.
+            current = self.authorization.authorize(
+                session_token, project_id, model_id, layers=False
+            )
             if (
                 owner is None
                 or current != decision

@@ -1,10 +1,11 @@
-# Server apps and settings layers
+# Server apps, settings layers and access layers
 
 Installed packages add server apps (`keeplane.server_apps`) and settings layers
-(`keeplane.settings_layers`) to the control plane. No network; run
-`python -m pytest tests/unit/test_server_apps.py tests/unit/test_settings_layers.py`.
+(`keeplane.settings_layers`) to the control plane, and access layers
+(`keeplane.access_layers`) that narrow what is offered. No network; run
+`python -m pytest tests/unit/test_server_apps.py tests/unit/test_settings_layers.py tests/unit/test_access_layers.py`.
 The test-only packages are `tests/support/sample_server_app/` and
-`tests/support/sample_layer_ext/`.
+`tests/support/sample_layer_ext/` (the access layers are in `sample_access.py`).
 
 | Case | Expected result |
 | --- | --- |
@@ -27,3 +28,16 @@ The test-only packages are `tests/support/sample_server_app/` and
 | SLY-08 At most three | A fourth layer is skipped with a warning. |
 | SLY-09 Timeouts | A layer still running is not started twice; all layers share one 2-second deadline and a layer left without time fails closed. |
 | SLY-10 Start-up | The layers are loaded at start-up, not on the first request. |
+| ALY-01 Nothing installed | The offered list comes back as given and no thread is started. |
+| ALY-02 Narrowing | A layer's list applies, and it is told the project, the user, the kind and what is offered. |
+| ALY-03 Never widening | Items that were not offered are ignored, and the offered order is kept. |
+| ALY-04 Reasons | A reason for a left-out item is kept, cut to 200 characters and stripped of control characters. |
+| ALY-05 Failure | An exception, a wrong return type, a layer that does not load each give nothing, with one warning that has no error text. |
+| ALY-06 Timeout | A layer that runs past the shared limit gives nothing. |
+| ALY-07 Order and cap | Each layer sees what the one before left, in entry-point name order; a fourth is skipped with a warning. |
+| ALY-08 Kinds | A kind that is not known is refused. |
+| ALY-09 Forms | Pairs, an unset project or user, and an object with `restrict` all work. |
+| ALY-10 Start-up | The layers are loaded at start-up, once. |
+| ALY-11 Unreadable | Entry points that cannot be read give nothing, and are read again next time. |
+| ALY-12 Shared deadline | Layers share one time limit; a second layer left too little time fails closed. |
+| ALY-13 Stuck call | A call still running past its time is not started again, with a warning. |

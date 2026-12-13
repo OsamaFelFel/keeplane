@@ -40,7 +40,7 @@ def test_refusal_status_list_owner_isolation_and_recovery(api, monkeypatch):
     DjangoProjectStore().register_use(actor["id"], project, "Key check")
     monkeypatch.setattr(
         runtime_keys.runtime_views, "model_policy",
-        lambda: SimpleNamespace(eligible_model_ids=lambda _: frozenset({"model"})),
+        lambda: SimpleNamespace(eligible_model_ids=lambda _, **kw: frozenset({"model"})),
     )
     listed = api.client.get(
         f"/api/runtime/projects/{project}/provider-keys",

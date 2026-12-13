@@ -3,6 +3,7 @@
 This is an internal policy query, not authentication or a gateway dispatch gate.
 """
 
+from common import access_layers
 from common.storage import storage_service
 from data_classes.models import DataClass, ProjectClass, Settings
 from django.db import connection, transaction
@@ -44,12 +45,27 @@ def registry_rows(body, field):
     return rows
 
 
+def in_own_transaction():
+    """Whether code, not only a test's wrapper, has opened a transaction.
+
+    ``_from_testcase`` and ``connection.atomic_blocks`` are Django's own markers
+    (``transaction.Atomic.__enter__`` uses them for its ``durable`` check). They are
+    not public API: recheck this after a Django upgrade.
+    """
+    return any(
+        not getattr(block, "_from_testcase", False)
+        for block in getattr(connection, "atomic_blocks", ())
+    )
+
+
 @storage_service
 class DjangoModelPolicy:
     def __init__(self, gateway, file_config=None):
         self.gateway, self.file_config = gateway, file_config
 
-    def eligible_model_ids(self, project_id, personal_data=None):
+    def eligible_model_ids(
+        self, project_id, personal_data=None, user_id=None, layers=True
+    ):
         """Read policy on each call; never accept a client-provided data class.
 
         The caller must authenticate the developer and authorize project access
@@ -58,7 +74,9 @@ class DjangoModelPolicy:
         ``personal_data`` is only for the gateway's request checks; see
         ``eligibility``.
         """
-        return self.eligibility(project_id, personal_data)[0]
+        return self.eligibility(
+            project_id, personal_data, user_id, layers=layers
+        )[0]
 
     def detection_on(self):
         """Whether request checks must inspect content now (read without a lock).
@@ -70,7 +88,9 @@ class DjangoModelPolicy:
             pk=1, classes_enabled=True, detection_enabled=True
         ).exists()
 
-    def eligibility(self, project_id, personal_data=None):
+    def eligibility(
+        self, project_id, personal_data=None, user_id=None, reasons=None, layers=True
+    ):
         """Eligible models and the detection class the request is held to, if any.
 
         ``personal_data`` is None for advice (catalog, model choice, routing),
@@ -80,6 +100,11 @@ class DjangoModelPolicy:
         checked in time) may use only models approved for the detection
         class, and also for the project's own class: detection never relaxes
         a project restriction. Otherwise nothing changes.
+
+        ``user_id`` is the signed-in developer, when there is one, and goes to any
+        installed access layer. ``reasons``, when given, is a dict that gets, for each
+        model a layer left out, the layer's reason or an empty string. ``layers``
+        False skips the access layers (usage recording).
         """
         if not isinstance(project_id, str) or not 0 < len(project_id) <= 64:
             raise ValueError("Choose a project context")
@@ -91,12 +116,15 @@ class DjangoModelPolicy:
             raise GatewayUnavailable("The gateway definitions are unavailable")
         model_ids = {row["id"] for row in registry_rows(listing, "data")}
         resources = registry_rows(registry, "resources")
-        return self._decide(project_id, personal_data, model_ids, resources)
+        return self._decide(
+            project_id, personal_data, model_ids, resources, user_id, reasons, layers
+        )
 
     def recordable_model_ids(self, project_id):
         """Models a developer may report usage of for this project (ADR 029).
 
-        While the gateway answers, exactly ``eligible_model_ids``. While it
+        While the gateway answers, exactly ``eligible_model_ids`` without the access
+        layers: spend a model made is always recorded. While it
         doesn't, Keeplane's own policy alone decides, so a task that ran
         before the gateway went down still has its usage recorded: the model
         must be set up in Keeplane (an approval with a saved gateway
@@ -110,11 +138,48 @@ class DjangoModelPolicy:
         if not isinstance(project_id, str) or not 0 < len(project_id) <= 64:
             raise ValueError("Choose a project context")
         try:
-            return self.eligible_model_ids(project_id)
+            return self.eligibility(project_id, layers=False)[0]
         except GatewayUnavailable:
-            return self._decide(project_id, None, None, None)[0]
+            return self._decide(project_id, None, None, None, layers=False)[0]
 
-    def _decide(self, project_id, personal_data, model_ids, resources):
+    def _decide(
+        self,
+        project_id,
+        personal_data,
+        model_ids,
+        resources,
+        user_id=None,
+        reasons=None,
+        layers=True,
+    ):
+        """The policy decision, narrowed by any installed access layer.
+
+        The layers run after the locked decision, never inside its transaction. They
+        can only remove models, so a model one leaves out is not eligible ("not
+        allowed by an installed policy"); with none installed, or with ``layers``
+        False, nothing changes. ``reasons``, when given, gets each removed model with
+        the layer's short reason, or an empty string.
+        """
+        eligible, held_class = self._decide_locked(
+            project_id, personal_data, model_ids, resources
+        )
+        if layers and eligible and access_layers.installed():
+            if in_own_transaction():
+                # A layer can take seconds; never while a caller holds row locks.
+                raise RuntimeError(
+                    "Access layers must not run inside a database transaction"
+                )
+            allowed, given = access_layers.restrict(
+                {"project_id": project_id, "user_id": user_id},
+                "models",
+                sorted(eligible),
+            )
+            if reasons is not None:
+                reasons.update({m: given.get(m, "") for m in eligible - set(allowed)})
+            eligible = frozenset(allowed)
+        return eligible, held_class
+
+    def _decide_locked(self, project_id, personal_data, model_ids, resources):
         """The locked policy decision; ``model_ids`` None means without the gateway."""
         with transaction.atomic():
             if connection.vendor == "postgresql":

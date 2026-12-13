@@ -189,3 +189,61 @@ def test_unavailable_access_policy_stops_before_gateway(runtime):
     with pytest.raises(ModelPolicyUnavailable):
         runtime.service.authorize(runtime.token, runtime.project, "private")
     assert not runtime.state.gateway_calls
+
+
+@pytest.fixture
+def layer(monkeypatch):
+    from common import access_layers
+
+    def install(restrict):
+        class Point:
+            name = "layer"
+
+            def load(self):
+                return restrict
+
+        access_layers.reset()
+        monkeypatch.setattr(access_layers, "entry_points", lambda: [Point()])
+
+    yield install
+    access_layers.reset()
+
+
+@pytest.mark.parametrize("reason", ["", "ask the platform team\x1b[0m\n" + "x" * 300])
+def test_a_model_an_access_layer_removed_is_denied_with_a_generic_reason(
+    runtime, layer, reason
+):
+    asked = []
+
+    def restrict(context, kind, offered):
+        asked.append((context, kind, list(offered)))
+        return [], ({"private": reason} if reason else {})
+
+    layer(restrict)
+    with pytest.raises(ModelAccessDenied) as denied:
+        runtime.service.authorize(runtime.token, runtime.project, "private")
+    assert denied.value.status == 403
+    message = denied.value.message
+    assert message.startswith("Not allowed by an installed policy")
+    if reason:
+        assert message.startswith("Not allowed by an installed policy: ask the platform")
+        assert "\x1b" not in message and "\n" not in message
+        assert len(message) <= 250
+    else:
+        assert message == "Not allowed by an installed policy"
+    # The layer is told the signed-in user.
+    assert asked == [
+        (
+            {"project_id": runtime.project, "user_id": runtime.actor["id"]},
+            "models",
+            ["private"],
+        )
+    ]
+
+
+def test_usage_recording_ignores_access_layers(runtime, layer):
+    layer(lambda context, kind, offered: [])
+    assert runtime.policy.eligible_model_ids(runtime.project) == frozenset()
+    assert runtime.policy.recordable_model_ids(runtime.project) == {"private"}
+    runtime.state.status = 503
+    assert runtime.policy.recordable_model_ids(runtime.project) == {"private"}

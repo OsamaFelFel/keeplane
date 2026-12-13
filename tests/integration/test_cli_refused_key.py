@@ -47,7 +47,7 @@ def cli(api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         runtime_keys.runtime_views,
         "model_policy",
-        lambda: SimpleNamespace(eligible_model_ids=lambda _: frozenset({"model"})),
+        lambda: SimpleNamespace(eligible_model_ids=lambda _, **kw: frozenset({"model"})),
     )
     http = make_server(
         "127.0.0.1", 0, get_wsgi_application(), handler_class=QuietHandler
