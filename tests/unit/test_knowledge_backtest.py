@@ -120,7 +120,7 @@ CASES = {
         "UsageTests.test_steps_without_kinds_leave_the_case_without_kinds",
         "UsageTests.test_each_kind_is_priced_at_its_own_rate_from_the_models_row",
         "UsageTests.test_the_rates_in_the_shipped_price_list_are_read_when_it_has_them",
-        "BudgetTests.test_a_model_without_both_cache_rates_is_refused",
+        "BudgetTests.test_a_model_without_a_cache_read_rate_is_refused",
         "RunTests.test_each_kind_of_input_is_kept_and_priced_at_its_own_rate",
         "RunTests.test_usage_without_the_kinds_has_no_cost_and_no_verdict",
         "RunTests.test_a_model_whose_price_row_lacks_a_cache_rate_starts_nothing",
