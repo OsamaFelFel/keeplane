@@ -5,6 +5,8 @@ import { FailureAlert } from '@/components/FailureAlert'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ConnectionsSection } from './ConnectionsSection'
+import type { Connection } from './connections'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 type ProviderKeyChoice = 'none' | 'shared' | 'personal'
@@ -17,6 +19,7 @@ type Model = {
   developer_key_count?: number
   approved_classes?: string[]
   owned_by_keeplane?: boolean
+  connection?: { id: string; name: string; kind: string }
 }
 type Level = {
   level: 'simple' | 'standard' | 'complex'
@@ -73,11 +76,15 @@ export function ModelsPage() {
   const [editKeyChoice, setEditKeyChoice] = useState<ProviderKeyChoice>('none')
   const [customerRunGateway, setCustomerRunGateway] = useState(false)
   const [duplicate, setDuplicate] = useState('')
-  const [source, setSource] = useState<'runner' | 'openai' | 'anthropic'>('runner')
+  const [source, setSource] = useState<'runner' | 'openai' | 'anthropic' | 'connection'>('runner')
   const [runnerAddress, setRunnerAddress] = useState('')
   const [runnerModels, setRunnerModels] = useState<RunnerModels | null>(null)
   const [finding, setFinding] = useState(false)
   const [modelName, setModelName] = useState('')
+  const [connections, setConnections] = useState<Connection[] | null>(null)
+  const [connectionId, setConnectionId] = useState('')
+  const [providerModel, setProviderModel] = useState('')
+  const [rates, setRates] = useState({ input: '', output: '', cache_read: '', cache_write: '', date: '', source: '' })
   const [keyChoice, setKeyChoice] = useState<ProviderKeyChoice>('shared')
   const [sharedKey, setSharedKey] = useState('')
   const [replacementKey, setReplacementKey] = useState('')
@@ -104,6 +111,8 @@ export function ModelsPage() {
       setCustomerRunGateway(catalog.customer_run_gateway === true)
       setClasses(classListing)
       setError('')
+      // The connections list is its own request: the models still load without it.
+      api<{ connections: Connection[] }>('/api/connections').then(result => setConnections(result.connections ?? [])).catch(() => setConnections(current => current ?? []))
       return catalog.models
     } catch (cause) {
       setError((cause as Error).message)
@@ -117,6 +126,7 @@ export function ModelsPage() {
     setDialogError(''); setAddFailure(null); setDuplicate(''); setAdding(true); setSource('runner'); setModelName('')
     setRunnerAddress(''); setRunnerModels(null); setSharedKey(''); setKeyChoice('shared')
     setApprovedClasses([])
+    setConnectionId(''); setProviderModel(''); setRates({ input: '', output: '', cache_read: '', cache_write: '', date: '', source: '' })
   }
 
   async function findRunner() {
@@ -133,10 +143,16 @@ export function ModelsPage() {
     const name = modelName.trim()
     setBusy(true); setDialogError(''); setAddFailure(null); setDuplicate('')
     try {
+      const given = Object.fromEntries(Object.entries(rates).filter(([, value]) => value.trim()).map(([field, value]) => [field, value.trim()]))
       const result = await action<{ existing?: boolean }>('/api/models', 'POST', {
-        name, model: name, source,
-        ...(source === 'runner' ? { address: runnerAddress.trim() } : {
-          key_choice: keyChoice, ...(keyChoice === 'shared' ? { shared_key: sharedKey } : {}),
+        ...(source === 'connection' ? {
+          name, model: providerModel.trim(), connection: connectionId,
+          ...(Object.keys(given).length ? { rates: given } : {}),
+        } : {
+          name, model: name, source,
+          ...(source === 'runner' ? { address: runnerAddress.trim() } : {
+            key_choice: keyChoice, ...(keyChoice === 'shared' ? { shared_key: sharedKey } : {}),
+          }),
         }),
         ...(classes?.enabled ? { approved_classes: approvedClasses } : {}),
       })
@@ -297,6 +313,8 @@ export function ModelsPage() {
       <p className="mt-4 text-[14px] leading-5 text-muted-foreground">A model added outside Keeplane gets no work until you set it up.</p>
     </section>
 
+    <ConnectionsSection connections={connections} disabled={!!error} onChanged={async () => { await refresh() }} onNotice={setNotice} />
+
     <section className="mt-6 rounded-[8px] border border-border bg-card p-5 md:p-6" aria-labelledby="complexity-heading">
       <h2 id="complexity-heading" className="text-[18px] font-semibold">Complexity</h2>
       <p className="mt-4 text-[15px] text-muted-foreground">Keeplane judges each task's complexity and picks a model for each level from the models you add.</p>
@@ -340,9 +358,28 @@ export function ModelsPage() {
           <div><Label htmlFor="model-source" className="keeplane-field-label">Provider</Label>
             <select id="model-source" className={selectStyle} value={source} disabled={busy} onChange={event => {
               setSource(event.target.value as typeof source); setModelName(''); setRunnerModels(null); setDialogError(''); setDuplicate('')
-            }}><option value="runner">Local runner</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select>
-            <p className="mt-1 text-[14px] text-muted-foreground">A cloud provider, or a local runner on your network.</p></div>
-          {source === 'runner' ? <>
+            }}><option value="runner">Local runner</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option>{!!connections?.length && <option value="connection">On a connection</option>}</select>
+            <p className="mt-1 text-[14px] text-muted-foreground">A cloud provider, a local runner on your network, or a provider connection you added above.</p></div>
+          {source === 'connection' ? <>
+            <div><Label htmlFor="model-connection" className="keeplane-field-label">Connection</Label>
+              <select id="model-connection" className={selectStyle} value={connectionId} required disabled={busy} onChange={event => setConnectionId(event.target.value)}>
+                <option value="">Choose a connection</option>{connections?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select></div>
+            <div><Label htmlFor="connection-model-id" className="keeplane-field-label">Model id in Keeplane</Label><Input id="connection-model-id" required maxLength={63} value={modelName} aria-invalid={!!duplicate} disabled={busy} onChange={event => { setModelName(event.target.value); setDuplicate('') }} />
+              <p className="mt-1 text-[14px] text-muted-foreground">Lowercase letters, numbers, dots and dashes. Routes and prices use it.</p>{duplicate && <p className="mt-1 text-[14px]" role="alert">{duplicate}</p>}</div>
+            <div><Label htmlFor="provider-model" className="keeplane-field-label">Provider's model name</Label><Input id="provider-model" required maxLength={256} value={providerModel} disabled={busy} onChange={event => setProviderModel(event.target.value)} />
+              <p className="mt-1 text-[14px] text-muted-foreground">As the provider spells it, for example amazon/ergo-1.0.</p></div>
+            <fieldset className="grid gap-3"><legend className="keeplane-field-label">Rates (optional)</legend>
+              <p className="text-[14px] leading-5 text-muted-foreground">US dollars per million tokens, copied from the provider. Give the input and output rates with the date and the source.</p>
+              <div className="grid grid-cols-2 gap-3">
+                {([['input', 'Input'], ['output', 'Output'], ['cache_read', 'Cache read'], ['cache_write', 'Cache write']] as const).map(([field, label]) => <div key={field}>
+                  <Label htmlFor={`rate-${field}`} className="keeplane-field-label">{label}</Label>
+                  <Input id={`rate-${field}`} inputMode="decimal" value={rates[field]} disabled={busy} onChange={event => setRates(current => ({ ...current, [field]: event.target.value }))} /></div>)}
+              </div>
+              <div><Label htmlFor="rate-date" className="keeplane-field-label">Date copied</Label><Input id="rate-date" type="date" value={rates.date} disabled={busy} onChange={event => setRates(current => ({ ...current, date: event.target.value }))} /></div>
+              <div><Label htmlFor="rate-source" className="keeplane-field-label">Source</Label><Input id="rate-source" maxLength={200} value={rates.source} disabled={busy} onChange={event => setRates(current => ({ ...current, source: event.target.value }))} /></div>
+            </fieldset>
+          </> : source === 'runner' ? <>
             <div><Label htmlFor="runner-address" className="keeplane-field-label">Runner address</Label>
               <div className="flex flex-wrap gap-2"><Input id="runner-address" type="url" className="min-w-0 flex-1" required value={runnerAddress} disabled={busy} onChange={event => {
                 setRunnerAddress(event.target.value); setRunnerModels(null); setModelName('')
@@ -364,7 +401,7 @@ export function ModelsPage() {
           {classes?.enabled && <ClassChoices choices={classes.classes.map(item => item.name)} selected={approvedClasses} onChange={setApprovedClasses} />}
           {dialogError && <p role="alert" className="text-[15px]">{dialogError}</p>}
           {addFailure && <FailureAlert title={addFailure.title}>{addFailure.reason}</FailureAlert>}
-          <div className="flex justify-end gap-3"><Button type="button" variant="outline" disabled={busy} onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" disabled={busy || !modelName.trim()}>{busy ? 'Adding…' : 'Add model'}</Button></div>
+          <div className="flex justify-end gap-3"><Button type="button" variant="outline" disabled={busy} onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" disabled={busy || !modelName.trim() || (source === 'connection' && (!connectionId || !providerModel.trim()))}>{busy ? 'Adding…' : 'Add model'}</Button></div>
         </form>
       </DialogContent>
     </Dialog>
@@ -373,7 +410,8 @@ export function ModelsPage() {
       <DialogContent showCloseButton={false}><DialogHeader><DialogTitle>{editing?.approved ? `Edit ${editing.id}` : `Set up ${editing?.id}`}</DialogTitle></DialogHeader>
         <form className="grid gap-5" onSubmit={event => void save(event)}>
           <p className="text-[15px] text-muted-foreground">{editing?.provider} · {editing?.kind === 'cloud' ? 'Cloud' : 'Local'}. Keeplane checks that the {editKeyChoice === 'personal' ? 'provider' : 'model'} answers before saving.</p>
-          {editing && (() => {
+          {editing?.connection && <p className="text-[14px] leading-5 text-muted-foreground">This model is on the connection {editing.connection.name}, which holds its address and key. Change them under Provider connections.</p>}
+          {editing && !editing.connection && (() => {
             const available = keyChoices(editing, customerRunGateway)
             const choice = (value: ProviderKeyChoice, label: string) => <label className={`flex min-h-9 items-center gap-2 text-[15px]${available[value] ? '' : ' text-muted-foreground'}`}>
               <input type="radio" name="edit-provider-key" checked={editKeyChoice === value} disabled={busy || !available[value]} onChange={() => setEditKeyChoice(value)} />{label}</label>
@@ -387,7 +425,7 @@ export function ModelsPage() {
               {greyedOut && <p id="edit-provider-key-unavailable" className="text-[14px] leading-5 text-muted-foreground">To use a choice that's greyed out, remove the model and add it again with that key choice.</p>}
             </fieldset>
           })()}
-          {editKeyChoice === 'shared' && editing?.key_choice === 'shared' && editing.owned_by_keeplane && editing.kind === 'cloud' && <div><Label htmlFor="replacement-key" className="keeplane-field-label">Replace shared key</Label><Input id="replacement-key" type="password" autoComplete="new-password" value={replacementKey} disabled={busy} onChange={event => setReplacementKey(event.target.value)} /><p className="mt-1 text-[14px] text-muted-foreground">Leave it empty to keep the current key.</p></div>}
+          {editKeyChoice === 'shared' && editing?.key_choice === 'shared' && !editing.connection && editing.owned_by_keeplane && editing.kind === 'cloud' && <div><Label htmlFor="replacement-key" className="keeplane-field-label">Replace shared key</Label><Input id="replacement-key" type="password" autoComplete="new-password" value={replacementKey} disabled={busy} onChange={event => setReplacementKey(event.target.value)} /><p className="mt-1 text-[14px] text-muted-foreground">Leave it empty to keep the current key.</p></div>}
           {classes?.enabled && <ClassChoices choices={classes.classes.map(item => item.name)} selected={approvedClasses} onChange={setApprovedClasses} />}
           {dialogError && <p role="alert" className="text-[15px]">{dialogError}</p>}
           <div className="flex flex-wrap justify-end gap-3">{editing?.approved && <Button type="button" variant="outline" className="mr-auto" disabled={busy} onClick={startRemove}>{editing.owned_by_keeplane ? 'Remove model' : 'Remove setup'}</Button>}

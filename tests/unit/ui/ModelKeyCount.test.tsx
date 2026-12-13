@@ -25,5 +25,5 @@ test('MOD-UI-01: personal models show the server count without a shared-model co
     expect(within(row).getByText(`${count} ${count === 1 ? 'developer has' : 'developers have'} added a key`)).toBeTruthy()
   }
   expect(within(screen.getByRole('row', { name: /shared-model/ })).queryByText(/added a key/)).toBeNull()
-  expect(request).toHaveBeenCalledTimes(2)
+  expect(request).toHaveBeenCalledTimes(3)
 })

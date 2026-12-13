@@ -11,6 +11,7 @@ const ProjectsPage = lazy(() => import('@/features/projects/ProjectsPage').then(
 const DataClassesPage = lazy(() => import('@/features/data-classes/DataClassesPage').then(module => ({ default: module.DataClassesPage })))
 const AuditPage = lazy(() => import('@/features/audit/AuditPage').then(module => ({ default: module.AuditPage })))
 const ModelsPage = lazy(() => import('@/features/models/ModelsPage').then(module => ({ default: module.ModelsPage })))
+const WebAccessPage = lazy(() => import('@/features/web-access/WebAccessPage').then(module => ({ default: module.WebAccessPage })))
 const EditionsPage = lazy(() => import('@/features/editions/EditionsPage').then(module => ({ default: module.EditionsPage })))
 
 export default function App() {
@@ -33,6 +34,7 @@ export default function App() {
       <Route path="/app/projects" element={<ProjectsPage />} />
       <Route path="/app/models" element={<ModelsPage />} />
       <Route path="/app/data-classes" element={<DataClassesPage />} />
+      <Route path="/app/web-access" element={<WebAccessPage />} />
       <Route path="/app/audit" element={<AuditPage />} />
       <Route path="/editions" element={<EditionsPage />} />
       <Route path="/users" element={<Navigate to="/app/" replace />} />
