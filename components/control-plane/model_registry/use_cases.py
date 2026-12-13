@@ -8,6 +8,7 @@ from common.api import (
     MODEL_GATEWAY_COPIES,
     RUNNER_URLS,
 )
+from .connections import ConnectionManagement
 from .registration import ModelManagement
 from .listing import list_models
 
@@ -42,3 +43,7 @@ def effective_model_ids():
     if status != 200:
         return status, listing, None
     return 200, {}, {item["id"] for item in listing["models"] if item.get("approved")}
+
+
+def connection_management(user):
+    return ConnectionManagement(model_management(user))

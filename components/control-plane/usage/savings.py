@@ -222,14 +222,7 @@ def by_provider_and_model(user_id, day_start, month_start):
         row["model_id"]: row
         for row in ModelApproval.objects.filter(
             pk__in={row["model_id"] for row in rows}
-        ).values(
-            "model_id",
-            "origin",
-            "provider",
-            "provider_model",
-            "origin_recorded_at",
-            "origin_hour_priced",
-        )
+        ).values(*costs.ORIGIN_FIELDS)
     }
     entries = []
     for row in rows:

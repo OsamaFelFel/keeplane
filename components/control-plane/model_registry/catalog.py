@@ -15,9 +15,20 @@ from .models import (
     ModelApproval,
     ModelOrigin,
     PersonaRule,
+    ProviderConnection,
     ProviderKeyChoice,
 )
 from .persona_rules import PERSONA_NAMES, PersonaRuleError, describe_rule_change
+
+
+NO_RATES = {
+    "rate_input": None,
+    "rate_output": None,
+    "rate_cache_read": None,
+    "rate_cache_write": None,
+    "rate_date": None,
+    "rate_source": "",
+}
 
 
 def _names(values):
@@ -72,6 +83,7 @@ class DjangoModelCatalog:
                 "approved_classes",
                 "gateway_fingerprint",
                 "owned_by_keeplane",
+                "connection_id",
             )
             .first()
         )
@@ -111,34 +123,44 @@ class DjangoModelCatalog:
         shared_key_replaced=False,
         context_tokens=None,
         added_from=None,
+        connection=None,
+        rates=None,
     ):
         """Save an approval.
 
         ``added_from`` is given only when Keeplane adds the model:
         ``("local", "", "")`` for a local runner, or ``("cloud", provider,
-        provider_model)``. It is recorded once, for cost estimates (ADR 029),
+        provider_model)``, or ``("local", kind, provider_model)`` for a keyless
+        connection's model. It is recorded once, for cost estimates (ADR 029),
         and kept from setup to setup while Keeplane still owns the model; an
         approval saved with ``owned_by_keeplane`` false clears it. With it
         Keeplane records whether the name had no usage yet in that UTC hour,
         for any developer, so a new name is priced from its first hour.
+
+        ``connection`` (a connection id) and ``rates`` (the model's own dated
+        rates, see ``connections.parse_rates``) go with ``added_from`` only; a
+        model on a connection records its connection's kind as the provider (ADR 035).
         """
         if key_choice not in ProviderKeyChoice.values:
             raise ValueError("Choose a supported provider key option")
-        if (
-            added_from is not None
-            and added_from != ("local", "", "")
-            and not (
+        if added_from is not None and added_from != ("local", "", ""):
+            valid = (
                 isinstance(added_from, tuple)
                 and len(added_from) == 3
-                and added_from[0] == ModelOrigin.CLOUD
+                and added_from[0] in (ModelOrigin.CLOUD, ModelOrigin.LOCAL)
                 and added_from[1] in CloudProvider.values
                 and isinstance(added_from[2], str)
                 and 0 < len(added_from[2]) <= 256
             )
-        ):
-            raise ValueError("The model's provider could not be recorded")
+            # A local origin with a provider is a keyless connection's model.
+            if not valid or (added_from[0] == ModelOrigin.LOCAL and connection is None):
+                raise ValueError("The model's provider could not be recorded")
         if added_from is not None and not owned_by_keeplane:
             raise ValueError("Only a model Keeplane adds has its provider recorded")
+        if (connection is not None or rates is not None) and added_from is None:
+            raise ValueError(
+                "A connection and rates are recorded when a model is added"
+            )
         if context_tokens is not None and (
             type(context_tokens) is not int or context_tokens <= 0
         ):
@@ -161,6 +183,9 @@ class DjangoModelCatalog:
                 raise ValueError("Choose valid data classes")
             ordered = [name for name in known if name in classes]
             previous = self.get(model_id)
+            if previous:
+                # Not part of what an admin changes, so not part of a no-op test.
+                previous.pop("connection_id")
             values = {
                 "key_choice": key_choice,
                 "approved_classes": ordered,
@@ -180,6 +205,8 @@ class DjangoModelCatalog:
                     provider_model="",
                     origin_recorded_at=None,
                     origin_hour_priced=False,
+                    connection=None,
+                    **NO_RATES,
                 )
             elif added_from is not None:
                 origin, provider, provider_model = added_from
@@ -192,6 +219,8 @@ class DjangoModelCatalog:
                     provider_model=provider_model,
                     origin_recorded_at=recorded,
                     origin_hour_priced=hour_unused,
+                    connection_id=connection,
+                    **(rates or NO_RATES),
                 )
             ModelApproval.objects.update_or_create(pk=model_id, defaults=stored)
             if actor and previous != values:
@@ -207,6 +236,15 @@ class DjangoModelCatalog:
             "key_choice": key_choice,
             "approved_classes": ordered,
             "owned_by_keeplane": bool(owned_by_keeplane),
+        }
+
+    def connection_labels(self):
+        """Each connection's id, name and kind by id, for the model listing."""
+        return {
+            str(pk): {"id": str(pk), "name": name, "kind": kind}
+            for pk, name, kind in ProviderConnection.objects.values_list(
+                "pk", "name", "kind"
+            )
         }
 
     def context_windows(self, model_ids):

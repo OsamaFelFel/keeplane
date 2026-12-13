@@ -16,6 +16,38 @@ fresh approval. Existing name-only definitions are not rewritten by setup,
 repeat registration or key replacement. Protected enrollment must handle those
 explicitly; no old fingerprint transfers to a different definition.
 
+## Provider connections
+
+A `ProviderConnection` (`model_registry`, migration `0012`) holds a name, a kind
+(`openai_compatible`, `openai` or `anthropic`), an address, the file name of at
+most one key under `PROVIDER_KEY_DIR` and a short fingerprint of it. The key is
+written like a shared key (one file, mode 0600) and is never returned, logged or
+audited. `ModelApproval` has a nullable, protected `connection` and the model's
+own dated rates (`rate_input`, `rate_output`, `rate_cache_read`,
+`rate_cache_write`, `rate_date`, `rate_source`).
+
+A model on a connection records its connection's kind as its `provider` and the
+provider's name in `provider_model`; the Keeplane id is a slug, so routes, key
+file names and price lookups never see `/` or `:`. A connection with a key gives
+`origin` `cloud` and `key_choice` `shared`; one with no key gives `origin`
+`local` and `key_choice` `none`. The `model_origin_complete` constraint holds
+this. Its gateway resource uses the kind's provider with the connection's
+address (`openai_compatible` is the custom completions provider that local
+runners use) and, with a key, the connection's key file.
+
+The address is `https://`, or `http://` only for a keyless connection at an
+enabled runner address. Changing a keyed connection's address needs its key
+again in the same request. A key is replaced as a shared key is: new file, a
+temporary `keeplane-keycheck-*` model, every copy reads it, every model of the
+connection is published in one request and its approval re-pinned, then the old
+file is deleted; on a failure the earlier definitions are put back. Removing a
+model leaves the connection's key, and removing a connection needs no model on
+it.
+
+Cost uses the model's own rates first, then the shipped list by provider kind and
+`provider_model`, then "no list price". `openai_compatible` is a provider with no
+cache discount, so trimming is on for it.
+
 ## Removal
 
 Removing a model Keeplane added is one settings transaction around the gateway

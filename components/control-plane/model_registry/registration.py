@@ -23,6 +23,8 @@ from integrations.gateway.keys import (
 from integrations.gateway.copies import GatewayCopies
 from integrations.runners import active_context, local_runner
 
+from model_registry.connection_models import add_connection_model
+from model_registry.connections import DjangoConnections
 from model_registry.copy_messages import key_not_changed, not_added, not_changed
 from model_registry.fingerprints import fingerprint
 from model_registry.provider_probe import provider_answers
@@ -76,8 +78,10 @@ class ModelManagement:
         *,
         provider_probe=None,
         copies=None,
+        connections=None,
     ):
         self.catalog = catalog
+        self._connections = connections
         self.data_classes = data_classes
         self.gateway = gateway
         self._actor = actor
@@ -91,6 +95,13 @@ class ModelManagement:
         # Every other serving copy the operator lists; none means the gateway
         # address is the only copy and its own readback is the confirmation.
         self.copies = copies if copies is not None else GatewayCopies([])
+
+    @property
+    def connections(self):
+        # Built on first use: the catalog may be a lazily created store.
+        if self._connections is None:
+            self._connections = DjangoConnections(getattr(self.catalog, "audit", None))
+        return self._connections
 
     def reply(self, status, body):
         return status, body
@@ -518,9 +529,7 @@ class ModelManagement:
                 503,
                 {
                     "error": "The gateway didn't register it. "
-                    + (
-                        "Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY
-                    )
+                    + ("Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY)
                 },
             )
         revision, reason = self.confirm_cloud_model(
@@ -575,6 +584,19 @@ class ModelManagement:
             # Edit and Set up, as Add: nothing is read, saved or changed.
             return self.reply(422, existing_gateway_refusal("personal"))
         previous = self.catalog.get(model_id)
+        if (
+            previous
+            and previous.get("connection_id")
+            and (choice != previous["key_choice"] or body.get("replace_shared_key"))
+        ):
+            # Its key belongs to the connection, shared by every model on it.
+            return self.reply(
+                400,
+                {
+                    "error": "This model uses its connection's key. "
+                    "Change the key on the connection."
+                },
+            )
         own_keys_before = bool(previous and previous["key_choice"] == "personal")
         if own_keys_before and self.gateway_mode == "existing":
             # A model set up for developers' own keys before D110 can only move
@@ -742,12 +764,43 @@ class ModelManagement:
                 503, {"error": "Keeplane settings storage is unavailable"}
             )
 
+    def add_on_connection(self, body):
+        """A model on a provider connection (ADR 035); see connection_models."""
+        name, model = body.get("name"), body.get("model")
+        if "source" in body or not isinstance(body["connection"], str):
+            return self.reply(400, {"error": "Choose a connection or a model source"})
+        try:
+            classes = None
+            if self.catalog:
+                classes = (
+                    body.get("approved_classes", [])
+                    if self.data_classes.enabled()
+                    else []
+                )
+                known_classes = {item["name"] for item in self.data_classes.list()}
+        except StorageUnavailable:
+            return self.reply(
+                503, {"error": "Keeplane settings storage is unavailable"}
+            )
+        if classes is not None and (
+            not isinstance(classes, list)
+            or any(
+                not isinstance(item, str) or item not in known_classes
+                for item in classes
+            )
+            or len(classes) != len(set(classes))
+        ):
+            return self.reply(400, {"error": "Choose valid data classes"})
+        return self.reply(*add_connection_model(self, body, name, model, classes))
+
     def add(self, body):
         name = body.get("name", "")
         model = body.get("model", "")
         source = body.get("source", "fixture")
         if not isinstance(source, str):
             return self.reply(400, {"error": "Choose a supported model source"})
+        if body.get("connection") is not None:
+            return self.add_on_connection(body)
         if (
             not isinstance(name, str)
             or not name
@@ -881,9 +934,7 @@ class ModelManagement:
                 if self.undo_new_model(name, resource["params"]):
                     return self.reply(
                         503,
-                        {
-                            "error": "The gateway didn't register it. Nothing was saved."
-                        },
+                        {"error": "The gateway didn't register it. Nothing was saved."},
                     )
                 if status >= 500:
                     return self.reply(
@@ -906,9 +957,7 @@ class ModelManagement:
                     # Spec 004 ST10 and D170: say "Nothing was saved." only
                     # when the gateway entry this request wrote is gone.
                     "error": "The model didn't answer through the gateway. "
-                    + (
-                        "Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY
-                    )
+                    + ("Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY)
                 },
             )
         readback = self.every_copy_reads(name, model_revision)

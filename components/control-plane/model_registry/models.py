@@ -1,5 +1,7 @@
 """Model Registry database records."""
 
+import uuid
+
 from django.db import models
 
 
@@ -20,6 +22,37 @@ class ModelOrigin(models.TextChoices):
 class CloudProvider(models.TextChoices):
     OPENAI = "openai", "OpenAI"
     ANTHROPIC = "anthropic", "Anthropic"
+    # A model on a provider connection of that kind (ADR 035).
+    OPENAI_COMPATIBLE = "openai_compatible", "OpenAI-compatible server"
+
+
+class ConnectionKind(models.TextChoices):
+    OPENAI_COMPATIBLE = "openai_compatible", "OpenAI-compatible server"
+    OPENAI = "openai", "OpenAI"
+    ANTHROPIC = "anthropic", "Anthropic"
+
+
+class ProviderConnection(models.Model):
+    """One address and at most one key that many models share (ADR 035)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=80, unique=True)
+    kind = models.CharField(max_length=24, choices=ConnectionKind.choices)
+    base_url = models.CharField(max_length=2048)
+    # The key's file name under PROVIDER_KEY_DIR, or "" for a keyless connection.
+    # The key itself is never stored in the database or returned by any route.
+    key_name = models.CharField(max_length=36, default="", blank=True)
+    key_fingerprint = models.CharField(max_length=64, default="", blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(kind__in=ConnectionKind.values),
+                name="connection_kind_valid",
+            ),
+        ]
 
 
 class ModelApproval(models.Model):
@@ -45,7 +78,7 @@ class ModelApproval(models.Model):
         blank=True,
     )
     provider = models.CharField(
-        max_length=16,
+        max_length=32,
         choices=CloudProvider.choices,
         default="",
         db_default="",
@@ -61,6 +94,33 @@ class ModelApproval(models.Model):
     # the origin was recorded, so that hour holds only this model's tokens and
     # is priced too. Otherwise pricing starts with the next whole hour.
     origin_hour_priced = models.BooleanField(default=False, db_default=False)
+    # The connection a model was added on (ADR 035); its address and key come
+    # from there. A connection is never removed while a model uses it.
+    connection = models.ForeignKey(
+        ProviderConnection,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="models",
+    )
+    # The model's own dated rates, in US dollars per million tokens. Input and
+    # output are set together; the cache rates are optional.
+    rate_input = models.DecimalField(
+        max_digits=10, decimal_places=4, null=True, blank=True
+    )
+    rate_output = models.DecimalField(
+        max_digits=10, decimal_places=4, null=True, blank=True
+    )
+    rate_cache_read = models.DecimalField(
+        max_digits=10, decimal_places=4, null=True, blank=True
+    )
+    rate_cache_write = models.DecimalField(
+        max_digits=10, decimal_places=4, null=True, blank=True
+    )
+    rate_date = models.DateField(null=True, blank=True)
+    rate_source = models.CharField(
+        max_length=200, default="", db_default="", blank=True
+    )
 
     class Meta:
         db_table = "accounts_modelapproval"
@@ -87,6 +147,29 @@ class ModelApproval(models.Model):
                         models.Q(
                             origin="cloud",
                             provider__in=CloudProvider.values,
+                            connection__isnull=True,
+                            origin_recorded_at__isnull=False,
+                        )
+                        & ~models.Q(provider_model="")
+                    )
+                    # A model on a connection (ADR 035): cloud with the
+                    # connection's key, or local when the connection has none.
+                    | (
+                        models.Q(
+                            origin="cloud",
+                            key_choice="shared",
+                            provider__in=CloudProvider.values,
+                            connection__isnull=False,
+                            origin_recorded_at__isnull=False,
+                        )
+                        & ~models.Q(provider_model="")
+                    )
+                    | (
+                        models.Q(
+                            origin="local",
+                            key_choice="none",
+                            provider__in=CloudProvider.values,
+                            connection__isnull=False,
                             origin_recorded_at__isnull=False,
                         )
                         & ~models.Q(provider_model="")

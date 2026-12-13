@@ -4,7 +4,7 @@ import os
 
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from .use_cases import model_management
+from .use_cases import connection_management, model_management
 
 from audit.contracts import AuditError
 from accounts.contracts import IdentityError
@@ -56,7 +56,9 @@ def models(request):
         if status == 200:
             set_up = set_up_ids(listing)
             listing["levels"] = complexity_levels(CATALOG, set_up)
-            listing["persona_rules"] = persona_rule_rows(CATALOG.persona_rules(), set_up)
+            listing["persona_rules"] = persona_rule_rows(
+                CATALOG.persona_rules(), set_up
+            )
             listing["personas"] = persona_choices()
             # Spec 004 D110: Edit offers No key for an own-key model only here.
             listing["customer_run_gateway"] = (
@@ -207,3 +209,44 @@ def ask(request):
         return Response(body, status=status)
     except StorageUnavailable:
         return failure(503, "Keeplane settings storage is unavailable")
+
+
+@api_view(["GET", "POST"])
+def connections(request):
+    user, denied = admin(request)
+    if denied:
+        return denied
+    management = connection_management(user)
+    if request.method == "POST":
+        denied = action_error(request)
+        if denied:
+            return denied
+        status, body = management.add(request.data)
+        return Response(body, status=status)
+    try:
+        status, body = management.listing()
+    except StorageUnavailable:
+        return failure(503, "Keeplane settings storage is unavailable")
+    return Response(body, status=status)
+
+
+@api_view(["GET", "PATCH", "DELETE"])
+def connection(request, connection_id):
+    user, denied = admin(request)
+    if denied:
+        return denied
+    management = connection_management(user)
+    if request.method == "GET":
+        try:
+            status, body = management.read(connection_id)
+        except StorageUnavailable:
+            return failure(503, "Keeplane settings storage is unavailable")
+        return Response(body, status=status)
+    denied = action_error(request) if request.method == "PATCH" else None
+    if denied:
+        return denied
+    if request.method == "DELETE":
+        status, body = management.remove(connection_id)
+    else:
+        status, body = management.change(connection_id, request.data)
+    return Response(body, status=status)

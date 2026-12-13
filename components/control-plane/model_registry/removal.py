@@ -61,8 +61,12 @@ def _removed(model_id, approval, resource, provider_key_dir, copies, file_config
     # model is refused everywhere before this readback. The shared key file is
     # removed even when a copy still lists the model: that copy then has no
     # key to use.
-    key_removed = approval["key_choice"] != "shared" or remove_provider_key(
-        provider_key_dir, provider_key_file(resource)
+    # A model on a connection never owns its key file: the connection's other
+    # models still use it.
+    key_removed = (
+        approval["key_choice"] != "shared"
+        or approval.get("connection_id")
+        or remove_provider_key(provider_key_dir, provider_key_file(resource))
     )
     readback = copies.confirm(model_id, None, file_config)
     if not readback.complete:
@@ -149,6 +153,4 @@ def remove_model_setup(
     if not removed:
         # Another request removed it first; this one deleted nothing.
         return 404, {"error": "Model setup not found"}
-    return _removed(
-        model_id, approval, resource, provider_key_dir, copies, file_config
-    )
+    return _removed(model_id, approval, resource, provider_key_dir, copies, file_config)
