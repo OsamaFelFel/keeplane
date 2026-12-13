@@ -17,23 +17,13 @@ from model_registry.connections import (
 from model_registry.copy_messages import not_added
 
 
-def add_connection_model(mgmt, body, name, provider_model, classes):
-    """Register one model on a connection; returns (status, body)."""
-    from model_registry.registration import (
-        MAY_REMAIN_IN_GATEWAY,
-        approval_not_saved,
-    )
+def add_connection_model(mgmt, body, name, provider_model, classes, remain, not_saved):
+    """Register one model on a connection; returns (status, body).
 
+    ``remain`` and ``not_saved`` are the registrar's own failure texts.
+    """
     try:
-        return _add(
-            mgmt,
-            body,
-            name,
-            provider_model,
-            classes,
-            MAY_REMAIN_IN_GATEWAY,
-            approval_not_saved,
-        )
+        return _add(mgmt, body, name, provider_model, classes, remain, not_saved)
     except ConnectionRefused as error:
         return error.status, {"error": error.message}
     except StorageUnavailable:

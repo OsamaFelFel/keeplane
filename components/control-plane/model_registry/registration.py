@@ -793,7 +793,15 @@ class ModelManagement:
             or len(classes) != len(set(classes))
         ):
             return self.reply(400, {"error": "Choose valid data classes"})
-        return self.reply(*add_connection_model(self, body, name, model, classes))
+        return self.reply(*add_connection_model(
+                self,
+                body,
+                name,
+                model,
+                classes,
+                MAY_REMAIN_IN_GATEWAY,
+                approval_not_saved,
+            ))
 
     def add(self, body):
         name = body.get("name", "")
