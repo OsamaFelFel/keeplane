@@ -22,7 +22,14 @@ Web access is on for a project when all of these hold:
 
 ### Approve destinations
 
-Admins manage the list through `api/web/destinations` (a screen for it comes later).
+Admins manage the list on the **Web access** screen, or through `api/web/destinations`.
+The screen lists the approved entries, adds one (a host or `*.host`, an optional path
+prefix, and the internal mark, which is off for a `*.` entry) and removes one after a
+confirmation. A note on it says an empty list means web access is off. Below the list
+is the request log (time, user, project, address, allowed, reason, status and bytes),
+newest first, which can be filtered by a start date, project and user and is shown
+25 requests a page. The **Web access** switch on a data class is on the data class
+screen.
 Each entry is a host, an optional path prefix and an optional internal mark:
 
 | Entry | Matches |
