@@ -259,6 +259,19 @@ def benchmark_pair(args):
     return 0
 
 
+def failure_kind(error):
+    """A word for what failed, from the exception's class alone."""
+    if isinstance(error, PermissionError):
+        return "permission denied"
+    if isinstance(error, FileNotFoundError):
+        return "file not found"
+    if isinstance(error, OSError):
+        return "file or network error"
+    if isinstance(error, TypeError):
+        return "unexpected value type"
+    return "unexpected value"
+
+
 def benchmark_command(args):
     """`keeplane benchmark list|run|price`; the exit status (0, 2 for a stop or refusal)."""
     if __package__:
@@ -291,7 +304,7 @@ def benchmark_command(args):
     options = benchmark_run.Options(
         model=args.model, pair=args.pair, max_usd=args.max_usd, unpriced=args.unpriced,
         suite=args.suite, tasks=[t for t in (args.tasks or "").split(",") if t],
-        json=args.json, profile=args.profile,
+        json=args.json, profile=args.profile_given,
         turn_command=shlex.split(args.turn_command) if args.turn_command else None,
         home=args.developer_home, python=args.python or sys.executable,
         timeout=args.task_timeout, score_timeout=args.score_timeout,
@@ -524,6 +537,9 @@ def main():
     if args.command == "use" and (args.model is None) == (not args.auto):
         parser.error("Name one MODEL, or pass --auto.")
     try:
+        # What was typed, kept apart from the default: a benchmark's child commands
+        # run as another user and must find their own default, not this one's.
+        args.profile_given = getattr(args, "profile", None)
         if args.command != "init":
             args.profile = profile_path(getattr(args, "profile", None),
                                         create=args.command == "login")
@@ -673,8 +689,10 @@ def main():
         # The runtime would expand `{env:` or `{file:` in this text: say which.
         print(str(error), file=sys.stderr)
         return 1
-    except (ValueError, TypeError, OSError):
-        print("Cannot complete this Keeplane command securely.", file=sys.stderr)
+    except (ValueError, TypeError, OSError) as error:
+        # The kind only, never the text: it can hold a path or a value.
+        print("Cannot complete this Keeplane command securely (reason: %s)."
+              % failure_kind(error), file=sys.stderr)
         return 1
     return 0
 
