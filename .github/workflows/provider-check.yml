@@ -1,0 +1,161 @@
+name: Provider check
+
+# A free check of an OpenAI-style provider key: it lists the models, shows how much
+# of the key's limit is used, summarises the models the benchmark cares about and
+# makes one tiny request to a free model. It runs only on a manual request.
+# The key lives in the repository Actions secret LIVE_OPENAI_COMPATIBLE_API_KEY. It
+# is read in the first step only, masked, written to a private file and removed at
+# the end. It is never put in a command line, a later step's environment, a log or
+# an artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Base URL of the OpenAI-style API (https only)
+        required: false
+        default: https://openrouter.ai/api/v1
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  provider-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_URL: ${{ inputs.base_url }}
+    steps:
+      # The only step that sees the secret.
+      - name: Keep the key in a private file
+        env:
+          KEY: ${{ secrets.LIVE_OPENAI_COMPATIBLE_API_KEY }}
+        run: |
+          set -eu
+          {
+            echo "KEY_FILE=$RUNNER_TEMP/or-key"
+            echo "HEADER_FILE=$RUNNER_TEMP/or-header"
+            echo "WORK_DIR=$RUNNER_TEMP/provider-check"
+          } >> "$GITHUB_ENV"
+          KEY_FILE=$RUNNER_TEMP/or-key
+          if [ -z "$KEY" ]; then
+            echo "secret LIVE_OPENAI_COMPATIBLE_API_KEY: not set"
+            exit 1
+          fi
+          echo "::add-mask::$KEY"
+          umask 077
+          printf '%s' "$KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          echo "secret LIVE_OPENAI_COMPATIBLE_API_KEY: set"
+
+      - name: List models and show the key's usage
+        run: |
+          set -eu
+          case "$BASE_URL" in
+            https://*) ;;
+            *) echo "base_url must start with https://"; exit 1 ;;
+          esac
+          base=${BASE_URL%/}
+          umask 077
+          mkdir -p "$WORK_DIR"
+          curl -sS --fail --max-time 60 -o "$WORK_DIR/models.json" "$base/models" \
+            || { echo "listing models failed"; exit 1; }
+          printf 'Authorization: Bearer %s\n' "$(cat "$KEY_FILE")" > "$HEADER_FILE"
+          chmod 600 "$HEADER_FILE"
+          code=$(curl -sS --max-time 60 -o "$WORK_DIR/key.json" -w '%{http_code}' \
+            -H @"$HEADER_FILE" "$base/key" 2>/dev/null) || code=failed
+          echo "key info: HTTP $code"
+          python3 - <<'PY'
+          import json, os
+          try:
+              with open(os.path.join(os.environ["WORK_DIR"], "key.json")) as f:
+                  data = json.load(f).get("data") or {}
+          except Exception:
+              data = {}
+          for name in ("usage", "limit", "limit_remaining"):
+              value = data.get(name)
+              print(f"{name}: {value if isinstance(value, (int, float)) else 'n/a'}")
+          PY
+
+      - name: Summarise the models of interest
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          work = os.environ["WORK_DIR"]
+          with open(os.path.join(work, "models.json")) as f:
+              models = json.load(f).get("data") or []
+          pattern = re.compile(r"amazon/ergo|z-ai/glm|moonshotai/kimi|qwen/.*coder")
+
+          def per_million(value):
+              try:
+                  return f"{float(value) * 1_000_000:.4g}"
+              except (TypeError, ValueError):
+                  return "n/a"
+
+          rows = []
+          for m in models:
+              mid = str(m.get("id", ""))
+              if not pattern.search(mid):
+                  continue
+              pricing = m.get("pricing") or {}
+              tools = "tools" in (m.get("supported_parameters") or [])
+              rows.append((mid, per_million(pricing.get("prompt")),
+                           per_million(pricing.get("completion")),
+                           m.get("context_length", "n/a"), "yes" if tools else "no"))
+          rows.sort()
+          lines = ["## Models of interest", "",
+                   f"{len(models)} models offered, {len(rows)} match.", "",
+                   "| Model | Prompt per 1M | Completion per 1M | Context | Tools |",
+                   "| --- | --- | --- | --- | --- |"]
+          lines += [f"| {a} | {b} | {c} | {d} | {e} |" for a, b, c, d, e in rows]
+          ergo = [r[0] for r in rows if r[0].startswith("amazon/ergo")]
+          lines += ["", "An amazon/ergo model is offered: " + ", ".join(ergo) if ergo
+                    else "No amazon/ergo model is offered."]
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(text)
+          free = [str(m.get("id")) for m in models
+                  if str(m.get("id", "")).endswith(":free")
+                  and "tools" in (m.get("supported_parameters") or [])]
+          with open(os.path.join(work, "free-model"), "w") as f:
+              f.write(free[0] if free else "")
+          PY
+
+      - name: Ask a free model for one word
+        run: |
+          set -eu
+          model=$(cat "$WORK_DIR/free-model")
+          if [ -z "$model" ]; then
+            echo "no free model with tool support is offered; skipping"
+            exit 0
+          fi
+          echo "model: $model"
+          MODEL="$model" python3 - <<'PY'
+          import json, os
+          body = {"model": os.environ["MODEL"], "max_tokens": 5,
+                  "messages": [{"role": "user", "content": "Reply with the word ok."}]}
+          with open(os.path.join(os.environ["WORK_DIR"], "request.json"), "w") as f:
+              json.dump(body, f)
+          PY
+          base=${BASE_URL%/}
+          code=$(curl -sS --max-time 90 -o "$WORK_DIR/reply.json" -w '%{http_code}' \
+            -H @"$HEADER_FILE" -H 'Content-Type: application/json' \
+            --data @"$WORK_DIR/request.json" "$base/chat/completions" 2>/dev/null) || code=failed
+          echo "HTTP status: $code"
+          python3 - <<'PY'
+          import json, os
+          try:
+              with open(os.path.join(os.environ["WORK_DIR"], "reply.json")) as f:
+                  usage = json.load(f).get("usage") or {}
+          except Exception:
+              usage = {}
+          for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+              value = usage.get(name)
+              print(f"{name}: {value if isinstance(value, int) else 'n/a'}")
+          PY
+
+      - name: Remove the key and header files
+        if: always()
+        run: rm -rf "$KEY_FILE" "$HEADER_FILE" "$WORK_DIR"
