@@ -31,3 +31,4 @@ and the tests play the runtime, sending the executor's requests to the turn's re
 | PR-22 `keeplane code --pair` | The runtime has one model, the executor; its prompt carries the plan; the notice about another pair is printed; both models are on the turn report and in the usage reports. `--pair` with `--model` is refused before anything is sent; an executor or advisor the catalog doesn't list is refused. |
 | PR-23 The option | `--pair NAME` reaches `coding.run`; without it nothing is passed. |
 | PR-24 Odd conversations | Orphan results, non-message items and malformed calls are ignored; a request that ends in unanswered calls waits for the results. |
+| PR-25 Review fixes | The advisor loses its tools on every route; the limit is reported only when a stuck point went without advice; the steps text fits its budget with its marker. |

@@ -90,7 +90,8 @@ as it was, and the failed ask counts towards the limit.
 ### The limit
 
 Every request to the advisor in one task is counted, the plan first. When the limit is
-reached the executor carries on alone, and the turn report says so:
+reached and a stuck point had to go without advice, the executor carries on alone, and
+the turn report says so:
 
 ```
 Pair cheap-with-strong:
@@ -98,6 +99,7 @@ Pair cheap-with-strong:
   advisor  strong-model: 5,310 tokens in, 640 out in 3 requests
 Advice was asked 4 of 4 times, the plan included.
 The advice limit was reached, so the executor carried on alone.
+`keeplane usage` shows each model's tokens and cost apart.
 ```
 
 ### The advisor never edits
@@ -106,6 +108,11 @@ Every request to the advisor is sent with no tools and no `tool_choice`, and onl
 of its answer is used; a tool call in an answer is dropped. The advisor's text is only
 ever added to the executor's conversation as a message. The relay accepts requests for the
 two models of the pair only, and takes the tools out of any request that names the advisor.
+
+## Use a pair in a benchmark
+
+`keeplane benchmark run --pair NAME` runs a [benchmark](benchmark.md) suite on a pair and
+reports the cost of each role. The price limit applies to both models together.
 
 ## Usage
 

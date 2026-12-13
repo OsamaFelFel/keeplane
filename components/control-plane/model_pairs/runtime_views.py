@@ -37,6 +37,7 @@ def unavailable(error):
 
 
 @never_cache
+@runtime_bearer_only
 @api_view(["GET"])
 @authentication_classes([RuntimeSessionAuthentication])
 @permission_classes([IsAuthenticated])

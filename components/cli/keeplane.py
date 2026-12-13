@@ -21,6 +21,7 @@ if __package__:
         knowledge_map,
         knowledge_model,
         knowledge_sources,
+        model_pair,
         opencode_adapter,
         project_identity,
         provider_keys,
@@ -43,6 +44,7 @@ else:
     import knowledge_map
     import knowledge_model
     import knowledge_sources
+    import model_pair
     import opencode_adapter
     import project_identity
     import provider_keys
@@ -60,7 +62,7 @@ SIGNED_IN_COMMANDS = {"code", "keys", "whoami", "refresh", "logout",
 # `benchmark price` uses the sign-in. `benchmark run` doesn't read it itself: its
 # child `keeplane` commands do (so the CI container can run them as another user),
 # and the first of them says when the developer is signed out.
-BENCHMARK_SIGNED_IN = {"price"}
+BENCHMARK_SIGNED_IN = {"price", "pair"}
 
 # Spec 004 ST17 (D150): the developer's switch for this repo's project.
 SWITCHED = ("This repo's next tasks use {model}. "
@@ -240,6 +242,22 @@ def knowledge_build_command(args):
     return "\n".join(lines + ["Knowledge base: " + str(folder)])
 
 
+def benchmark_pair(args):
+    """Print the pair's two models with their prices (for `benchmark run --pair`)."""
+    project_id, name = repo_project(None, None, need_name=True)
+    with opened(args.profile) as profile:
+        credential = profile.load()
+        register(credential.issuer, project_id, name, credential.access_token)
+        chosen = model_pair.start(credential.issuer, project_id, args.name,
+                                  credential.access_token)
+        answer = {"executor": chosen.executor, "advisor": chosen.advisor}
+        for role in ("executor", "advisor"):
+            answer[role + "_price"] = model_price(credential.issuer, getattr(chosen, role),
+                                                  credential.access_token)
+    print(json.dumps(answer))
+    return 0
+
+
 def benchmark_command(args):
     """`keeplane benchmark list|run|price`; the exit status (0, 2 for a stop or refusal)."""
     if __package__:
@@ -267,6 +285,8 @@ def benchmark_command(args):
             answer = model_price(credential.issuer, args.model, credential.access_token)
         print(json.dumps(answer))
         return 0
+    if args.benchmark_action == "pair":
+        return benchmark_pair(args)
     options = benchmark_run.Options(
         model=args.model, pair=args.pair, max_usd=args.max_usd, unpriced=args.unpriced,
         suite=args.suite, tasks=[t for t in (args.tasks or "").split(",") if t],
@@ -435,8 +455,10 @@ def main():
     bench_run = benchmark_commands.add_parser(
         "run", help="Run a suite on one model",
         description="Run each task of a suite in a fresh folder through `keeplane code`.")
-    bench_run.add_argument("--model", required=True, help="A model `keeplane models` lists")
-    bench_run.add_argument("--pair", help="An advisor and executor pair")
+    bench_run.add_argument("--model", help="A model `keeplane models` lists. With --pair, "
+                           "only the pair's executor is accepted")
+    bench_run.add_argument("--pair", help="Run on a pair: an executor model advised by "
+                           "another (the executor is the model)")
     bench_run.add_argument("--max-usd", type=Decimal, metavar="N",
                            help="Stop when the real cost reaches N dollars. Default: 2, most: 20")
     bench_run.add_argument("--unpriced", action="store_true", help=(
@@ -456,7 +478,9 @@ def main():
     bench_run.add_argument("--keep-privileges", action="store_true", help=argparse.SUPPRESS)
     bench_price = benchmark_commands.add_parser("price", help=argparse.SUPPRESS)
     bench_price.add_argument("--model", required=True)
-    for sub in (bench_run, bench_price):
+    bench_pair = benchmark_commands.add_parser("pair", help=argparse.SUPPRESS)
+    bench_pair.add_argument("--name", required=True)
+    for sub in (bench_run, bench_price, bench_pair):
         sub.add_argument("--profile", help="Default: ~/.config/keeplane/account")
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")
     key_commands = keys.add_subparsers(dest="key_action", required=True)

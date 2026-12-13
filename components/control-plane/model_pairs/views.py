@@ -3,7 +3,7 @@
 import re
 
 from common import access_layers
-from common.api import AUDIT, action_error, admin, failure
+from common.api import AUDIT, action_error, admin, failure, settings_result
 from common.storage import settings_change
 from django.db import IntegrityError
 from model_registry.models import ModelApproval
@@ -97,25 +97,28 @@ def pairs(request):
     )
     if denied:
         return denied
-    try:
-        with settings_change():
-            if ModelPair.objects.filter(name=name).exists():
-                return failure(409, "A pair with that name exists")
-            pair = ModelPair.objects.create(
-                name=name,
-                executor_model=executor,
-                advisor_model=advisor,
-                advice_limit=advice,
-                created_by=user["username"],
-            )
-            AUDIT.record_in_transaction(
-                "settings", user["id"], user["username"],
-                "Added the pair %s: executor %s, advisor %s, advice limit %d"
-                % (name, executor, advisor, advice),
-            )
-    except IntegrityError:
-        return failure(409, "A pair with that name exists")
-    return Response(shown(pair), status=201)
+    def add():
+        try:
+            with settings_change():
+                if ModelPair.objects.filter(name=name).exists():
+                    return failure(409, "A pair with that name exists")
+                pair = ModelPair.objects.create(
+                    name=name,
+                    executor_model=executor,
+                    advisor_model=advisor,
+                    advice_limit=advice,
+                    created_by=user["username"],
+                )
+                AUDIT.record_in_transaction(
+                    "settings", user["id"], user["username"],
+                    "Added the pair %s: executor %s, advisor %s, advice limit %d"
+                    % (name, executor, advisor, advice),
+                )
+        except IntegrityError:
+            return failure(409, "A pair with that name exists")
+        return Response(shown(pair), status=201)
+
+    return settings_result(add)
 
 
 @api_view(["GET", "PATCH", "DELETE"])
@@ -132,12 +135,16 @@ def pair_detail(request, name):
     if pair is None:
         return failure(404, "No such pair")
     if request.method == "DELETE":
-        with settings_change():
-            if ModelPair.objects.filter(pk=pair.pk).delete()[0]:
-                AUDIT.record_in_transaction(
-                    "settings", user["id"], user["username"], "Removed the pair " + name
-                )
-        return Response(status=204)
+
+        def remove():
+            with settings_change():
+                if ModelPair.objects.filter(pk=pair.pk).delete()[0]:
+                    AUDIT.record_in_transaction(
+                        "settings", user["id"], user["username"], "Removed the pair " + name
+                    )
+            return Response(status=204)
+
+        return settings_result(remove)
     body = request.data
     if not body or set(body) - FIELDS:
         return failure(400, "Send the executor model, advisor model or advice limit")
@@ -158,15 +165,20 @@ def pair_detail(request, name):
     denied = checked(executor, advisor, changed, user)
     if denied:
         return denied
-    with settings_change():
-        pair = ModelPair.objects.filter(name=name).first()
-        if pair is None:
-            return failure(404, "No such pair")
-        pair.executor_model, pair.advisor_model, pair.advice_limit = executor, advisor, advice
-        pair.save(update_fields=["executor_model", "advisor_model", "advice_limit"])
-        AUDIT.record_in_transaction(
-            "settings", user["id"], user["username"],
-            "Changed the pair %s: executor %s, advisor %s, advice limit %d"
-            % (name, executor, advisor, advice),
-        )
-    return Response(shown(pair))
+    def change():
+        with settings_change():
+            current = ModelPair.objects.filter(name=name).first()
+            if current is None:
+                return failure(404, "No such pair")
+            current.executor_model = executor
+            current.advisor_model = advisor
+            current.advice_limit = advice
+            current.save(update_fields=["executor_model", "advisor_model", "advice_limit"])
+            AUDIT.record_in_transaction(
+                "settings", user["id"], user["username"],
+                "Changed the pair %s: executor %s, advisor %s, advice limit %d"
+                % (name, executor, advisor, advice),
+            )
+        return Response(shown(current))
+
+    return settings_result(change)

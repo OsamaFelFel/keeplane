@@ -140,12 +140,12 @@ def result(call_id, text, **extra):
 
 def shell_fail(call_id, command="pytest -q", code=1):
     return [call_message(call_id, "bash", {"command": command}),
-            result(call_id, "1 failed\nexit code %d" % code)]
+            result(call_id, "1 failed\nExited with code %d" % code)]
 
 
 def shell_pass(call_id, command="pytest -q"):
     return [call_message(call_id, "bash", {"command": command}),
-            result(call_id, "all passed\nexit code 0")]
+            result(call_id, "all passed\nExited with code 0")]
 
 
 def start_messages(prompt):
@@ -259,15 +259,15 @@ def test_pr_05_no_stuck_without_repeated_identical_failures(started, history):
     ("edit", {"content": [{"type": "tool-error", "text": "no"}]}, True),
     ("edit", {"content": "Error: file not found"}, True),
     ("edit", {"content": "the Error: is later"}, False),
-    ("bash", {"content": "boom\nexit code 2"}, True),
+    ("bash", {"content": "boom\nExited with code 2"}, True),
     ("bash", {"content": "Command exited with code 127"}, True),
     ("bash", {"content": "<exit_code>1</exit_code>"}, True),
     ("bash", {"content": '{"exit": 3, "output": ""}'}, True),
-    ("bash", {"content": "fine\nexit code 0"}, False),
+    ("bash", {"content": "fine\nExited with code 0"}, False),
     ("bash", {"content": "echo exit 1"}, False),
     ("bash", {"content": "see the exit codes below"}, False),
     ("read", {"content": "exit code 2"}, False),
-    ("bash", {"content": "failed once\nexit code 1\nthen\nexit code 0"}, False),
+    ("bash", {"content": "failed once\nExited with code 1\nthen\nExited with code 0"}, False),
 ])
 def test_pr_06_a_failed_call(tool, message, expected):
     assert model_pair.failed(tool, {"role": "tool", **message}) is expected
@@ -426,7 +426,7 @@ def test_pr_15_the_stuck_question_is_cut(started):
     assert len(question) <= model_pair.REQUEST_BUDGET
     assert "[earlier steps cut]" in question
     assert "data 39" in question and "data 0 " not in question
-    assert question.index("exit code 1") > 0
+    assert question.index("Exited with code 1") > 0
 
 
 # PR-16 A second conversation shares the relay and the executor model but is kept
@@ -665,3 +665,30 @@ def test_pr_24_odd_conversations(started):
     post(started.relay, {"messages": messages})
     assert len(advisor_requests()) == before
     assert model_pair.stuck_points(messages[:-1])
+
+
+# PR-25 Review fixes: the advisor's request loses its tools on every route, the limit is
+# reported only when a stuck point went without advice, and the question stays in budget.
+@pytest.mark.parametrize("path", ["/chat/completions", "/responses", "/v1/messages"])
+def test_pr_25_tools_are_stripped_on_every_route(path):
+    turn = make_turn()
+    body = json.dumps({"model": ADVISOR, "tools": [{"type": "function"}],
+                       "tool_choice": "auto", "messages": []}).encode()
+    sent = json.loads(turn.handle(path, body, ADVISOR))
+    assert "tools" not in sent and "tool_choice" not in sent
+
+
+def test_pr_25_the_limit_used_up_with_nothing_skipped(started):
+    summary = started.turn.summary()
+    assert summary["skipped"] == 0 and summary["limit_reached"] is False
+    assert "limit was reached" not in model_pair.report(summary, {})
+
+
+def test_pr_25_the_whole_question_fits_the_budget():
+    messages = [{"role": "user", "content": "task"}]
+    for number in range(30):
+        messages += [call_message("f%d" % number, "read", {"p": number}),
+                     result("f%d" % number, "z" * 3000)]
+    text = model_pair.steps(messages, 500)
+    assert len(text) <= 500 and text.startswith("[earlier steps cut]")
+    assert model_pair.steps(messages, 10) == ""

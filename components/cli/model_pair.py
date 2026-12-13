@@ -45,6 +45,7 @@ HEADING = "Advice from the advisor (guidance only):"
 PLAN_WORDS = 300
 ADVICE_WORDS = 300
 MAX_TEXT = 4000  # characters of one piece of advice kept, after the word cut
+CUT_MARK = "[earlier steps cut]\n"
 REQUEST_BUDGET = 12000  # characters of task, plan and last steps sent for a stuck point
 TASK_BUDGET = 3000
 FILES_BUDGET = 4000
@@ -170,6 +171,10 @@ def exit_status(text):
 
 def failed(tool, result):
     """Whether a tool result says its call failed (the one place that reads it).
+
+    The error-flag branches serve requests in the Anthropic format; the
+    openai-compatible path sends ``{"role": "tool", "content": <string>}``, where the
+    runtime writes a failed shell call as ``Exited with code N``.
 
     Failed: the result carries an error flag (``is_error``, ``isError``, ``error``,
     ``status: "error"`` or an error part), or its text starts with ``Error:``, or, for
@@ -321,6 +326,9 @@ def steps(messages, budget):
                                                  STEP_RESULT)))
         elif role == "user":
             lines.append("user: " + clip(text_of(message.get("content")).strip(), STEP_TEXT))
+    if budget <= len(CUT_MARK):
+        return ""
+    budget -= len(CUT_MARK)  # room for the marker, so the whole stays inside the budget
     kept, used = [], 0
     for line in reversed(lines):
         if used + len(line) + 1 > budget:
@@ -331,7 +339,7 @@ def steps(messages, budget):
     if not kept and lines:
         kept = [lines[-1][:max(budget, 0)]]
     text = "\n".join(reversed(kept))
-    return ("[earlier steps cut]\n" + text) if cut else text
+    return (CUT_MARK + text) if cut else text
 
 
 def words(text, count, characters=MAX_TEXT):
@@ -471,19 +479,21 @@ class Turn:
     # The work.
 
     def handle(self, path, body, model):
-        if not body or not path.split("?")[0].rstrip("/").endswith("/chat/completions"):
+        if not body:
             return body
         data = json.loads(body)
         if not isinstance(data, dict):
             return body
         if model == self.advisor:
-            # Whatever sends a request for the advisor, it carries no tools.
+            # Whatever route and whoever sends a request for the advisor, it carries no tools.
             if not any(name in data for name in ("tools", "tool_choice", "functions",
                                                  "function_call")):
                 return body
             for name in ("tools", "tool_choice", "functions", "function_call"):
                 data.pop(name, None)
             return dump(data)
+        if not path.split("?")[0].rstrip("/").endswith("/chat/completions"):
+            return body
         messages = data.get("messages")
         if not isinstance(messages, list):
             return body
@@ -567,7 +577,7 @@ class Turn:
         with self.lock:
             return {"name": self.pair.name, "executor": self.executor,
                     "advisor": self.advisor, "asked": self.asked, "limit": self.limit,
-                    "failed": self.failures, "limit_reached": self.asked >= self.limit,
+                    "failed": self.failures, "limit_reached": self.skipped > 0,
                     "skipped": self.skipped}
 
 
