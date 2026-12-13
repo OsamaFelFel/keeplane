@@ -123,3 +123,21 @@ kind off; the 1280px and 320px looks are in the
 | EDN-UI-01 | Open Editions with no server extension installed. | There is no Installed extensions card. |
 | EDN-UI-02 | Open Editions with one server app installed. | The card lists the app's label and its path under `/api/ext/`. |
 | EDN-UI-03 | Open Editions when the extension list cannot be read. | The card is hidden, nothing says there was an error, and the rest of the page works. |
+| CONN-UI-01 | Open Models with two provider connections. | Each shows its name, kind, address, whether it has a key, and the models using it; no key is shown. |
+| CONN-UI-02 | Open Models with a connection a model uses. | Its Remove is off and the row says how many models use it and which; a connection no model uses can be removed. |
+| CONN-UI-03 | Add a connection with a key. | The key is typed in a password field, sent once with the name, kind and address, and appears nowhere on the page afterwards. |
+| CONN-UI-04 | Add a connection that Keeplane refuses. | The dialog stays open with the reason, the key field is empty and the key is not shown. |
+| CONN-UI-05 | Change the address of a connection that has a key. | The dialog says the key must be entered again; the address and the key are sent together. |
+| CONN-UI-06 | Change the address of a connection with no key. | No key field is offered. |
+| CONN-UI-07 | Add a key to a connection no model uses. | The dialog asks for a provider model name to test the key on and sends it with the key. |
+| CONN-UI-08 | Add a model on a connection with rates. | The request carries the Keeplane model id, the provider's model name, the connection and the rates with their date and source. |
+| WEB-UI-01 | Open Web access with an empty list. | The table says web access is off and a note says an empty list means off. |
+| WEB-UI-02 | Type a `*.` host. | The internal mark is off, with the reason, and the entry is sent as not internal. |
+| WEB-UI-03 | Approve an exact host with a path prefix and the internal mark. | The host, prefix and mark are sent as typed. |
+| WEB-UI-04 | Remove a destination. | A dialog asks first (and says when it is the last one); then the entry is deleted. |
+| WEB-UI-05 | Open the log and filter by since, project and user. | Each row shows its time, user, project, address, allowed, reason, status and bytes; the filters go to the server as query values and the count and page show. |
+| WEB-UI-06 | Choose Next in the log. | The server is asked for page 2. |
+| WEB-UI-07 | Edit a data class. | Web access is on by default; turning it off sends `web_access: false` with the other settings. |
+| CONN-UI-09 | Change the address of a keyed connection no model uses. | The dialog also asks for a model to test the key on and sends it as `test_model`. |
+| CONN-UI-10 | Open Models when the connections list fails to load. | The section says the connections could not load and does not say "No connections yet". |
+| CONN-UI-11 | Remove a connection and the server answers 503. | The reason is shown and the list is read again. |
