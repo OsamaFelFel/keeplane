@@ -23,6 +23,7 @@ if __package__:
         request_settings,
         settings_file,
         usage,
+        server_connection,
         usage_relay,
     )
     from .credential_profile import ProfileError, opened
@@ -42,6 +43,7 @@ else:
     import request_settings
     import settings_file
     import usage
+    import server_connection
     import usage_relay
     from credential_profile import ProfileError, opened
     from project_registration import register
@@ -119,13 +121,21 @@ def finish_reason(data):
 class Gateway:
     """One signed-in way to ask the gateway's chat route; counts every answer's tokens."""
 
-    def __init__(self, gateway, project_id, token, model, timeout=300):
+    def __init__(self, gateway, project_id, token, model, timeout=300, provider_kind=None):
         self.url = gateway_endpoint(gateway) + "/chat/completions"
         self.project_id = project_id
         self.token = token
         self.model = model
         self.timeout = timeout
-        self.counts = {}
+        # ADR 035 section 9: one tally for the whole build; a request with no usage is
+        # priced like the dearest request so far, and the provider's own charge is kept.
+        self.provider_kind = provider_kind
+        self.tally = usage_relay.Tally()
+        self.counts = self.tally.counts
+
+    def rows(self):
+        """The build's counts per model, with the provider's own charge where known."""
+        return self.tally.rows()
 
     def complete(self, system, user, max_tokens=None):
         """The model's text for one system and one user message.
@@ -174,10 +184,33 @@ class Gateway:
         if max_tokens is not None:
             # Explicit, so the cost of one answer is bounded; never above the developer's own.
             body["max_tokens"] = min(max_tokens, body.get("max_tokens", max_tokens))
+        payload = json.dumps(body).encode("utf-8")
+        # No ambient proxy or redirect can carry the credential elsewhere.
+        opener = build_opener(ProxyHandler({}), NoRedirects())
+        asked = ()
+        if self.provider_kind == "openai_compatible":
+            body, asked = usage_relay.with_usage_request(payload, (self.url, self.model))
+        raw = self.send(opener, body, asked)
+        if len(raw) > ANSWER_LIMIT:
+            raise ConnectionError(BAD_ANSWER)
+        # Every answer's usage counts, a refused or badly shaped one too (ADR 035
+        # section 9): the provider charged for it whatever Keeplane did with the text.
+        reader = usage_relay.Reader(False)
+        reader.feed(raw)
+        self.tally.record(self.model, reader.finish(), reader.reported, reader.charge)
+        try:
+            data = json.loads(raw)
+            message = data["choices"][0]["message"]
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+            raise ConnectionError(BAD_ANSWER) from None
+        return data, answer_text(message), ceiling
+
+    def send(self, opener, body, asked):
+        """One POST to the gateway: the answer's bytes, once more without a refused field."""
         outgoing = Request(
             self.url,
             method="POST",
-            data=json.dumps(body).encode("utf-8"),
+            data=body,
             headers={
                 "Authorization": "Bearer " + self.token,
                 "X-Keeplane-Project-ID": self.project_id,
@@ -185,28 +218,28 @@ class Gateway:
                 "Accept": "application/json",
             },
         )
-        # No ambient proxy or redirect can carry the credential elsewhere.
-        opener = build_opener(ProxyHandler({}), NoRedirects())
         try:
             with opener.open(outgoing, timeout=self.timeout) as answer:
-                raw = answer.read(ANSWER_LIMIT + 1)
+                return answer.read(ANSWER_LIMIT + 1)
         except HTTPError as error:
             try:
-                text = error.read(4096).decode("utf-8", "replace").lower()
+                raw = error.read(4096).decode("utf-8", "replace")
             finally:
                 error.close()
-            raise self.refusal(error.code, text) from None
-        except (URLError, OSError):
+            if (
+                asked
+                and error.code == 400
+                and usage_relay.refused_by(raw.encode("utf-8"), asked, (self.url, self.model))
+            ):
+                return self.send(opener, usage_relay.without_fields(body, asked), ())
+            raise self.refusal(error.code, raw.lower()) from None
+        except (URLError, OSError) as error:
+            reason = getattr(error, "reason", error)
+            if isinstance(reason, TimeoutError):
+                # Sent, and never answered: the model may have run, so it counts as a
+                # request with no usage (a refused connection does not).
+                self.tally.record(self.model, None)
             raise Unreachable(GATEWAY_DOWN) from None
-        if len(raw) > ANSWER_LIMIT:
-            raise ConnectionError(BAD_ANSWER)
-        try:
-            data = json.loads(raw)
-            message = data["choices"][0]["message"]
-        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
-            raise ConnectionError(BAD_ANSWER) from None
-        self.count(data.get("usage") if isinstance(data, dict) else None)
-        return data, answer_text(message), ceiling
 
     def refusal(self, status, text):
         if status == 401:
@@ -216,18 +249,6 @@ class Gateway:
         if status == 429 or status >= 500:
             return ConnectionError(MODEL_DOWN.format(model=self.model), status)
         return ConnectionError(REFUSED.format(model=self.model), status)
-
-    def count(self, used):
-        row = self.counts.setdefault(self.model, dict.fromkeys(usage_relay.COUNTS, 0))
-        row["requests"] += 1
-        found = usage_relay.tokens(used)
-        if found is None:
-            row["requests_without_usage"] += 1
-        else:
-            row["input_tokens"] += found[0]
-            row["output_tokens"] += found[1]
-            if not usage_relay.cache_reported(used):
-                row["requests_cache_unreported"] += 1
 
 
 @contextmanager
@@ -274,11 +295,18 @@ def connected(profile_path, project_id, name, model, gateway, directory, notify)
             )
         if model not in allowed:
             raise ConnectionError(coding.NOT_ALLOWED)
-        client = Gateway(gateway, project.id, credential.access_token, model)
+        try:
+            kind = server_connection.prompt_caching_answer(
+                credential.issuer, project.id, model, credential.access_token
+            )[1]
+        except ConnectionError:
+            kind = None
+        client = Gateway(gateway, project.id, credential.access_token, model,
+                         provider_kind=kind)
 
         def report():
             return usage.report_turn(
-                credential.issuer, project.id, credential.access_token, client.counts
+                credential.issuer, project.id, credential.access_token, client.rows()
             )
 
         yield client, report

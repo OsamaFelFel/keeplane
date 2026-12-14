@@ -31,7 +31,8 @@ NO_COUNTS = {
     "output_tokens": 0,
     "requests": 0,
     "requests_without_usage": 0,
-    "requests_without_kinds": 0,
+    "requests_cache_unreported": 0,
+    "requests_estimated": 0,
     "requests_cache_unreported": 0,
 }
 USAGE = {

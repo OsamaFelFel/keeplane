@@ -26,6 +26,7 @@ exact repeat of a request, replays it without calling a model.
 
 import hashlib
 import hmac
+import math
 import http.client
 import json
 import re
@@ -35,6 +36,7 @@ import socketserver
 import ssl
 import threading
 import time
+from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -105,6 +107,7 @@ COUNTS = (
     "requests_without_usage",
     "requests_without_kinds",
     "requests_cache_unreported",
+    "requests_estimated",
 )
 # Added to a model's row by ``Relay.usage`` once an answer was replayed: the
 # replays, and the usage those answers first cost (no new tokens are counted).
@@ -192,6 +195,28 @@ def kinds(usage):
     return used_in or 0, write, read, used_out or 0, True
 
 
+def charge_of(usage):
+    """The provider's own charge for one request, in US dollars, or None.
+
+    ADR 035 section 9. OpenRouter's OpenAI-shaped ``usage`` carries ``cost``, a number
+    of dollars. Only a finite, non-negative number counts (never a boolean or text),
+    so a provider that sends nothing, or something else, leaves the charge unknown.
+    """
+    if not isinstance(usage, dict):
+        return None
+    value = usage.get("cost")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value < 0:
+        return None
+    try:
+        return Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+    except InvalidOperation:
+        return None
+
+
 def tokens(usage):
     """(all input, output) from a ``usage`` object, or None; see ``kinds``."""
     found = kinds(usage)
@@ -260,6 +285,8 @@ class Reader:
         self.found = None
         # Whether the usage that counts carried a cache field (ADR 034).
         self.reported = False
+        # The provider's own charge in the usage that counts, or None (ADR 035 section 9).
+        self.charge = None
 
     def feed(self, data):
         if not self.streamed:
@@ -300,6 +327,7 @@ class Reader:
             # totals, so the last one counts.
             self.found = kinds(found)
             self.reported = cache_reported(found)
+            self.charge = charge_of(found)
 
     def finish(self):
         if self.streamed:
@@ -313,6 +341,7 @@ class Reader:
             if found is not None:
                 self.found = kinds(found)
                 self.reported = cache_reported(found)
+                self.charge = charge_of(found)
         self.buffer.clear()
         return self.found
 
@@ -369,6 +398,189 @@ class Server(ThreadingHTTPServer):
         # HTTPServer looks up this host's name, a DNS query; only bind.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+
+# ADR 035 section 9: for an ``openai_compatible`` connection the relay asks the provider
+# for its usage: ``stream_options.include_usage`` on a streamed request and
+# ``usage.include`` on every one. A server that answers 400 naming one of them is sent
+# the request once more without it, and the field is left out for that server (here the
+# gateway address and model) for the rest of the process. A server that ignores them
+# is fine.
+USAGE_FIELDS = ("stream_options", "usage")
+_refused = set()
+_refused_lock = threading.Lock()
+
+
+def is_chat(path):
+    return path.split("?")[0].rstrip("/").split("/")[-2:] == ["chat", "completions"]
+
+
+def with_usage_request(body, key, fields=("include_usage", "usage")):
+    """``(body, added)``: the request with the usage fields asked for.
+
+    ``added`` names what was added (``include_usage`` and ``usage``); a field the
+    request already has is never changed, and one this server refused is not added.
+    Not a JSON object: the body as it was.
+    """
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError, TypeError):
+        return body, ()
+    if not isinstance(data, dict):
+        return body, ()
+    added = []
+    with _refused_lock:
+        refused = {name for (where, name) in _refused if where == key}
+    if data.get("stream") is True and "include_usage" in fields and "include_usage" not in refused:
+        options = data.get("stream_options")
+        if options is None:
+            data["stream_options"] = {"include_usage": True}
+            added.append("include_usage")
+        elif isinstance(options, dict) and "include_usage" not in options:
+            options["include_usage"] = True
+            added.append("include_usage")
+    if "usage" in fields and "usage" not in data and "usage" not in refused:
+        data["usage"] = {"include": True}
+        added.append("usage")
+    if not added:
+        return body, ()
+    return dump_json(data), tuple(added)
+
+
+def refused_by(answer, added, key):
+    """True when a 400 answer names a field that was added; the server is remembered."""
+    text = answer.decode("utf-8", "replace").lower()
+    names = [
+        name
+        for name in added
+        if (name == "include_usage" and ("include_usage" in text or "stream_options" in text))
+        or (name == "usage" and re.search(r"\busage\b", text))
+    ]
+    if not names:
+        return False
+    with _refused_lock:
+        _refused.update((key, name) for name in names)
+    return True
+
+
+MAX_REFUSAL = 64 * 1024
+
+
+def without_fields(body, added):
+    """The request body with the fields named in ``added`` taken out again."""
+    try:
+        data = json.loads(body)
+        if "usage" in added:
+            data.pop("usage", None)
+        if "include_usage" in added:
+            options = data.get("stream_options")
+            if isinstance(options, dict):
+                options.pop("include_usage", None)
+                if not options:
+                    data.pop("stream_options")
+    except (ValueError, RecursionError, TypeError, AttributeError):
+        return body
+    return dump_json(data)
+
+
+def dump_json(data):
+    try:
+        return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate in the text: keep it as an escape
+        return json.dumps(data, separators=(",", ":")).encode("ascii")
+
+
+class Held:
+    """An answer read whole beforehand, given back as the answer object ``exchange`` reads."""
+
+    chunked = False
+
+    def __init__(self, answer, data):
+        self.status, self.reason, self.data = answer.status, answer.reason, data
+        self.headers = [(n, v) for n, v in answer.getheaders()
+                        if n.lower() not in ("content-length", "transfer-encoding")]
+        self.headers.append(("Content-Length", str(len(data))))
+
+    def getheaders(self):
+        return self.headers
+
+    def getheader(self, name, default=None):
+        for key, value in self.headers:
+            if key.lower() == name.lower():
+                return value
+        return default
+
+    def read1(self, size):
+        data, self.data = self.data[:size], self.data[size:]
+        return data
+
+
+class Tally:
+    """What the requests of one unit (a turn, a build) used, per model.
+
+    ``counts`` has each model's row of ``COUNTS``; ``charges`` the provider's own
+    charges (sum, requests that carried one); ``dearest`` the largest request so far.
+    """
+
+    def __init__(self, lock=None):
+        self.lock = lock or threading.RLock()
+        self.counts = {}
+        self.charges = {}
+        self.dearest = {}
+
+    def record(self, model, found, reported=True, charge=None):
+        """Count one request. ``reported``: its answer carried a cache field.
+
+        ``charge`` is the provider's own charge for it, when the answer had one. A
+        request with no usage still counts as one of ADR 029's requests with no
+        usage; its tokens are those of the dearest request of this turn and model so
+        far (ADR 035 section 9), counted as estimated. With none yet, it adds no
+        tokens, and the harness that prices the turn stops when it has no other figure.
+        """
+        with self.lock:
+            row = self.counts.setdefault(model, dict.fromkeys(COUNTS, 0))
+            row["requests"] += 1
+            if found is None:
+                row["requests_without_usage"] += 1
+                found = self.dearest.get(model)
+                if found is not None:
+                    row["requests_estimated"] += 1
+                    found = (*found[:4], True)
+                    reported = True
+                    charge = None
+                    self.add_tokens(row, found, reported)
+                return
+            self.add_tokens(row, found, reported)
+            size = found[0] + found[1] + found[2] + found[3]
+            best = self.dearest.get(model)
+            if best is None or size > best[0] + best[1] + best[2] + best[3]:
+                self.dearest[model] = found
+            if charge is not None:
+                total = self.charges.setdefault(model, [Decimal(0), 0])
+                total[0] += charge
+                total[1] += 1
+
+    @staticmethod
+    def add_tokens(row, found, reported):
+        new, write, read, out, known = found
+        row["input_tokens"] += new + write + read
+        row["cache_write_tokens"] += write
+        row["cache_read_tokens"] += read
+        row["output_tokens"] += out
+        if not known:
+            row["requests_without_kinds"] += 1
+        if not reported:
+            row["requests_cache_unreported"] += 1
+
+    def rows(self):
+        """Each model's row with its provider charge, when any request carried one."""
+        with self.lock:
+            rows = {model: dict(row) for model, row in self.counts.items()}
+            for model, (total, seen) in self.charges.items():
+                if model in rows and seen:
+                    rows[model]["provider_charge_usd"] = format(total, "f")
+                    rows[model]["provider_charge_requests"] = seen
+            return rows
 
 
 class Relay:
@@ -472,7 +684,10 @@ class Relay:
             raise RelayError("The relay's web turn must be the server's turn ID.")
         self.web_turn = web_turn
         self.lock = threading.Condition()
-        self.counts = {}
+        # ADR 035 section 9: the counts, the provider's charges and the dearest request
+        # so far (for a request with no usage) of this turn.
+        self.tally = Tally(self.lock)
+        self.counts = self.tally.counts
         self.active = set()
         self.upstreams = []  # (host, port) of every connection made, for checks
         # Requests the gateway never answered (009-15): `keeplane code` then
@@ -527,6 +742,10 @@ class Relay:
                     rows[model].update(trimmed)
             for model, extra in self.stored.items():
                 rows.setdefault(model, dict.fromkeys(COUNTS, 0)).update(extra)
+            for model, row in self.tally.rows().items():
+                if model in rows:
+                    rows[model].update(
+                        {k: v for k, v in row.items() if k.startswith("provider_charge")})
             # The mode the turn ran in, only when trimming was allowed for it.
             if getattr(self, "trimming", None) is not None:
                 advisor = getattr(getattr(self, "pair", None), "advisor", None)
@@ -549,23 +768,9 @@ class Relay:
             row["saved_input_tokens"] += meta["input_tokens"]
             row["saved_output_tokens"] += meta["output_tokens"]
 
-    def record(self, model, found, reported=True):
-        """Count one request. ``reported``: its answer carried a cache field."""
-        with self.lock:
-            row = self.counts.setdefault(model, dict.fromkeys(COUNTS, 0))
-            row["requests"] += 1
-            if found is None:
-                row["requests_without_usage"] += 1
-            else:
-                new, write, read, out, known = found
-                row["input_tokens"] += new + write + read
-                row["cache_write_tokens"] += write
-                row["cache_read_tokens"] += read
-                row["output_tokens"] += out
-                if not known:
-                    row["requests_without_kinds"] += 1
-                if not reported:
-                    row["requests_cache_unreported"] += 1
+    def record(self, model, found, reported=True, charge=None):
+        """Count one request; see ``Tally.record``."""
+        self.tally.record(model, found, reported, charge)
 
     def connection(self):
         if self.scheme == "https":
@@ -849,11 +1054,17 @@ class Relay:
                 body = with_breakpoints(path, body, trimmed_to)
             except Exception:  # noqa: BLE001
                 pass
-        if self.provider_kind == "openai_compatible" and client.command == "POST":
+        asked = ()
+        if (
+            self.provider_kind == "openai_compatible"
+            and client.command == "POST"
+            and body
+            and is_chat(path)
+        ):
             try:
-                body = with_stream_usage(path, body)
+                body, asked = with_usage_request(body, (self.netloc, model))
             except Exception:  # noqa: BLE001
-                pass
+                asked = ()
         key = None
         if self.answers is not None and client.command == "POST" and body and model:
             # ADR 034 section 6: the request as it is sent to the gateway.
@@ -869,14 +1080,14 @@ class Relay:
                 (self.host, self.port or (443 if self.scheme == "https" else 80))
             )
         try:
-            self.exchange(client, upstream, body, model, key)
+            self.exchange(client, upstream, body, model, key, asked)
         finally:
             upstream.close()
             with self.lock:
                 self.active.discard(upstream)
                 self.lock.notify_all()
 
-    def exchange(self, client, upstream, body, model, key=None):
+    def exchange(self, client, upstream, body, model, key=None, asked=()):
         try:
             upstream.putrequest(
                 client.command, client.path, skip_host=True, skip_accept_encoding=True
@@ -896,6 +1107,14 @@ class Relay:
                 upstream.putheader("Content-Length", str(len(body)))
             upstream.endheaders(body)
             answer = upstream.getresponse()
+            if asked and answer.status == 400:
+                # ADR 035 section 9: a server that refuses a field we added is sent the
+                # request once more without it, and asked no more.
+                held = answer.read(MAX_REFUSAL + 1)
+                if len(held) <= MAX_REFUSAL and refused_by(held, asked, (self.netloc, model)):
+                    self.resend(client, without_fields(body, asked), model, key)
+                    return
+                answer = Held(answer, held[:MAX_REFUSAL])
         except (OSError, http.client.HTTPException):
             with self.lock:
                 self.unreachable += 1
@@ -949,7 +1168,7 @@ class Relay:
         finally:
             found = reader.finish() if counted else None
             if counted:
-                self.record(model, found, reader.reported)
+                self.record(model, found, reader.reported, reader.charge)
             if finished and keep and found is not None and (whole or answer.chunked):
                 # Only an answer that arrived complete (a length or the chunked
                 # end, never one ended by the connection closing) and whose
@@ -961,6 +1180,19 @@ class Relay:
                     found[0] + found[1] + found[2],
                     found[3],
                 )
+
+    def resend(self, client, body, model, key):
+        """The request again, once, on a new connection, without the refused fields."""
+        upstream = self.connection()
+        with self.lock:
+            self.active.add(upstream)
+        try:
+            self.exchange(client, upstream, body, model, key, ())
+        finally:
+            upstream.close()
+            with self.lock:
+                self.active.discard(upstream)
+                self.lock.notify_all()
 
     def replay(self, client, model, found):
         """Answer from the store: the same bytes and content type, no model called."""
@@ -999,30 +1231,11 @@ def with_stream_usage(path, body):
     only when asked. Only a streaming chat-completions request is changed, and
     only when ``include_usage`` is absent: a request that already names it (either
     way), is not streaming, or isn't a JSON chat-completions request is returned
-    byte for byte.
+    byte for byte. (``with_usage_request`` also asks for the provider's charge.)
     """
-    if not body or path.split("?")[0].rstrip("/").split("/")[-2:] != [
-        "chat",
-        "completions",
-    ]:
+    if not body or not is_chat(path):
         return body
-    try:
-        data = json.loads(body)
-    except (ValueError, RecursionError):
-        return body
-    if not isinstance(data, dict) or data.get("stream") is not True:
-        return body
-    options = data.get("stream_options")
-    if options is None:
-        data["stream_options"] = {"include_usage": True}
-    elif isinstance(options, dict) and "include_usage" not in options:
-        options["include_usage"] = True
-    else:
-        return body
-    try:
-        return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    except UnicodeEncodeError:  # a lone surrogate in the text: keep it as an escape
-        return json.dumps(data, separators=(",", ":")).encode("ascii")
+    return with_usage_request(body, None, fields=("include_usage",))[0]
 
 
 def with_breakpoints(path, body, trimmed_to=None):
