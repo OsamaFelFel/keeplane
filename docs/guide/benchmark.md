@@ -147,20 +147,31 @@ Platform Console Standalone jar. Besides the `tests` fields it has:
 To score a task, Keeplane:
 
 1. copies the `.java` files under each scored folder without following a link
-   (names that are not plain Java names are left out), and leaves out any file that
-   declares a package outside `packages`, or none;
+   (names that are not plain Java names are left out); a copied file that declares a
+   package outside `packages`, or none (the default package), finishes nothing: the
+   task scores 0;
 2. compiles them alone, with `javac --release <java_release> -proc:none`, into one
    folder, and drops any class outside `packages`;
 3. compiles the hidden tests into another folder, with the jar first on the class path;
 4. runs only the hidden test classes (`--select-class` for each), with the jar first
    and the hidden tests before the model's classes, and counts the results from the
-   XML report written into a folder with a random name. A test with a failure, an
-   error or a skip is not passed; a compile failure, a run that wrote no report or one
-   that was stopped by its time limit passes nothing.
+   XML report (`TEST-junit-jupiter.xml`) written into a folder with a random name. A
+   test with a failure, an error or a skip is not passed. The report is accepted only
+   if it holds exactly `tests` cases, all of the selected hidden classes, and the
+   JVM's exit status agrees with it (0 when nothing failed, 1 when something did); a
+   compile failure, a missing or odd report, or a run stopped by its time limit passes
+   nothing. A command that was killed or timed out is logged as "scoring was
+   interrupted", not as a compile failure.
 
 The commands run in a stripped environment, with a time limit and a limit on the size
 of any file they write, as the scoring user (as in the container below). The model's
 turn may use the JDK on `PATH`, but it never has the jar.
+
+**Model code runs inside the scoring JVM**, as the user that writes the report, so
+the score is a check, not proof (as for the other runner). The report checks stop a
+model that writes a second report file, or edits the report after the run, but a model
+that writes the real report and exits cleanly before the launcher does can still forge
+a pass; read a suspicious score against the run's log.
 
 **The jar.** It must be junit-platform-console-standalone 1.11.4 from Maven Central,
 whose SHA-256 is
@@ -235,7 +246,7 @@ repository has no provider key secret. It spends real money.
 | --- | --- |
 | `models` | Space-separated `id=provider:model` entries, up to 8. The id is the Keeplane model id (lower-case letters, numbers, dots, dashes). The provider is `openrouter` or `anthropic`; the model is the provider's own name, which may hold `/` and `:`. An `anthropic` model uses its own name as its id. For example `ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5`. |
 | `pair` | Optional `name=executor:advisor`, both ids from `models`. It runs only if `keeplane benchmark run --help` lists `--pair` and the server sets pairs; otherwise its rows say "not run: pairs not available". |
-| `suite` | `ready-made` (the default) or `ready-made-java`. For the Java tier the workflow sets up a JDK with a pinned action and fetches the jar with its hash checked, in steps that come before the step that reads a secret. The jar is mounted read-only for root only, so the model's turn has the JDK on `PATH` but no jar. |
+| `suite` | `ready-made` (the default) or `ready-made-java`. For the Java tier the workflow sets up a JDK on the host with a pinned action and fetches the jar with its hash checked, in steps that come before the step that reads a secret. The tasks run in an Alpine container, whose JDK is the distribution's OpenJDK 17 package (`openjdk17-jdk`); the pinned action is only on the host. The Java tier runs with a task limit of 900 seconds and a scoring limit of 600 (compiling and running one task takes a few seconds). The jar is mounted read-only for root only, so the model's turn has the JDK on `PATH` but no jar. |
 | `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
 | `max_total_usd` | The most the whole run may cost: above 0, at most 15, default 6. |
 

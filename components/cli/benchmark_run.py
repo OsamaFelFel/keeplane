@@ -385,6 +385,14 @@ def f1_score(changed, expected):
     return 2 * precision * recall / (precision + recall)
 
 
+def interrupted(command, code):
+    """Say so when a scoring command was killed or timed out, so it is not mistaken for a
+    failure of the model's code (never the command's output)."""
+    if code is None or code < 0:
+        say("Scoring was interrupted (%s was %s); the task scores nothing."
+            % (command, "stopped at the time limit" if code is None else "killed"))
+
+
 class JdkMissing(Exception):
     """No usable JDK; the message says what is wrong."""
 
@@ -485,23 +493,33 @@ def java_sources(root, parts):
     return found
 
 
-def junit_result(folder):
-    """``(passed, total)`` from the XML reports in ``folder``: a test with a failure,
-    an error or a skip is not passed. Raises ValueError when there is no report."""
-    passed = total = 0
-    names = sorted(n for n in os.listdir(folder) if n.startswith("TEST-") and n.endswith(".xml"))
-    if not names or len(names) > 20:
+REPORT_NAME = "TEST-junit-jupiter.xml"  # The one report the console launcher writes.
+
+
+def junit_result(folder, expected, classes, status):
+    """``(passed, total)`` from the launcher's one report in ``folder``, or ValueError.
+
+    The report must hold exactly ``expected`` test cases, every one of a class in
+    ``classes``, and agree with the JVM's exit ``status``: 0 when nothing failed or
+    errored, 1 when something did. A test with a failure, an error or a skip is not
+    passed.
+    """
+    raw = read_source(folder, [REPORT_NAME], REPORT_LIMIT)
+    if raw is None:
         raise ValueError("no report")
-    for name in names:
-        raw = read_source(folder, [name], REPORT_LIMIT)
-        if raw is None:
-            raise ValueError("no report")
-        for case in ET.fromstring(raw).iter("testcase"):
-            total += 1
-            if not any(case.find(k) is not None for k in ("failure", "error", "skipped")):
-                passed += 1
-    if not total:
-        raise ValueError("no test ran")
+    passed = total = bad = 0
+    for case in ET.fromstring(raw).iter("testcase"):
+        total += 1
+        if case.get("classname") not in classes:
+            raise ValueError("a test of another class")
+        failed = case.find("failure") is not None or case.find("error") is not None
+        bad += failed
+        if not failed and case.find("skipped") is None:
+            passed += 1
+    if total != expected:
+        raise ValueError("the test count is not the expected one")
+    if status != (1 if bad else 0):
+        raise ValueError("the exit status does not match the report")
     return passed, total
 
 
@@ -526,8 +544,9 @@ def score_junit(work, task, timeout, drop, junit_jar):
     for name in task["scored_files"]:
         for path, data in java_sources(str(work.parent), [work.name, *name.split("/")]).items():
             package = declared_package(data.decode("utf-8", "replace"))
-            if package and package_allowed(package, allowed):
-                sources["%s/%s" % (name, path)] = data
+            if not (package and package_allowed(package, allowed)):
+                return 0, expected  # A file outside the task's packages finishes nothing.
+            sources["%s/%s" % (name, path)] = data
     tests = java_sources(str(task["dir"] / "scoring"), task["hidden_tests"].split("/"))
     with scratch_folder("keeplane-score-") as scratch:
         scratch = Path(scratch)
@@ -540,7 +559,7 @@ def score_junit(work, task, timeout, drop, junit_jar):
             (scratch / folder).mkdir(exist_ok=True)
         (scratch / "jar.jar").write_bytes(jar)
         reports = scratch / "reports" / secrets.token_hex(8)
-        reports.mkdir()
+        reports.mkdir(mode=0o700)
         if drop:
             hand_over(scratch, SCORER)  # A different user from the model's.
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(scratch), "LC_ALL": "C.UTF-8"}
@@ -554,6 +573,7 @@ def score_junit(work, task, timeout, drop, junit_jar):
                 ["javac", "--release", release, "-proc:none", "-nowarn", "-encoding", "UTF-8",
                  "-d", str(scratch / output), "-cp", path, *files],
                 scratch, env, timeout, drop, SCORER, quiet=True)
+            interrupted("javac", code)
             return code == 0
 
         classes = str(scratch / "classes")
@@ -575,16 +595,19 @@ def score_junit(work, task, timeout, drop, junit_jar):
             # The hidden tests come before the model's classes, so a class of the same name
             # in the model's code can't stand in for one of them.
             class_path = os.pathsep.join([jar_path, str(scratch / "test-classes"), classes])
-            run_process(
+            status, _, _ = run_process(
                 ["java", "-Xmx768m", "-Duser.language=en", "-Duser.country=US",
                  "-Duser.timezone=UTC", "-Dfile.encoding=UTF-8", "-cp", class_path, CONSOLE_MAIN,
                  "execute", "--disable-banner", "--reports-dir", str(reports), *selected],
                 scratch, env, timeout, drop, SCORER, quiet=True)
+            interrupted("java", status)
         finally:
             if drop:
                 kill_user(SCORER)
         try:
-            passed, total = junit_result(str(reports))
+            names = {declared_package(tests[p].decode("utf-8", "replace")) + "."
+                     + p[:-5].rsplit("/", 1)[-1] for p in tests if p.endswith("Test.java")}
+            passed, total = junit_result(str(reports), expected, names, status)
         except (OSError, ET.ParseError, ValueError):
             return 0, expected  # The run never finished: nothing passed.
     return max(passed, 0), max(total, expected)

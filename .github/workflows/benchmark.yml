@@ -295,7 +295,7 @@ jobs:
               if [ "$SUITE" = ready-made-java ]; then
                 apk add --no-cache openjdk17-jdk >/dev/null
                 javac -version
-                junit_args="--suite ready-made-java --junit-jar /root/junit-console.jar --timeout 900"
+                junit_args="--suite ready-made-java --junit-jar /root/junit-console.jar --timeout 900 --score-timeout 600"
               fi
               chmod 0700 /root
               [ "$(stat -c %a /root)" = 700 ] && [ "$(stat -c %u /root)" = 0 ]

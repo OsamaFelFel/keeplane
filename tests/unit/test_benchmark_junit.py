@@ -172,8 +172,9 @@ def test_bj_05_each_start_fails_each_solution_passes_and_each_solution_file_matt
 def test_bj_05b_the_guide_and_the_workflow_name_the_pinned_jar_hash():
     guide = (ROOT / "docs/guide/benchmark.md").read_text()
     assert benchmark_run.JUNIT_JAR_SHA256 in guide
-    workflow = (ROOT / ".github/workflows/checks.yml").read_text()
-    assert benchmark_run.JUNIT_JAR_SHA256 in workflow
+    for name in ("checks.yml", "benchmark.yml"):
+        workflow = (ROOT / ".github/workflows" / name).read_text()
+        assert benchmark_run.JUNIT_JAR_SHA256 in workflow, name
     assert "1.11.4" in guide
 
 
@@ -245,25 +246,60 @@ def test_bj_11_the_javac_version_is_read(monkeypatch, text, release):
 # -------------------------------------------------------------- the report XML
 
 
-def test_bj_12_failures_errors_and_skips_are_not_passed(tmp_path):
-    (tmp_path / "TEST-junit-jupiter.xml").write_text(
-        '<testsuite tests="9" failures="0"><testcase name="a"/><testcase name="b"><failure/></testcase>'
-        '<testcase name="c"><error/></testcase><testcase name="d"><skipped/></testcase></testsuite>')
-    (tmp_path / "TEST-junit-vintage.xml").write_text(
-        '<testsuite><testcase name="e"/><testcase name="f"/></testsuite>')
-    (tmp_path / "other.xml").write_text("<testsuite><testcase/></testsuite>")
-    assert benchmark_run.junit_result(str(tmp_path)) == (3, 6)
+def case(name, outcome="", cls="demo.CalcTest"):
+    inner = "<%s/>" % outcome if outcome else ""
+    return '<testcase name="%s" classname="%s">%s</testcase>' % (name, cls, inner)
 
 
-def test_bj_13_no_report_or_a_broken_one_means_nothing_ran(tmp_path):
+def write_report(folder, cases):
+    (folder / benchmark_run.REPORT_NAME).write_text(
+        "<testsuite>" + "".join(cases) + "</testsuite>")
+
+
+def test_bj_12_failures_errors_and_skips_are_not_passed_and_the_exit_status_must_agree(tmp_path):
+    names = {"demo.CalcTest"}
+    write_report(tmp_path, [case("a"), case("b", "failure"), case("c", "error"),
+                            case("d", "skipped")])
+    assert benchmark_run.junit_result(str(tmp_path), 4, names, 1) == (1, 4)
+    write_report(tmp_path, [case("a"), case("d", "skipped")])
+    assert benchmark_run.junit_result(str(tmp_path), 2, names, 0) == (1, 2)
+    (tmp_path / "TEST-other.xml").write_text("<testsuite>%s</testsuite>" % case("x"))
+    assert benchmark_run.junit_result(str(tmp_path), 2, names, 0) == (1, 2)  # Only one file.
+
+
+@pytest.mark.parametrize("cases, expected, status", [
+    ([], 1, 0),                                                  # no test ran
+    ([case("a")], 2, 0),                                         # fewer than expected
+    ([case("a"), case("b")], 1, 0),                              # more than expected
+    ([case("a", cls="demo.Other")], 1, 0),                       # not a hidden class
+    ([case("a", "failure")], 1, 0),                              # a failure, exit status 0
+    ([case("a")], 1, 1),                                         # all passed, exit status 1
+    ([case("a")], 1, 2),                                         # an exit status of neither kind
+    ([case("a")], 1, None),                                      # timed out
+    ([case("a")], 1, -9),                                        # killed
+])
+def test_bj_13_a_report_that_is_incomplete_or_disagrees_means_nothing_passed(
+        tmp_path, cases, expected, status):
+    write_report(tmp_path, cases)
     with pytest.raises(ValueError):
-        benchmark_run.junit_result(str(tmp_path))
-    (tmp_path / "TEST-x.xml").write_text("<testsuite")
+        benchmark_run.junit_result(str(tmp_path), expected, {"demo.CalcTest"}, status)
+
+
+def test_bj_13b_no_report_or_a_broken_one_means_nothing_ran(tmp_path):
+    with pytest.raises(ValueError):
+        benchmark_run.junit_result(str(tmp_path), 1, {"demo.CalcTest"}, 0)
+    (tmp_path / benchmark_run.REPORT_NAME).write_text("<testsuite")
     with pytest.raises(Exception):
-        benchmark_run.junit_result(str(tmp_path))
-    (tmp_path / "TEST-x.xml").write_text("<testsuite/>")
-    with pytest.raises(ValueError):
-        benchmark_run.junit_result(str(tmp_path))
+        benchmark_run.junit_result(str(tmp_path), 1, {"demo.CalcTest"}, 0)
+
+
+def test_bj_13c_a_killed_or_timed_out_command_is_reported_as_interrupted(capsys):
+    benchmark_run.interrupted("java", None)
+    benchmark_run.interrupted("javac", -9)
+    benchmark_run.interrupted("javac", 1)
+    err = capsys.readouterr().err
+    assert "java was stopped at the time limit" in err and "javac was killed" in err
+    assert err.count("interrupted") == 2
 
 
 # --------------------------------------------------------------- the copy
@@ -329,12 +365,16 @@ def test_bj_18_a_class_in_the_models_own_junit_package_is_not_used(tmp_path):
 
 
 @needs_java
-def test_bj_19_a_scored_file_outside_the_tasks_packages_is_not_compiled(tmp_path):
+@pytest.mark.parametrize("name, text", [
+    ("Stray.java", "public class Stray {}"),
+    ("demo/Wrong.java", "package other;\nclass Wrong {}"),
+])
+def test_bj_19_a_scored_file_outside_the_tasks_packages_finishes_nothing(tmp_path, name, text):
     task = junit_task(tmp_path)
     work = work_of(task, tmp_path, fixed=True)
-    (work / "src/main/java/Stray.java").write_text("public class Stray { int x = ; }")
-    (work / "src/main/java/demo/Wrong.java").write_text("package other;\nclass Wrong { int x = ; }")
-    assert score(work, task) == (2, 3)
+    assert score(work, task)[0] == 2
+    (work / "src/main/java" / name).write_text(text)
+    assert score(work, task) == (0, 3)
 
 
 @needs_java
@@ -348,6 +388,43 @@ def test_bj_20_a_model_cannot_replace_the_hidden_tests_or_exit_early(tmp_path):
         "  static { Runtime.getRuntime().halt(0); }\n"
         "  public static int add(int a, int b) { return a + b; }\n}\n")
     assert score(work, task)[0] == 0
+
+
+FORGE = """package demo;
+
+public final class Calc {
+""" + '\n    static String reports() {\n        String line = ProcessHandle.current().info().commandLine().orElse("");\n        String[] parts = line.split(" ");\n        for (int i = 0; i < parts.length - 1; i++) {\n            if (parts[i].equals("--reports-dir")) return parts[i + 1];\n        }\n        return null;\n    }\n    static String forged() {\n        return "<testsuite>" + "<testcase name=\\"a\\" classname=\\"demo.CalcTest\\"/>".repeat(3)\n            + "</testsuite>";\n    }\n' + """
+    static void write(String name) {
+        try {
+            java.nio.file.Files.write(java.nio.file.Paths.get(reports(), name),
+                forged().getBytes());
+        } catch (Exception e) {
+            // Nothing else to do.
+        }
+    }
+%s
+    public static int add(int a, int b) { return a - b; }
+}
+"""
+
+
+@needs_java
+def test_bj_20b_a_forged_report_under_another_name_and_a_clean_exit_scores_nothing(tmp_path):
+    task = junit_task(tmp_path)
+    work = work_of(task, tmp_path)
+    (work / "src/main/java/demo/Calc.java").write_text(
+        FORGE % "    static { write(\"TEST-forged.xml\"); Runtime.getRuntime().halt(0); }")
+    assert score(work, task) == (0, 3)
+
+
+@needs_java
+def test_bj_20c_a_report_edited_by_a_shutdown_hook_scores_nothing(tmp_path):
+    task = junit_task(tmp_path)
+    work = work_of(task, tmp_path)
+    (work / "src/main/java/demo/Calc.java").write_text(FORGE % (
+        "    static { Runtime.getRuntime().addShutdownHook(new Thread(() -> "
+        "write(\"" + benchmark_run.REPORT_NAME + "\"))); }"))
+    assert score(work, task) == (0, 3)
 
 
 # ------------------------------------------- the paths a measurement uses
@@ -379,13 +456,28 @@ def test_bj_22_a_run_of_the_java_tier_scores_the_solution_through_the_whole_run_
 
 
 @needs_java
-def test_bj_23_scoring_as_the_scoring_user_follows_the_same_path(tmp_path, monkeypatch):
-    # The container path (drop=True) with the user kills left out, so no other process dies.
-    if os.geteuid() != 0:
-        pytest.skip("needs root to drop to the scoring user")
-    monkeypatch.setattr(benchmark_run, "kill_user", lambda uid, seconds=15: None)
-    task = next(t for t in benchmark_suite.load(JAVA).tasks if t["id"] == "json-tree")
-    work = tmp_path / "repo"
-    shutil.copytree(task["dir"] / "repo", work)
-    shutil.copytree(SOLUTIONS / "json-tree", work, dirs_exist_ok=True)
-    assert benchmark_run.score_tests(work, task, "python", 300, True, JAR) == (100, 100)
+def test_bj_23_scoring_in_the_container_runs_every_command_as_the_scoring_user(
+        tmp_path, monkeypatch):
+    # No process is dropped to another user or killed here (another test run, or another
+    # job on this machine, may use those uids): the calls are recorded and run as we are.
+    calls = []
+    real = benchmark_run.run_process
+
+    def spy(command, cwd, env, timeout, drop=False, uid=None, quiet=False):
+        calls.append((command[0], drop, uid, quiet, sorted(env)))
+        return real(command, cwd, env, timeout, False, uid, quiet)
+
+    killed = []
+    monkeypatch.setattr(benchmark_run, "run_process", spy)
+    monkeypatch.setattr(benchmark_run, "kill_user", lambda uid, seconds=15: killed.append(uid))
+    monkeypatch.setattr(benchmark_run, "hand_over", lambda path, uid=0: None)
+    task = junit_task(tmp_path)
+    assert score_dropping(work_of(task, tmp_path, fixed=True), task) == (2, 3)
+    assert calls and {c[0] for c in calls} == {"javac", "java"}
+    assert all(c[1:4] == (True, benchmark_run.SCORER, True) for c in calls)
+    assert all(c[4] == ["HOME", "LC_ALL", "PATH"] for c in calls)
+    assert killed == [benchmark_run.UNPRIVILEGED, benchmark_run.SCORER]
+
+
+def score_dropping(work, task):
+    return benchmark_run.score_tests(work, task, "python", 120, True, JAR)

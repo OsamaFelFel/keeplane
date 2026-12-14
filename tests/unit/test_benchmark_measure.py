@@ -1083,7 +1083,7 @@ class BenchmarkWorkflowTests(unittest.TestCase):
             ["ready-made", "ready-made-java"],
         )
         run_step = WORKFLOW.split("- name: Run the models")[1].split("- name: Show")[0]
-        self.assertIn("--suite ready-made-java --junit-jar /root/junit-console.jar --timeout 900", run_step)
+        self.assertIn("--suite ready-made-java --junit-jar /root/junit-console.jar --timeout 900 --score-timeout 600", run_step)
         self.assertIn("junit-console.jar:/root/junit-console.jar:ro", run_step)
 
     def test_no_key_value_is_in_a_command_line_or_a_later_environment(self):
