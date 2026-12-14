@@ -252,7 +252,9 @@ The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the ready-made
 benchmark on several models, one after another, against the real-provider preview,
 and then on an advisor and executor pair. It starts only when someone runs it by
 hand, never on a pull request, a push or a schedule, and it does nothing when the
-repository has no provider key secret. It spends real money.
+repository has no provider key secret. It spends real money. Runs in different lanes
+(`lane`: `main`, `b` or `c`) can run at the same time; a second run in the same lane waits
+for the first. The limits are per run, so several runs add their limits up.
 
 | Input | Meaning |
 | --- | --- |

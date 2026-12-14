@@ -29,6 +29,9 @@ name: Benchmark
 # The OpenRouter key's usage is read before the run through a private header file
 # (numbers only) and shown in the step summary; the header file is removed with the
 # key files right after setup, so no secret stays on the runner during the run.
+#
+# Runs in different lanes run side by side, and the limits are per run, so a person who
+# starts several runs adds their limits up.
 
 on:
   workflow_dispatch:
@@ -61,6 +64,16 @@ on:
         options:
           - ready-made
           - ready-made-java
+      lane:
+        description: >-
+          Runs in different lanes can run at the same time; each still has its own limits.
+        required: false
+        default: main
+        type: choice
+        options:
+          - main
+          - b
+          - c
       max_usd_per_model:
         description: Most one model's run may cost in US dollars (above 0, at most 5)
         required: false
@@ -76,7 +89,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: benchmark
+  group: benchmark-${{ inputs.lane }}
   cancel-in-progress: false
 
 jobs:
