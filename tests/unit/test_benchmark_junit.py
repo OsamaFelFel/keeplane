@@ -114,9 +114,9 @@ def score(work, task, **more):
 # ------------------------------------------------------------------ the suite
 
 
-def test_bj_01_the_java_suite_is_format_one_with_five_junit_tasks():
+def test_bj_01_the_java_suite_is_format_one_with_eight_junit_tasks():
     suite = benchmark_suite.load(JAVA)
-    assert (suite.id, suite.version, len(suite.tasks)) == ("ready-made-java", "1", 5)
+    assert (suite.id, suite.version, len(suite.tasks)) == ("ready-made-java", "1", 8)
     assert suite.expected["input"] > 0 and suite.expected["output"] > 0
     assert "ready-made-java" in benchmark_suite.available()[0]
     for task in suite.tasks:

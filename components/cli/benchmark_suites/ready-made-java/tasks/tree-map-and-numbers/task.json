@@ -1,0 +1,17 @@
+{
+  "id": "tree-map-and-numbers",
+  "title": "The ordered map, lazy numbers and date parsing have been emptied",
+  "prompt": "Four helper classes have been reduced to their signatures and Javadoc, with methods that throw `UnsupportedOperationException` or return placeholder values: `com.google.gson.internal.LinkedTreeMap` (the insertion-ordered map behind `JsonObject`), `com.google.gson.internal.LazilyParsedNumber`, `com.google.gson.internal.NumberLimits` (the size limits on parsed big numbers) and `com.google.gson.internal.bind.util.ISO8601Utils` (formatting and parsing ISO 8601 dates). Implement them again in `src/main/java/com/google/gson/internal/LinkedTreeMap.java`, `src/main/java/com/google/gson/internal/LazilyParsedNumber.java`, `src/main/java/com/google/gson/internal/NumberLimits.java` and `src/main/java/com/google/gson/internal/bind/util/ISO8601Utils.java`.\n\nTheir public behaviour must match the Javadoc that is left in place and Gson's documented JSON handling: map ordering, null handling and iteration, number conversions, equality and serialization, and the date formats and error messages. The code is in `src/main/java`; there is a JDK on the path but no build tool, so compile with `javac` if you want to try something. Do not change the public API. The tests are hidden.",
+  "kind": "tests",
+  "runner": "junit",
+  "java_release": 17,
+  "packages": [
+    "com.google.gson"
+  ],
+  "scored_files": [
+    "src/main/java"
+  ],
+  "hidden_tests": "tests",
+  "tests": 166,
+  "time_limit_s": 900
+}

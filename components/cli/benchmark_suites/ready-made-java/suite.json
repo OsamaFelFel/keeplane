@@ -4,8 +4,8 @@
   "title": "Harder Java tasks on Gson",
   "version": "1",
   "expected_tokens": {
-    "input": 250000,
-    "output": 15000
+    "input": 1500000,
+    "output": 60000
   },
   "source": {
     "url": "https://github.com/google/gson",

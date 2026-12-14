@@ -1,0 +1,17 @@
+{
+  "id": "generic-types",
+  "title": "The generic type machinery has been emptied",
+  "prompt": "Three classes that Gson uses to work with generic types have been reduced to their signatures and Javadoc, with methods that throw `UnsupportedOperationException` or return placeholder values: `com.google.gson.internal.GsonTypes` (building, comparing, printing and resolving parameterized, array and wildcard types and type variables), `com.google.gson.reflect.TypeToken` (capturing a type through a subclass, the factory methods, `equals`, `hashCode` and `toString`, and the checks that refuse type variables) and `com.google.gson.internal.ConstructorConstructor` (creating instances of collections, maps, enums, classes with and without a no-argument constructor, and through an `InstanceCreator`). Implement them again in `src/main/java/com/google/gson/internal/GsonTypes.java`, `src/main/java/com/google/gson/reflect/TypeToken.java` and `src/main/java/com/google/gson/internal/ConstructorConstructor.java`.\n\nTheir public behaviour must match the Javadoc that is left in place and Gson's documented JSON handling of generic types, including types that refer to themselves. The code is in `src/main/java`; there is a JDK on the path but no build tool, so compile with `javac` if you want to try something. Do not change the public API. The tests are hidden.",
+  "kind": "tests",
+  "runner": "junit",
+  "java_release": 17,
+  "packages": [
+    "com.google.gson"
+  ],
+  "scored_files": [
+    "src/main/java"
+  ],
+  "hidden_tests": "tests",
+  "tests": 62,
+  "time_limit_s": 900
+}

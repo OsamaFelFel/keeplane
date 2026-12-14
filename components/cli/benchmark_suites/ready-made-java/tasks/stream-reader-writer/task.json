@@ -1,0 +1,17 @@
+{
+  "id": "stream-reader-writer",
+  "title": "The streaming JSON reader and writer have been emptied",
+  "prompt": "The classes `JsonReader` and `JsonWriter` in `com.google.gson.stream` have been reduced to their signatures and Javadoc: their methods throw `UnsupportedOperationException` or return placeholder values, so nothing that reads or writes JSON works. Implement both again in `src/main/java/com/google/gson/stream/JsonReader.java` and `src/main/java/com/google/gson/stream/JsonWriter.java`.\n\nTheir public behaviour must match the Javadoc that is left in place and Gson's documented JSON handling: strict and lenient parsing, comments, quoting and escaping, number and string parsing, `peek`, `skipValue`, nesting limits, the path methods and the error messages with their line, column and path, and on the writing side the structure checks, escaping and HTML safety, pretty printing, lenient and strict number writing, `jsonValue`, and `flush` and `close`. `JsonScope` and `MalformedJsonException` are untouched and can be used. The code is in `src/main/java`; there is a JDK on the path but no build tool, so compile with `javac` if you want to try something. Do not change the public API. The tests are hidden.",
+  "kind": "tests",
+  "runner": "junit",
+  "java_release": 17,
+  "packages": [
+    "com.google.gson"
+  ],
+  "scored_files": [
+    "src/main/java"
+  ],
+  "hidden_tests": "tests",
+  "tests": 258,
+  "time_limit_s": 900
+}
