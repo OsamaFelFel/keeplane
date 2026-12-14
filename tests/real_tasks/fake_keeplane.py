@@ -31,6 +31,7 @@ from components.cli import usage
 TOKENS = (1_000, 200)  # Per run, whatever the model.
 RATES = (2, 10)  # Dollars per million input and output tokens, for a priced model.
 SUITE = REPO / "components/cli/benchmark_suites/ready-made/tasks"
+JAVA_SUITE = REPO / "components/cli/benchmark_suites/ready-made-java/tasks"
 SOLUTIONS = REPO / "tests/real_tasks/solutions"
 ADVICE_TOKENS = (300, 50)  # The advisor's share of a pair run.
 
@@ -170,12 +171,13 @@ def main(argv):
         ]
         seen += [p.name for p in Path.cwd().parent.iterdir()]
         Path(log).write_text(json.dumps(sorted(seen)))
-    for folder in SUITE.iterdir():
-        task = folder / "task.json"
-        if task.is_file() and json.loads(task.read_text())["prompt"] == prompt:
-            if mode not in ("nothing", "shadow", "tools-fail", "no-tools"):
-                shutil.copytree(SOLUTIONS / folder.name, Path.cwd(), dirs_exist_ok=True)
-            break
+    for suite_folder, solutions in ((SUITE, SOLUTIONS), (JAVA_SUITE, SOLUTIONS / "ready-made-java")):
+        for folder in suite_folder.iterdir():
+            task = folder / "task.json"
+            if task.is_file() and json.loads(task.read_text())["prompt"] == prompt:
+                if mode not in ("nothing", "shadow", "tools-fail", "no-tools"):
+                    shutil.copytree(solutions / folder.name, Path.cwd(), dirs_exist_ok=True)
+                break
     for name in filter(None, os.environ.get("FAKE_KEEPLANE_TOUCH", "").split(",")):
         Path(name).write_text("changed\n")
     if mode == "tools-fail":

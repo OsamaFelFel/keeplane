@@ -1,0 +1,23 @@
+Harder Java tasks on Gson
+
+The starting repositories and hidden tests of this suite are derived from Gson,
+the "gson" module of https://github.com/google/gson
+  upstream commit: b222bd63834fe33649c621ecf25b8b1d1f9b0640 (2.15.1-SNAPSHOT)
+  licence:         Apache License 2.0 (see LICENSE)
+  Copyright 2008 Google Inc.
+
+Changes made to the upstream sources, so that they compile with a JDK alone:
+  - module-info.java is left out;
+  - the com.google.errorprone.annotations imports and annotations are removed;
+  - GsonBuildConfig.java, which upstream generates from a template at build
+    time, is written out with the version 2.15.1-SNAPSHOT;
+  - in each task a feature or behaviour is then removed or broken, in at least
+    two files.
+
+The hidden tests are Gson's own tests, ported from JUnit 4 and Truth to JUnit 5
+Jupiter and trimmed to what each task judges. The reference solutions are not
+part of this package.
+
+expected_tokens in suite.json is a stated estimate (about 250,000 input and
+15,000 output tokens per task), not a measurement; the first measurement
+replaces it.

@@ -115,7 +115,9 @@ are an estimate, not yet measured); it gives the expected cost and the unpriced 
 
 `tasks/<id>/task.json` has `id` (the folder's name), `title`, `prompt` (the task
 text; text the runtime would expand, `{env:` or `{file:`, is refused),
-`kind` (`tests` or `change`) and `time_limit_s` (10 to 3600).
+`kind` (`tests` or `change`) and `time_limit_s` (10 to 3600). It may also have
+the fields of the kind and runner below, and `"runner"`; a field Keeplane does not
+know is refused.
 
 - **`tests`** also has `"hidden_tests"`, the test file in `scoring/`, `"tests"`, the
   number of hidden tests it holds, and `"scored_files"`, the files of `repo/` the
@@ -123,10 +125,97 @@ text; text the runtime would expand, `{env:` or `{file:`, is refused),
   is finished when every hidden test passes, counted against the larger of the
   number that ran and `tests`, so code that skips or deletes tests does not finish
   the task. Only the scored files the model produced are scored: a file it adds
-  elsewhere is not.
+  elsewhere is not. The `"runner"` says how the tests run: `"pytest"` (the
+  default when it is absent) or `"junit"`, described next; any other value is refused.
 - **`change`** also has `"files"`, the files the change really touched. The score is
   the F1 of the files the model added, changed or deleted against them, and the
   task is finished when F1 is at least 0.5.
+
+### The `junit` runner and how to write a Java task
+
+A `tests` task with `"runner": "junit"` is scored with `javac` and the JUnit
+Platform Console Standalone jar. Besides the `tests` fields it has:
+
+| Field | Meaning |
+| --- | --- |
+| `java_release` | A whole number, 8 to 30: the `--release` the code and the tests are compiled for. |
+| `packages` | The Java packages the production code may hold (a name covers its sub-packages). |
+| `scored_files` | Folders or files of `repo/`; for a folder such as `src/main/java`, every `.java` file under it counts. |
+| `hidden_tests` | The folder in `scoring/` that holds the hidden test sources (`.java` files, any depth). A test class is a file whose name ends in `Test.java`; other files are helpers. |
+| `tests` | The number of tests that run. Count tests that are skipped or disabled as not passed, so leave them out of the hidden tests. |
+
+To score a task, Keeplane:
+
+1. copies the `.java` files under each scored folder without following a link
+   (names that are not plain Java names are left out); a copied file that declares a
+   package outside `packages`, or none (the default package), finishes nothing: the
+   task scores 0;
+2. compiles them alone, with `javac --release <java_release> -proc:none`, into one
+   folder, and drops any class outside `packages`;
+3. compiles the hidden tests into another folder, with the jar first on the class path;
+4. runs only the hidden test classes (`--select-class` for each), with the jar first
+   and the hidden tests before the model's classes, and counts the results from the
+   XML report (`TEST-junit-jupiter.xml`) written into a folder with a random name. A
+   test with a failure, an error or a skip is not passed. The report is accepted only
+   if it holds exactly `tests` cases, all of the selected hidden classes, and the
+   JVM's exit status agrees with it (0 when nothing failed, 1 when something did); a
+   compile failure, a missing or odd report, or a run stopped by its time limit passes
+   nothing. A command that was killed or timed out is logged as "scoring was
+   interrupted", not as a compile failure.
+
+The commands run in a stripped environment, with a time limit and a limit on the size
+of any file they write, as the scoring user (as in the container below). The model's
+turn may use the JDK on `PATH`, but it never has the jar.
+
+**Model code runs inside the scoring process.** It can rewrite or replace the
+launcher's report and choose the exit status, so a pass is a check, not proof. The
+same limit applies to the pytest runner. The report checks only catch a model that
+writes a second report file or leaves a report that disagrees with the exit status.
+
+**The jar.** It must be junit-platform-console-standalone 1.11.4 from Maven Central,
+whose SHA-256 is
+
+```text
+b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc
+```
+
+Give it with `--junit-jar FILE` or `KEEPLANE_JUNIT_JAR`. Keeplane refuses a file with
+another hash and downloads nothing. A JDK at least as new as the highest `java_release`
+must be on `PATH` (`javac -version` is read first); otherwise the run is refused before
+any task starts.
+
+To write a junit task: start from a library with no runtime dependencies that compiles
+with `javac` alone, remove or break a feature across at least two production files,
+write the prompt as an issue (what is wrong or wanted, not which lines), and port the
+project's own tests to JUnit 5 (Jupiter) so they need only the JDK and the jar. Keep
+the reference solution under `tests/` and check that the start fails its hidden tests,
+the solution passes them, and putting any one solution file back to its start makes
+them fail.
+
+### The harder Java tier: `ready-made-java`
+
+`keeplane benchmark run --suite ready-made-java --junit-jar FILE` runs five
+multi-file tasks on the `gson` module of [Gson](https://github.com/google/gson),
+which is licensed under the Apache License 2.0 and has no runtime dependencies. The
+suite is pinned to upstream commit `b222bd63834fe33649c621ecf25b8b1d1f9b0640` and keeps
+Gson's `LICENSE`; its `NOTICE` names the commit and the changes needed to compile it
+with a JDK alone (the error-prone annotations removed, the generated build-config
+class written out). Each task is a copy of the library where a feature is removed or
+broken in at least two files, with a prompt that reads like an issue; the hidden tests
+are Gson's own, ported to JUnit 5 and trimmed to what the task judges.
+
+| Task | What is wrong |
+| --- | --- |
+| `pretty-printing` | Pretty printing and formatting styles do nothing. |
+| `field-naming` | Field naming policies and `@SerializedName` alternates are wrong. |
+| `number-policy` | The number strategies are ignored or wrong. |
+| `exclusion` | Excluding fields by version, `@Expose` flags and strategies is wrong. |
+| `json-tree` | JSON tree equality, hashing and deep copies are wrong. |
+
+The tasks are meant to be hard enough that models fail some. `expected_tokens` of the
+suite (250,000 input and 15,000 output tokens per task) is a stated estimate, not a
+measurement. If every model finishes all five tasks, the measurement report says the
+tier was too easy for these models; it is not retuned inside that measurement.
 
 ### How the hidden tests stay hidden
 
@@ -156,6 +245,7 @@ repository has no provider key secret. It spends real money.
 | --- | --- |
 | `models` | Space-separated `id=provider:model` entries, up to 8. The id is the Keeplane model id (lower-case letters, numbers, dots, dashes). The provider is `openrouter` or `anthropic`; the model is the provider's own name, which may hold `/` and `:`. An `anthropic` model uses its own name as its id. For example `ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5`. |
 | `pair` | Optional `name=executor:advisor`, both ids from `models`. It runs only if `keeplane benchmark run --help` lists `--pair` and the server sets pairs; otherwise its rows say "not run: pairs not available". |
+| `suite` | `ready-made` (the default) or `ready-made-java`. For the Java tier the workflow sets up a JDK on the host with a pinned action and fetches the jar with its hash checked, in steps that come before the step that reads a secret. The tasks run in an Alpine container, whose JDK is the distribution's OpenJDK 17 package (`openjdk17-jdk`); the pinned action is only on the host. The Java tier runs with a task limit of 900 seconds and a scoring limit of 600 (compiling and running one task takes a few seconds). The jar is mounted read-only for root only, so the model's turn has the JDK on `PATH` but no jar. |
 | `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
 | `max_total_usd` | The most the whole run may cost: above 0, at most 15, default 6. |
 
@@ -170,7 +260,7 @@ How it works:
   `:free` has rates of 0, so the whole workflow can be run once at no cost to check
   the plumbing. `anthropic` models use the `LIVE_ANTHROPIC_API_KEY` secret and the
   shipped price list. All models are approved for the default class.
-- Each key secret is read in the first step only, masked and written to a private
+- Each key secret is read in the first step that reads a secret (only pinned set-up steps come before it), masked and written to a private
   file; the setup step reads the key files, and they and the usage header file are removed right after it. The coding
   runtime and the tasks run as unprivileged users in a container that holds no key.
   The OpenRouter key's own usage and limit (numbers only) are read before the run;

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "ready-made-java",
+  "title": "Harder Java tasks on Gson",
+  "version": "1",
+  "expected_tokens": {
+    "input": 250000,
+    "output": 15000
+  },
+  "source": {
+    "url": "https://github.com/google/gson",
+    "module": "gson",
+    "commit": "b222bd63834fe33649c621ecf25b8b1d1f9b0640",
+    "license": "Apache-2.0"
+  }
+}

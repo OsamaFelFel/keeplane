@@ -307,6 +307,7 @@ def benchmark_command(args):
         json=args.json, profile=args.profile_given,
         turn_command=shlex.split(args.turn_command) if args.turn_command else None,
         home=args.developer_home, python=args.python or sys.executable,
+        junit_jar=args.junit_jar,
         timeout=args.task_timeout, score_timeout=args.score_timeout,
         log_dir=args.log_dir, sandbox_users=args.sandbox_users,
         keep_privileges=args.keep_privileges)
@@ -479,6 +480,9 @@ def main():
         "Run a model that has no price, with no cost figures, under a token limit "
         "of twice the suite's expected tokens"))
     bench_run.add_argument("--suite", default="ready-made", help="Default: ready-made")
+    bench_run.add_argument("--junit-jar", type=Path, metavar="FILE", help=(
+        "The JUnit Platform Console Standalone 1.11.4 jar a junit task needs; "
+        "its SHA-256 must be the pinned one. Default: $KEEPLANE_JUNIT_JAR"))
     bench_run.add_argument("--tasks", help="Only these task ids, comma-separated")
     bench_run.add_argument("--json", type=Path, metavar="FILE", help="Also write the report as JSON")
     # Used by the real task set's workflow and the tests; not part of the guide's options.

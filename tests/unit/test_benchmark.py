@@ -92,7 +92,8 @@ def test_bm_01_the_ready_made_suite_is_format_one_with_five_tasks():
 
 def test_bm_02_no_reference_solution_ships_with_the_suite():
     assert not [p for p in READY.rglob("*") if "solution" in p.name]
-    assert {p.name for p in SOLUTIONS.iterdir()} == {t["id"] for t in benchmark_suite.load(READY).tasks}
+    assert {p.name for p in SOLUTIONS.iterdir() if p.name != "ready-made-java"} == {
+        t["id"] for t in benchmark_suite.load(READY).tasks}
 
 
 def test_bm_03_each_start_fails_and_each_reference_solution_passes_every_hidden_test(tmp_path):
@@ -523,7 +524,7 @@ def test_bm_36_an_installed_suite_source_adds_a_suite_that_is_checked(fake, monk
     use_sample(monkeypatch)
     monkeypatch.setenv("SAMPLE_BENCHMARK_SUITES", os.pathsep.join([str(mine), str(bad)]))
     suites, warnings = benchmark_suite.available()
-    assert list(suites) == ["ready-made", "mine"]
+    assert list(suites) == ["ready-made", "ready-made-java", "mine"]
     assert len(warnings) == 1 and "format 9" in warnings[0]
 
 
@@ -543,7 +544,7 @@ def test_bm_38_a_failing_or_slow_or_wrong_suite_source_is_a_one_line_warning(
                                 (benchmark_extensions.SUITES, "c", "not_a_list")])
     monkeypatch.setattr(benchmark_extensions, "TIMEOUT", 1)
     suites, warnings = benchmark_suite.available()
-    assert list(suites) == ["ready-made"] and len(warnings) == 3
+    assert list(suites) == ["ready-made", "ready-made-java"] and len(warnings) == 3
     assert all("\n" not in w and "secret detail" not in w for w in warnings)
     assert any("did not finish within 1 seconds" in w for w in warnings)
 

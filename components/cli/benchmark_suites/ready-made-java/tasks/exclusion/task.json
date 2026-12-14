@@ -1,0 +1,17 @@
+{
+  "id": "exclusion",
+  "title": "Excluding fields by version, expose flags and strategies is wrong",
+  "prompt": "Several ways to exclude fields from JSON no longer work.\n\n- `GsonBuilder.setVersion(v)`: a field annotated `@Since(x)` is included from version x on (x itself included), and a field with `@Until(y)` only below y. Today a field with `@Since(1.0)` is dropped when the version is exactly 1.0.\n- `excludeFieldsWithoutExposeAnnotation()`: `@Expose(serialize = ..., deserialize = ...)` flags must be honoured separately for writing and for reading; today the `deserialize` flag is ignored and the `serialize` flag decides both.\n- `excludeFieldsWithModifiers(...)` has no effect.\n- An `ExclusionStrategy` added with `addSerializationExclusionStrategy` also applies when reading JSON, and `shouldSkipClass` of a strategy is never asked.\n- Whether a field takes part in writing and in reading is decided separately; today reading follows the writing decision.\n\nRestore the behaviour the Javadoc describes. The code is in `src/main/java`; there is a JDK on the path but no build tool, so compile with `javac` if you want to try something. Do not change the public API.",
+  "kind": "tests",
+  "runner": "junit",
+  "java_release": 17,
+  "packages": [
+    "com.google.gson"
+  ],
+  "scored_files": [
+    "src/main/java"
+  ],
+  "hidden_tests": "tests",
+  "tests": 39,
+  "time_limit_s": 900
+}

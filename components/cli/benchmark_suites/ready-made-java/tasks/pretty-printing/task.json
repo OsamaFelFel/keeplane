@@ -1,0 +1,17 @@
+{
+  "id": "pretty-printing",
+  "title": "Pretty printing and formatting styles do nothing",
+  "prompt": "Pretty printing is broken. `new GsonBuilder().setPrettyPrinting().create().toJson(value)` prints compact JSON, and a custom `FormattingStyle` has no effect, whether it is given to `GsonBuilder.setFormattingStyle(...)` or set directly on a `JsonWriter`.\n\nWhat is expected, as the Javadoc of `FormattingStyle`, `GsonBuilder` and `JsonWriter` describe it:\n- `FormattingStyle.withNewline`, `withIndent` and `withSpaceAfterSeparators` return a style carrying the change; the original style is not modified, and a newline or indent with characters other than the allowed ones is refused.\n- A `JsonWriter` whose style asks for a space after separators writes a space after the colon of a name; a space also follows a comma, but only when the style writes no newline.\n- A `Gson` instance writes with the style its builder was given, and `setPrettyPrinting()` selects the pretty style.\n\nFix the library so that formatting works again. The code is in `src/main/java`; there is a JDK on the path but no build tool, so compile with `javac` if you want to try something. Do not change the public API.",
+  "kind": "tests",
+  "runner": "junit",
+  "java_release": 17,
+  "packages": [
+    "com.google.gson"
+  ],
+  "scored_files": [
+    "src/main/java"
+  ],
+  "hidden_tests": "tests",
+  "tests": 76,
+  "time_limit_s": 900
+}
