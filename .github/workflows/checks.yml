@@ -105,8 +105,19 @@ jobs:
       - name: Fetch the pinned JUnit console jar
         if: matrix.shard == 'unit'
         run: |
-          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' --output "$RUNNER_TEMP/junit-console.jar" \
-            https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar
+          fetched=false
+          for url in \
+            "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar" \
+            "https://maven-central.storage-download.googleapis.com/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar"; do
+            for attempt in 1 2 3 4 5; do
+              if curl --fail --silent --show-error --location --proto '=https' --output "$RUNNER_TEMP/junit-console.jar" "$url"; then
+                fetched=true
+                break 2
+              fi
+              sleep $((attempt * 10))
+            done
+          done
+          [ "$fetched" = true ]
           echo "b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc  $RUNNER_TEMP/junit-console.jar" | sha256sum --check --strict
           echo "KEEPLANE_JUNIT_JAR=$RUNNER_TEMP/junit-console.jar" >> "$GITHUB_ENV"
       - name: Discover and run this shard's unit and integration checks

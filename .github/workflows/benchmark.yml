@@ -95,6 +95,7 @@ jobs:
       # V2 2.0.27, linux x64 baseline musl build, from npm.
       # JUnit Platform Console Standalone 1.11.4 from Maven Central, for the Java tier.
       JUNIT_JAR_URL: https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar
+      JUNIT_JAR_MIRROR_URL: https://maven-central.storage-download.googleapis.com/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar
       JUNIT_JAR_SHA256: b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc
       RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
       RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
@@ -113,8 +114,19 @@ jobs:
           set -eu
           javac -version
           mkdir -m 700 "$RUNNER_TEMP/junit"
-          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' \
-            --output "$RUNNER_TEMP/junit/junit-console.jar" "$JUNIT_JAR_URL"
+          fetched=false
+          for url in \
+            "$JUNIT_JAR_URL" \
+            "$JUNIT_JAR_MIRROR_URL"; do
+            for attempt in 1 2 3 4 5; do
+              if curl --fail --silent --show-error --location --proto '=https' --output "$RUNNER_TEMP/junit/junit-console.jar" "$url"; then
+                fetched=true
+                break 2
+              fi
+              sleep $((attempt * 10))
+            done
+          done
+          [ "$fetched" = true ]
           echo "$JUNIT_JAR_SHA256  $RUNNER_TEMP/junit/junit-console.jar" | sha256sum --check --strict
           chmod 600 "$RUNNER_TEMP/junit/junit-console.jar"
       # The only step that sees the secrets. It masks them and writes each to a
