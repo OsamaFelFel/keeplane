@@ -32,6 +32,8 @@ keeplane_cli = [
   "instruction_plugin/package.json",
   "benchmark_suites/*/suite.json",
   "benchmark_suites/*/tasks/*/task.json",
-  "benchmark_suites/*/tasks/*/repo/*",
-  "benchmark_suites/*/tasks/*/scoring/*",
+  "benchmark_suites/*/LICENSE",
+  "benchmark_suites/*/NOTICE",
+  "benchmark_suites/*/tasks/*/repo/**/*",
+  "benchmark_suites/*/tasks/*/scoring/**/*",
 ]

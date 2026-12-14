@@ -1,0 +1,17 @@
+{
+  "id": "json-tree",
+  "title": "JSON tree equality, hashing and deep copies are wrong",
+  "prompt": "The JSON tree classes (`JsonObject`, `JsonArray`, `JsonPrimitive`, `JsonNull`) misbehave.\n\n- Two `JsonObject`s with equal members are no longer `equals`.\n- `deepCopy()` of an object or an array shares its children with the original: changing a nested element of the copy changes the original.\n- `JsonNull.deepCopy()` must return the shared `JsonNull.INSTANCE`.\n- `JsonPrimitive` hash codes break the `equals`/`hashCode` contract: primitives that are `equals` (for example integral numbers of different types holding the same value, such as an `Integer` 42 and a `Long` 42, or a `BigInteger` and a `Long`) must have the same hash code.\n\nRestore the behaviour the Javadoc describes. The code is in `src/main/java`; there is a JDK on the path but no build tool, so compile with `javac` if you want to try something. Do not change the public API.",
+  "kind": "tests",
+  "runner": "junit",
+  "java_release": 17,
+  "packages": [
+    "com.google.gson"
+  ],
+  "scored_files": [
+    "src/main/java"
+  ],
+  "hidden_tests": "tests",
+  "tests": 100,
+  "time_limit_s": 900
+}

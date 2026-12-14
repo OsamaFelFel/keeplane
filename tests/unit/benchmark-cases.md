@@ -1,6 +1,6 @@
 # Benchmark cases
 
-**Edition:** Open Source. ADR 035 section 4 and 7, task 017-04. Tests:
+**Edition:** Open Source. The `junit` runner and the Java tier have their own cases in `benchmark-junit-cases.md`. ADR 035 section 4 and 7, task 017-04. Tests:
 `test_benchmark.py` (the command, the suite, scoring, cost, stops and the two
 extension points), `tests/integration/test_model_price_route.py` (the price route).
 Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
@@ -10,7 +10,7 @@ Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
 | ID | Plain-English check | Expected result |
 | --- | --- | --- |
 | BM-01 | Load the ready-made suite. | Format 1, id `ready-made`, five `tests` tasks with prompt, scored files and expected tokens; the model's folder holds no tests. |
-| BM-02 | Look for reference solutions in the suite. | None ship with it; they are under `tests/real_tasks/solutions/`. |
+| BM-02 | Look for reference solutions in the suite. | None ship with it; they are under `tests/real_tasks/solutions/` (the Java tier's, in its own folder there, is covered by `benchmark-junit-cases.md`). |
 | BM-03 | Score each task's start and each reference solution. | The start fails some hidden tests; the solution passes all of them. |
 | BM-04 | Load a suite in format 2. | Refused, naming format 2 and format 1. |
 | BM-05 | Load suites with `..`, absolute paths, an unknown kind or `{env:`/`{file:` in a prompt. | Each is refused. |

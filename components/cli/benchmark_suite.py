@@ -20,9 +20,16 @@ else:
 
 FORMAT = 1
 READY_MADE = "ready-made"
+READY_MADE_JAVA = "ready-made-java"
 READY_MADE_FOLDER = Path(__file__).resolve().parent / "benchmark_suites" / READY_MADE
+READY_MADE_JAVA_FOLDER = Path(__file__).resolve().parent / "benchmark_suites" / READY_MADE_JAVA
 SLUG = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
 KINDS = ("tests", "change")
+RUNNERS = ("pytest", "junit")
+TASK_FIELDS = {"id", "title", "prompt", "kind", "time_limit_s", "scored_files", "files",
+               "hidden_tests", "tests", "runner", "java_release", "packages"}
+PACKAGE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
+JAVA_RELEASES = (8, 30)
 MAX_TASKS = 200
 MAX_FILES = 5000
 MAX_TEXT = 20000
@@ -110,10 +117,20 @@ def load_task(folder, name):
     where = "tasks/%s" % name
     if task.get("id") != name or not SLUG.fullmatch(name):
         raise SuiteError("%s: the id must be the folder's name, a short lower-case name." % where)
+    unknown = sorted(str(k) for k in set(task) - TASK_FIELDS)
+    if unknown:
+        raise SuiteError("%s: task.json has a field Keeplane does not know: %s."
+                         % (where, ", ".join(unknown)[:80]))
     kind = task.get("kind")
     if kind not in KINDS:
         raise SuiteError("%s: kind must be tests or change." % where)
-    clean = {"id": name, "kind": kind, "dir": task_folder}
+    clean = {"id": name, "kind": kind, "dir": task_folder, "runner": "pytest"}
+    if "runner" in task:
+        if kind != "tests":
+            raise SuiteError("%s: only a tests task has a runner." % where)
+        if task["runner"] not in RUNNERS:
+            raise SuiteError("%s: runner must be %s." % (where, " or ".join(RUNNERS)))
+        clean["runner"] = task["runner"]
     clean["title"] = _text(task.get("title"), where + " title", 200)
     clean["prompt"] = _text(task.get("prompt"), where + " prompt", MAX_TEXT)
     try:
@@ -131,7 +148,22 @@ def load_task(folder, name):
     clean[listed] = list(files)
     if kind == "tests":
         hidden = task.get("hidden_tests")
-        if not safe_relative(hidden) or not (task_folder / "scoring" / hidden).is_file():
+        if clean["runner"] == "junit":
+            release = task.get("java_release")
+            if type(release) is not int or not JAVA_RELEASES[0] <= release <= JAVA_RELEASES[1]:
+                raise SuiteError("%s: java_release must be a whole number from %d to %d."
+                                 % ((where,) + JAVA_RELEASES))
+            clean["java_release"] = release
+            packages = task.get("packages")
+            if (not isinstance(packages, list) or not packages or len(packages) > 20
+                    or not all(isinstance(x, str) and PACKAGE.fullmatch(x) for x in packages)):
+                raise SuiteError("%s: packages must list the Java packages the task may hold."
+                                 % where)
+            clean["packages"] = list(packages)
+            if not safe_relative(hidden) or not (task_folder / "scoring" / hidden).is_dir():
+                raise SuiteError("%s: hidden_tests must name a folder of Java tests in the "
+                                 "scoring folder." % where)
+        elif not safe_relative(hidden) or not (task_folder / "scoring" / hidden).is_file():
             raise SuiteError("%s: hidden_tests must name a file in the scoring folder." % where)
         clean["hidden_tests"] = hidden
         clean["tests"] = _count(task.get("tests"), where + " tests", 1, 100000)
@@ -170,8 +202,8 @@ def load(folder):
 
 
 def available():
-    """``(suites by id, warnings)``: ready-made first, then installed sources."""
-    suites = {READY_MADE: load(READY_MADE_FOLDER)}
+    """``(suites by id, warnings)``: the two shipped suites first, then installed sources."""
+    suites = {READY_MADE: load(READY_MADE_FOLDER), READY_MADE_JAVA: load(READY_MADE_JAVA_FOLDER)}
     folders, warnings = benchmark_extensions.suite_folders()
     for source, text in folders:
         shown = benchmark_extensions.shown_name(source)

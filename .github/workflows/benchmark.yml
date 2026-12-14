@@ -1,6 +1,7 @@
 name: Benchmark
 
-# Measures several models with the ready-made benchmark (`keeplane benchmark run`),
+# Measures several models with a ready-made benchmark suite (`keeplane benchmark run`;
+# the suite input picks the quick `ready-made` suite or the harder `ready-made-java` tier),
 # one after another, and then an advisor and executor pair, against the real-provider
 # Docker preview. Models on OpenRouter share one provider connection, each with its
 # own rates read from the provider's /models list; Anthropic models use the
@@ -14,8 +15,15 @@ name: Benchmark
 # ":free" provider name has rates 0, so the whole workflow can be started once at no
 # cost to check the plumbing.
 #
+# The harder Java tier needs a JDK and the JUnit console jar. Both are set up in steps
+# that come before the step that reads a secret, and only pinned steps run before it: the
+# JDK set-up action is pinned by commit, and the jar is fetched over HTTPS and refused
+# unless its SHA-256 equals the one pinned below (and in Keeplane's code, which a unit test
+# compares). The task container is Alpine, so its JDK is the apk package. The jar is
+# mounted read-only for root only: the model's turn has the JDK on PATH but no jar.
+#
 # Keys: LIVE_OPENAI_COMPATIBLE_API_KEY (OpenRouter) and LIVE_ANTHROPIC_API_KEY are
-# read in the first step only, masked and written to private files. The setup step
+# read in the first step that reads a secret, masked and written to private files. The setup step
 # reads the key files and removes them with the header file; the runtime and the
 # tasks never see a key.
 # The OpenRouter key's usage is read before the run through a private header file
@@ -43,6 +51,16 @@ on:
         required: false
         default: ""
         type: string
+      suite:
+        description: >-
+          The benchmark suite: ready-made (five quick Python tasks) or ready-made-java
+          (five harder multi-file Java tasks on Gson; needs a JDK, set up here).
+        required: false
+        default: ready-made
+        type: choice
+        options:
+          - ready-made
+          - ready-made-java
       max_usd_per_model:
         description: Most one model's run may cost in US dollars (above 0, at most 5)
         required: false
@@ -75,10 +93,30 @@ jobs:
       OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
       # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
       # V2 2.0.27, linux x64 baseline musl build, from npm.
+      # JUnit Platform Console Standalone 1.11.4 from Maven Central, for the Java tier.
+      JUNIT_JAR_URL: https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar
+      JUNIT_JAR_SHA256: b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc
       RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
       RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
       RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
     steps:
+      # Before any step that reads a secret, and with no secret in reach: the JDK and the
+      # JUnit jar for the Java tier. The set-up action is pinned by commit.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ inputs.suite == 'ready-made-java' }}
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Fetch the JUnit jar and check its hash
+        if: ${{ inputs.suite == 'ready-made-java' }}
+        run: |
+          set -eu
+          javac -version
+          mkdir -m 700 "$RUNNER_TEMP/junit"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' \
+            --output "$RUNNER_TEMP/junit/junit-console.jar" "$JUNIT_JAR_URL"
+          echo "$JUNIT_JAR_SHA256  $RUNNER_TEMP/junit/junit-console.jar" | sha256sum --check --strict
+          chmod 600 "$RUNNER_TEMP/junit/junit-console.jar"
       # The only step that sees the secrets. It masks them and writes each to a
       # file only the runner user can read; later steps get file paths, never values.
       - name: Find the provider keys
@@ -216,6 +254,8 @@ jobs:
           echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
       - name: Run the models
         if: steps.keys.outputs.run == 'true'
+        env:
+          SUITE: ${{ inputs.suite }}
         # As in the real task set: the runtime is built for musl, so the tasks run in
         # Alpine with libstdc++ and host networking to reach the preview. The container
         # is root only to set things up and to run `keeplane benchmark run`; the turn,
@@ -226,7 +266,11 @@ jobs:
         # root-owned and read-only. No key is in this container's environment or
         # mounted into it, and there is no Docker socket.
         run: |
-          docker run --rm --network host \
+          java_mount=()
+          if [ "$SUITE" = ready-made-java ]; then
+            java_mount=(-v "$RUNNER_TEMP/junit/junit-console.jar:/root/junit-console.jar:ro")
+          fi
+          docker run --rm --network host "${java_mount[@]}" -e SUITE \
             -v "$GITHUB_WORKSPACE:/root/src:ro" -w /root/src \
             -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
             -v "$RESULTS:/root/results" \
@@ -235,6 +279,12 @@ jobs:
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
+              junit_args=""
+              if [ "$SUITE" = ready-made-java ]; then
+                apk add --no-cache openjdk17-jdk >/dev/null
+                javac -version
+                junit_args="--suite ready-made-java --junit-jar /root/junit-console.jar --timeout 900"
+              fi
               chmod 0700 /root
               [ "$(stat -c %a /root)" = 700 ] && [ "$(stat -c %u /root)" = 0 ]
               python -m venv /opt/score-venv
@@ -249,7 +299,7 @@ jobs:
                 --out /root/results --pair-status /root/results/pair-status \
                 --python /opt/score-venv/bin/python \
                 --keeplane "python /opt/cli/keeplane.py" \
-                --developer-home "$DEVELOPER_HOME" --sandbox-users
+                --developer-home "$DEVELOPER_HOME" --sandbox-users $junit_args
             '
       - name: Show the results
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
@@ -285,7 +335,7 @@ jobs:
           fi
       - name: Remove the key files
         if: always()
-        run: rm -f "$RUNNER_TEMP/openrouter.key" "$RUNNER_TEMP/openrouter.header" "$RUNNER_TEMP/anthropic.key"
+        run: rm -f "$RUNNER_TEMP/openrouter.key" "$RUNNER_TEMP/openrouter.header" "$RUNNER_TEMP/anthropic.key" "$RUNNER_TEMP/junit/junit-console.jar"
       - name: Stop the disposable application
         if: ${{ always() && steps.keys.outputs.run == 'true' }}
         run: |

@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import secrets
 import shutil
 import signal
@@ -49,6 +50,19 @@ MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 SECRET_NAMES = re.compile(r"api[_-]?key|secret|password|token|^live_", re.IGNORECASE)
 # A made-up remote (never contacted) so each task is its own Keeplane project.
 REMOTE = "https://git.example.test/keeplane-benchmark/{suite}-{task}.git"
+# JUnit Platform Console Standalone 1.11.4 from Maven Central. Nothing is downloaded by
+# Keeplane: the jar is named with --junit-jar or KEEPLANE_JUNIT_JAR and must hash to this.
+JUNIT_JAR_SHA256 = "b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc"
+JUNIT_JAR_ENV = "KEEPLANE_JUNIT_JAR"
+JUNIT_JAR_LIMIT = 16 * 1024 * 1024
+JAVA_FILE = re.compile(r"[A-Za-z0-9_$][A-Za-z0-9_$-]*\.java")
+JAVA_FOLDER = re.compile(r"[A-Za-z0-9_$][A-Za-z0-9_$-]*")
+PACKAGE_LINE = re.compile(r"(?:^|[;{}\s])package\s+([A-Za-z0-9_$.\s]+?)\s*;")
+COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+CONSOLE_MAIN = "org.junit.platform.console.ConsoleLauncher"
+MAX_JAVA_FILES = 3000
+MAX_JAVA_BYTES = 32 * 1024 * 1024
+MAX_WRITTEN = 256 * 1024 * 1024  # Largest file a compile or a test run may write.
 F1_PASS = 0.5
 STOP_CALLS = 5
 STOP_SHARE = 0.8
@@ -183,12 +197,22 @@ def read_source(root, parts, limit=1_000_000):
             os.close(descriptor)
 
 
-def run_process(command, cwd, env, timeout, drop=False, uid=UNPRIVILEGED):
-    """Run a command in its own process group; (exit code or None, output, timed out)."""
+def _limit_files():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_WRITTEN, MAX_WRITTEN))
+
+
+def run_process(command, cwd, env, timeout, drop=False, uid=UNPRIVILEGED, quiet=False):
+    """Run a command in its own process group; (exit code or None, output, timed out).
+
+    With ``quiet`` the output is thrown away and no file the command writes may be
+    larger than ``MAX_WRITTEN``.
+    """
+    extra = {"preexec_fn": _limit_files} if quiet else {}
     process = subprocess.Popen(
-        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL if quiet else subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
-        **privileges(drop, uid))
+        **extra, **privileges(drop, uid))
     try:
         out, _ = process.communicate(timeout=timeout)
         return process.returncode, out, False
@@ -361,7 +385,212 @@ def f1_score(changed, expected):
     return 2 * precision * recall / (precision + recall)
 
 
-def score_tests(work, task, python, timeout, drop):
+class JdkMissing(Exception):
+    """No usable JDK; the message says what is wrong."""
+
+
+def javac_release(environ=None):
+    """The release of the ``javac`` on PATH (8, 11, 17, ...), or JdkMissing."""
+    environ = os.environ if environ is None else environ
+    try:
+        done = subprocess.run(
+            ["javac", "-version"], capture_output=True, text=True, timeout=60,
+            stdin=subprocess.DEVNULL, check=False, errors="replace",
+            env={"PATH": environ.get("PATH", "")})
+    except (OSError, subprocess.SubprocessError):
+        raise JdkMissing("no JDK (javac) is on PATH") from None
+    found = re.search(r"javac\s+(\d+)(?:\.(\d+))?", done.stdout + done.stderr)
+    if done.returncode != 0 or not found:
+        raise JdkMissing("the JDK on PATH did not report its version")
+    major = int(found.group(1))
+    return int(found.group(2) or 8) if major == 1 else major
+
+
+def read_junit_jar(path):
+    """The bytes of the JUnit console jar, or Refused unless it is the pinned file."""
+    path = path or os.environ.get(JUNIT_JAR_ENV)
+    if not path:
+        raise Refused("A junit task needs the JUnit console jar: pass --junit-jar FILE or set "
+                      "%s. Nothing was run." % JUNIT_JAR_ENV, 2)
+    data = read_source(os.path.dirname(os.path.abspath(path)) or "/",
+                       [os.path.basename(path)], JUNIT_JAR_LIMIT)
+    if data is None:
+        raise Refused("The JUnit console jar could not be read. Nothing was run.", 2)
+    if hashlib.sha256(data).hexdigest() != JUNIT_JAR_SHA256:
+        raise Refused("The JUnit console jar is not the pinned one (junit-platform-console-"
+                      "standalone 1.11.4, SHA-256 %s). Nothing was run." % JUNIT_JAR_SHA256, 2)
+    return data
+
+
+def check_junit(tasks, junit_jar):
+    """Refuse, before any task starts, a run whose junit tasks cannot be scored."""
+    junit = [t for t in tasks if t["runner"] == "junit"]
+    if not junit:
+        return
+    read_junit_jar(junit_jar)
+    need = max(t["java_release"] for t in junit)
+    try:
+        have = javac_release()
+    except JdkMissing as error:
+        raise Refused("%s; a JDK of at least release %d is needed. Nothing was run."
+                      % (error, need), 2) from None
+    if have < need:
+        raise Refused("The JDK on PATH is release %d and a task needs at least %d. "
+                      "Nothing was run." % (have, need), 2)
+
+
+def declared_package(text):
+    """The package a Java source declares ('' for none), comments left out."""
+    found = PACKAGE_LINE.search(COMMENTS.sub(" ", text))
+    return "".join(found.group(1).split()) if found else ""
+
+
+def package_allowed(package, allowed):
+    return any(package == name or package.startswith(name + ".") for name in allowed)
+
+
+def java_sources(root, parts):
+    """``{relative path: bytes}`` of the .java files under ``root/parts``, links never followed.
+
+    Names that are not plain Java names are left out, as are folders that are links.
+    """
+    found, flags = {}, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_DIRECTORY
+    total = 0
+
+    def walk(names):
+        nonlocal total
+        descriptor = None
+        try:
+            descriptor = os.open(os.path.join(root, *names), flags)
+            with os.scandir(descriptor) as entries:
+                listed = sorted((e.name, e.is_dir(follow_symlinks=False),
+                                 e.is_file(follow_symlinks=False)) for e in entries)
+        except OSError:
+            return
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+        for name, is_folder, is_file in listed:
+            if len(found) > MAX_JAVA_FILES or total > MAX_JAVA_BYTES:
+                return
+            if is_folder and JAVA_FOLDER.fullmatch(name):
+                walk([*names, name])
+            elif is_file and JAVA_FILE.fullmatch(name):
+                data = read_source(root, [*names, name])
+                if data is not None:
+                    total += len(data)
+                    found["/".join([*names[len(parts):], name])] = data
+
+    walk(list(parts))
+    return found
+
+
+def junit_result(folder):
+    """``(passed, total)`` from the XML reports in ``folder``: a test with a failure,
+    an error or a skip is not passed. Raises ValueError when there is no report."""
+    passed = total = 0
+    names = sorted(n for n in os.listdir(folder) if n.startswith("TEST-") and n.endswith(".xml"))
+    if not names or len(names) > 20:
+        raise ValueError("no report")
+    for name in names:
+        raw = read_source(folder, [name], REPORT_LIMIT)
+        if raw is None:
+            raise ValueError("no report")
+        for case in ET.fromstring(raw).iter("testcase"):
+            total += 1
+            if not any(case.find(k) is not None for k in ("failure", "error", "skipped")):
+                passed += 1
+    if not total:
+        raise ValueError("no test ran")
+    return passed, total
+
+
+def score_junit(work, task, timeout, drop, junit_jar):
+    """``(passed, total)`` for a junit task.
+
+    Only the .java files under the scored folders the model produced are copied (links
+    never followed, a file declaring a package outside the task's ``packages`` is left
+    out) into a new folder and compiled alone, with annotation processing off. The hidden
+    tests are compiled into another folder, and run with ``--select-class`` for each
+    hidden test class. The jar is first on every class path, so nothing the model wrote
+    can stand in for JUnit. The commands run in a stripped environment, as the scoring user
+    when in the container, under a time limit and a limit on file size.
+    """
+    expected = int(task["tests"])
+    jar = read_junit_jar(junit_jar)
+    release = str(task["java_release"])
+    allowed = task["packages"]
+    if drop:
+        kill_user(UNPRIVILEGED)
+    sources = {}
+    for name in task["scored_files"]:
+        for path, data in java_sources(str(work.parent), [work.name, *name.split("/")]).items():
+            package = declared_package(data.decode("utf-8", "replace"))
+            if package and package_allowed(package, allowed):
+                sources["%s/%s" % (name, path)] = data
+    tests = java_sources(str(task["dir"] / "scoring"), task["hidden_tests"].split("/"))
+    with scratch_folder("keeplane-score-") as scratch:
+        scratch = Path(scratch)
+        for folder, files in (("main", sources), ("hidden", tests)):
+            for path, data in files.items():
+                target = scratch / folder / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+        for folder in ("main", "hidden", "classes", "test-classes", "reports"):
+            (scratch / folder).mkdir(exist_ok=True)
+        (scratch / "jar.jar").write_bytes(jar)
+        reports = scratch / "reports" / secrets.token_hex(8)
+        reports.mkdir()
+        if drop:
+            hand_over(scratch, SCORER)  # A different user from the model's.
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(scratch), "LC_ALL": "C.UTF-8"}
+        jar_path = str(scratch / "jar.jar")
+
+        def javac(folder, output, path):
+            files = sorted(str(p) for p in (scratch / folder).rglob("*.java"))
+            if not files:
+                return False
+            code, _, _ = run_process(
+                ["javac", "--release", release, "-proc:none", "-nowarn", "-encoding", "UTF-8",
+                 "-d", str(scratch / output), "-cp", path, *files],
+                scratch, env, timeout, drop, SCORER, quiet=True)
+            return code == 0
+
+        classes = str(scratch / "classes")
+        try:
+            if not javac("main", "classes", jar_path):
+                return 0, expected  # A compile failure finishes nothing.
+            for base, _, names in os.walk(classes):  # Only the task's packages count.
+                package = os.path.relpath(base, classes).replace(os.sep, ".")
+                if package != "." and not package_allowed(package, allowed):
+                    for name in names:
+                        os.unlink(os.path.join(base, name))
+            if not javac("hidden", "test-classes", jar_path + os.pathsep + classes):
+                return 0, expected
+            selected = []
+            for path in sorted(tests):
+                if path.endswith("Test.java"):
+                    selected += ["--select-class", declared_package(tests[path].decode(
+                        "utf-8", "replace")) + "." + path[:-5].rsplit("/", 1)[-1]]
+            # The hidden tests come before the model's classes, so a class of the same name
+            # in the model's code can't stand in for one of them.
+            class_path = os.pathsep.join([jar_path, str(scratch / "test-classes"), classes])
+            run_process(
+                ["java", "-Xmx768m", "-Duser.language=en", "-Duser.country=US",
+                 "-Duser.timezone=UTC", "-Dfile.encoding=UTF-8", "-cp", class_path, CONSOLE_MAIN,
+                 "execute", "--disable-banner", "--reports-dir", str(reports), *selected],
+                scratch, env, timeout, drop, SCORER, quiet=True)
+        finally:
+            if drop:
+                kill_user(SCORER)
+        try:
+            passed, total = junit_result(str(reports))
+        except (OSError, ET.ParseError, ValueError):
+            return 0, expected  # The run never finished: nothing passed.
+    return max(passed, 0), max(total, expected)
+
+
+def score_tests(work, task, python, timeout, drop, junit_jar=None):
     """``(passed, total)`` for a `tests` task, as run.py scored it.
 
     pytest runs in a new folder holding only the scored files the model produced
@@ -372,6 +601,11 @@ def score_tests(work, task, python, timeout, drop):
     write. A test run that never finished, or deleted tests, can't lower the bar:
     the total is at least the expected count.
     """
+    runner = task.get("runner", "pytest")
+    if runner == "junit":
+        return score_junit(work, task, timeout, drop, junit_jar)
+    if runner != "pytest":
+        raise Refused("Unknown runner %s." % str(runner)[:40], 2)
     expected = int(task["tests"])
     if drop:
         kill_user(UNPRIVILEGED)  # Nothing the model started is still running.
@@ -435,6 +669,7 @@ class Options:
         self.home = None
         self.profile = None
         self.python = sys.executable
+        self.junit_jar = None
         self.timeout = None
         self.score_timeout = 180
         self.log_dir = None
@@ -557,7 +792,7 @@ def run_task(options, suite, task, cli, drop, python):
         record["tool_calls"], record["failed_tool_calls"] = benchmark_report.tool_counts(out)
         if task["kind"] == "tests":
             record["passed"], record["total"] = score_tests(
-                work, task, python, options.score_timeout, drop)
+                work, task, python, options.score_timeout, drop, options.junit_jar)
             record["finished"] = record["passed"] == record["total"]
         else:
             if drop:
@@ -612,6 +847,7 @@ def run(options):
     if options.sandbox_users and (options.keep_privileges or os.geteuid() != 0):
         raise Refused("--sandbox-users needs root, in a disposable container, "
                       "and excludes --keep-privileges.", 2)
+    check_junit(tasks, options.junit_jar)
     drop = should_drop(options.sandbox_users, options.keep_privileges)
     command = options.turn_command or [sys.executable, str(CLI)]
     cli = Cli(command, options.home, drop, options.profile)

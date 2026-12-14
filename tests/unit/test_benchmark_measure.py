@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
+from components.cli import benchmark_run
 from components.cli import knowledge_backtest as kb
 from tests.real_tasks import live_setup, measure
 
@@ -795,6 +796,27 @@ class ReportTests(unittest.TestCase):
         self.assertIn("## The pair", text)
         self.assertEqual(text.count("too few to judge"), 3)
 
+    def test_a_harder_tier_run_where_every_model_finished_everything_says_it_was_too_easy(self):
+        rows = self.rows(4)
+        for row in rows:
+            row["status"], row["planned"], row["finished"] = "ran", 5, 5
+        text = measure.report_text(
+            rows, None, Decimal(2), Decimal(6), Decimal("2.6"), "ready-made-java"
+        )
+        self.assertIn("the tier was too easy for these models", text)
+        rows[2]["finished"] = 4
+        self.assertNotIn(
+            "too easy",
+            measure.report_text(
+                rows, None, Decimal(2), Decimal(6), Decimal(1), "ready-made-java"
+            ),
+        )
+        rows[2]["finished"] = 5
+        self.assertNotIn(
+            "too easy",
+            measure.report_text(rows, None, Decimal(2), Decimal(6), Decimal(1)),
+        )
+
     def test_the_run_command_writes_the_report_summary_and_one_json_per_run(self):
         plan = measure.build_plan(
             "ergo=openrouter:amazon/ergo-1.0", "", "", "", LISTING, "2026-12-13"
@@ -999,7 +1021,10 @@ class LiveSetupConnectionTests(unittest.TestCase):
 
 
 def first_step(text):
-    return text.split("      - uses: actions/checkout", 1)[0]
+    """The step that reads the secrets (the pinned Java set-up steps come before it)."""
+    return text.split("      - name: Find the provider keys", 1)[1].split(
+        "      - uses: actions/checkout", 1
+    )[0]
 
 
 class BenchmarkWorkflowTests(unittest.TestCase):
@@ -1037,8 +1062,32 @@ class BenchmarkWorkflowTests(unittest.TestCase):
         self.assertEqual(first.count("chmod 600"), 2)
         self.assertEqual(WORKFLOW.count("${{ secrets."), 2)
 
+    def test_the_java_tier_sets_up_a_pinned_jdk_and_a_checked_jar_before_any_secret(self):
+        before = WORKFLOW.split("      - name: Find the provider keys")[0]
+        steps = before.split("    steps:\n")[1].split("# The only step")[0]
+        self.assertRegex(
+            steps, r"uses: actions/setup-java@[0-9a-f]{40} # v\d+(\.\d+)*\n"
+        )
+        self.assertIn("inputs.suite == 'ready-made-java'", steps)
+        self.assertIn("sha256sum --check --strict", steps)
+        self.assertIn("--proto '=https'", steps)
+        self.assertNotIn("secrets.", steps)
+        self.assertNotRegex(steps, r"LIVE_[A-Z_]*KEY")
+        self.assertIn(f"JUNIT_JAR_SHA256: {benchmark_run.JUNIT_JAR_SHA256}", WORKFLOW)
+        self.assertEqual(
+            sorted(
+                re.findall(
+                    r"^\s+- (ready-made(?:-java)?)$", WORKFLOW.split("        options:\n")[1], re.M
+                )
+            ),
+            ["ready-made", "ready-made-java"],
+        )
+        run_step = WORKFLOW.split("- name: Run the models")[1].split("- name: Show")[0]
+        self.assertIn("--suite ready-made-java --junit-jar /root/junit-console.jar --timeout 900", run_step)
+        self.assertIn("junit-console.jar:/root/junit-console.jar:ro", run_step)
+
     def test_no_key_value_is_in_a_command_line_or_a_later_environment(self):
-        later = WORKFLOW[len(first_step(WORKFLOW)) :]
+        later = WORKFLOW.split("      - uses: actions/checkout", 1)[1]
         self.assertNotIn("${{ secrets.", later)
         self.assertNotRegex(later, r"LIVE_[A-Z_]*KEY")
         self.assertNotRegex(later, r"(?i)bearer \$")

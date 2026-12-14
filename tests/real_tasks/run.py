@@ -144,6 +144,10 @@ def benchmark_command(options, model, report_file):
     ]
     if options.tasks:
         command += ["--tasks", options.tasks]
+    if getattr(options, "suite", None):
+        command += ["--suite", options.suite]
+    if getattr(options, "junit_jar", None):
+        command += ["--junit-jar", str(options.junit_jar)]
     if options.developer_home:
         command += ["--developer-home", str(options.developer_home)]
     if options.sandbox_users:

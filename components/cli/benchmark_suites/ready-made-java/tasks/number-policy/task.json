@@ -1,0 +1,17 @@
+{
+  "id": "number-policy",
+  "title": "Number strategies are ignored",
+  "prompt": "The number strategies of `GsonBuilder` have stopped working. `setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)` and `setNumberToNumberStrategy(...)` have no effect: numbers read into `Object` always come back as `Double`, and numbers read into `Number` always come back as a lazily parsed number.\n\nThe policies in `ToNumberPolicy` have their own problems:\n- `LONG_OR_DOUBLE` returns a `Double` for numbers that fit a `long`, and accepts `NaN` and infinities even when the reader is strict (it must refuse them with a `MalformedJsonException` unless the reader is lenient).\n- `LAZILY_PARSED_NUMBER` wraps numbers read from a `JsonElement` tree in a new lazily parsed number instead of returning the number the tree holds.\n\nRestore the documented behaviour of the strategies and of the places that use them. The code is in `src/main/java`; there is a JDK on the path but no build tool, so compile with `javac` if you want to try something. Do not change the public API.",
+  "kind": "tests",
+  "runner": "junit",
+  "java_release": 17,
+  "packages": [
+    "com.google.gson"
+  ],
+  "scored_files": [
+    "src/main/java"
+  ],
+  "hidden_tests": "tests",
+  "tests": 28,
+  "time_limit_s": 900
+}

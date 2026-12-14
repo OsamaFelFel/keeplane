@@ -578,7 +578,23 @@ def answers(rows, pair):
     return out
 
 
-def report_text(rows, pair, per_model, total, spent):
+TOO_EASY = (
+    "Every model finished all %d tasks, so the tier was too easy for these models. It is "
+    "not retuned inside this measurement's budget."
+)
+
+
+def too_easy(rows, suite):
+    """The note for a harder-tier run in which every model finished every task."""
+    if suite != "ready-made-java":
+        return None
+    models = [r for r in rows if r["status"] == "ran"]
+    if not models or any(r["planned"] is None or r["finished"] != r["planned"] for r in models):
+        return None
+    return TOO_EASY % models[0]["planned"]
+
+
+def report_text(rows, pair, per_model, total, spent, suite=None):
     lines = [
         "# Benchmark: several models",
         "",
@@ -595,6 +611,9 @@ def report_text(rows, pair, per_model, total, spent):
         "rates registered on the connection or in the shipped price list (an "
         "estimate, never a bill).",
     ]
+    note = too_easy(rows, suite)
+    if note:
+        lines += ["", note]
     found = answers(rows, pair)
     if found:
         lines += ["", "## The pair", ""] + found
@@ -611,6 +630,8 @@ def benchmark_options(options, extra):
         "score_timeout": options.score_timeout,
         "python": options.python,
         "tasks": options.tasks,
+        "suite": getattr(options, "suite", None),
+        "junit_jar": getattr(options, "junit_jar", None),
         "developer_home": options.developer_home,
         "sandbox_users": options.sandbox_users,
         "keep_privileges": options.keep_privileges,
@@ -760,7 +781,7 @@ def run_command(options):
         Decimal(plan["max_usd_per_model"]),
         Decimal(plan["max_total_usd"]),
     )
-    text = report_text(rows, pair_tuple, per_model, total, spent)
+    text = report_text(rows, pair_tuple, per_model, total, spent, getattr(options, "suite", None))
     out = Path(options.out)
     (out / "report.md").write_text(text)
     (out / "summary.json").write_text(
@@ -859,6 +880,8 @@ def main(argv=None):
     run.add_argument("--pair-status")
     run.add_argument("--keeplane")
     run.add_argument("--tasks")
+    run.add_argument("--suite", default="ready-made")
+    run.add_argument("--junit-jar", type=Path)
     run.add_argument("--timeout", type=int, default=600)
     run.add_argument("--score-timeout", type=int, default=180)
     run.add_argument("--python", default=sys.executable)
