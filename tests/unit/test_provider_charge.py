@@ -197,13 +197,17 @@ def test_pch_07_a_400_naming_a_field_is_retried_once_without_it_and_remembered(p
 
 
 # PCH-08
-def test_pch_08_a_400_that_names_nothing_we_added_is_passed_back_as_it_was(provider):
+def test_pch_08_a_400_that_the_resend_also_gets_is_returned_and_nothing_is_remembered(provider):
     Provider.script = lambda body: (400, {"error": {"message": "bad messages"}},
                                     "application/json")
     with usage_relay.Relay(provider, grant=GRANT, provider_kind="openai_compatible") as relay:
         status, data = through(relay)
-    assert status == 400 and b"bad messages" in data
-    assert len(Provider.seen) == 1
+        assert status == 400 and b"bad messages" in data
+        # Once more without the added fields, and no more than once.
+        assert ["usage" in body for body in Provider.seen] == [True, False]
+        through(relay)
+    assert ["usage" in body for body in Provider.seen] == [True, False, True, False]
+    assert not usage_relay._refused
 
 
 # PCH-09
@@ -494,18 +498,63 @@ def test_pch_20_a_build_request_answered_with_a_server_error_counts(monkeypatch)
 
 
 # PCH-21
-@pytest.mark.parametrize(
-    "message,named",
-    [
-        ("Unknown field: usage", True),
-        ("Extra inputs are not permitted: 'usage'", True),
-        ("unrecognized request argument supplied: usage.include", True),
-        ("You exceeded your usage limit for this month", False),
-        ("usage quota reached", False),
-        ("messages must not be empty", False),
-    ],
-)
-def test_pch_21_a_400_must_name_the_added_field(message, named):
+def test_pch_21_any_400_is_resent_once_and_remembered_only_when_the_resend_works(provider):
+    # A bare pydantic-shaped error that never names the field in a form we could match.
+    def script(body):
+        if "usage" in body:
+            return 400, {"detail": [{"type": "extra_forbidden", "loc": ["body", "usage"],
+                                     "msg": "Extra inputs are not permitted"}]}, \
+                "application/json"
+        return 200, {**CHAT, "usage": {"prompt_tokens": 3, "completion_tokens": 1}}, \
+            "application/json"
+
+    Provider.script = script
+    with usage_relay.Relay(provider, grant=GRANT, provider_kind="openai_compatible") as relay:
+        assert through(relay)[0] == 200
+        assert through(relay)[0] == 200
+    assert ["usage" in body for body in Provider.seen] == [True, False, False]
+    assert usage_relay._refused  # remembered for this server and model
+
+
+def test_pch_22_the_advisor_and_the_build_follow_the_same_rule(monkeypatch):
+    import io
+
+    sent = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return json.dumps({**CHAT, "usage": {"prompt_tokens": 5, "completion_tokens": 2}}).encode()
+
+    def opener_for(fail_always):
+        class Opener:
+            def open(self, request, timeout):
+                sent.append(json.loads(request.data))
+                if fail_always or "usage" in sent[-1]:
+                    raise HTTPError("u", 400, "Bad", {}, io.BytesIO(b'{"detail":"x"}'))
+                return Answer()
+
+        return Opener()
+
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
     usage_relay._refused.clear()
-    assert usage_relay.refused_by(message.encode(), ("usage",), ("k", "m")) is named
+    monkeypatch.setattr(knowledge_model, "build_opener", lambda *a: opener_for(False))
+    client = knowledge_model.Gateway(
+        "http://127.0.0.1:1/v1", "p", "t", "m", provider_kind="openai_compatible")
+    assert client.complete("s", "u", 100) == "hi"
+    assert ["usage" in body for body in sent] == [True, False]
+    assert usage_relay._refused
     usage_relay._refused.clear()
+    sent.clear()
+    monkeypatch.setattr(knowledge_model, "build_opener", lambda *a: opener_for(True))
+    client = knowledge_model.Gateway(
+        "http://127.0.0.1:1/v1", "p", "t", "m", provider_kind="openai_compatible")
+    with pytest.raises(knowledge_model.ConnectionError):
+        client.complete("s", "u", 100)
+    assert ["usage" in body for body in sent] == [True, False]
+    assert not usage_relay._refused

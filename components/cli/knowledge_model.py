@@ -229,12 +229,12 @@ class Gateway:
             if error.code >= 500:
                 # Sent and answered with a server error: the model may have run.
                 self.tally.record(self.model, None)
-            if (
-                asked
-                and error.code == 400
-                and usage_relay.refused_by(raw.encode("utf-8"), asked, (self.url, self.model))
-            ):
-                return self.send(opener, usage_relay.without_fields(body, asked), ())
+            if asked and error.code == 400:
+                # Any 400 to a request with fields we added is tried once more without
+                # them; the server is remembered only if that succeeds.
+                again = self.send(opener, usage_relay.without_fields(body, asked), ())
+                usage_relay.remember((self.url, self.model), asked)
+                return again
             raise self.refusal(error.code, raw.lower()) from None
         except (URLError, OSError) as error:
             reason = getattr(error, "reason", error)

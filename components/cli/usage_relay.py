@@ -451,28 +451,10 @@ def with_usage_request(body, key, fields=("include_usage", "usage")):
     return dump_json(data), tuple(added)
 
 
-# A 400 names the ``usage`` field as a field (``usage.include``, a quoted ``usage`` or
-# the word ``usage`` just after "field", "parameter" and the like), not in any other text.
-USAGE_FIELD = re.compile(
-    r"usage\.include|[\"']usage[\"']|(?:field|parameter|param|property|key|argument)s?"
-    r"\W{0,3}[^.\n]{0,30}\busage\b"
-)
-
-
-def refused_by(answer, added, key):
-    """True when a 400 answer names a field that was added; the server is remembered."""
-    text = answer.decode("utf-8", "replace").lower()
-    names = [
-        name
-        for name in added
-        if (name == "include_usage" and ("include_usage" in text or "stream_options" in text))
-        or (name == "usage" and USAGE_FIELD.search(text))
-    ]
-    if not names:
-        return False
+def remember(key, added):
+    """Leave the added fields out of every later request to this server (address and model)."""
     with _refused_lock:
-        _refused.update((key, name) for name in names)
-    return True
+        _refused.update((key, name) for name in added)
 
 
 MAX_REFUSAL = 64 * 1024
@@ -1122,10 +1104,14 @@ class Relay:
             if asked and answer.status == 400:
                 # ADR 035 section 9: a server that refuses a field we added is sent the
                 # request once more without it, and asked no more.
+                # Any 400 to a request that carried fields we added is tried once more
+                # without them; the server is remembered only if that succeeds.
                 held = answer.read(MAX_REFUSAL + 1)
-                if len(held) <= MAX_REFUSAL and refused_by(held, asked, (self.netloc, model)):
-                    self.resend(client, without_fields(body, asked), model, key)
-                    return
+                if len(held) <= MAX_REFUSAL:
+                    status = self.resend(client, without_fields(body, asked), model, key)
+                    if status is not None and 200 <= status < 300:
+                        remember((self.netloc, model), asked)
+                    return status
                 answer = Held(answer, held[:MAX_REFUSAL])
         except (OSError, http.client.HTTPException):
             with self.lock:
@@ -1194,6 +1180,7 @@ class Relay:
                     found[0] + found[1] + found[2],
                     found[3],
                 )
+        return answer.status
 
     def resend(self, client, body, model, key):
         """The request again, once, on a new connection, without the refused fields."""
@@ -1201,7 +1188,7 @@ class Relay:
         with self.lock:
             self.active.add(upstream)
         try:
-            self.exchange(client, upstream, body, model, key, ())
+            return self.exchange(client, upstream, body, model, key, ())
         finally:
             upstream.close()
             with self.lock:

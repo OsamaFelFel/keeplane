@@ -164,7 +164,7 @@ def test_pa_02_a_missing_cache_field_is_not_a_reported_zero_over_a_turn(answerin
     # The request with no usage is priced at the dearest request so far (ADR 035
     # section 9): 100 more input tokens, counted as estimated.
     assert row["requests_estimated"] == 1
-    assert row["input_tokens"] == 400 and row["cache_read_tokens"] >= 60
+    assert row["input_tokens"] == 400 and row["cache_read_tokens"] == 60
 
 
 def test_pa_03_kinds_that_do_not_add_up_stay_without_kinds_not_unreported():
@@ -213,24 +213,23 @@ def test_pa_04_markers_only_for_anthropic_when_allowed(answering, kind, markers)
     seen = sent(answering, prompt_cache=True, provider_kind=kind)
     assert ("prompt_cache_breakpoint" in seen["body"].decode()) is markers
     if not markers and kind is not None:
-        # What the runtime sent, even though the class allows markers; an
-        # openai_compatible connection is also asked for the provider's usage.
-        assert json.loads(seen["body"]) == expected_body(kind)
+        # Byte for byte what the runtime sent, even though the class allows it.
+        # (An openai_compatible connection is also asked for the provider's usage.)
+        assert seen["body"] == sent_body(kind)
 
 
-def expected_body(kind):
-    """The runtime's request as the provider sees it: ``usage.include`` is added for an
-    ``openai_compatible`` connection only (ADR 035 section 9)."""
-    body = json.loads(json.dumps(CHAT))
-    if kind == "openai_compatible":
-        body["usage"] = {"include": True}
-    return body
+def sent_body(kind):
+    """The bytes the provider gets: the runtime's own for every kind but ``openai_compatible``,
+    which is also asked for usage (ADR 035 section 9)."""
+    if kind != "openai_compatible":
+        return json.dumps(CHAT).encode()
+    return json.dumps({**CHAT, "usage": {"include": True}}, separators=(",", ":")).encode()
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai", "openai_compatible", "other"])
 def test_pa_05_the_data_class_still_decides_for_anthropic(answering, kind):
     seen = sent(answering, prompt_cache=False, provider_kind=kind)
-    assert json.loads(seen["body"]) == expected_body(kind)
+    assert seen["body"] == sent_body(kind)
 
 
 # --- the session header (ADR 034 section 9) ------------------------------------

@@ -181,8 +181,9 @@ cost is an estimate.
   charge.
 - For an `openai_compatible` connection `keeplane code` asks the provider for the figures:
   `usage: {"include": true}` on every chat request and `stream_options.include_usage` on a
-  streamed one. A server that ignores them is fine. A server that answers 400 naming one is
-  sent the request once more without it, and is not asked again until the process ends.
+  streamed one. A server that ignores them is fine. A server that answers 400 to
+  such a request is sent it once more without the fields, and is not asked again until the
+  process ends if that second request works.
 - `keeplane usage --json` has `provider_charge_usd` (a dollar text, or null when none was
   recorded), `provider_charge_requests`, `provider_charge_complete` and `requests_estimated`
   in each period.
@@ -192,8 +193,21 @@ Keeplane then refused for its shape and a build request that timed out. A reques
 usage is still counted as one of the requests that did not report tokens. Its tokens are
 those of the dearest request so far in the same turn or build for that model, and the line
 "N requests with no usage were priced at the dearest request so far (estimated)" says so;
-with no earlier request it adds no tokens. A request the provider refused (an HTTP error
-status) is not counted, as the provider did not run it.
+with no earlier request it adds no tokens. Each kind of answer counts like this:
+
+| What happened | Counted |
+| --- | --- |
+| The answer has usage | One request, with its tokens and, when it has one, its charge. |
+| The answer is 2xx but has no usage, or a stream ends before its usage chunk | One request with no usage, priced as above. A cut stream has no charge. |
+| The gateway or provider answered 5xx (502, 504 and the like) | One request with no usage, priced as above: the model may have run. |
+| A build request that timed out after it was sent | One request with no usage. |
+| The provider refused with 4xx (401, 403, 429 and the like) | Not counted: the model did not run. |
+| Keeplane could not reach the gateway at all | Not counted. |
+
+Only 4xx refusals and a gateway that cannot be reached are not counted. A charge above
+$1,000 for one request is not trusted and is read as no charge. For an `openai_compatible`
+connection, a 400 to a request that carried the fields Keeplane added is sent once more
+without them; the server is left alone afterwards only if that second request works.
 
 ## Today and this month
 
