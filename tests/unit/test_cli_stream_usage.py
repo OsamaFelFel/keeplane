@@ -64,3 +64,17 @@ def test_pc_48_the_relay_adds_it_for_openai_compatible_only(gateway, kind, added
     assert ("stream_options" in json.loads(seen["body"])) is added
     assert int(seen["headers"]["Content-Length"]) == len(seen["body"])
     assert counts["m"]["requests_without_usage"] == 0
+
+
+def test_pc_49_a_failing_edit_forwards_the_body_unchanged(gateway, monkeypatch):
+    def broken(path, body):
+        raise ValueError
+
+    monkeypatch.setattr(usage_relay, "with_stream_usage", broken)
+    sent = body(stream=True)
+    Gateway.seen.clear()
+    with usage_relay.Relay(
+        gateway.url, grant=GRANT, provider_kind="openai_compatible"
+    ) as relay:
+        assert call(relay.url, body=sent)[0] == 200
+    assert Gateway.seen[0]["body"] == sent

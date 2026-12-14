@@ -111,7 +111,7 @@ CASES = {
         "RunTests.test_the_limit_fails_closed_when_a_cost_cannot_be_estimated",
         "RunTests.test_a_run_with_no_limit_is_refused",
         "RunTests.test_the_first_case_is_assumed_to_cost_fifty_cents_and_the_margin_is_25_percent",
-        "UsageTests.test_requests_that_did_not_report_tokens_make_the_usage_unreadable",
+        "UsageTests.test_requests_that_did_not_report_tokens_are_counted_not_refused",
     ],
     "KBT-24": [
         "UsageTests.test_the_usage_answer_gives_the_three_kinds_of_input",
@@ -259,6 +259,13 @@ CASES = {
     "KBT-33": [
         "BaselineTests.test_a_kept_case_with_no_readable_answer_is_reused_as_stored",
         "BaselineTests.test_a_kept_run_with_a_timed_out_case_is_still_refused",
+    ],
+    "KBT-45": [
+        "UsageTests.test_requests_that_did_not_report_tokens_are_counted_not_refused",
+        "UsageTests.test_a_build_with_an_uncounted_request_is_priced_as_estimated",
+        "TimeoutTests.test_a_case_with_an_unmetered_request_is_partly_estimated_not_stopped",
+        "TimeoutTests.test_a_case_of_unknown_cost_is_not_priced_by_the_estimate",
+        "PassMarkTests.test_a_partly_estimated_case_gives_no_verdict",
     ],
 }
 
@@ -1099,7 +1106,7 @@ class UsageTests(unittest.TestCase):
     def test_the_usage_answer_gives_the_three_kinds_of_input(self):
         text = usage_answer([("m", month(1000, 50, write=200, read=400))])
         self.assertEqual(
-            kb.parse_usage(text), {"m": kb.Usage(1000, 50, 400, 200, 400, 0)}
+            kb.parse_usage(text), {"m": kb.Usage(1000, 50, 400, 200, 400, 0, 0, 1)}
         )
         self.assertEqual(kb.parse_usage(usage_answer([])), {})
 
@@ -1122,14 +1129,14 @@ class UsageTests(unittest.TestCase):
         ):
             del old[name]
         parsed = kb.parse_usage(usage_answer([("m", old)]))
-        self.assertEqual(parsed, {"m": kb.Usage(1000, 50, None, None, None, None)})
+        self.assertEqual(parsed, {"m": kb.Usage(1000, 50, None, None, None, None, 0, 1)})
         parsed = kb.parse_usage(usage_answer([("m", month(100, 5, write=80, read=80))]))
         self.assertIsNone(parsed["m"].new)
         # An older server says so: the zeros it sends are not kinds.
         parsed = kb.parse_usage(
             usage_answer([("m", month(1000, 50))], kinds_reported=False)
         )
-        self.assertEqual(parsed, {"m": kb.Usage(1000, 50, None, None, None, None)})
+        self.assertEqual(parsed, {"m": kb.Usage(1000, 50, None, None, None, None, 0, 1)})
 
     def test_requests_that_did_not_report_tokens_are_counted_not_refused(self):
         # KBT-45: the count is kept, and the case is priced as partly estimated.
@@ -1142,17 +1149,49 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(delta["m"].unmetered, 2)
         # A count that went down (a new month) is no reading.
         self.assertIsNone(kb.usage_delta(parsed, before))
-        # A build with such a request has no cost to trust.
-        self.assertIsNone(self.build_cost(before, parsed)["cost_usd"])
+    def test_a_build_with_an_uncounted_request_is_priced_as_estimated(self):
+        # ADR 035 section 9: the missing request costs the dearest per-request
+        # figure; with no figure at all the build's cost stays unknown.
+        with TemporaryDirectory() as folder:
+            prices = Path(folder) / "prices.json"
+            prices.write_text(
+                json.dumps(
+                    {
+                        "date": "2026-11-09",
+                        "prices": [
+                            {
+                                "provider": "anthropic",
+                                "model": "m",
+                                "input_per_million": "1000000",
+                                "output_per_million": "1000000",
+                                "cache_read_per_million": "100000",
+                                "cache_write_per_million": "1250000",
+                            }
+                        ],
+                    }
+                )
+            )
+            priced = kb.Prices(prices)
+            before = {"m": kb.Usage(0, 0, 0, 0, 0, 0, 0, 0)}
+            # Two requests: one counted (100 in, 20 out = $120), one without tokens.
+            after = {"m": kb.Usage(100, 20, 100, 0, 0, 0, 1, 2)}
+            result = self.build_cost(before, after, priced)
+            self.assertEqual(Decimal(result["cost_usd"]), Decimal(240))
+            self.assertEqual(result["estimated_requests"], 1)
+            # Nothing counted anywhere: no estimate exists, the cost is unknown.
+            after = {"m": kb.Usage(0, 0, 0, 0, 0, 0, 1, 1)}
+            self.assertIsNone(self.build_cost(before, after, priced)["cost_usd"])
 
-    def build_cost(self, before, after):
+    def build_cost(self, before, after, prices=None):
         with TemporaryDirectory() as folder:
             for name, totals in (("b.json", before), ("a.json", after)):
                 (Path(folder) / name).write_text(
                     json.dumps({m: list(v) for m, v in totals.items()})
                 )
             # With a request that had no tokens the prices are never reached.
-            return kb.build_usage(Path(folder) / "b.json", Path(folder) / "a.json", None)
+            return kb.build_usage(
+                Path(folder) / "b.json", Path(folder) / "a.json", prices
+            )
 
         for bad in (
             "",
@@ -1179,7 +1218,7 @@ class UsageTests(unittest.TestCase):
         )
         # A model first seen in the second reading starts from zero.
         self.assertEqual(
-            kb.usage_delta({}, after), {"m": kb.Usage(3000, 90, 1700, 700, 600, 0)}
+            kb.usage_delta({}, after), {"m": kb.Usage(3000, 90, 1700, 700, 600, 0, 0, 1)}
         )
         self.assertIsNone(kb.usage_delta(None, after))
         self.assertIsNone(kb.usage_delta(after, before))  # the month rolled over
@@ -1248,6 +1287,15 @@ class PassMarkTests(unittest.TestCase):
             "0.400 without). "
             "A difference this small over 2 cases from one run is not proof.",
         )
+
+    def test_a_partly_estimated_case_gives_no_verdict(self):
+        with_runs = cohort("with", [0.5, 0.5], 750)
+        with_runs[0]["priced_as"] = kb.PRICED_PARTLY
+        passed, text = kb.pass_mark(
+            with_runs, cohort("without", [0.4, 0.4], 1000), 2
+        )
+        self.assertIsNone(passed)
+        self.assertIn("partly estimated", text)
 
     def test_a_tie_on_the_score_still_passes(self):
         passed, text = kb.pass_mark(
@@ -2009,6 +2057,25 @@ class TimeoutTests(unittest.TestCase):
         runner.price_unmetered(whole, [earlier])
         self.assertEqual(whole["cost_usd"], "0.2")
         self.assertNotIn("charged", whole)
+
+    def test_a_case_of_unknown_cost_is_not_priced_by_the_estimate(self):
+        r = self.rehearse()
+        runner = kb.Runner(
+            r.options, kb.Prices(r.prices), None, None, kb.DOLPHINSCHEDULER
+        )
+        earlier = {
+            "pr": 2, "condition": "with", "exit_status": 0,
+            "cost_usd": "0.4", "requests": 4,
+        }
+        for note in ("kinds not reported", "no list price"):
+            record = {
+                "pr": 1, "condition": "with", "exit_status": 0, "cost_usd": None,
+                "requests": 4, "unmetered_requests": 1, "cost_note": note,
+            }
+            runner.price_unmetered(record, [earlier])
+            self.assertIsNone(record["cost_usd"])
+            self.assertEqual(record["cost_note"], note)
+            self.assertNotIn("charged", record)
 
     def test_the_projection_stop_counts_the_charge(self):
         r = self.rehearse()

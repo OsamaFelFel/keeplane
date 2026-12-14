@@ -650,7 +650,9 @@ class UsageUnavailable(Exception):
 # ``unmetered`` is the count of requests whose answer carried no token counts; the
 # totals are then low by those requests, which a case prices as an estimate.
 Usage = namedtuple(
-    "Usage", "input output new write read missing unmetered", defaults=(0,)
+    "Usage",
+    "input output new write read missing unmetered requests",
+    defaults=(0, 0),
 )
 KIND_FIELDS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
 
@@ -662,7 +664,7 @@ def count_of(value):
     return None
 
 
-def month_usage(period, kinds_reported=True, unmetered=0):
+def month_usage(period, kinds_reported=True, unmetered=0, requests=0):
     """``Usage`` from one period of the usage answer."""
     tokens_in, tokens_out = (
         count_of(period.get("input_tokens")),
@@ -672,11 +674,22 @@ def month_usage(period, kinds_reported=True, unmetered=0):
         raise UsageUnavailable("no token counts")
     write, read, missing = (count_of(period.get(name)) for name in KIND_FIELDS)
     if not kinds_reported or write is None or read is None or missing is None:
-        return Usage(tokens_in, tokens_out, None, None, None, None, unmetered)
+        return Usage(
+            tokens_in, tokens_out, None, None, None, None, unmetered, requests
+        )
     if write + read > tokens_in:
-        return Usage(tokens_in, tokens_out, None, None, None, missing, unmetered)
+        return Usage(
+            tokens_in, tokens_out, None, None, None, missing, unmetered, requests
+        )
     return Usage(
-        tokens_in, tokens_out, tokens_in - write - read, write, read, missing, unmetered
+        tokens_in,
+        tokens_out,
+        tokens_in - write - read,
+        write,
+        read,
+        missing,
+        unmetered,
+        requests,
     )
 
 
@@ -709,7 +722,10 @@ def parse_usage(text):
         # Requests without tokens are kept as a count: a case that had some is
         # priced as partly estimated, and a build that had some is refused.
         totals[name] = month_usage(
-            period, data.get("kinds_reported") is not False, missing_usage
+            period,
+            data.get("kinds_reported") is not False,
+            missing_usage,
+            count_of(period.get("requests")) or 0,
         )
     return totals
 
@@ -777,12 +793,13 @@ def usage_delta(before, after):
     """
     if before is None or after is None:
         return None
-    empty = Usage(0, 0, 0, 0, 0, 0, 0)
+    empty = Usage(0, 0, 0, 0, 0, 0, 0, 0)
     delta = {}
     for model, now in after.items():
         old = before.get(model, empty)
         tokens_in, tokens_out = now.input - old.input, now.output - old.output
         unmetered = now.unmetered - old.unmetered
+        asked = max(now.requests - old.requests, 0)
         if min(tokens_in, tokens_out, unmetered) < 0:  # The month rolled over mid-run.
             return None
         kinds = None
@@ -798,10 +815,12 @@ def usage_delta(before, after):
             if not missing and write + read <= tokens_in:
                 kinds = (tokens_in - write - read, write, read)
             change = Usage(
-                tokens_in, tokens_out, *(kinds or (None,) * 3), missing, unmetered
+                tokens_in, tokens_out, *(kinds or (None,) * 3), missing, unmetered, asked
             )
         else:
-            change = Usage(tokens_in, tokens_out, None, None, None, None, unmetered)
+            change = Usage(
+                tokens_in, tokens_out, None, None, None, None, unmetered, asked
+            )
         if tokens_in or tokens_out or change.missing or unmetered:
             delta[model] = change
     return delta
@@ -1508,14 +1527,23 @@ class Runner:
         """Price a case some of whose requests carried no token counts.
 
         The requests that were counted keep their real cost; each one that was
-        not is charged the most one request has cost so far in this job (a
-        counted request of an earlier case, or of this one), and with no such
-        request the case is charged like a timed-out one (dearest case so far,
-        else the plan's expected cost). The case is marked "partly estimated",
-        counts toward the limit, and gives no verdict. Never stops the job.
+        not is charged the dearest request so far (ADR 035 section 9). This job
+        only knows a case's total and its request count, so "the dearest
+        request" is the highest cost per request of a counted case (this one
+        included); a single request's own cost is used nowhere because none is
+        recorded. With no such figure the case is charged like a timed-out one
+        (dearest case so far, else the plan's expected cost). The case is
+        marked "partly estimated", counts toward the limit and gives no
+        verdict. A case whose cost is unknown for another reason (no list
+        price, kinds not reported) is left unpriced, which stops the job.
         """
         missing = record.get("unmetered_requests") or 0
         if not missing or record.get("charged"):
+            return
+        if record["cost_usd"] is None and record.get("cost_note") not in (
+            None,
+            "no tokens recorded",
+        ):
             return
         units = [
             Decimal(r["cost_usd"]) / r["requests"]
@@ -1818,6 +1846,11 @@ def pass_mark(with_runs, without_runs, case_count):
         r for r in runs if r.get("timed_out") and r.get("cost_usd") is not None
     ]
     failed = [r for r in runs if r.get("exit_status") != 0 and r not in priced_timeouts]
+    if any(r.get("priced_as") == PRICED_PARTLY for r in runs):
+        return None, (
+            "A case had requests with no token count and is only partly "
+            "estimated, so there is no verdict."
+        )
     if failed:
         word = "run" if len(failed) == 1 else "runs"
         return (
@@ -2308,16 +2341,42 @@ def build_usage(before, after, prices):
         raise BacktestError("Could not read the build usage snapshots.") from None
     delta = usage_delta(old, new)
     empty = {"input_tokens": None, "output_tokens": None, "cost_usd": None}
-    # A build with a request that carried no tokens has no cost that can be trusted.
-    if delta is None or any(v.unmetered for v in delta.values()):
+    if delta is None:
         return empty
     tokens_in, tokens_out, *_ = sum_kinds(delta)
     costs = [prices.cost(m, v) for m, v in delta.items()]
     known = bool(delta) and all(c is not None for c in costs)
+    total = sum(costs) if known else None
+    missing = sum(v.unmetered for v in delta.values())
+    estimated = 0
+    if missing and known:
+        # ADR 035 section 9: each request without a count is priced at the
+        # dearest request so far in the build or else of the model this month
+        # (the earlier snapshot). Only the build's total and request count are
+        # known, so that is the highest cost per request of the two, never a
+        # single request's own cost.
+        units = []
+        for model, change in delta.items():
+            counted = change.requests - change.unmetered
+            if counted > 0 and costs[list(delta).index(model)] is not None:
+                units.append(costs[list(delta).index(model)] / counted)
+            earlier = old.get(model)
+            if earlier is not None and earlier.requests - earlier.unmetered > 0:
+                price = prices.cost(model, earlier)
+                if price is not None:
+                    units.append(price / (earlier.requests - earlier.unmetered))
+        if units:
+            total += max(units) * missing
+            estimated = missing
+        else:
+            total = None
+    elif missing:
+        total = None
     return {
         "input_tokens": tokens_in,
         "output_tokens": tokens_out,
-        "cost_usd": str(sum(costs)) if known else None,
+        "cost_usd": str(total) if total is not None else None,
+        **({"estimated_requests": estimated} if estimated else {}),
     }
 
 

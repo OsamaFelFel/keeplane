@@ -98,3 +98,12 @@ def test_kb_20_a_second_empty_answer_is_refused_after_one_retry(ask):
 def test_kb_20_empty_without_the_limit_is_refused_with_no_retry(ask):
     _, seen, error = ask([reply("", finish="stop"), reply("ok")])
     assert isinstance(error, ConnectionError) and len(seen) == 1
+
+
+def test_kb_20_the_retry_limit_is_never_lower_than_the_first(ask):
+    # A first limit above the cap: no retry could ask for more, so none is made.
+    _, seen, error = ask([reply("", finish="length")] * 2, max_tokens=9000)
+    assert isinstance(error, ConnectionError) and len(seen) == 1
+    # Near the cap: twice the limit is held to 8000, still above the first.
+    _, seen, text = ask([reply("", finish="length"), reply("ok")], max_tokens=5000)
+    assert text == "ok" and seen[1]["max_tokens"] == 8000

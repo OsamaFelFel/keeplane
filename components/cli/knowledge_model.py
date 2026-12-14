@@ -143,6 +143,9 @@ class Gateway:
             if ceiling is not None:
                 bigger = min(bigger, ceiling)
             sent = min((n for n in (max_tokens, ceiling) if n is not None), default=None)
+            # Never lower than the first request's limit (the 8000 cap included).
+            if sent is not None:
+                bigger = max(bigger, sent)
             if sent is None or bigger > sent:
                 data, text, _ = self.ask(system, user + FORMAT_REMINDER, bigger)
         if text is None:

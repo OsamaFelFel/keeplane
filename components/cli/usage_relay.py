@@ -850,7 +850,10 @@ class Relay:
             except Exception:  # noqa: BLE001
                 pass
         if self.provider_kind == "openai_compatible" and client.command == "POST":
-            body = with_stream_usage(path, body)
+            try:
+                body = with_stream_usage(path, body)
+            except Exception:  # noqa: BLE001
+                pass
         key = None
         if self.answers is not None and client.command == "POST" and body and model:
             # ADR 034 section 6: the request as it is sent to the gateway.

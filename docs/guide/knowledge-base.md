@@ -70,8 +70,9 @@ answer are ignored, a reasoning field is never taken as the answer, and the two
 sections may also come as one JSON object (the first complete one is used). A model
 that thinks before it answers can use its whole 800 tokens on the thinking and send
 no text; when an answer is empty and ended on that limit, the build asks once more
-with twice the limit (no more than the developer's own limit for the model allows)
-and a short reminder of the format. Both requests count in the reported tokens. A
+with twice the limit (at most 8000 tokens, at most the developer's own limit for the
+model, and never lower than the first request's limit) and a short reminder of the
+format. Both requests count in the reported tokens. A
 second empty answer, or one in the wrong shape, is not written; the build says so
 and the next build tries again.
 
