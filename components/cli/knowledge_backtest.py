@@ -735,7 +735,6 @@ def parse_usage(text):
             count_of(period.get("requests")) or 0,
         )
         charge = provider_charge.amount(period.get("provider_charge_usd"))
-        requests = count_of(period.get("requests")) or 0
         if charge is not None:
             found = found._replace(
                 charge=charge,
