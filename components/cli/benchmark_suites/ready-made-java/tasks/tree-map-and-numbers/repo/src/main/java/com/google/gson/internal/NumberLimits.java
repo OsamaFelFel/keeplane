@@ -1,3 +1,4 @@
+// Changed for the Keeplane benchmark: method bodies and private members removed.
 package com.google.gson.internal;
 
 import java.math.BigDecimal;

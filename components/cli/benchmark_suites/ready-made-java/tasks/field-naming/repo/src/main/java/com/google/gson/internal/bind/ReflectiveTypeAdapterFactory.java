@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Changed for the Keeplane benchmark: behaviour removed for this task.
 
 package com.google.gson.internal.bind;
 
