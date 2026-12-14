@@ -191,7 +191,7 @@ How it works:
 - The run's container writes the results as root, and some files are readable by root only.
   Before the upload a step copies the reports, the plan, the usage numbers and the logs
   as root into a fresh folder, with names cut down to `a-z`, `0-9`, `.` and `-` (a model
-  id or task id is never changed, only an unsafe name). It skips any file with a name part `key`, `header`, `pem` or `env` (so `x.key.json` too),
+  id or task id is never changed, only an unsafe name). It skips any file with a name part `key`, `header`, `pem`, `env`, `secret` or `token` (so `x.key.json` too),
   hidden files, links (a linked folder is not followed), sockets, pipes, and files outside
   the top-level `.json`/`.md` files and `logs/`. A file over 20 MB is skipped, as is any
   file that would take the total past 200 MB; each is listed in `skipped.txt` in the

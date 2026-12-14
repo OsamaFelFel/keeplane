@@ -94,7 +94,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(self.names(), ["logs/a", "logs/a-2/inner.log"])
 
     def test_pem_env_and_any_dotted_part_are_skipped(self):
-        for name in ("x.pem", "logs/y.env", "x.key.json", "logs/a.header.log", "logs/env.log", "ok.json"):
+        for name in ("x.pem", "logs/y.env", "x.key.json", "logs/a.header.log", "logs/env.log", "Secret", "logs/TOKEN", "a.secret.json", "logs/x.token.log", "ok.json"):
             self.write(name)
         collect.collect(self.src, self.dest)
         self.assertEqual(self.names(), ["ok.json"])

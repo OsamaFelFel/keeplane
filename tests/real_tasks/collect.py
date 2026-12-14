@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 TOP_SUFFIXES = (".json", ".md")
-SECRET_PARTS = ("key", "header", "pem", "env")
+SECRET_PARTS = ("key", "header", "pem", "env", "secret", "token")
 MAX_FILE = 20 * 1024 * 1024
 MAX_TOTAL = 200 * 1024 * 1024
 SKIPPED = "skipped.txt"
@@ -33,7 +33,7 @@ def slug(name):
 
 
 def is_secret(name):
-    """A name with a dot-separated part ``key``, ``header``, ``pem`` or ``env``."""
+    """A name with a dot-separated part ``key``, ``header``, ``pem``, ``env``, ``secret`` or ``token``."""
     return any(part in SECRET_PARTS for part in name.lower().split("."))
 
 
