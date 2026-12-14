@@ -427,6 +427,18 @@ def test_bj_20c_a_report_edited_by_a_shutdown_hook_scores_nothing(tmp_path):
     assert score(work, task) == (0, 3)
 
 
+@needs_java
+def test_bj_20d_known_limit_a_hook_that_edits_the_real_report_and_halts_scores_a_pass(tmp_path):
+    # This documents a limit, it is not a wish: model code runs in the scoring process, so a
+    # shutdown hook can rewrite the real report and then choose the exit status.
+    task = junit_task(tmp_path)
+    work = work_of(task, tmp_path)
+    (work / "src/main/java/demo/Calc.java").write_text(FORGE % (
+        "    static { Runtime.getRuntime().addShutdownHook(new Thread(() -> { write(\""
+        + benchmark_run.REPORT_NAME + "\"); Runtime.getRuntime().halt(0); })); }"))
+    assert score(work, task) == (3, 3)
+
+
 # ------------------------------------------- the paths a measurement uses
 
 

@@ -167,11 +167,10 @@ The commands run in a stripped environment, with a time limit and a limit on the
 of any file they write, as the scoring user (as in the container below). The model's
 turn may use the JDK on `PATH`, but it never has the jar.
 
-**Model code runs inside the scoring JVM**, as the user that writes the report, so
-the score is a check, not proof (as for the other runner). The report checks stop a
-model that writes a second report file, or edits the report after the run, but a model
-that writes the real report and exits cleanly before the launcher does can still forge
-a pass; read a suspicious score against the run's log.
+**Model code runs inside the scoring process.** It can rewrite or replace the
+launcher's report and choose the exit status, so a pass is a check, not proof. The
+same limit applies to the pytest runner. The report checks only catch a model that
+writes a second report file or leaves a report that disagrees with the exit status.
 
 **The jar.** It must be junit-platform-console-standalone 1.11.4 from Maven Central,
 whose SHA-256 is

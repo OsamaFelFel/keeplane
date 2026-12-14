@@ -527,12 +527,19 @@ def score_junit(work, task, timeout, drop, junit_jar):
     """``(passed, total)`` for a junit task.
 
     Only the .java files under the scored folders the model produced are copied (links
-    never followed, a file declaring a package outside the task's ``packages`` is left
-    out) into a new folder and compiled alone, with annotation processing off. The hidden
+    never followed; a file declaring a package outside the task's ``packages``, or none,
+    finishes nothing) into a new folder and compiled alone, with annotation processing
+    off. The hidden
     tests are compiled into another folder, and run with ``--select-class`` for each
     hidden test class. The jar is first on every class path, so nothing the model wrote
     can stand in for JUnit. The commands run in a stripped environment, as the scoring user
     when in the container, under a time limit and a limit on file size.
+
+    Model code runs inside the scoring process, so it can rewrite or replace the
+    launcher's report and choose the exit status: a pass is a check, not proof (ADR 035
+    section 4), as for the pytest runner. The report must come from its one known file,
+    hold exactly the expected number of cases of the hidden classes and agree with the
+    JVM's exit status, which only catches a careless forgery.
     """
     expected = int(task["tests"])
     jar = read_junit_jar(junit_jar)
