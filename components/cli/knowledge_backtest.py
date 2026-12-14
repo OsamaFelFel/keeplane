@@ -97,6 +97,7 @@ TIMED_OUT = (124, "timeout")
 PRICED_USAGE = "from the usage it recorded before it was stopped"
 PRICED_DEAREST = "the dearest case so far in the job"
 PRICED_EXPECTED = "the expected cost per case"
+PRICED_PARTLY = "partly estimated"
 # What a case is expected to use, for the cost shown before the run: the
 # last measured run's cost per case (ADR 031 section 6), turned into tokens at
 # the basis model's new-input price. They are priced with the model's three
@@ -646,7 +647,11 @@ class UsageUnavailable(Exception):
 # One month's tokens of one model. ``new``, ``write`` and ``read`` are None when
 # the answer has no kinds (an older CLI); ``missing`` is the count of requests
 # whose step lacked the kinds (None when not reported).
-Usage = namedtuple("Usage", "input output new write read missing")
+# ``unmetered`` is the count of requests whose answer carried no token counts; the
+# totals are then low by those requests, which a case prices as an estimate.
+Usage = namedtuple(
+    "Usage", "input output new write read missing unmetered", defaults=(0,)
+)
 KIND_FIELDS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
 
 
@@ -657,7 +662,7 @@ def count_of(value):
     return None
 
 
-def month_usage(period, kinds_reported=True):
+def month_usage(period, kinds_reported=True, unmetered=0):
     """``Usage`` from one period of the usage answer."""
     tokens_in, tokens_out = (
         count_of(period.get("input_tokens")),
@@ -667,10 +672,12 @@ def month_usage(period, kinds_reported=True):
         raise UsageUnavailable("no token counts")
     write, read, missing = (count_of(period.get(name)) for name in KIND_FIELDS)
     if not kinds_reported or write is None or read is None or missing is None:
-        return Usage(tokens_in, tokens_out, None, None, None, None)
+        return Usage(tokens_in, tokens_out, None, None, None, None, unmetered)
     if write + read > tokens_in:
-        return Usage(tokens_in, tokens_out, None, None, None, missing)
-    return Usage(tokens_in, tokens_out, tokens_in - write - read, write, read, missing)
+        return Usage(tokens_in, tokens_out, None, None, None, missing, unmetered)
+    return Usage(
+        tokens_in, tokens_out, tokens_in - write - read, write, read, missing, unmetered
+    )
 
 
 def parse_usage(text):
@@ -699,10 +706,11 @@ def parse_usage(text):
             raise UsageUnavailable("unreadable usage row") from None
         if not isinstance(name, str) or missing_usage is None:
             raise UsageUnavailable("unreadable usage row")
-        if missing_usage:
-            # Totals that may be low can't be compared: no verdict.
-            raise UsageUnavailable("requests without tokens")
-        totals[name] = month_usage(period, data.get("kinds_reported") is not False)
+        # Requests without tokens are kept as a count: a case that had some is
+        # priced as partly estimated, and a build that had some is refused.
+        totals[name] = month_usage(
+            period, data.get("kinds_reported") is not False, missing_usage
+        )
     return totals
 
 
@@ -769,12 +777,13 @@ def usage_delta(before, after):
     """
     if before is None or after is None:
         return None
-    empty = Usage(0, 0, 0, 0, 0, 0)
+    empty = Usage(0, 0, 0, 0, 0, 0, 0)
     delta = {}
     for model, now in after.items():
         old = before.get(model, empty)
         tokens_in, tokens_out = now.input - old.input, now.output - old.output
-        if min(tokens_in, tokens_out) < 0:  # The month rolled over mid-run.
+        unmetered = now.unmetered - old.unmetered
+        if min(tokens_in, tokens_out, unmetered) < 0:  # The month rolled over mid-run.
             return None
         kinds = None
         if None not in (now.write, now.read, now.missing) and None not in (
@@ -788,10 +797,12 @@ def usage_delta(before, after):
                 return None
             if not missing and write + read <= tokens_in:
                 kinds = (tokens_in - write - read, write, read)
-            change = Usage(tokens_in, tokens_out, *(kinds or (None,) * 3), missing)
+            change = Usage(
+                tokens_in, tokens_out, *(kinds or (None,) * 3), missing, unmetered
+            )
         else:
-            change = Usage(tokens_in, tokens_out, None, None, None, None)
-        if tokens_in or tokens_out or change.missing:
+            change = Usage(tokens_in, tokens_out, None, None, None, None, unmetered)
+        if tokens_in or tokens_out or change.missing or unmetered:
             delta[model] = change
     return delta
 
@@ -1493,10 +1504,46 @@ class Runner:
         record["priced_as"] = basis
         record["charged"] = True
 
+    def price_unmetered(self, record, runs):
+        """Price a case some of whose requests carried no token counts.
+
+        The requests that were counted keep their real cost; each one that was
+        not is charged the most one request has cost so far in this job (a
+        counted request of an earlier case, or of this one), and with no such
+        request the case is charged like a timed-out one (dearest case so far,
+        else the plan's expected cost). The case is marked "partly estimated",
+        counts toward the limit, and gives no verdict. Never stops the job.
+        """
+        missing = record.get("unmetered_requests") or 0
+        if not missing or record.get("charged"):
+            return
+        units = [
+            Decimal(r["cost_usd"]) / r["requests"]
+            for r in runs
+            if not r.get("charged") and r["cost_usd"] and r.get("requests")
+        ]
+        metered = (record.get("requests") or 0) - missing
+        if record["cost_usd"] and metered > 0:
+            units.append(Decimal(record["cost_usd"]) / metered)
+        if units:
+            extra = max(units) * missing
+            charge = Decimal(record["cost_usd"] or 0) + extra
+        else:
+            worst = dearest([r for r in runs if not r.get("charged")])
+            charge = worst or expected_cost(
+                self.prices, self.options.model, 1, record["condition"]
+            )
+            charge += Decimal(record["cost_usd"] or 0)
+        record["cost_usd"] = str(charge)
+        record["cost_note"] = PRICED_PARTLY
+        record["priced_as"] = PRICED_PARTLY
+        record["charged"] = True
+
     def add_tokens(self, record, delta):
         if delta is None:
             record["cost_note"] = "tokens unavailable"
             return
+        record["unmetered_requests"] = sum(v.unmetered for v in delta.values())
         (
             record["input_tokens"],
             record["output_tokens"],
@@ -1688,6 +1735,7 @@ def run_backtest(options):
                 print(f"== PR #{case['pr']} {condition} knowledge base", flush=True)
                 record = runner.run_case(case, condition)
                 runner.price_timeout(record, results["runs"])
+                runner.price_unmetered(record, results["runs"])
                 results["runs"].append(record)
                 write_results(options.out, results)
                 print(
@@ -2155,7 +2203,8 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
     for r in ordered:
         if r.get("charged"):
-            cost = f"{dollars(r['cost_usd'])} (charged)"
+            how = "partly estimated" if r.get("priced_as") == PRICED_PARTLY else "charged"
+            cost = f"{dollars(r['cost_usd'])} ({how})"
         elif r["cost_usd"] is not None:
             cost = dollars(r["cost_usd"])
         else:
@@ -2259,7 +2308,8 @@ def build_usage(before, after, prices):
         raise BacktestError("Could not read the build usage snapshots.") from None
     delta = usage_delta(old, new)
     empty = {"input_tokens": None, "output_tokens": None, "cost_usd": None}
-    if delta is None:
+    # A build with a request that carried no tokens has no cost that can be trusted.
+    if delta is None or any(v.unmetered for v in delta.values()):
         return empty
     tokens_in, tokens_out, *_ = sum_kinds(delta)
     costs = [prices.cost(m, v) for m, v in delta.items()]

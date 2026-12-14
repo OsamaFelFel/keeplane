@@ -79,7 +79,14 @@ limit you give it (at most $25).
   (`requests_without_kinds` above zero), or the usage has no kinds (an older CLI
   or server), that case has no cost and the run has no verdict: list price is
   never used instead. If `keeplane usage` says some requests did not report
-  tokens, the totals may be low and there is also no verdict.
+  tokens, the totals may be low: the case's counted requests keep their real cost,
+  each request without a count is charged the most one counted request has cost so
+  far in the job (with none, the case is charged like a timed-out one), and the case
+  is shown as "partly estimated". It counts towards the spending limit, the job
+  carries on, and the run has no verdict. A knowledge base build with such a request
+  has no cost that can be trusted and stops the run. For a streaming request to an
+  OpenAI-compatible connection the relay asks the provider to send the counts
+  (`stream_options.include_usage`) when the request does not say.
 
 ## The pass mark
 

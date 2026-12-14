@@ -1131,11 +1131,29 @@ class UsageTests(unittest.TestCase):
         )
         self.assertEqual(parsed, {"m": kb.Usage(1000, 50, None, None, None, None)})
 
-    def test_requests_that_did_not_report_tokens_make_the_usage_unreadable(self):
-        with self.assertRaises(kb.UsageUnavailable):
-            kb.parse_usage(
-                usage_answer([("m", month(10, 1, requests_without_usage=2))])
-            )
+    def test_requests_that_did_not_report_tokens_are_counted_not_refused(self):
+        # KBT-45: the count is kept, and the case is priced as partly estimated.
+        parsed = kb.parse_usage(
+            usage_answer([("m", month(10, 1, requests_without_usage=2))])
+        )
+        self.assertEqual(parsed["m"].unmetered, 2)
+        before = kb.parse_usage(usage_answer([("m", month(10, 1))]))
+        delta = kb.usage_delta(before, parsed)
+        self.assertEqual(delta["m"].unmetered, 2)
+        # A count that went down (a new month) is no reading.
+        self.assertIsNone(kb.usage_delta(parsed, before))
+        # A build with such a request has no cost to trust.
+        self.assertIsNone(self.build_cost(before, parsed)["cost_usd"])
+
+    def build_cost(self, before, after):
+        with TemporaryDirectory() as folder:
+            for name, totals in (("b.json", before), ("a.json", after)):
+                (Path(folder) / name).write_text(
+                    json.dumps({m: list(v) for m, v in totals.items()})
+                )
+            # With a request that had no tokens the prices are never reached.
+            return kb.build_usage(Path(folder) / "b.json", Path(folder) / "a.json", None)
+
         for bad in (
             "",
             "not json",
@@ -1954,6 +1972,43 @@ class TimeoutTests(unittest.TestCase):
         runner.price_timeout(done, [earlier])  # a finished case is left alone
         self.assertEqual(done, {**done, "cost_usd": "0.2"})
         self.assertNotIn("timed_out", done)
+
+    def test_a_case_with_an_unmetered_request_is_partly_estimated_not_stopped(self):
+        # KBT-45: counted requests keep their cost; each request without tokens is
+        # charged the most one counted request has cost; the job carries on.
+        r = self.rehearse()
+        runner = kb.Runner(
+            r.options, kb.Prices(r.prices), None, None, kb.DOLPHINSCHEDULER
+        )
+        earlier = {
+            "pr": 2, "condition": "with", "exit_status": 0,
+            "cost_usd": "0.4", "requests": 4,
+        }
+        record = {
+            "pr": 1, "condition": "with", "exit_status": 0,
+            "cost_usd": "0.3", "requests": 4, "unmetered_requests": 1,
+            "cost_note": None,
+        }
+        runner.price_unmetered(record, [earlier])
+        # Counted: 0.3 over 3 requests = 0.1 each; the dearest earlier request is
+        # 0.1 too; one request is charged 0.1.
+        self.assertEqual(Decimal(record["cost_usd"]), Decimal("0.4"))
+        self.assertEqual(record["cost_note"], "partly estimated")
+        self.assertTrue(record["charged"])
+        # With nothing to go on, the case is charged like a timed-out one.
+        alone = {
+            "pr": 1, "condition": "with", "exit_status": 0, "cost_usd": None,
+            "unmetered_requests": 2, "cost_note": "no tokens recorded",
+        }
+        runner.price_unmetered(alone, [])
+        self.assertEqual(
+            Decimal(alone["cost_usd"]), self.expected_per_case(r)
+        )
+        # A case with every request counted is left alone.
+        whole = {"pr": 3, "condition": "with", "cost_usd": "0.2", "unmetered_requests": 0}
+        runner.price_unmetered(whole, [earlier])
+        self.assertEqual(whole["cost_usd"], "0.2")
+        self.assertNotIn("charged", whole)
 
     def test_the_projection_stop_counts_the_charge(self):
         r = self.rehearse()
