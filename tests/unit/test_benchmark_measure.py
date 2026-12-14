@@ -1040,7 +1040,15 @@ class BenchmarkWorkflowTests(unittest.TestCase):
             self.assertIn("      " + name, code)
         self.assertIn("permissions:\n  contents: read", code)
         self.assertIn("timeout-minutes: 150", WORKFLOW)
-        self.assertIn("concurrency:\n  group: benchmark", WORKFLOW)
+        self.assertIn(
+            "concurrency:\n  group: benchmark-${{ inputs.lane }}\n  cancel-in-progress: false",
+            WORKFLOW,
+        )
+        lane = WORKFLOW.split("      lane:\n")[1].split("      max_usd_per_model:")[0]
+        self.assertIn("type: choice", lane)
+        self.assertIn("default: main", lane)
+        for option in ("main", "b", "c"):
+            self.assertIn("          - " + option + "\n", lane)
         self.assertIn("OPENROUTER_BASE_URL: https://openrouter.ai/api/v1", WORKFLOW)
 
     def test_the_limits_default_to_two_and_six(self):
