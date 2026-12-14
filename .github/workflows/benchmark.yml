@@ -259,17 +259,20 @@ jobs:
             exit 1
           fi
           cat "$RESULTS/report.md" >> "$GITHUB_STEP_SUMMARY"
+      # The run's container wrote the results as root, some readable by root only,
+      # so they are copied as root into a fresh folder with safe names.
+      - name: Copy the results for upload
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        run: sudo python3 tests/real_tasks/collect.py --src "$RESULTS" --dest "$RUNNER_TEMP/benchmark-upload"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         with:
           name: benchmark-${{ github.run_id }}
           # Reports, the plan, the key usage numbers and the CLI's own logs only:
           # never a key or a key file.
-          path: |
-            ${{ runner.temp }}/benchmark-results/*.json
-            ${{ runner.temp }}/benchmark-results/report.md
-            ${{ runner.temp }}/benchmark-results/logs/
+          path: ${{ runner.temp }}/benchmark-upload
           retention-days: 30
+          if-no-files-found: error
       # Always runs: removes the pair, the models (and with them the billed keys),
       # the developer and the connection, even when the setup or a run failed.
       - name: Remove the pair, models, developer and connection

@@ -144,4 +144,5 @@ The run writes three things to the output folder, none of them committed:
 `n/a` tokens mean `keeplane usage` could not be read before or after the run.
 "no list price" means the model has no row in the price list, so no cost is
 claimed. In CI the same table is in the job summary and a notice, and
-`results.json`, `results.md` and the logs are the uploaded artifact.
+`results.json`, `results.md` and the logs are the uploaded artifact. They are copied as root
+into a fresh folder with safe names first, so the uploader can read them.

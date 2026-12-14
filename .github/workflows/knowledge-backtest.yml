@@ -831,8 +831,10 @@ jobs:
           # outside, and no log line may start with a workflow command.
           sed 's/^/  /' "$RESULTS/run/report.md"
           mkdir -p "$UPLOAD"
-          cp "$RESULTS/run/results.json" "$RESULTS/run/report.md" "$INPUTS/cases.md" "$UPLOAD/"
-          cp -R "$RESULTS/run/logs" "$UPLOAD/logs"
+          # Written as root, so copied as root into a fresh folder with safe names.
+          sudo python3 tests/real_tasks/collect.py --src "$RESULTS/run" --dest "$RUNNER_TEMP/backtest-collected"
+          cp -R "$RUNNER_TEMP/backtest-collected/." "$UPLOAD/"
+          cp "$INPUTS/cases.md" "$UPLOAD/"
           if [ -f "$KEYS/baseline-key.json" ]; then cp "$KEYS/baseline-key.json" "$UPLOAD/"; fi
           if [ "$CONDITION" = with ]; then
             cp "$INPUTS/build-usage-before.json" "$INPUTS/build-usage-after.json" "$UPLOAD/"
