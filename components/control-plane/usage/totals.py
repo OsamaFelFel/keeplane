@@ -10,11 +10,12 @@ in India (UTC+5:30) the day starts at 18:00 UTC, half an hour before midnight.
 
 import re
 import zoneinfo
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q, Sum
+from django.db.models import DecimalField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
@@ -61,6 +62,13 @@ SAVINGS_COUNTS = (
     "saved_output_tokens",
 )
 SAVINGS_HEADER = "Keeplane-Usage-Savings"
+# ADR 035 section 9: the provider's own charge and the requests priced as estimates.
+# A report may carry them; the answer holds them only for a CLI that asks.
+CHARGE = "provider_charge_usd"
+CHARGE_REQUESTS = "provider_charge_requests"
+ESTIMATED = "requests_estimated"
+CHARGES_HEADER = "Keeplane-Usage-Charges"
+MAX_CHARGE = Decimal(10) ** 9
 # The provider kinds a report may name (ADR 034 section 3); any other value is "other".
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
 TRIM_MODES = ("cache", "trim")
@@ -116,6 +124,24 @@ def capped(report):
     stopped = report.get(TIMED_OUT, 0)
     if type(stopped) is not int or not 0 <= stopped <= 1:
         raise UsageError(f"Send {TIMED_OUT} as 0 or 1")
+    estimated = report.get(ESTIMATED, 0)
+    if type(estimated) is not int or estimated < 0:
+        raise UsageError(f"Send {ESTIMATED} as a whole number, 0 or more")
+    charge, charged = None, None
+    if report.get(CHARGE) is not None:
+        value = report[CHARGE]
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise UsageError(f"Send {CHARGE} as US dollars, 0 or more")
+        try:
+            charge = Decimal(str(value))
+        except InvalidOperation:
+            raise UsageError(f"Send {CHARGE} as US dollars, 0 or more") from None
+        if not charge.is_finite() or charge < 0:
+            raise UsageError(f"Send {CHARGE} as US dollars, 0 or more")
+        charge = min(charge, MAX_CHARGE).quantize(Decimal("0.00000001"))
+        charged = report.get(CHARGE_REQUESTS)
+        if type(charged) is not int or charged < 1:
+            raise UsageError(f"Send {CHARGE_REQUESTS} as a whole number, 1 or more")
     saved = {}
     for name in SAVINGS_COUNTS:
         value = report.get(name)
@@ -129,7 +155,8 @@ def capped(report):
     mode = mode if mode in TRIM_MODES else None
     requests = min(values["requests"], MAX_REQUESTS)
     without = min(values["requests_without_usage"], requests)
-    most_tokens = (requests - without) * MAX_TOKENS_PER_REQUEST
+    estimated = min(estimated, without)
+    most_tokens = (requests - without + estimated) * MAX_TOKENS_PER_REQUEST
     input_tokens = min(values["input_tokens"], most_tokens)
     write = min(values["cache_write_tokens"], input_tokens)
     read = min(values["cache_read_tokens"], input_tokens - write)
@@ -144,6 +171,9 @@ def capped(report):
             values["requests_without_kinds"], requests - without
         ),
         TIMED_OUT: stopped,
+        ESTIMATED: estimated,
+        CHARGE: charge,
+        CHARGE_REQUESTS: None if charged is None else min(charged, requests - without),
         **saved,
         "provider_kind": kind,
         "trim_mode": mode,
@@ -182,6 +212,12 @@ def add(user_id, model_id, counts, now=None):
         name: Least(F(name) + counts.get(name, 0), MAX_TOTAL)
         for name in (*COUNTS, TIMED_OUT)
     }
+    increase[ESTIMATED] = Least(F(ESTIMATED) + counts.get(ESTIMATED, 0), MAX_TOTAL)
+    if counts.get(CHARGE) is not None:
+        increase[CHARGE] = Coalesce(F(CHARGE), Value(Decimal(0), output_field=DecimalField())) + counts[CHARGE]
+        increase[CHARGE_REQUESTS] = Least(
+            Coalesce(F(CHARGE_REQUESTS), 0) + (counts.get(CHARGE_REQUESTS) or 0), MAX_TOTAL
+        )
     if counts.get(UNREPORTED) is not None:
         # Hours recorded before this was counted stay as they are until the
         # first report that has it; that hour then counts from this report on.
@@ -256,6 +292,7 @@ def own_usage(
     timeouts=False,
     cache_reports=False,
     savings=False,
+    charges=False,
 ):
     """The developer's totals and estimated cost per model, today and this month.
 
@@ -268,10 +305,13 @@ def own_usage(
     local, day_start, month_start = periods(zone, now)
     today = Q(hour__gte=day_start)
     sums = {}
-    for name in (*COUNTS, TIMED_OUT):
+    for name in (*COUNTS, TIMED_OUT, ESTIMATED):
         sums["month_" + name] = Sum(name)
         sums["today_" + name] = Sum(name, filter=today, default=0)
     # Sum of nothing but nulls is null: "not recorded".
+    for name in (CHARGE, CHARGE_REQUESTS):
+        sums["month_" + name] = Sum(name)
+        sums["today_" + name] = Sum(name, filter=today)
     sums["month_" + UNREPORTED] = Sum(UNREPORTED)
     sums["today_" + UNREPORTED] = Sum(UNREPORTED, filter=today)
     rows = (
@@ -280,6 +320,20 @@ def own_usage(
         .annotate(**sums)
         .order_by("model_id")
     )
+    rows = list(rows)
+
+    def period(row, which):
+        found = {name: row[which + name] for name in (*COUNTS, TIMED_OUT, UNREPORTED)}
+        found[ESTIMATED] = row[which + ESTIMATED]
+        total, seen = row[which + CHARGE], row[which + CHARGE_REQUESTS]
+        found[CHARGE] = None if total is None else format(total, "f")
+        found[CHARGE_REQUESTS] = seen
+        # Complete when every request that had usage carried a charge: only then is
+        # the total comparable with Keeplane's own figure.
+        measured = row[which + "requests"] - row[which + "requests_without_usage"]
+        found["provider_charge_complete"] = bool(seen) and seen >= measured > 0
+        return found
+
     usage = {
         "time_zone": zone.key,
         "today": local.date().isoformat(),
@@ -287,14 +341,8 @@ def own_usage(
         "models": [
             {
                 "model": row["model_id"],
-                "today": {
-                    name: row["today_" + name]
-                    for name in (*COUNTS, TIMED_OUT, UNREPORTED)
-                },
-                "this_month": {
-                    name: row["month_" + name]
-                    for name in (*COUNTS, TIMED_OUT, UNREPORTED)
-                },
+                "today": period(row, "today_"),
+                "this_month": period(row, "month_"),
             }
             for row in rows
         ],
@@ -306,6 +354,9 @@ def own_usage(
                 del item[period][name]
             if not timeouts:
                 del item[period][TIMED_OUT]
+            if not charges:
+                for name in (ESTIMATED, CHARGE, CHARGE_REQUESTS, "provider_charge_complete"):
+                    del item[period][name]
             if not cache_reports:
                 del item[period][UNREPORTED]
                 del item[period][costs.NOT_PRICED]

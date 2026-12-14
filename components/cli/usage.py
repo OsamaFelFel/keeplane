@@ -16,9 +16,11 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 if __package__:
+    from . import provider_charge
     from .credential_profile import opened
     from .server_connection import ConnectionError, request
 else:
+    import provider_charge
     from credential_profile import opened
     from server_connection import ConnectionError, request
 
@@ -86,17 +88,27 @@ KINDS_HEADER = {
     "Keeplane-Usage-Kinds": "1",
     "Keeplane-Usage-Timeouts": "1",
     "Keeplane-Usage-Cache-Reports": "1",
+    "Keeplane-Usage-Charges": "1",
 }
+# ADR 035 section 9: requests with no usage that were priced at the turn's dearest
+# request, the provider's own charge and whether every counted request carried one.
+ESTIMATED = "requests_estimated"
+CHARGE = "provider_charge_usd"
+CHARGE_REQUESTS = "provider_charge_requests"
+CHARGE_COMPLETE = "provider_charge_complete"
 OLD_COUNTS = tuple(
     name for name in COUNTS if name not in KIND_COUNTS and name != UNREPORTED
 )
 PERIOD_FIELDS = frozenset(OLD_COUNTS) | {"estimated_cost", "cost_partial"}
-OPTIONAL_FIELDS = frozenset(KIND_COUNTS) | {TIMED_OUT, UNREPORTED, NOT_PRICED}
+OPTIONAL_FIELDS = frozenset(KIND_COUNTS) | {
+    TIMED_OUT, UNREPORTED, NOT_PRICED, ESTIMATED, CHARGE, CHARGE_COMPLETE,
+    CHARGE_REQUESTS}
 STATUSES = ("estimate", "local", "no_list_price")
 MAX_MODELS = 1000
 # The same zone names the server takes.
 ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,2}")
 COST = re.compile(r"\d{1,15}\.\d{1,6}")
+COST8 = re.compile(r"\d{1,15}(?:\.\d{1,8})?")
 MONTHS = (
     "January",
     "February",
@@ -182,6 +194,10 @@ def report_turn(issuer, project_id, credential, counts, timed_out=False,
             continue
         payload = {"project_id": project_id, "model": model}
         payload.update({name: row.get(name, 0) for name in COUNTS})
+        if row.get(ESTIMATED):
+            payload[ESTIMATED] = row[ESTIMATED]
+        if row.get(CHARGE) is not None and row.get(CHARGE_REQUESTS):
+            payload[CHARGE], payload[CHARGE_REQUESTS] = row[CHARGE], row[CHARGE_REQUESTS]
         # One kind for the turn, or a kind for each model (a pair's two models).
         kind = provider_kind.get(model) if isinstance(provider_kind, dict) else provider_kind
         if kind is not None:
@@ -276,6 +292,20 @@ def valid_period(period, status):
     ):
         return False
     if NOT_PRICED in given and type(period[NOT_PRICED]) is not bool:
+        return False
+    if CHARGE_COMPLETE in given and type(period[CHARGE_COMPLETE]) is not bool:
+        return False
+    seen = period.get(CHARGE_REQUESTS)
+    if seen is not None and (type(seen) is not int or not 0 <= seen <= period["requests"]):
+        return False
+    if CHARGE in given and (
+        period[CHARGE] is not None
+        and not (isinstance(period[CHARGE], str) and COST8.fullmatch(period[CHARGE]))
+    ):
+        return False
+    if type(period.get(ESTIMATED, 0)) is not int or not (
+        0 <= period.get(ESTIMATED, 0) <= period["requests_without_usage"]
+    ):
         return False
     if (
         period.get("cache_write_tokens", 0) + period.get("cache_read_tokens", 0)
@@ -434,6 +464,25 @@ def dollars(value):
     return "$" + whole + "." + fraction
 
 
+ESTIMATED_NOTE = (
+    "{model}: {count} requests with no usage were priced at the dearest request so far "
+    "(estimated)."
+)
+CHARGE_NOTE = (
+    "The provider's charge is the provider's own figure, where its answers carry one; "
+    "Keeplane's cost is an estimate."
+)
+
+
+def charge_cell(period):
+    """The provider's charge of a period, "—" when none was recorded, "+" when partial."""
+    value = period.get(CHARGE)
+    if value is None:
+        return "—"
+    text = dollars(value)
+    return text if period.get(CHARGE_COMPLETE) else text + "+"
+
+
 def cost(status, period):
     if status == "local":
         return LOCAL_COST
@@ -529,6 +578,13 @@ def table(data, utc=False):
             "Estimated cost",
         )
     ]
+    charged = any(
+        row[name].get(CHARGE) is not None
+        for row in data["models"]
+        for name in ("today", "this_month")
+    )
+    if charged:
+        rows[0] += ("Provider charge",)
     for row in data["models"]:
         for label, period, name in (
             ("Today", row["today"], row["model"]),
@@ -547,6 +603,7 @@ def table(data, utc=False):
                     format(read, ","),
                     cost(row["cost_status"], period),
                 )
+                + ((charge_cell(period),) if charged else ())
             )
     widths = [max(len(row[index]) for row in rows) for index in range(7)]
     lines = []
@@ -559,8 +616,10 @@ def table(data, utc=False):
             row[4].rjust(widths[4]),
             row[5].rjust(widths[5]),
             row[6].rjust(widths[6]),
-            row[7],
+            row[7].ljust(max(len(r[7]) for r in rows)) if charged else row[7],
         ]
+        if charged:
+            cells.append(row[8])
         lines.append("  ".join(cells).rstrip())
     notes = []
     priced = [row for row in data["models"] if row["cost_status"] == "estimate"]
@@ -583,6 +642,16 @@ def table(data, utc=False):
             )
         if row["today"]["cost_partial"] or row["this_month"]["cost_partial"]:
             notes.append(PARTIAL_COST.format(model=row["model"]))
+        guessed = row["this_month"].get(ESTIMATED, 0)
+        if guessed:
+            notes.append(ESTIMATED_NOTE.format(model=row["model"], count=format(guessed, ",")))
+        month = row["this_month"]
+        if month.get(CHARGE_COMPLETE) and row["cost_status"] == "estimate":
+            line = provider_charge.flag(row["model"], month["estimated_cost"], month[CHARGE])
+            if line:
+                notes.append(line)
+    if charged:
+        notes.append(CHARGE_NOTE)
     text = heading + "\n\n" + "\n".join(lines)
     saved = savings_table(data.get("savings"))
     if saved:
@@ -615,6 +684,11 @@ def with_kinds(data):
             # was counted), which is not the same as 0.
             row[name].setdefault(UNREPORTED, None)
             row[name].setdefault(NOT_PRICED, False)
+            # An older server has none of the three: not recorded.
+            row[name].setdefault(ESTIMATED, 0)
+            row[name].setdefault(CHARGE, None)
+            row[name].setdefault(CHARGE_COMPLETE, False)
+            row[name].setdefault(CHARGE_REQUESTS, None)
     return data
 
 
