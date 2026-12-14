@@ -188,6 +188,11 @@ How it works:
   tasks than its executor alone, and did it cost less in total than its advisor model
   alone. Each ends "Five tasks are too few to judge." and says "not run" or "not
   known" instead of guessing.
+- The run's container writes the results as root, and some files are readable by root only.
+  Before the upload a step copies the reports, the plan, the usage numbers and the logs
+  as root into a fresh folder, with names cut down to `a-z`, `0-9`, `.` and `-` (a model
+  id or task id is never changed, only an unsafe name). It copies no key file, header,
+  link, socket or pipe. The upload fails if that folder is empty.
 
 The knowledge base backtest takes the same kind of model: its `provider` input is
 `anthropic` (the default) or `openrouter`, and `provider_model` is the provider's

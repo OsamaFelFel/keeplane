@@ -29,6 +29,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from tests.real_tasks import run as task_run
+from tests.real_tasks.collect import slug
 
 # A Keeplane model id on a connection (the server's own rule), the provider's
 # model name (may hold "/" and ":"; never braces, which the runtime would expand),
@@ -716,7 +717,7 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
             model["provider_model"],
             model["id"],
             None,
-            model["id"] + ".json",
+            slug(model["id"]) + ".json",
         )
     pair = plan.get("pair")
     if pair:
@@ -732,7 +733,7 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
                 provider_model,
                 pair["executor"],
                 pair["name"],
-                "pair-" + pair["name"] + ".json",
+                "pair-" + slug(pair["name"]) + ".json",
             )
     return rows, spent, failed
 

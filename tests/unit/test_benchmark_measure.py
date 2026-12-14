@@ -1053,7 +1053,7 @@ class BenchmarkWorkflowTests(unittest.TestCase):
         self.assertIn("--sandbox-users", run_step)
         self.assertIn("/root/src:ro", run_step)
         self.assertIn("chmod 0700 /root", run_step)
-        upload = WORKFLOW.split("          path: |")[1].split("retention-days")[0]
+        upload = WORKFLOW.split("- name: Copy the results for upload")[1].split("retention-days")[0]
         for text in (".key", ".header", "state.json"):
             self.assertNotIn(text, upload)
         self.assertIn("retention-days: 30", WORKFLOW)
