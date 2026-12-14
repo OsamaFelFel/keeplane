@@ -483,6 +483,17 @@ def charge_cell(period):
     return text if period.get(CHARGE_COMPLETE) else text + "+"
 
 
+def partial_charge_note(model, period):
+    """"k of n requests charged" for a period whose provider charge is partial, or None."""
+    if period.get(CHARGE) is None or period.get(CHARGE_COMPLETE):
+        return None
+    return "%s: the provider's charge is a floor; %s." % (
+        model,
+        provider_charge.partial_text("", period.get(CHARGE_REQUESTS), period["requests"])
+        .lstrip("+ ").strip("()"),
+    )
+
+
 def cost(status, period):
     if status == "local":
         return LOCAL_COST
@@ -646,6 +657,9 @@ def table(data, utc=False):
         if guessed:
             notes.append(ESTIMATED_NOTE.format(model=row["model"], count=format(guessed, ",")))
         month = row["this_month"]
+        partial = partial_charge_note(row["model"], month)
+        if partial:
+            notes.append(partial)
         if month.get(CHARGE_COMPLETE) and row["cost_status"] == "estimate":
             line = provider_charge.flag(row["model"], month["estimated_cost"], month[CHARGE])
             if line:

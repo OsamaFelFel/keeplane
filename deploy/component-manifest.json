@@ -110,7 +110,7 @@
       "model_pairs": "0001_initial",
       "model_registry": "0012_provider_connection",
       "projects": "0001_initial",
-      "usage": "0006_trim_mode",
+      "usage": "0007_provider_charge",
       "web_access": "0001_initial"
     },
     "postgres_server": {

@@ -86,6 +86,9 @@ def through(relay, **fields):
         ({"cost": "0.5"}, None),
         ({"cost": True}, None),
         ({"cost": -1}, None),
+        ({"cost": 1000}, Decimal(1000)),
+        ({"cost": 1000.01}, None),
+        ({"cost": 10**30}, None),
         ({"cost": float("inf")}, None),
         ({"cost": float("nan")}, None),
         (None, None),
@@ -235,56 +238,77 @@ def test_pch_10_a_limit_counts_the_larger_figure():
     assert provider_charge.larger("1", None) == Decimal(1)
     assert provider_charge.larger(None, "1") == Decimal(1)
     assert provider_charge.larger(None, None) is None
-    record = {"cost_usd": "0.15", "provider_charge_usd": "2.00"}
+    record = {"cost_usd": "0.15", "provider_charge_usd": "2.00",
+              "provider_charge_floor_usd": "2.00"}
     assert knowledge_backtest.limit_cost(record) == Decimal("2.00")
+    # A partial charge is a floor and counts too.
+    floor = {"cost_usd": "1", "provider_charge_usd": None, "provider_charge_floor_usd": "1.50"}
+    assert knowledge_backtest.limit_cost(floor) == Decimal("1.50")
     assert knowledge_backtest.spent([record, {"cost_usd": "1", "provider_charge_usd": None}]) \
         == Decimal("3.00")
 
 
 # PCH-11
-def test_pch_11_the_benchmark_report_has_the_column_the_total_and_the_flag():
-    tasks = [
-        {"task": "a", "title": "A", "kind": "tests", "finished": True, "score": None,
-         "passed": 3, "total": 3, "seconds": 1.0, "exit_status": 0,
-         "input_tokens": 10, "cache_write_tokens": 0, "cache_read_tokens": 0,
-         "output_tokens": 5, "cost_usd": "0.0100", "cost_note": None,
-         "provider_charge_usd": "0.2000", "cost_by_model": {"m": "0.0100"},
-         "provider_charge_by_model": {"m": "0.2000"},
-         "tool_calls": 1, "failed_tool_calls": 0},
-        {"task": "b", "title": "B", "kind": "tests", "finished": True, "score": None,
-         "passed": 3, "total": 3, "seconds": 1.0, "exit_status": 0,
-         "input_tokens": 10, "cache_write_tokens": 0, "cache_read_tokens": 0,
-         "output_tokens": 5, "cost_usd": "0.0100", "cost_note": None,
-         "provider_charge_usd": None, "cost_by_model": {"m": "0.0100"},
-         "provider_charge_by_model": {},
-         "tool_calls": 1, "failed_tool_calls": 0},
-    ]
+def task(name, charge, floor, charged, counted, ours="0.0100", theirs=None):
+    return {
+        "task": name, "title": name.upper(), "kind": "tests", "finished": True, "score": None,
+        "passed": 3, "total": 3, "seconds": 1.0, "exit_status": 0,
+        "input_tokens": 10, "cache_write_tokens": 0, "cache_read_tokens": 0,
+        "output_tokens": 5, "cost_usd": ours, "cost_note": None,
+        "provider_charge_usd": charge, "provider_charge_floor_usd": floor,
+        "provider_charge_requests": charged, "counted_requests": counted,
+        "cost_by_model": {"m": ours},
+        "charge_detail": {"m": {"floor_usd": floor, "charged": charged, "requests": counted}},
+        "provider_charge_by_model": {} if charge is None else {"m": charge},
+        "tool_calls": 1, "failed_tool_calls": 0,
+    }
+
+
+def benchmark_report_of(tasks):
     report = {
         "format": 1, "keeplane_version": "x", "model": "m", "provider_model": None,
         "pair": None, "suite": {"id": "s", "title": "S", "version": "1", "hash": "h" * 64},
-        "planned_tasks": 2, "unpriced": False, "stopped": None, "tasks": tasks,
+        "planned_tasks": len(tasks), "unpriced": False, "stopped": None, "tasks": tasks,
     }
     benchmark_report.finish(report, None)
-    # One task has no provider figure: the total and the flag are not claimed.
+    return report
+
+
+def test_pch_11_the_benchmark_report_has_the_column_the_total_the_models_and_the_flag():
+    # One task has only some of its requests charged: a floor, never a whole figure.
+    report = benchmark_report_of([
+        task("a", "0.2000", "0.2000", 4, 4), task("b", None, "0.1000", 2, 3)])
     assert report["totals"]["provider_charge_usd"] is None
     assert report["totals"]["charge_flags"] == []
-    tasks[1].update(provider_charge_usd="0.2000", provider_charge_by_model={"m": "0.2000"})
-    benchmark_report.finish(report, None)
+    text = benchmark_report.markdown(report)
+    assert "$0.1000+ (2 of 3 requests charged)" in text
+    assert "Provider charge: $0.3000+ (6 of 7 requests charged)" in text
+    assert "- m: Keeplane's estimate $0.0200, provider's charge $0.3000+ (6 of 7 requests charged)." in text
+    # Every request charged: the whole figure, per model too, and the flag.
+    report = benchmark_report_of([
+        task("a", "0.2000", "0.2000", 4, 4), task("b", "0.2000", "0.2000", 3, 3)])
     assert Decimal(report["totals"]["provider_charge_usd"]) == Decimal("0.4000")
+    assert report["totals"]["by_model"]["m"]["provider_usd"] == "0.4000"
     assert len(report["totals"]["charge_flags"]) == 1
     text = benchmark_report.markdown(report)
-    assert "| Provider charge |" in text
-    assert "Provider charge: $0.4000" in text
+    assert "| Provider charge |" in text and "Provider charge: $0.4000" in text
     assert "m: Keeplane's estimate $0.0200 and the provider's charge $0.4000" in text
 
 
 # PCH-12
 def test_pch_12_the_backtest_report_shows_the_charge_per_case_and_in_total():
-    rows = [{"provider_charge_usd": "0.5"}, {"provider_charge_usd": None}]
-    assert knowledge_backtest.charge_cell(rows[0]) == "$0.5000"
-    assert knowledge_backtest.charge_cell(rows[1]) == "—"
-    assert knowledge_backtest.charge_total_text(rows) == "$0.5000+"
-    assert knowledge_backtest.charge_total_text([rows[1]]) == "—"
+    whole = {"provider_charge_usd": "0.5", "provider_charge_floor_usd": "0.5",
+             "provider_charge_requests": 3, "counted_requests": 3}
+    partial = {"provider_charge_usd": None, "provider_charge_floor_usd": "0.2",
+               "provider_charge_requests": 1, "counted_requests": 4}
+    none = {"provider_charge_usd": None, "provider_charge_floor_usd": None}
+    assert knowledge_backtest.charge_cell(whole) == "$0.5000"
+    assert knowledge_backtest.charge_cell(partial) == "$0.2000+ (1 of 4 requests charged)"
+    assert knowledge_backtest.charge_cell(none) == "—"
+    assert knowledge_backtest.charge_total_text([whole, partial]) == \
+        "$0.7000+ (4 of 7 requests charged)"
+    assert knowledge_backtest.charge_total_text([whole, whole]) == "$1.0000"
+    assert knowledge_backtest.charge_total_text([none]) == "—"
     flagged = [{"cost_by_model": {"m": "0.10"}, "provider_charge_by_model": {"m": "1.00"}}]
     assert knowledge_backtest.charge_flags(["with"], {"with": flagged})
     quiet = [{"cost_by_model": {"m": "1.00"}, "provider_charge_by_model": {"m": "1.00"}}]
@@ -389,3 +413,99 @@ def test_pch_16_the_gateway_configuration_changes_requests_only():
         if len(path) > 1 and path[-2] == "transformations"
         for key in [path[-1]]
     ), transformed
+
+
+# PCH-17
+def test_pch_17_a_build_on_another_provider_kind_sends_the_request_as_it_is(monkeypatch):
+    sent = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return json.dumps({**CHAT, "usage": {"prompt_tokens": 5, "completion_tokens": 2}}).encode()
+
+    class Opener:
+        def open(self, request, timeout):
+            sent.append(request.data)
+            return Answer()
+
+    monkeypatch.setattr(knowledge_model, "build_opener", lambda *a: Opener())
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    for kind in (None, "anthropic", "openai", "other"):
+        client = knowledge_model.Gateway("http://127.0.0.1:1/v1", "p", "t", "m", provider_kind=kind)
+        assert client.complete("s", "u", 100) == "hi"
+    assert all(isinstance(data, bytes) and b'"usage"' not in data for data in sent)
+    client = knowledge_model.Gateway(
+        "http://127.0.0.1:1/v1", "p", "t", "m", provider_kind="openai_compatible")
+    client.complete("s", "u", 100)
+    assert json.loads(sent[-1])["usage"] == {"include": True}
+
+
+# PCH-18
+def test_pch_18_an_answer_with_a_server_error_counts_as_a_request_with_no_usage(provider):
+    Provider.script = lambda body: (504, {"error": "gateway timeout"}, "application/json")
+    with usage_relay.Relay(provider, grant=GRANT) as relay:
+        assert through(relay)[0] == 504
+    row = relay.usage()["m"]
+    assert row["requests"] == 1 and row["requests_without_usage"] == 1
+    # A refusal (4xx) was not run by the model and is not counted.
+    Provider.script = lambda body: (429, {"error": "slow down"}, "application/json")
+    with usage_relay.Relay(provider, grant=GRANT) as relay:
+        assert through(relay)[0] == 429
+    assert relay.usage() == {}
+
+
+# PCH-19
+def test_pch_19_a_stream_cut_before_its_usage_counts_as_a_request_with_no_usage(provider):
+    events = b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'
+    Provider.script = lambda body: (200, events, "text/event-stream")
+    with usage_relay.Relay(provider, grant=GRANT) as relay:
+        through(relay, stream=True)
+    row = relay.usage()["m"]
+    assert row["requests"] == 1 and row["requests_without_usage"] == 1
+    assert "provider_charge_usd" not in row
+
+
+# PCH-20
+def test_pch_20_a_build_request_answered_with_a_server_error_counts(monkeypatch):
+    import io
+
+    class Opener:
+        def open(self, request, timeout):
+            raise HTTPError("u", 504, "Gateway Timeout", {}, io.BytesIO(b"{}"))
+
+    monkeypatch.setattr(knowledge_model, "build_opener", lambda *a: Opener())
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    client = knowledge_model.Gateway("http://127.0.0.1:1/v1", "p", "t", "m")
+    with pytest.raises(knowledge_model.ConnectionError):
+        client.complete("s", "u", 100)
+    assert client.rows()["m"]["requests_without_usage"] == 1
+    Opener.open = lambda self, request, timeout: (_ for _ in ()).throw(
+        HTTPError("u", 400, "Bad", {}, io.BytesIO(b"{}")))
+    client = knowledge_model.Gateway("http://127.0.0.1:1/v1", "p", "t", "m")
+    with pytest.raises(knowledge_model.ConnectionError):
+        client.complete("s", "u", 100)
+    assert client.rows() == {}
+
+
+# PCH-21
+@pytest.mark.parametrize(
+    "message,named",
+    [
+        ("Unknown field: usage", True),
+        ("Extra inputs are not permitted: 'usage'", True),
+        ("unrecognized request argument supplied: usage.include", True),
+        ("You exceeded your usage limit for this month", False),
+        ("usage quota reached", False),
+        ("messages must not be empty", False),
+    ],
+)
+def test_pch_21_a_400_must_name_the_added_field(message, named):
+    usage_relay._refused.clear()
+    assert usage_relay.refused_by(message.encode(), ("usage",), ("k", "m")) is named
+    usage_relay._refused.clear()

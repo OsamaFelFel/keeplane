@@ -171,11 +171,14 @@ last chunk that has usage). When the answers carry it, Keeplane keeps it beside 
 figure and shows a **Provider charge** column. It is the provider's own figure; Keeplane's
 cost is an estimate.
 
-- A dollar amount with a **+** is partial: some requests in the period carried no charge.
-  **—** means none did.
+- A dollar amount with a **+** is partial, a floor: some counted requests in the period
+  carried no charge (a request with no usage never does). A line under the table says how
+  many: "the provider's charge is a floor; 3 of 5 requests charged". **—** means none did.
+  Limits count a floor too.
 - Below the table a line names a model whose this-month totals differ by more than the
   larger of $0.01 and 5% of the provider's total, with both figures and the difference.
-  It appears only when every counted request carried a charge.
+  It appears only when every counted request, those with no usage included, carried a
+  charge.
 - For an `openai_compatible` connection `keeplane code` asks the provider for the figures:
   `usage: {"include": true}` on every chat request and `stream_options.include_usage` on a
   streamed one. A server that ignores them is fine. A server that answers 400 naming one is

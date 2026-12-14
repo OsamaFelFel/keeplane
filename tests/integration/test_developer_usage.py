@@ -728,3 +728,31 @@ def test_du_09_a_report_without_a_charge_leaves_it_not_recorded(usage):
 def test_du_09_a_bad_charge_is_refused(usage):
     assert post(usage, report(provider_charge_usd="-1", provider_charge_requests=1)).status_code == 400
     assert not UsageTotal.objects.exists()
+
+
+def asked_period(usage):
+    return usage.client.get(
+        PATH + "?tz=UTC",
+        HTTP_AUTHORIZATION="Bearer " + usage.developer.token,
+        HTTP_KEEPLANE_USAGE_CHARGES="1",
+    ).json()["models"][0]["this_month"]
+
+
+def test_du_09_complete_means_every_counted_request_even_one_with_no_usage(usage):
+    body = report(requests=3, requests_without_usage=1, provider_charge_usd="0.3",
+                  provider_charge_requests=2)
+    assert post(usage, body).status_code == 204
+    period = asked_period(usage)
+    assert period["provider_charge_requests"] == 2 and period["requests"] == 3
+    assert period["provider_charge_complete"] is False
+
+
+def test_du_09_a_stream_of_large_charges_never_fails_the_write(usage):
+    from decimal import Decimal
+
+    body = report(requests=2, requests_without_usage=0, provider_charge_usd="1000000000",
+                  provider_charge_requests=2)
+    for _ in range(105):
+        assert post(usage, body).status_code == 204
+    assert UsageTotal.objects.get().provider_charge_usd == totals.MAX_CHARGE_TOTAL
+    assert totals.MAX_CHARGE_TOTAL < Decimal(10) ** 12

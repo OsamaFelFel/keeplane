@@ -195,6 +195,10 @@ def kinds(usage):
     return used_in or 0, write, read, used_out or 0, True
 
 
+# The most one request's charge may be, in dollars; more is read as no charge.
+MAX_REQUEST_CHARGE = Decimal(1000)
+
+
 def charge_of(usage):
     """The provider's own charge for one request, in US dollars, or None.
 
@@ -209,8 +213,8 @@ def charge_of(usage):
         return None
     if isinstance(value, float) and not math.isfinite(value):
         return None
-    if value < 0:
-        return None
+    if value < 0 or value > MAX_REQUEST_CHARGE:
+        return None  # a figure no single request costs is not trusted
     try:
         return Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
     except InvalidOperation:
@@ -447,6 +451,14 @@ def with_usage_request(body, key, fields=("include_usage", "usage")):
     return dump_json(data), tuple(added)
 
 
+# A 400 names the ``usage`` field as a field (``usage.include``, a quoted ``usage`` or
+# the word ``usage`` just after "field", "parameter" and the like), not in any other text.
+USAGE_FIELD = re.compile(
+    r"usage\.include|[\"']usage[\"']|(?:field|parameter|param|property|key|argument)s?"
+    r"\W{0,3}[^.\n]{0,30}\busage\b"
+)
+
+
 def refused_by(answer, added, key):
     """True when a 400 answer names a field that was added; the server is remembered."""
     text = answer.decode("utf-8", "replace").lower()
@@ -454,7 +466,7 @@ def refused_by(answer, added, key):
         name
         for name in added
         if (name == "include_usage" and ("include_usage" in text or "stream_options" in text))
-        or (name == "usage" and re.search(r"\busage\b", text))
+        or (name == "usage" and USAGE_FIELD.search(text))
     ]
     if not names:
         return False
@@ -1120,7 +1132,9 @@ class Relay:
                 self.unreachable += 1
             reply(client, 502, GATEWAY_UNREACHABLE)
             return
-        counted = model is not None and 200 <= answer.status < 300
+        # A request that was sent counts when it was answered, or answered with a
+        # gateway or provider error (5xx: the model may have run). A 4xx is a refusal.
+        counted = model is not None and (200 <= answer.status < 300 or answer.status >= 500)
         streamed = (
             (answer.getheader("Content-Type") or "")
             .lower()

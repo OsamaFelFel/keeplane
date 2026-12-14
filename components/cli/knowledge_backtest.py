@@ -651,12 +651,12 @@ class UsageUnavailable(Exception):
 # ``unmetered`` is the count of requests whose answer carried no token counts; the
 # totals are then low by those requests, which a case prices as an estimate.
 # ``charge`` is the provider's own charge in dollars (a Decimal, None when none was
-# recorded), ``charged`` the requests that carried one and ``metered`` the requests
-# whose answer had token counts (ADR 035 section 9).
+# recorded; a floor when ``charged`` is below ``requests``) and ``charged`` the requests
+# that carried one (ADR 035 section 9).
 Usage = namedtuple(
     "Usage",
-    "input output new write read missing unmetered requests charge charged metered",
-    defaults=(0, 0, None, 0, 0),
+    "input output new write read missing unmetered requests charge charged",
+    defaults=(0, 0, None, 0),
 )
 KIND_FIELDS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
 
@@ -740,7 +740,6 @@ def parse_usage(text):
             found = found._replace(
                 charge=charge,
                 charged=count_of(period.get("provider_charge_requests")) or 0,
-                metered=max(requests - missing_usage, 0),
             )
         totals[name] = found
     return totals
@@ -802,21 +801,15 @@ def requests_total(text):
 
 
 def charge_change(old, now, seen_before):
-    """The provider's charge between two readings: ``charge`` (None unless every counted
-    request in between carried one) and the two request counts."""
+    """The provider's charge between two readings: ``charge`` (a floor: the charges of the
+    requests that carried one) and ``charged``, how many did."""
     if now.charge is None:
         return {}  # the provider's answers carried none: nothing to compare
-    charged, metered = now.charged - old.charged, now.metered - old.metered
-    if charged < 0 or metered < 0:
+    charged = now.charged - old.charged
+    if charged < 0:
         return {}
     base = old.charge if old.charge is not None else Decimal(0)
-    if old.charge is None and seen_before and old.metered:
-        return {"charge": None, "charged": 0, "metered": metered}
-    return {
-        "charge": now.charge - base if metered and charged >= metered else None,
-        "charged": charged,
-        "metered": metered,
-    }
+    return {"charge": now.charge - base, "charged": charged}
 
 
 def usage_delta(before, after):
@@ -1607,15 +1600,22 @@ class Runner:
             record["cost_note"] = "tokens unavailable"
             return
         record["unmetered_requests"] = sum(v.unmetered for v in delta.values())
-        # The provider's own charge for the case, when every model's was recorded.
-        charges = [v.charge for v in delta.values()]
-        record["provider_charge_usd"] = (
-            str(sum(charges, Decimal(0)))
-            if delta and all(c is not None for c in charges)
-            else None
+        # The provider's own charge (ADR 035 section 9): a floor over the requests that
+        # carried one, and the whole figure only when every counted request did.
+        known = [v for v in delta.values() if v.charge is not None]
+        record["provider_charge_floor_usd"] = (
+            str(sum((v.charge for v in known), Decimal(0))) if known else None
         )
+        record["provider_charge_requests"] = sum(v.charged for v in known)
+        record["counted_requests"] = sum(v.requests for v in delta.values())
+        whole = bool(delta) and len(known) == len(delta) and all(
+            v.charged >= v.requests > 0 for v in known
+        )
+        record["provider_charge_usd"] = record["provider_charge_floor_usd"] if whole else None
         record["provider_charge_by_model"] = {
-            m: str(v.charge) for m, v in delta.items() if v.charge is not None
+            m: str(v.charge)
+            for m, v in delta.items()
+            if v.charge is not None and v.charged >= v.requests > 0
         }
         record["cost_by_model"] = {}
         (
@@ -1648,7 +1648,11 @@ class Runner:
 def limit_cost(record):
     """What a case counts against the spending limit: the larger of Keeplane's cost and the
     provider's own charge where both are known (ADR 035 section 9), or None."""
-    return provider_charge.larger(record.get("cost_usd"), record.get("provider_charge_usd"))
+    # A partial provider charge is a floor, so it counts too.
+    return provider_charge.larger(
+        record.get("cost_usd"),
+        record.get("provider_charge_floor_usd") or record.get("provider_charge_usd"),
+    )
 
 
 def spent(records):
@@ -2113,18 +2117,30 @@ def kinds_table(present, scored, rates):
 
 
 def charge_cell(record):
-    """A case's provider charge, or "—" when the provider's answers carried none."""
-    value = provider_charge.amount(record.get("provider_charge_usd"))
-    return "—" if value is None else dollars(value)
+    """A case's provider charge: whole, a floor with how many requests carried it, or "—"."""
+    whole = provider_charge.amount(record.get("provider_charge_usd"))
+    if whole is not None:
+        return dollars(whole)
+    floor = provider_charge.amount(record.get("provider_charge_floor_usd"))
+    if floor is None:
+        return "—"
+    return provider_charge.partial_text(
+        dollars(floor), record.get("provider_charge_requests"), record.get("counted_requests")
+    )
 
 
 def charge_total_text(rows):
-    """The provider's charge over cases; "+" when some case has none, "—" when none has."""
-    found = [provider_charge.amount(r.get("provider_charge_usd")) for r in rows]
-    known = [c for c in found if c is not None]
+    """The provider's charge over cases; a partial total says how many requests carried it."""
+    floors = [provider_charge.amount(r.get("provider_charge_floor_usd")) for r in rows]
+    known = [f for f in floors if f is not None]
     if not known:
         return "—"
-    return dollars(sum(known)) + ("+" if len(known) < len(found) else "")
+    charged = sum(r.get("provider_charge_requests") or 0 for r in rows)
+    counted = sum(r.get("counted_requests") or 0 for r in rows)
+    text = dollars(sum(known))
+    if charged >= counted > 0 and len(known) == len(rows):
+        return text
+    return provider_charge.partial_text(text, charged, counted)
 
 
 def charge_flags(present, scored):

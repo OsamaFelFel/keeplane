@@ -69,6 +69,8 @@ CHARGE_REQUESTS = "provider_charge_requests"
 ESTIMATED = "requests_estimated"
 CHARGES_HEADER = "Keeplane-Usage-Charges"
 MAX_CHARGE = Decimal(10) ** 9
+# The column holds 20 digits with 8 after the point; a total stays well inside it.
+MAX_CHARGE_TOTAL = Decimal(10) ** 11
 # The provider kinds a report may name (ADR 034 section 3); any other value is "other".
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "other")
 TRIM_MODES = ("cache", "trim")
@@ -214,7 +216,12 @@ def add(user_id, model_id, counts, now=None):
     }
     increase[ESTIMATED] = Least(F(ESTIMATED) + counts.get(ESTIMATED, 0), MAX_TOTAL)
     if counts.get(CHARGE) is not None:
-        increase[CHARGE] = Coalesce(F(CHARGE), Value(Decimal(0), output_field=DecimalField())) + counts[CHARGE]
+        # Never past the column's own maximum, whatever reports arrive.
+        increase[CHARGE] = Least(
+            Coalesce(F(CHARGE), Value(Decimal(0), output_field=DecimalField()))
+            + counts[CHARGE],
+            Value(MAX_CHARGE_TOTAL, output_field=DecimalField()),
+        )
         increase[CHARGE_REQUESTS] = Least(
             Coalesce(F(CHARGE_REQUESTS), 0) + (counts.get(CHARGE_REQUESTS) or 0), MAX_TOTAL
         )
@@ -331,10 +338,10 @@ def own_usage(
             else format(Decimal(total).quantize(Decimal("0.00000001")), "f")
         )
         found[CHARGE_REQUESTS] = seen
-        # Complete when every request that had usage carried a charge: only then is
-        # the total comparable with Keeplane's own figure.
-        measured = row[which + "requests"] - row[which + "requests_without_usage"]
-        found["provider_charge_complete"] = bool(seen) and seen >= measured > 0
+        # Complete when every counted request, those with no usage included, carried a
+        # charge: only then is the total comparable with Keeplane's own figure.
+        counted = row[which + "requests"]
+        found["provider_charge_complete"] = bool(seen) and seen >= counted > 0
         return found
 
     usage = {

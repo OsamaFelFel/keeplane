@@ -54,11 +54,14 @@ be read", exit 2, because the limit can't be kept.
 
 **The provider's own charge.** Where the provider's answers carry a per-request charge
 (OpenRouter's `usage.cost`), the report shows it beside Keeplane's figure: a
-**Provider charge** column for each task, a total, and, per model, both totals. The provider's
+**Provider charge** column for each task, a total, and a line per model with both totals and
+how many of its counted requests carried a charge ("3 of 5 requests charged"; a figure with
+a **+** is a floor, because a request with no usage, a cut stream or a server error has no
+charge). The provider's
 figure is the provider's own; Keeplane's real cost is an estimate from the price list. A model
 whose two totals differ by more than the larger of $0.01 and 5% of the provider's total is
 named on a line with both figures. The limit counts the larger of the two figures for a
-task. A request with no token counts is priced at the dearest request so far in the same task
+task, a floor included. A request with no token counts is priced at the dearest request so far in the same task
 and counted as estimated (the run itself counts, in `keeplane usage`, the requests that
 did not report tokens).
 

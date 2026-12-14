@@ -51,3 +51,9 @@ def flag(model, ours, theirs):
         "%s: Keeplane's estimate %s and the provider's charge %s differ by %s."
         % (str(model)[:80], money(ours), money(theirs), money(abs(ours - theirs)))
     )
+
+
+def partial_text(shown, charged, counted):
+    """A partial figure: ``$0.5000+ (3 of 5 requests charged)``."""
+    charged, counted = int(charged or 0), int(counted or 0)
+    return "%s+ (%d of %d requests charged)" % (shown, charged, max(counted, charged))

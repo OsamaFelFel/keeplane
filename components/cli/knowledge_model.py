@@ -187,7 +187,7 @@ class Gateway:
         payload = json.dumps(body).encode("utf-8")
         # No ambient proxy or redirect can carry the credential elsewhere.
         opener = build_opener(ProxyHandler({}), NoRedirects())
-        asked = ()
+        body, asked = payload, ()
         if self.provider_kind == "openai_compatible":
             body, asked = usage_relay.with_usage_request(payload, (self.url, self.model))
         raw = self.send(opener, body, asked)
@@ -226,6 +226,9 @@ class Gateway:
                 raw = error.read(4096).decode("utf-8", "replace")
             finally:
                 error.close()
+            if error.code >= 500:
+                # Sent and answered with a server error: the model may have run.
+                self.tally.record(self.model, None)
             if (
                 asked
                 and error.code == 400

@@ -398,30 +398,38 @@ def usage_command(options):
 
 
 def charge_total(results_dir):
-    """``{"provider_charge_usd", "reports", "without"}`` over the benchmark reports in a folder.
+    """The provider charges the benchmark reports in a folder record (ADR 035 section 9).
 
-    The sum is of the provider charges the reports record (ADR 035 section 9);
-    ``without`` counts the reports that have none (a model on another provider's key).
-    Numbers only.
+    ``provider_charge_usd`` is the sum of the charges recorded (a floor when ``complete`` is
+    false), ``charged`` of ``requests`` the counted requests that carried one; ``without``
+    counts the reports with none (a model on another provider's key). Numbers only.
     """
-    total, found, without = Decimal(0), 0, 0
+    total, found, without, charged, requests, complete = Decimal(0), 0, 0, 0, 0, True
     for path in sorted(Path(results_dir).glob("*.json")):
         try:
             report = json.loads(path.read_text())
-            charge = report["totals"]["provider_charge_usd"]
+            totals = report["totals"]
             if report.get("format") != 1 or "suite" not in report:
                 continue
-        except (OSError, ValueError, KeyError, TypeError):
+            floor = totals.get("provider_charge_floor_usd")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
         found += 1
         try:
-            total += Decimal(charge)
+            total += Decimal(floor)
         except (InvalidOperation, TypeError, ValueError):
             without += 1
+            continue
+        k, n = totals.get("provider_charge_requests") or 0, totals.get("counted_requests") or 0
+        charged, requests = charged + k, requests + n
+        complete = complete and k >= n > 0
     return {
         "provider_charge_usd": str(total) if found > without else None,
         "reports": found,
         "without": without,
+        "charged": charged,
+        "requests": requests,
+        "complete": complete and found > without,
     }
 
 
@@ -482,13 +490,18 @@ def charge_lines(spend, charge):
     if ours is None:
         return ["", "Keeplane recorded no provider charge for this run, so nothing is compared."]
     gap = Decimal(str(ours)) - Decimal(str(spend))
+    complete = charge.get("complete", True)
     line = (
-        "Keeplane's provider-charge total for this run: " + dollars4(ours) + " ("
+        "Keeplane's provider-charge total for this run: " + dollars4(ours)
+        + ("" if complete else "+") + " (" + str(charge.get("charged", 0)) + " of "
+        + str(charge.get("requests", 0)) + " requests charged; "
         + str(charge.get("reports", 0) - charge.get("without", 0))
         + " reports with a charge, " + str(charge.get("without", 0)) + " without)."
     )
     lines = ["", line]
-    if abs(gap) > max(Decimal("0.01"), Decimal("0.05") * Decimal(str(spend))):
+    if not complete:
+        lines.append("Some requests carried no charge, so the total is a floor and is not flagged.")
+    elif abs(gap) > max(Decimal("0.01"), Decimal("0.05") * Decimal(str(spend))):
         lines.append(
             "Flag: the key's spend change " + dollars4(spend) + " and Keeplane's total "
             + dollars4(ours) + " differ by " + dollars4(abs(gap)) + "."
