@@ -471,7 +471,8 @@ def usage_lines(before, after=None, charge=None):
     if before.get("usage") is not None and after.get("usage") is not None:
         lines += [
             "",
-            "Used by this run, by the provider's own figure: "
+            "Change in the key's usage since this run started; it includes any run in "
+            "another lane at the same time: "
             + shown(after["usage"] - before["usage"])
             + ".",
         ]

@@ -342,7 +342,12 @@ class RatesTests(unittest.TestCase):
             dict.fromkeys(("usage", "limit")),
         )
         text = measure.usage_lines({"usage": 3.25}, {"usage": 4.0})
-        self.assertIn("Used by this run, by the provider's own figure: 0.75.", text)
+        self.assertIn(
+            "Change in the key's usage since this run started; it includes any run in "
+            "another lane at the same time: 0.75.",
+            text,
+        )
+        self.assertNotIn("Used by this run", text)
         self.assertNotIn("sk-", text)
 
     def test_the_backtest_price_list_has_the_models_own_rates(self):

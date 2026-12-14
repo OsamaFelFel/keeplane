@@ -31,7 +31,9 @@ name: Benchmark
 # key files right after setup, so no secret stays on the runner during the run.
 #
 # Runs in different lanes run side by side, and the limits are per run, so a person who
-# starts several runs adds their limits up.
+# starts several runs adds their limits up. The lanes share one provider key, so the key's
+# usage change in the summary includes any run in another lane at the same time, and the
+# key's own limit is shared across lanes.
 
 on:
   workflow_dispatch:
