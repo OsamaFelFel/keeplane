@@ -13,8 +13,9 @@ Changes made to the upstream sources, so that they compile with a JDK alone:
   - GsonBuildConfig.java, which upstream generates from a template at build
     time, is written out with the version 2.15.1-SNAPSHOT.
 
-Files changed to create each task (each carries a "Changed for the Keeplane
-benchmark" comment line; paths are under com/google/gson/):
+Files changed to create each task (paths are under com/google/gson/; the
+files of the three tasks that empty classes also carry a "Changed for the
+Keeplane benchmark" comment line):
   pretty-printing      FormattingStyle, Gson, GsonBuilder, stream/JsonWriter
                        (behaviour removed)
   field-naming         FieldNamingPolicy, GsonBuilder,
