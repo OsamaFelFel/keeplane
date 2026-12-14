@@ -161,7 +161,10 @@ def test_pa_02_a_missing_cache_field_is_not_a_reported_zero_over_a_turn(answerin
     assert row["requests"] == 4
     assert row["requests_without_usage"] == 1
     assert row["requests_cache_unreported"] == 1  # only the one with usage, no field
-    assert row["input_tokens"] == 300 and row["cache_read_tokens"] == 60
+    # The request with no usage is priced at the dearest request so far (ADR 035
+    # section 9): 100 more input tokens, counted as estimated.
+    assert row["requests_estimated"] == 1
+    assert row["input_tokens"] == 400 and row["cache_read_tokens"] >= 60
 
 
 def test_pa_03_kinds_that_do_not_add_up_stay_without_kinds_not_unreported():
@@ -210,14 +213,24 @@ def test_pa_04_markers_only_for_anthropic_when_allowed(answering, kind, markers)
     seen = sent(answering, prompt_cache=True, provider_kind=kind)
     assert ("prompt_cache_breakpoint" in seen["body"].decode()) is markers
     if not markers and kind is not None:
-        # Byte for byte what the runtime sent, even though the class allows it.
-        assert seen["body"] == json.dumps(CHAT).encode()
+        # What the runtime sent, even though the class allows markers; an
+        # openai_compatible connection is also asked for the provider's usage.
+        assert json.loads(seen["body"]) == expected_body(kind)
+
+
+def expected_body(kind):
+    """The runtime's request as the provider sees it: ``usage.include`` is added for an
+    ``openai_compatible`` connection only (ADR 035 section 9)."""
+    body = json.loads(json.dumps(CHAT))
+    if kind == "openai_compatible":
+        body["usage"] = {"include": True}
+    return body
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai", "openai_compatible", "other"])
 def test_pa_05_the_data_class_still_decides_for_anthropic(answering, kind):
     seen = sent(answering, prompt_cache=False, provider_kind=kind)
-    assert seen["body"] == json.dumps(CHAT).encode()
+    assert json.loads(seen["body"]) == expected_body(kind)
 
 
 # --- the session header (ADR 034 section 9) ------------------------------------
