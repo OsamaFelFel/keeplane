@@ -45,3 +45,11 @@ Adapters, counting and layout (ADR 034 sections 2 and 3, `test_cli_provider_adap
 | PA-11 | An older (404) or unavailable server. | No markers, kind `other`. |
 | PA-12 | The server's answer with a context window (whole number, null, none, zero, negative, text, a decimal, a boolean). | A positive whole number is kept; anything else is unknown (the relay then uses 128,000). The CLI asks with its own header. |
 | PA-13 | An answer with a context window and another field the CLI does not know. | Not trusted: no markers, kind `other`, no window. |
+
+Streamed usage (`test_cli_stream_usage.py`):
+
+| Case | Setup | Expect |
+| --- | --- | --- |
+| PC-46 | A streaming chat with no `stream_options`, and with options but no `include_usage`. | `include_usage` true is added. |
+| PC-47 | Not streaming, streaming unset, `include_usage` already given, options that aren't an object, a non-chat path, a body that isn't JSON. | Byte for byte. |
+| PC-48 | Relay a streaming chat for each provider kind. | Only `openai_compatible` sends the option; the length is right. |
