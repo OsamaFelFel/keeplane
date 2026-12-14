@@ -556,6 +556,9 @@ def row_from_report(label, provider_model, report):
         "failed_tool_calls": totals.get("failed_tool_calls"),
         "tool_calls": totals.get("tool_calls"),
         "stopped": report.get("stopped"),
+        "not_run": totals.get("not_run") or 0,
+        "ran": totals.get("ran"),
+        "provider_refused": report.get("provider_refused"),
     }
 
 
@@ -573,6 +576,9 @@ def row_without_report(label, provider_model, status, note):
         "failed_tool_calls": None,
         "tool_calls": None,
         "stopped": note,
+        "not_run": 0,
+        "ran": None,
+        "provider_refused": None,
     }
 
 
@@ -604,6 +610,9 @@ def table(rows):
         )
         total = "n/a" if r["cost_usd"] is None else dollars(r["cost_usd"])
         planned = "?" if r["planned"] is None else r["planned"]
+        if r.get("not_run"):
+            # Only the tasks that ran are the denominator.
+            planned = f"{r['ran']} that ran, {r['not_run']} not run"
         lines.append(
             f"| {clean_cell(r['label'])} | {clean_cell(r['provider_model'])} "
             f"| {r['finished']}/{planned} | {per} | {total} | {r['seconds']} | {share} "
@@ -637,6 +646,13 @@ def answers(rows, pair):
         return out
     alone = by.get(executor)
     advisor_alone = by.get(advisor)
+    unfinished = sum(
+        (r or {}).get("not_run") or 0 for r in (row, alone, advisor_alone))
+    if unfinished:
+        judged = f"not judged: {unfinished} tasks were not run"
+        line(first, judged)
+        line(second, judged)
+        return out
     if alone is None or alone["status"] != "ran" or alone["finished"] is None:
         line(first, "not known (the executor alone did not run)")
     else:
@@ -669,7 +685,10 @@ def too_easy(rows, suite):
     if suite != "ready-made-java":
         return None
     models = [r for r in rows if r["status"] == "ran"]
-    if not models or any(r["planned"] is None or r["finished"] != r["planned"] for r in models):
+    if not models or any(
+        r["planned"] is None or r.get("not_run") or r["finished"] != r["planned"]
+        for r in models
+    ):
         return None
     return TOO_EASY % models[0]["planned"]
 
@@ -764,9 +783,20 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
     out = Path(options.out)
     (out / "logs").mkdir(parents=True, exist_ok=True)
     rows, spent, failed = [], Decimal(0), False
+    refused = {}  # connection -> the status its provider refused with
 
-    def one(label, provider_model, model, pair, file_name):
+    def one(label, provider_model, model, pair, file_name, connection="openrouter"):
         nonlocal spent, failed
+        if connection in refused:
+            rows.append(
+                row_without_report(
+                    label,
+                    provider_model,
+                    "skipped",
+                    f"not run: the provider refused the request (HTTP {refused[connection]})",
+                )
+            )
+            return
         limit = usable_limit(per_model, total, spent)
         if limit is None:
             rows.append(
@@ -811,6 +841,8 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
         cost = report.get("totals", {}).get("cost_usd")
         spent += Decimal(cost) if cost is not None else limit
         rows.append(row)
+        if row.get("provider_refused") is not None:
+            refused[connection] = row["provider_refused"]
 
     for model in plan["models"]:
         one(
@@ -819,6 +851,7 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
             model["id"],
             None,
             slug(model["id"]) + ".json",
+            model.get("provider", "openrouter"),
         )
     pair = plan.get("pair")
     if pair:
@@ -835,6 +868,8 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
                 pair["executor"],
                 pair["name"],
                 "pair-" + slug(pair["name"]) + ".json",
+                next((m.get("provider", "openrouter") for m in plan["models"]
+                      if m["id"] == pair["executor"]), "openrouter"),
             )
     return rows, spent, failed
 

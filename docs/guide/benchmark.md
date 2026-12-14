@@ -98,6 +98,22 @@ was sent), it stops saying so and shows the last message. It also stops at the c
 or token limit. The tasks already run
 are in the report, which says it stopped and why.
 
+### When the provider refuses a task
+
+If the last answer the provider gave a task was a refusal that is not the model's doing
+(HTTP 401, 402, 403 or 429, for example a key that ran into its spending limit), the task
+is reported as **not run**, with the status number only (never the provider's words). It
+is left out of "finished" and of the tasks that ran ("2 of 2 tasks that ran; 3 not run"),
+and the tokens and cost it did use still count. A refusal followed by an answer that worked
+is judged as usual, and so are server errors (5xx). After a refusal the run stops and the
+rest of its tasks are listed as not run. When several models are measured,
+the models on the same connection are not started either, with the same reason; models on
+another connection go on. A pair is "not judged" when it or the model it is compared with
+has tasks not run. The logs of a pair's tasks are named for the pair.
+
+Keeplane reads this from the numbers the relay keeps for each turn (answers by class and the
+status of the last one); nothing new is sent to the server.
+
 ## Task format 1
 
 A suite is a folder. Keeplane reads only suites in format 1 and refuses another

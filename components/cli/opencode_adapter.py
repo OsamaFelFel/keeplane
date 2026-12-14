@@ -543,6 +543,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         # answer still on its way has been counted.
         relay.close()
         result.usage = relay.usage()
+        result.answers = relay.answer_classes()
         result.gateway_unreachable = relay.unreachable
         for secret in (grant, token):
             result.stdout = result.stdout.replace(secret, "[redacted]")

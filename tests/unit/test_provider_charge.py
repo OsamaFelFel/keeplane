@@ -574,3 +574,26 @@ def test_pch_23_a_provider_refusing_the_key_is_passed_on_once_and_not_counted(
     assert json.loads(got[1]) == {"error": "Provider key refused"}
     assert len(Provider.seen) == 1
     assert relay.usage() == {}
+
+
+# PCH-24
+@pytest.mark.parametrize(
+    "statuses,expected",
+    [
+        ([402], ({"2xx": 0, "4xx": 1, "5xx": 0}, 402)),
+        ([403, 200], ({"2xx": 1, "4xx": 1, "5xx": 0}, 200)),
+        ([500], ({"2xx": 0, "4xx": 0, "5xx": 1}, 500)),
+        ([], ({"2xx": 0, "4xx": 0, "5xx": 0}, None)),
+    ],
+)
+def test_pch_24_the_relay_keeps_the_class_of_each_answer_and_the_last_status(
+    provider, statuses, expected
+):
+    queue = list(statuses)
+    Provider.script = lambda body: (queue.pop(0), {"error": "x"}, "application/json")
+    with usage_relay.Relay(provider, grant=GRANT) as relay:
+        for _ in statuses:
+            through(relay)
+    assert relay.answer_classes() == expected
+    # Numbers only, and never part of the counts the server receives.
+    assert "last_status" not in json.dumps(relay.usage())

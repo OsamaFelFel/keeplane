@@ -208,6 +208,10 @@ def main(argv):
         old = state.get(advisor, [0, 0])
         state[advisor] = [old[0] + ADVICE_TOKENS[0], old[1] + ADVICE_TOKENS[1]]
     state_file.write_text(json.dumps(state))
+    answers = os.environ.get("FAKE_KEEPLANE_ANSWERS")  # "ok,client,server,last"
+    if answers and os.environ.get("KEEPLANE_BENCHMARK_ANSWERS") == "1":
+        ok, client, server, last = answers.split(",")
+        print(f"Provider answers: 2xx {ok}, 4xx {client}, 5xx {server}, last {last}.")
     print("The task is done.")
     return 0
 

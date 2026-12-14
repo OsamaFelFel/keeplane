@@ -194,6 +194,8 @@ CHECK_REFUSALS = ("external authorization failed",
 
 # Spec 004 ST11 (ADR 030): the provider refused the developer's own key during
 # a task, and the server's recheck confirmed it.
+ANSWERS_ENV = "KEEPLANE_BENCHMARK_ANSWERS"
+ANSWERS_LINE = "Provider answers: 2xx {ok}, 4xx {client}, 5xx {server}, last {last}."
 KEY_REFUSED = ("The provider refused your own key for {model}, so this task stopped. "
                "Replace it with `keeplane keys set --model {model}`. "
                "Run `keeplane keys list` to see your keys.")
@@ -982,6 +984,12 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             # Recalls and cache hits and misses of the turn's tool server; sent with
             # the usage report (ADR 034 section 10).
             result.tool_stats = result_cache.read_stats(tools["results"], strict=True)
+        if os.environ.get(ANSWERS_ENV) == "1" and getattr(result, "answers", None):
+            # The benchmark asks for how the gateway's answers went: numbers only.
+            by_class, last = result.answers
+            result.stderr += ANSWERS_LINE.format(
+                ok=by_class["2xx"], client=by_class["4xx"], server=by_class["5xx"],
+                last="none" if last is None else last) + "\n"
         # ADR 032: what installed packages add after the turn, whatever its outcome.
         notes = turn_notes(base, index_path, prompt, notify)
         # ST11: a 401 or 403 on the developer's own key has the server recheck it

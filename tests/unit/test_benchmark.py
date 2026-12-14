@@ -790,3 +790,97 @@ def test_bm_59_the_generic_failure_names_a_reason_and_nothing_from_the_error(
     assert status == 1
     assert out.err.strip() == (
         "Cannot complete this Keeplane command securely (reason: %s)." % kind)
+
+
+# ------------------------------------------------ a task the provider refused (BM-60 to BM-66)
+def answers(value):
+    os.environ["FAKE_KEEPLANE_ANSWERS"] = value
+
+
+@pytest.fixture
+def answered():
+    yield answers
+    os.environ.pop("FAKE_KEEPLANE_ANSWERS", None)
+
+
+# BM-60
+@pytest.mark.parametrize("status", [401, 402, 403, 429])
+def test_bm_60_a_refusal_as_the_last_answer_makes_the_task_not_run_and_stops_the_unit(
+    fake, answered, status, capsys
+):
+    answers("0,3,0,%d" % status)
+    report, code = drive(mode="nothing")
+    first = report["tasks"][0]
+    assert first["finished"] is None and first["score"] is None and first["passed"] is None
+    assert first["not_run"] == "provider refused the request (HTTP %d)" % status
+    # What it did use is still counted.
+    assert first["input_tokens"] and first["cost_usd"] is not None
+    # Every task is listed, the rest never started, and the run stops with the reason.
+    assert len(report["tasks"]) == report["planned_tasks"]
+    assert all(r["not_run"] == first["not_run"] for r in report["tasks"])
+    assert all(r["seconds"] is None for r in report["tasks"][1:])
+    assert code == 2 and "provider refused the request (HTTP %d)" % status in report["stopped"]
+    assert report["provider_refused"] == status
+    totals = report["totals"]
+    assert (totals["finished"], totals["ran"], totals["not_run"]) == (0, 0, report["planned_tasks"])
+    assert totals["cost_usd"] is not None
+
+
+# BM-61
+def test_bm_61_a_refusal_followed_by_a_success_is_judged_as_before(fake, answered):
+    answers("1,1,0,200")
+    report, _ = drive(tasks=["fix-chunk-bug"])
+    assert report["tasks"][0]["not_run"] is None and report["tasks"][0]["finished"] is True
+    assert "provider_refused" not in report
+
+
+# BM-62
+def test_bm_62_a_server_error_or_no_answer_is_not_a_refusal(fake, answered):
+    for line in ("0,0,2,500", "0,0,0,none", "0,2,0,404", "0,1,0,400"):
+        answers(line)
+        report, _ = drive(mode="nothing", tasks=["fix-chunk-bug"])
+        assert report["tasks"][0]["not_run"] is None and report["tasks"][0]["finished"] is False
+
+
+# BM-63
+def test_bm_63_the_report_says_how_many_ran_and_never_the_providers_words(fake, answered):
+    answers("0,2,0,402")
+    report, _ = drive(mode="nothing")
+    text = benchmark_report.markdown(report)
+    assert "Finished: 0 of 0 tasks that ran; 5 not run: provider refused the request (HTTP 402)." in text
+    assert "| not run |" in text and "Stopped:" in text
+    assert "budget" not in json.dumps(report).lower()
+
+
+# BM-64
+def test_bm_64_a_task_that_ran_before_the_refusal_stays_in_the_denominators(fake, answered):
+    report, _ = drive(tasks=["fix-chunk-bug"])
+    assert report["totals"]["finished"] == 1
+    # The same run, then a refused one, both through the report's own totals.
+    refused = benchmark_run.not_run_record({"id": "x", "title": "x", "kind": "tests"}, "r (HTTP 429)")
+    report["tasks"].append(refused)
+    benchmark_report.finish(report, stopped=None)
+    text = benchmark_report.markdown(report)
+    assert "Finished: 1 of 1 tasks that ran; 1 not run: r (HTTP 429)." in text
+
+
+# BM-65
+def test_bm_65_a_pair_s_logs_carry_the_pair_s_name(fake, tmp_path):
+    logs = tmp_path / "logs"
+    drive(model=None, pair="duo", tasks=["fix-chunk-bug"], log_dir=str(logs))
+    drive(model="claude-sonnet-5-5", tasks=["fix-chunk-bug"], log_dir=str(logs))
+    assert sorted(p.name for p in logs.iterdir()) == [
+        "fix-chunk-bug--claude-sonnet-5-5.log", "fix-chunk-bug--duo.log"]
+
+
+# BM-66
+def test_bm_66_only_the_turn_s_own_numbers_are_read():
+    line = "Provider answers: 2xx 0, 4xx 3, 5xx 0, last 402."
+    assert benchmark_run.provider_refusal(line) == 402
+    assert benchmark_run.provider_refusal("Provider answers: 2xx 1, 4xx 3, 5xx 0, last 200.") is None
+    assert benchmark_run.provider_refusal("last 402 budget exhausted") is None
+    assert benchmark_run.provider_refusal("") is None
+    from components.cli import coding
+
+    assert benchmark_run.provider_refusal(coding.ANSWERS_LINE.format(
+        ok=0, client=1, server=0, last=429)) == 429

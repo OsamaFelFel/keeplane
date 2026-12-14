@@ -198,7 +198,10 @@ def charge_cell(r):
 
 def finish(report, stopped):
     """Fill in the totals from the tasks so far (a partial run is a valid report)."""
-    rows = report["tasks"]
+    every = report["tasks"]
+    not_run = [r for r in every if r.get("not_run")]
+    # A task that was never started has no figures; one the provider refused keeps its own.
+    rows = [r for r in every if not (r.get("not_run") and r["seconds"] is None)]
     finished = sum(1 for r in rows if r["finished"])
     calls = sum(r["tool_calls"] for r in rows)
     failed = sum(r["failed_tool_calls"] for r in rows)
@@ -218,7 +221,9 @@ def finish(report, stopped):
         "counted_requests": charge_summary(rows)[2],
         "by_model": by_model,
         "charge_flags": charge_flags(by_model),
-        "tasks": len(rows),
+        "tasks": len(every),
+        "not_run": len(not_run),
+        "ran": len(every) - len(not_run),
         "finished": finished,
         "cost_usd": str(total) if known else None,
         "cost_per_finished_usd": str(total / finished) if known and finished else None,
@@ -293,7 +298,9 @@ def markdown(report):
               "| Cost | Provider charge | Tool calls | Failed |",
               "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in report["tasks"]:
-        if r["kind"] == "change":
+        if r.get("not_run"):
+            score = "n/a"
+        elif r["kind"] == "change":
             score = "F1 %.2f" % (r["score"] or 0)
         elif r["passed"] is not None:
             score = "%d/%d" % (r["passed"], r["total"])
@@ -301,7 +308,8 @@ def markdown(report):
             score = "n/a"
         cost = dollars(r["cost_usd"]) if r["cost_usd"] is not None else (r["cost_note"] or "n/a")
         lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %d | %d |" % (
-            plain(r["task"]), "yes" if r["finished"] else "no", score, r["seconds"],
+            plain(r["task"]), "not run" if r.get("not_run") else "yes" if r["finished"] else "no",
+            score, "n/a" if r["seconds"] is None else r["seconds"],
             count(r["input_tokens"]), count(r["output_tokens"]), cost,
             charge_cell(r),
             r["tool_calls"], r["failed_tool_calls"]))
@@ -317,7 +325,13 @@ def markdown(report):
     share = ("none made" if totals["failed_share"] is None
              else "%d%% (%d of %d)" % (round(100 * totals["failed_share"]),
                                        totals["failed_tool_calls"], totals["tool_calls"]))
-    lines += ["", "Finished: %d of %d tasks." % (totals["finished"], report["planned_tasks"]),
+    if totals.get("not_run"):
+        finished_line = "Finished: %d of %d tasks that ran; %d not run: %s." % (
+            totals["finished"], totals["ran"], totals["not_run"],
+            plain(next(r["not_run"] for r in report["tasks"] if r.get("not_run")), 80))
+    else:
+        finished_line = "Finished: %d of %d tasks." % (totals["finished"], report["planned_tasks"])
+    lines += ["", finished_line,
               "Real cost: %s." % cost,
               *(["Real cost by role: executor %s, advisor %s." % tuple(
                   dollars(totals["cost_by_role"][r]) if totals["cost_by_role"][r] is not None
