@@ -47,7 +47,8 @@ SECTION_LINES = 6  # lines in one section of conventions.md
 LINE_LIMIT = 160  # characters in one component line of README.md
 OVERVIEW_LIMIT = 900  # characters in the overview paragraph
 COMMAND_LIMIT = 140
-MARKER = re.compile(r"^=== (overview|components) ===[ \t]*$", re.M)
+MARKER = re.compile(r"^[ \t]*=== (overview|components) ===[ \t]*$", re.M)
+FENCE = re.compile(r"^[ \t]*(```|~~~)[^\n]*$", re.M)
 
 NOT_WRITTEN = (
     "Not written yet: this build made no model call (`--dry-run`). "
@@ -341,6 +342,33 @@ def readme_prompt(components, base_readme, entries):
     return "".join(parts)
 
 
+def json_sections(text):
+    """{"overview": text, "components": lines} from the first complete JSON object, or {}."""
+    start = text.find("{")
+    while start >= 0:
+        try:
+            data, _ = json.JSONDecoder().raw_decode(text[start:])
+        except (ValueError, RecursionError):
+            start = text.find("{", start + 1)
+            continue
+        if isinstance(data, dict) and isinstance(data.get("overview"), str):
+            rows = data.get("components")
+            if isinstance(rows, dict):
+                rows = [
+                    "%s: %s" % (name, line)
+                    for name, line in rows.items()
+                    if isinstance(line, str)
+                ]
+            if isinstance(rows, list):
+                rows = "\n".join(row for row in rows if isinstance(row, str))
+            return {
+                "overview": data["overview"],
+                "components": rows if isinstance(rows, str) else "",
+            }
+        start = text.find("{", start + 1)
+    return {}
+
+
 def parse_readme(text, components):
     """(overview, {name: line}) from the model's answer; (None, {}) when it isn't usable.
 
@@ -348,9 +376,13 @@ def parse_readme(text, components):
     short; a missing or odd line is left to the fallback line. The overview is
     one paragraph.
     """
-    text = text.strip()
+    # Any model: a code fence around the answer, prose before it, or the two
+    # sections as one JSON object are all read the same way.
+    text = FENCE.sub("", text).strip()
     marks = list(MARKER.finditer(text))
     sections = {}
+    if not marks:
+        sections = json_sections(text)
     for number, mark in enumerate(marks):
         end = marks[number + 1].start() if number + 1 < len(marks) else len(text)
         sections.setdefault(mark.group(1), text[mark.end() : end].strip())

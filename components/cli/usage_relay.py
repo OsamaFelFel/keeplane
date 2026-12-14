@@ -849,6 +849,11 @@ class Relay:
                 body = with_breakpoints(path, body, trimmed_to)
             except Exception:  # noqa: BLE001
                 pass
+        if self.provider_kind == "openai_compatible" and client.command == "POST":
+            try:
+                body = with_stream_usage(path, body)
+            except Exception:  # noqa: BLE001
+                pass
         key = None
         if self.answers is not None and client.command == "POST" and body and model:
             # ADR 034 section 6: the request as it is sent to the gateway.
@@ -985,6 +990,39 @@ class Relay:
 # D108: Anthropic allows four cache breakpoints; Keeplane uses three.
 BREAKPOINTS = 3
 BREAKPOINT = {"mode": "explicit"}
+
+
+def with_stream_usage(path, body):
+    """The chat-completions request with ``stream_options.include_usage`` set.
+
+    Some OpenAI-compatible providers send token counts for a streamed answer
+    only when asked. Only a streaming chat-completions request is changed, and
+    only when ``include_usage`` is absent: a request that already names it (either
+    way), is not streaming, or isn't a JSON chat-completions request is returned
+    byte for byte.
+    """
+    if not body or path.split("?")[0].rstrip("/").split("/")[-2:] != [
+        "chat",
+        "completions",
+    ]:
+        return body
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return body
+    if not isinstance(data, dict) or data.get("stream") is not True:
+        return body
+    options = data.get("stream_options")
+    if options is None:
+        data["stream_options"] = {"include_usage": True}
+    elif isinstance(options, dict) and "include_usage" not in options:
+        options["include_usage"] = True
+    else:
+        return body
+    try:
+        return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate in the text: keep it as an escape
+        return json.dumps(data, separators=(",", ":")).encode("ascii")
 
 
 def with_breakpoints(path, body, trimmed_to=None):

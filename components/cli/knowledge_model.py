@@ -56,6 +56,16 @@ else:
     )
 
 ANSWER_LIMIT = 8 * 1024 * 1024
+# A model that thinks before it answers can spend the whole token budget on the
+# thinking and send no text. The one retry asks for twice the budget
+# (never above the developer's own limit, and at most RETRY_CEILING) and repeats
+# the format in a short reminder.
+RETRY_FACTOR = 2
+RETRY_CEILING = 8000
+FORMAT_REMINDER = (
+    "\n\nReminder: give the answer itself, in exactly the format asked for above, "
+    "and keep any thinking short."
+)
 GATEWAY_DOWN = (
     "Keeplane's gateway can't be reached right now. What was already written "
     "is kept; run the build again in a few minutes to carry on."
@@ -78,6 +88,34 @@ BAD_ANSWER = (
 )
 
 
+def answer_text(message):
+    """The text of a chat answer's message, or None when it has none.
+
+    Only ``content`` counts (text, or a list of text parts); a reasoning field
+    is never taken as the answer.
+    """
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        parts = [
+            part.get("text")
+            for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        ]
+        content = "".join(parts)
+    if not isinstance(content, str) or not content.strip():
+        return None
+    return content
+
+
+def finish_reason(data):
+    """The first choice's ``finish_reason``, or None."""
+    try:
+        reason = data["choices"][0].get("finish_reason")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return reason if isinstance(reason, str) else None
+
+
 class Gateway:
     """One signed-in way to ask the gateway's chat route; counts every answer's tokens."""
 
@@ -90,7 +128,35 @@ class Gateway:
         self.counts = {}
 
     def complete(self, system, user, max_tokens=None):
-        """The model's text for one system and one user message."""
+        """The model's text for one system and one user message.
+
+        When the answer has no text because the token budget ran out (the model
+        spent it thinking), one retry asks with a larger budget and a format
+        reminder. Both requests are counted. Any other answer without text, and
+        a retry that again has none, is refused.
+        """
+        data, text, ceiling = self.ask(system, user, max_tokens)
+        if text is None and finish_reason(data) == "length":
+            bigger = min(
+                (max_tokens or 0) * RETRY_FACTOR or RETRY_CEILING, RETRY_CEILING
+            )
+            if ceiling is not None:
+                bigger = min(bigger, ceiling)
+            sent = min((n for n in (max_tokens, ceiling) if n is not None), default=None)
+            # Never lower than the first request's limit (the 8000 cap included).
+            if sent is not None:
+                bigger = max(bigger, sent)
+            if sent is None or bigger > sent:
+                data, text, _ = self.ask(system, user + FORMAT_REMINDER, bigger)
+        if text is None:
+            raise ConnectionError(BAD_ANSWER)
+        return text
+
+    def ask(self, system, user, max_tokens):
+        """``(data, text, ceiling)``: one request; text is None when it has none.
+
+        ``ceiling`` is the developer's own max_tokens for this model, or None.
+        """
         body = {
             "model": self.model,
             "stream": False,
@@ -104,6 +170,7 @@ class Gateway:
             body.update(request_settings.for_model(self.model))
         except settings_file.SettingsError as error:
             raise ConnectionError(str(error)) from None
+        ceiling = body.get("max_tokens")
         if max_tokens is not None:
             # Explicit, so the cost of one answer is bounded; never above the developer's own.
             body["max_tokens"] = min(max_tokens, body.get("max_tokens", max_tokens))
@@ -135,13 +202,11 @@ class Gateway:
             raise ConnectionError(BAD_ANSWER)
         try:
             data = json.loads(raw)
-            text = data["choices"][0]["message"]["content"]
-            if not isinstance(text, str) or not text.strip():
-                raise ValueError
+            message = data["choices"][0]["message"]
         except (ValueError, KeyError, IndexError, TypeError, RecursionError):
             raise ConnectionError(BAD_ANSWER) from None
-        self.count(data.get("usage"))
-        return text
+        self.count(data.get("usage") if isinstance(data, dict) else None)
+        return data, answer_text(message), ceiling
 
     def refusal(self, status, text):
         if status == 401:

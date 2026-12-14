@@ -79,7 +79,20 @@ limit you give it (at most $25).
   (`requests_without_kinds` above zero), or the usage has no kinds (an older CLI
   or server), that case has no cost and the run has no verdict: list price is
   never used instead. If `keeplane usage` says some requests did not report
-  tokens, the totals may be low and there is also no verdict.
+  tokens, the totals may be low: the case's counted requests keep their real cost
+  and each request without a count is priced at the dearest request so far and
+  marked estimated. The run only records a case's total and its request count, so
+  "the dearest request" is the highest cost per request of a counted case (this
+  one included), not a single request's own cost; with no such figure the case is
+  charged like a timed-out one. The case is shown as "partly estimated", counts
+  towards the spending limit, the job carries on, and the run has no verdict. A
+  case whose cost is unknown for another reason (no list price, kinds not
+  reported) is not estimated and stops the job. A knowledge base build with such a
+  request is priced the same way (the dearest figure in the build, else of the
+  model earlier this month) and reported as estimated; with no figure its cost is
+  unknown and the run stops. For a streaming request to an OpenAI-compatible
+  connection the relay asks the provider to send the counts
+  (`stream_options.include_usage`) when the request does not say.
 
 ## The pass mark
 
