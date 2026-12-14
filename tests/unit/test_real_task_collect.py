@@ -5,6 +5,7 @@ import socket
 import stat
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests.real_tasks import collect, measure
@@ -86,6 +87,48 @@ class CollectTests(unittest.TestCase):
         collect.collect(self.src, self.dest)
         self.assertEqual(self.names(), ["a-2.json", "a.json"])
 
+    def test_a_file_and_a_folder_with_one_safe_name_both_stay(self):
+        self.write("logs/A", text="file")
+        self.write("logs/a/inner.log", text="folder")
+        collect.collect(self.src, self.dest)
+        self.assertEqual(self.names(), ["logs/a", "logs/a-2/inner.log"])
+
+    def test_pem_env_and_any_dotted_part_are_skipped(self):
+        for name in ("x.pem", "logs/y.env", "x.key.json", "logs/a.header.log", "logs/env.log", "ok.json"):
+            self.write(name)
+        collect.collect(self.src, self.dest)
+        self.assertEqual(self.names(), ["ok.json"])
+
+    def test_a_linked_folder_is_not_followed(self):
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "secret.log").write_text("x")
+        (self.src / "logs" / "linked").symlink_to(outside, target_is_directory=True)
+        self.write("ok.json")
+        collect.collect(self.src, self.dest)
+        self.assertEqual(self.names(), ["ok.json"])
+
+    def test_a_large_file_is_skipped_and_listed(self):
+        self.write("big.json", text="x" * 10)
+        self.write("small.json", text="y")
+        with mock.patch.object(collect, "MAX_FILE", 5):
+            self.assertEqual(collect.collect(self.src, self.dest), 1)
+        self.assertEqual(self.names(), ["skipped.txt", "small.json"])
+        self.assertIn("big.json", (self.dest / "skipped.txt").read_text())
+
+    def test_files_past_the_total_are_skipped_and_listed(self):
+        self.write("a.json", text="x" * 4)
+        self.write("b.json", text="x" * 4)
+        with mock.patch.object(collect, "MAX_TOTAL", 6):
+            self.assertEqual(collect.collect(self.src, self.dest), 1)
+        self.assertEqual(self.names(), ["a.json", "skipped.txt"])
+        self.assertIn("b.json", (self.dest / "skipped.txt").read_text())
+
+    def test_no_list_when_nothing_is_skipped(self):
+        self.write("a.json")
+        collect.collect(self.src, self.dest)
+        self.assertEqual(self.names(), ["a.json"])
+
     def test_the_destination_must_be_fresh(self):
         self.dest.mkdir()
         self.assertEqual(collect.main(["--src", str(self.src), "--dest", str(self.dest)]), 1)
@@ -105,6 +148,14 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn("sudo python3 tests/real_tasks/collect.py", text)
                 self.assertIn("path: ${{ runner.temp }}/" + folder, text)
                 self.assertNotIn("-results/*.json", text)
+
+    def test_the_backtest_collects_before_it_copies(self):
+        text = (ROOT / ".github/workflows/knowledge-backtest.yml").read_text()
+        collected = 'sudo python3 tests/real_tasks/collect.py --src "$RESULTS/run" --dest "$RUNNER_TEMP/backtest-collected"'
+        self.assertIn(collected, text)
+        self.assertLess(text.index(collected), text.index('cp -R "$RUNNER_TEMP/backtest-collected/." "$UPLOAD/"'))
+        self.assertNotIn('cp "$RESULTS/run/results.json"', text)
+        self.assertNotIn('cp -R "$RESULTS/run/logs"', text)
 
 
 if __name__ == "__main__":

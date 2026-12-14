@@ -20,7 +20,10 @@ import sys
 from pathlib import Path
 
 TOP_SUFFIXES = (".json", ".md")
-SECRET_SUFFIXES = (".key", ".header", ".pem", ".env")
+SECRET_PARTS = ("key", "header", "pem", "env")
+MAX_FILE = 20 * 1024 * 1024
+MAX_TOTAL = 200 * 1024 * 1024
+SKIPPED = "skipped.txt"
 
 
 def slug(name):
@@ -30,25 +33,28 @@ def slug(name):
 
 
 def is_secret(name):
-    lowered = name.lower()
-    return lowered.endswith(SECRET_SUFFIXES) or lowered in ("secret", "token")
+    """A name with a dot-separated part ``key``, ``header``, ``pem`` or ``env``."""
+    return any(part in SECRET_PARTS for part in name.lower().split("."))
 
 
 def regular_files(folder):
-    """The regular files in ``folder`` (and below), sorted; links and others skipped."""
+    """The regular files in ``folder`` (and below), sorted; links are never followed."""
     found = []
-    for path in sorted(Path(folder).rglob("*")):
-        try:
-            mode = path.lstat().st_mode
-        except OSError:
-            continue
-        if stat.S_ISREG(mode):
-            found.append(path)
+    for root, dirs, files in os.walk(folder, followlinks=False):
+        dirs.sort()
+        for name in sorted(files):
+            path = Path(root) / name
+            try:
+                mode = path.lstat().st_mode
+            except OSError:
+                continue
+            if stat.S_ISREG(mode):
+                found.append(path)
     return found
 
 
 def chosen(src):
-    """(source file, safe relative name) pairs, in a fixed order."""
+    """(source file, relative parts) pairs, in a fixed order."""
     src = Path(src)
     pairs = []
     for path in regular_files(src):
@@ -60,8 +66,31 @@ def chosen(src):
                 continue
         elif relative.parts[0] != "logs":
             continue
-        pairs.append((path, Path(*[slug(part) for part in relative.parts])))
+        pairs.append((path, relative.parts))
     return pairs
+
+
+class Names:
+    """Safe, unique names: a file and a folder never share one."""
+
+    def __init__(self):
+        self.owner = {}
+
+    def take(self, parent, part, owner, folder):
+        base = slug(part)
+        stem, dot, suffix = base.rpartition(".")
+        if folder or not dot or not stem:
+            stem, suffix = base, ""
+        else:
+            suffix = "." + suffix
+        number = 1
+        name = base
+        while True:
+            target = parent / name
+            if self.owner.setdefault(target, owner) == owner:
+                return target
+            number += 1
+            name = f"{stem}-{number}{suffix}"
 
 
 def collect(src, dest):
@@ -69,20 +98,34 @@ def collect(src, dest):
     dest = Path(dest)
     dest.mkdir(parents=True, mode=0o755)
     os.chmod(dest, 0o755)
-    used = set()
-    for path, name in chosen(src):
-        target = name
-        number = 1
-        while target in used:
-            number += 1
-            target = name.with_name(f"{name.stem}-{number}{name.suffix}")
-        used.add(target)
+    names = Names()
+    copied, total, skipped = 0, 0, []
+    for path, parts in chosen(src):
+        parent = Path()
+        for part in parts[:-1]:
+            parent = names.take(parent, part, ("dir", parent, part), True)
+        target = names.take(parent, parts[-1], ("file", str(path)), False)
+        size = path.stat().st_size
+        if size > MAX_FILE:
+            skipped.append(f"{target}: larger than {MAX_FILE // (1024 * 1024)} MB")
+            continue
+        if total + size > MAX_TOTAL:
+            skipped.append(f"{target}: the upload would pass {MAX_TOTAL // (1024 * 1024)} MB")
+            continue
         full = dest / target
         full.parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(full.parent, 0o755)
+        for folder in [full.parent, *full.parent.parents]:
+            if folder == dest.parent:
+                break
+            os.chmod(folder, 0o755)
         shutil.copyfile(path, full)
         os.chmod(full, 0o644)
-    return len(used)
+        total += size
+        copied += 1
+    if skipped:
+        (dest / SKIPPED).write_text("\n".join(skipped) + "\n")
+        os.chmod(dest / SKIPPED, 0o644)
+    return copied
 
 
 def main(argv=None):
