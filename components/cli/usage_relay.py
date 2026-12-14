@@ -1102,10 +1102,9 @@ class Relay:
             upstream.endheaders(body)
             answer = upstream.getresponse()
             if asked and answer.status == 400:
-                # ADR 035 section 9: a server that refuses a field we added is sent the
-                # request once more without it, and asked no more.
-                # Any 400 to a request that carried fields we added is tried once more
-                # without them; the server is remembered only if that succeeds.
+                # ADR 035 section 9: any 400 to a request that carried fields we added
+                # is tried once more without them; the server is remembered only if
+                # that second request works.
                 held = answer.read(MAX_REFUSAL + 1)
                 if len(held) <= MAX_REFUSAL:
                     status = self.resend(client, without_fields(body, asked), model, key)
