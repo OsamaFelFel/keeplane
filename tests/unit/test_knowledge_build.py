@@ -591,6 +591,28 @@ def test_kb_10_an_unusable_answer_writes_a_note_and_no_error(repo, tmp_path, ans
     assert build(repo, tmp_path / "kb", FakeModel()).readme == "written"
 
 
+# KB-19 Any model's answer is read the same way.
+READ_LINES = {"tools": "The tools."}
+SHAPES = {
+    "fence": "```\n=== overview ===\nA shop.\n=== components ===\ntools: The tools.\n```",
+    "prose": "Sure, here it is.\n\n=== overview ===\nA shop.\n=== components ===\ntools: The tools.\n",
+    "json": 'Here: {"overview": "A shop.", "components": {"tools": "The tools."}} done',
+    "json-fence": '```json\n{"overview": "A shop.", "components": ["tools: The tools."]}\n```',
+}
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_kb_19_the_answer_is_read_in_any_wrapping(shape):
+    overview, lines = knowledge_build.parse_readme(
+        SHAPES[shape], {"tools": object(), "docs": object()}
+    )
+    assert overview == "A shop." and lines == {"tools": "The tools."}
+
+
+def test_kb_19_json_with_no_overview_is_not_usable():
+    assert knowledge_build.parse_readme('{"components": {}}', {}) == (None, {})
+
+
 def test_kb_10_no_model_writes_anything_else(repo, tmp_path):
     folder = tmp_path / "kb"
     build(repo, folder, FakeModel(overview="MODEL-TEXT", lines={"tools": "MODEL-LINE"}))

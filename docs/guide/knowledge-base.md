@@ -65,8 +65,15 @@ models`). It sends the component list (names, folders, languages, a few entry
 points) and the start of your repo's own README, and reports the tokens like a
 coding turn. The answer is checked: one paragraph, one short line per component
 that really exists, and a line made by rule for any component the model left out.
-An answer in the wrong shape is not written; the build says so and the next build
-tries again.
+Any model's answer is read the same way: a code fence or a few words before the
+answer are ignored, a reasoning field is never taken as the answer, and the two
+sections may also come as one JSON object (the first complete one is used). A model
+that thinks before it answers can use its whole 800 tokens on the thinking and send
+no text; when an answer is empty and ended on that limit, the build asks once more
+with twice the limit (no more than the developer's own limit for the model allows)
+and a short reminder of the format. Both requests count in the reported tokens. A
+second empty answer, or one in the wrong shape, is not written; the build says so
+and the next build tries again.
 
 The overview is written again only when the list of components, a component's
 folder or its languages changed. New files, entry points and tests change
