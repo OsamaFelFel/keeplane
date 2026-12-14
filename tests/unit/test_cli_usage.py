@@ -33,6 +33,7 @@ NO_COUNTS = {
     "requests_without_usage": 0,
     "requests_without_kinds": 0,
     "requests_cache_unreported": 0,
+    "requests_estimated": 0,
 }
 USAGE = {
     "prompt_tokens": 10,
@@ -1168,16 +1169,19 @@ def test_use_13_parts_larger_than_the_whole_are_counted_apart():
         relay.record("coder", None)
     finally:
         relay.close(wait=0)
+    # The request with no usage is priced at the dearest request so far (the second,
+    # by tokens) and counted as estimated (ADR 035 section 9).
     assert relay.usage() == {
         "coder": {
-            "input_tokens": 60,
+            "input_tokens": 110,
             "cache_write_tokens": 0,
             "cache_read_tokens": 4,
-            "output_tokens": 12,
+            "output_tokens": 19,
             "requests": 3,
             "requests_without_usage": 1,
             "requests_without_kinds": 1,
             "requests_cache_unreported": 0,
+            "requests_estimated": 1,
         }
     }
     # input_tokens stays the sum of the three kinds.
@@ -1272,6 +1276,10 @@ def test_use_14_json_output(server, monkeypatch, capsys):
             # ADR 034: an older answer has no count; null is "not recorded".
             row[period]["requests_cache_unreported"] = None
             row[period]["cache_read_not_priced"] = False
+            # ADR 035 section 9: an older server has no charge and no estimate.
+            row[period].update(
+                requests_estimated=0, provider_charge_usd=None,
+                provider_charge_requests=None, provider_charge_complete=False)
     assert json.loads(out) == expected
     assert list(json.loads(out)) == [
         "time_zone",
@@ -1666,7 +1674,8 @@ def test_use_16_a_stored_answer_end_to_end(server, tmp_path):
     import threading
 
     relay.lock = threading.Condition()
-    relay.counts, relay.trims, relay.stored = {}, {}, {}
+    relay.tally = usage_relay.Tally(relay.lock)
+    relay.counts, relay.trims, relay.stored = relay.tally.counts, {}, {}
     relay.record_stored("coder", {"input_tokens": 900, "output_tokens": 40})
     relay.record_stored("coder", {"input_tokens": 100, "output_tokens": 10})
     rows = relay.usage()

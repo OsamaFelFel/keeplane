@@ -397,7 +397,48 @@ def usage_command(options):
     return 0
 
 
-def usage_lines(before, after=None):
+def charge_total(results_dir):
+    """The provider charges the benchmark reports in a folder record (ADR 035 section 9).
+
+    ``provider_charge_usd`` is the sum of the charges recorded (a floor when ``complete`` is
+    false), ``charged`` of ``requests`` the counted requests that carried one; ``without``
+    counts the reports with none (a model on another provider's key). Numbers only.
+    """
+    total, found, without, charged, requests, complete = Decimal(0), 0, 0, 0, 0, True
+    for path in sorted(Path(results_dir).glob("*.json")):
+        try:
+            report = json.loads(path.read_text())
+            totals = report["totals"]
+            if report.get("format") != 1 or "suite" not in report:
+                continue
+            floor = totals.get("provider_charge_floor_usd")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        found += 1
+        try:
+            total += Decimal(floor)
+        except (InvalidOperation, TypeError, ValueError):
+            without += 1
+            continue
+        k, n = totals.get("provider_charge_requests") or 0, totals.get("counted_requests") or 0
+        charged, requests = charged + k, requests + n
+        complete = complete and k >= n > 0
+    return {
+        "provider_charge_usd": str(total) if found > without else None,
+        "reports": found,
+        "without": without,
+        "charged": charged,
+        "requests": requests,
+        "complete": complete and found > without,
+    }
+
+
+def charge_total_command(options):
+    print(json.dumps(charge_total(options.results)))
+    return 0
+
+
+def usage_lines(before, after=None, charge=None):
     """The step summary's lines about the provider key's usage (numbers only).
 
     With no ``after`` (the key is gone from the runner before the run) only the
@@ -430,11 +471,49 @@ def usage_lines(before, after=None):
     if before.get("usage") is not None and after.get("usage") is not None:
         lines += [
             "",
-            "Used by this run, by the provider's own figure: "
+            "Change in the key's usage since this run started; it includes any run in "
+            "another lane at the same time: "
             + shown(after["usage"] - before["usage"])
             + ".",
         ]
+        lines += charge_lines(after["usage"] - before["usage"], charge)
     return "\n".join(lines) + "\n"
+
+
+def charge_lines(spend, charge):
+    """The key's own spend change beside Keeplane's provider-charge total, with the flag.
+
+    Both are the provider's figures; the flag is the rule of ADR 035 section 9 (more than
+    max($0.01, 5% of the key's change)). Keeplane's total covers the reports that carry a
+    charge, which are the models on the OpenRouter key.
+    """
+    ours = (charge or {}).get("provider_charge_usd")
+    if ours is None:
+        return ["", "Keeplane recorded no provider charge for this run, so nothing is compared."]
+    gap = Decimal(str(ours)) - Decimal(str(spend))
+    complete = charge.get("complete", True)
+    line = (
+        "Keeplane's provider-charge total for this run: " + dollars4(ours)
+        + ("" if complete else "+") + " (" + str(charge.get("charged", 0)) + " of "
+        + str(charge.get("requests", 0)) + " requests charged; "
+        + str(charge.get("reports", 0) - charge.get("without", 0))
+        + " reports with a charge, " + str(charge.get("without", 0)) + " without)."
+    )
+    lines = ["", line]
+    if not complete:
+        lines.append("Some requests carried no charge, so the total is a floor and is not flagged.")
+    elif abs(gap) > max(Decimal("0.01"), Decimal("0.05") * Decimal(str(spend))):
+        lines.append(
+            "Flag: the key's spend change " + dollars4(spend) + " and Keeplane's total "
+            + dollars4(ours) + " differ by " + dollars4(abs(gap)) + "."
+        )
+    else:
+        lines.append("The two agree within the flag rule (more than the larger of $0.01 and 5%).")
+    return lines
+
+
+def dollars4(value):
+    return "$" + format(Decimal(str(value)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP), "f")
 
 
 def usage_lines_command(options):
@@ -445,7 +524,8 @@ def usage_lines_command(options):
             return {}
 
     after = load(options.after) if options.after else None
-    print(usage_lines(load(options.before), after), end="")
+    charge = load(options.charge) if getattr(options, "charge", None) else None
+    print(usage_lines(load(options.before), after, charge), end="")
     return 0
 
 
@@ -872,7 +952,12 @@ def main(argv=None):
     lines = commands.add_parser("usage-lines")
     lines.add_argument("--before", required=True)
     lines.add_argument("--after")
+    lines.add_argument("--charge", help="a file with the output of charge-total")
     lines.set_defaults(handler=usage_lines_command)
+
+    total = commands.add_parser("charge-total")
+    total.add_argument("--results", required=True)
+    total.set_defaults(handler=charge_total_command)
 
     run = commands.add_parser("run")
     run.add_argument("--plan", required=True)

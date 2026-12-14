@@ -95,7 +95,7 @@ def native_turn(binary, instructions=False):
                 "cache_write_tokens": 0, "cache_read_tokens": 4 * served,
                 "requests": served, "requests_without_usage": 0,
                 "requests_without_kinds": 0,
-                "requests_cache_unreported": 0}}
+                "requests_cache_unreported": 0, "requests_estimated": 0}}
             if instructions:
                 assert Handler.instruction_checks >= 6 and Handler.instruction_children >= 2
                 assert not marker.exists()
@@ -309,6 +309,7 @@ def native_api_keys_only(binary):
                 "requests": served, "requests_without_usage": 0,
                 "requests_without_kinds": 0,
                 "requests_cache_unreported": 0,
+                "requests_estimated": 0,
             }}
             for secret in ("synthetic-openai", "synthetic-anthropic", "synthetic-copilot"):
                 assert secret not in result.stdout + result.stderr

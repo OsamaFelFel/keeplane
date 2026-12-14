@@ -29,6 +29,11 @@ name: Benchmark
 # The OpenRouter key's usage is read before the run through a private header file
 # (numbers only) and shown in the step summary; the header file is removed with the
 # key files right after setup, so no secret stays on the runner during the run.
+#
+# Runs in different lanes run side by side, and the limits are per run, so a person who
+# starts several runs adds their limits up. The lanes share one provider key, so the key's
+# usage change in the summary includes any run in another lane at the same time, and the
+# key's own limit is shared across lanes.
 
 on:
   workflow_dispatch:
@@ -61,6 +66,16 @@ on:
         options:
           - ready-made
           - ready-made-java
+      lane:
+        description: >-
+          Runs in different lanes can run at the same time; each still has its own limits.
+        required: false
+        default: main
+        type: choice
+        options:
+          - main
+          - b
+          - c
       max_usd_per_model:
         description: Most one model's run may cost in US dollars (above 0, at most 5)
         required: false
@@ -76,7 +91,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: benchmark
+  group: benchmark-${{ inputs.lane }}
   cancel-in-progress: false
 
 jobs:
@@ -86,6 +101,8 @@ jobs:
     outputs:
       # The key's usage numbers (usage and limit only) read before the run.
       usage_before: ${{ steps.usage_before.outputs.numbers }}
+      # Keeplane's provider-charge total over the run's reports (numbers only).
+      charge: ${{ steps.charge.outputs.numbers }}
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       # RESULTS, DEVELOPER_HOME and STATE_FILE are set from the first step below:
@@ -326,6 +343,12 @@ jobs:
       - name: Copy the results for upload
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         run: sudo python3 tests/real_tasks/collect.py --src "$RESULTS" --dest "$RUNNER_TEMP/benchmark-upload"
+      - name: Total the provider's own charge from the reports
+        id: charge
+        if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
+        run: |
+          set -eu
+          echo "numbers=$(python3 -m tests.real_tasks.measure charge-total --results "$RUNNER_TEMP/benchmark-upload" | jq -c '.')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}
         with:
@@ -394,15 +417,17 @@ jobs:
         if: steps.key.outputs.run == 'true'
         env:
           USAGE_BEFORE: ${{ needs.benchmark.outputs.usage_before }}
+          CHARGE: ${{ needs.benchmark.outputs.charge }}
         run: |
           set -eu
           printf '%s' "$USAGE_BEFORE" > "$RUNNER_TEMP/usage-before.json"
+          printf '%s' "${CHARGE:-}" > "$RUNNER_TEMP/charge.json"
           python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
             --header-file "$OPENROUTER_HEADER_FILE" --out "$RUNNER_TEMP/usage-after.json"
           rm -f "$OPENROUTER_HEADER_FILE"
           python3 -m tests.real_tasks.measure usage-lines \
             --before "$RUNNER_TEMP/usage-before.json" --after "$RUNNER_TEMP/usage-after.json" \
-            >> "$GITHUB_STEP_SUMMARY"
+            --charge "$RUNNER_TEMP/charge.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove the key file
         if: always()
         run: rm -f "$RUNNER_TEMP/openrouter.header"

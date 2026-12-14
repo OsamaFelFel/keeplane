@@ -67,10 +67,10 @@ def test_pc_48_the_relay_adds_it_for_openai_compatible_only(gateway, kind, added
 
 
 def test_pc_49_a_failing_edit_forwards_the_body_unchanged(gateway, monkeypatch):
-    def broken(path, body):
+    def broken(*args, **kwargs):
         raise ValueError
 
-    monkeypatch.setattr(usage_relay, "with_stream_usage", broken)
+    monkeypatch.setattr(usage_relay, "with_usage_request", broken)
     sent = body(stream=True)
     Gateway.seen.clear()
     with usage_relay.Relay(

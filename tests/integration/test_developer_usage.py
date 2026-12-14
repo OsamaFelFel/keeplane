@@ -360,6 +360,10 @@ def test_du_08_no_prompt_answer_or_path_is_stored(usage):
         # Counts only (task 015-08); the provider kind is one of four fixed words.
         "provider_kind",
         "trim_mode",
+        # ADR 035 section 9: counts and a dollar figure.
+        "provider_charge_usd",
+        "provider_charge_requests",
+        "requests_estimated",
         *totals.SAVINGS_COUNTS,
     }
     assert secret not in json.dumps(row, default=str)
@@ -685,3 +689,70 @@ def test_du_24_timed_out_turns_are_counted_and_shown_only_when_asked(usage):
 def test_du_24_a_wrong_timed_out_count_is_refused(usage, bad):
     assert post(usage, report(timed_out_turns=bad)).status_code == 400
     assert not UsageTotal.objects.exists()
+
+
+# ADR 035 section 9: the provider's own charge and the requests priced as estimates.
+def test_du_09_the_provider_charge_is_summed_and_shown_only_when_asked(usage):
+    assert post(usage, report(requests=2, requests_without_usage=0, provider_charge_usd="0.25", provider_charge_requests=2)).status_code == 204
+    assert post(usage, report(requests=2, requests_without_usage=0, provider_charge_usd="0.50", provider_charge_requests=2)).status_code == 204
+    plain = get(usage).json()["models"][0]["this_month"]
+    assert "provider_charge_usd" not in plain  # an older CLI never meets the field
+    asked = usage.client.get(
+        PATH + "?tz=UTC",
+        HTTP_AUTHORIZATION="Bearer " + usage.developer.token,
+        HTTP_KEEPLANE_USAGE_CHARGES="1",
+    ).json()["models"][0]["this_month"]
+    assert asked["provider_charge_usd"] == "0.75000000"
+    assert asked["provider_charge_requests"] == 4 and asked["provider_charge_complete"]
+    assert asked["requests_estimated"] == 0
+
+
+def test_du_09_a_report_without_a_charge_leaves_it_not_recorded(usage):
+    assert post(usage, report()).status_code == 204
+    asked = usage.client.get(
+        PATH + "?tz=UTC",
+        HTTP_AUTHORIZATION="Bearer " + usage.developer.token,
+        HTTP_KEEPLANE_USAGE_CHARGES="1",
+    ).json()["models"][0]["this_month"]
+    assert asked["provider_charge_usd"] is None and not asked["provider_charge_complete"]
+    # A later report that has one: the total is partial, never complete.
+    assert post(usage, report(provider_charge_usd="0.1", provider_charge_requests=1)).status_code == 204
+    asked = usage.client.get(
+        PATH + "?tz=UTC",
+        HTTP_AUTHORIZATION="Bearer " + usage.developer.token,
+        HTTP_KEEPLANE_USAGE_CHARGES="1",
+    ).json()["models"][0]["this_month"]
+    assert asked["provider_charge_usd"] == "0.10000000" and not asked["provider_charge_complete"]
+
+
+def test_du_09_a_bad_charge_is_refused(usage):
+    assert post(usage, report(provider_charge_usd="-1", provider_charge_requests=1)).status_code == 400
+    assert not UsageTotal.objects.exists()
+
+
+def asked_period(usage):
+    return usage.client.get(
+        PATH + "?tz=UTC",
+        HTTP_AUTHORIZATION="Bearer " + usage.developer.token,
+        HTTP_KEEPLANE_USAGE_CHARGES="1",
+    ).json()["models"][0]["this_month"]
+
+
+def test_du_09_complete_means_every_counted_request_even_one_with_no_usage(usage):
+    body = report(requests=3, requests_without_usage=1, provider_charge_usd="0.3",
+                  provider_charge_requests=2)
+    assert post(usage, body).status_code == 204
+    period = asked_period(usage)
+    assert period["provider_charge_requests"] == 2 and period["requests"] == 3
+    assert period["provider_charge_complete"] is False
+
+
+def test_du_09_a_stream_of_large_charges_never_fails_the_write(usage):
+    from decimal import Decimal
+
+    body = report(requests=2, requests_without_usage=0, provider_charge_usd="1000000000",
+                  provider_charge_requests=2)
+    for _ in range(105):
+        assert post(usage, body).status_code == 204
+    assert UsageTotal.objects.get().provider_charge_usd == totals.MAX_CHARGE_TOTAL
+    assert totals.MAX_CHARGE_TOTAL < Decimal(10) ** 12

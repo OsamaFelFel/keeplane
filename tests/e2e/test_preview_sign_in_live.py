@@ -521,6 +521,8 @@ def run_cases():
                         "requests_without_usage": 0,
                         "requests_without_kinds": 0,
                         "requests_cache_unreported": 1,
+                        # The relay's own count; the server's totals do not carry it.
+                        "requests_estimated": 0,
                     }
                 }
                 and warning == ""

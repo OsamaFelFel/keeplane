@@ -55,8 +55,9 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 
 try:
-    from . import substitution
+    from . import provider_charge, substitution
 except ImportError:  # run as a script, or copied next to its neighbours
+    import provider_charge
     import substitution
 
 try:
@@ -649,10 +650,13 @@ class UsageUnavailable(Exception):
 # whose step lacked the kinds (None when not reported).
 # ``unmetered`` is the count of requests whose answer carried no token counts; the
 # totals are then low by those requests, which a case prices as an estimate.
+# ``charge`` is the provider's own charge in dollars (a Decimal, None when none was
+# recorded; a floor when ``charged`` is below ``requests``) and ``charged`` the requests
+# that carried one (ADR 035 section 9).
 Usage = namedtuple(
     "Usage",
-    "input output new write read missing unmetered requests",
-    defaults=(0, 0),
+    "input output new write read missing unmetered requests charge charged",
+    defaults=(0, 0, None, 0),
 )
 KIND_FIELDS = ("cache_write_tokens", "cache_read_tokens", "requests_without_kinds")
 
@@ -721,12 +725,22 @@ def parse_usage(text):
             raise UsageUnavailable("unreadable usage row")
         # Requests without tokens are kept as a count: a case that had some is
         # priced as partly estimated, and a build that had some is refused.
-        totals[name] = month_usage(
+        # A request with no counts that the relay priced as an estimate is in the
+        # token totals already (``requests_estimated``).
+        guessed = count_of(period.get("requests_estimated")) or 0
+        found = month_usage(
             period,
             data.get("kinds_reported") is not False,
-            missing_usage,
+            max(missing_usage - guessed, 0),
             count_of(period.get("requests")) or 0,
         )
+        charge = provider_charge.amount(period.get("provider_charge_usd"))
+        if charge is not None:
+            found = found._replace(
+                charge=charge,
+                charged=count_of(period.get("provider_charge_requests")) or 0,
+            )
+        totals[name] = found
     return totals
 
 
@@ -785,6 +799,18 @@ def requests_total(text):
         return None
 
 
+def charge_change(old, now, seen_before):
+    """The provider's charge between two readings: ``charge`` (a floor: the charges of the
+    requests that carried one) and ``charged``, how many did."""
+    if now.charge is None:
+        return {}  # the provider's answers carried none: nothing to compare
+    charged = now.charged - old.charged
+    if charged < 0:
+        return {}
+    base = old.charge if old.charge is not None else Decimal(0)
+    return {"charge": now.charge - base, "charged": charged}
+
+
 def usage_delta(before, after):
     """``{model: Usage}`` used between two readings; None if unreadable.
 
@@ -821,6 +847,7 @@ def usage_delta(before, after):
             change = Usage(
                 tokens_in, tokens_out, None, None, None, None, unmetered, asked
             )
+        change = change._replace(**charge_change(old, now, model in before))
         if tokens_in or tokens_out or change.missing or unmetered:
             delta[model] = change
     return delta
@@ -1572,6 +1599,24 @@ class Runner:
             record["cost_note"] = "tokens unavailable"
             return
         record["unmetered_requests"] = sum(v.unmetered for v in delta.values())
+        # The provider's own charge (ADR 035 section 9): a floor over the requests that
+        # carried one, and the whole figure only when every counted request did.
+        known = [v for v in delta.values() if v.charge is not None]
+        record["provider_charge_floor_usd"] = (
+            str(sum((v.charge for v in known), Decimal(0))) if known else None
+        )
+        record["provider_charge_requests"] = sum(v.charged for v in known)
+        record["counted_requests"] = sum(v.requests for v in delta.values())
+        whole = bool(delta) and len(known) == len(delta) and all(
+            v.charged >= v.requests > 0 for v in known
+        )
+        record["provider_charge_usd"] = record["provider_charge_floor_usd"] if whole else None
+        record["provider_charge_by_model"] = {
+            m: str(v.charge)
+            for m, v in delta.items()
+            if v.charge is not None and v.charged >= v.requests > 0
+        }
+        record["cost_by_model"] = {}
         (
             record["input_tokens"],
             record["output_tokens"],
@@ -1592,22 +1637,33 @@ class Runner:
                 total = {k: sum(p[k] for p in parts) for k in parts[0]}
                 record["cost_parts"] = {k: str(v) for k, v in total.items()}
                 record["cost_usd"] = str(sum(total.values()))
+                record["cost_by_model"] = {
+                    m: str(sum(p.values())) for m, p in zip(delta, parts)
+                }
             else:
                 record["cost_note"] = "no list price"
 
 
+def limit_cost(record):
+    """What a case counts against the spending limit: the larger of Keeplane's cost and the
+    provider's own charge where both are known (ADR 035 section 9), or None."""
+    # A partial provider charge is a floor, so it counts too.
+    return provider_charge.larger(
+        record.get("cost_usd"),
+        record.get("provider_charge_floor_usd") or record.get("provider_charge_usd"),
+    )
+
+
 def spent(records):
-    return sum((Decimal(r["cost_usd"]) for r in records if r["cost_usd"]), Decimal(0))
+    return sum((limit_cost(r) or Decimal(0) for r in records), Decimal(0))
 
 
 def dearest(records):
     """The most one case has cost so far: its runs' costs added up."""
     per_case = {}
     for record in records:
-        if record["cost_usd"]:
-            per_case[record["pr"]] = per_case.get(record["pr"], Decimal(0)) + Decimal(
-                record["cost_usd"]
-            )
+        if limit_cost(record):
+            per_case[record["pr"]] = per_case.get(record["pr"], Decimal(0)) + limit_cost(record)
     return max(per_case.values(), default=Decimal(0))
 
 
@@ -2059,6 +2115,61 @@ def kinds_table(present, scored, rates):
     return lines
 
 
+def charge_cell(record):
+    """A case's provider charge: whole, a floor with how many requests carried it, or "—"."""
+    whole = provider_charge.amount(record.get("provider_charge_usd"))
+    if whole is not None:
+        return dollars(whole)
+    floor = provider_charge.amount(record.get("provider_charge_floor_usd"))
+    if floor is None:
+        return "—"
+    return provider_charge.partial_text(
+        dollars(floor), record.get("provider_charge_requests"), record.get("counted_requests")
+    )
+
+
+def charge_total_text(rows):
+    """The provider's charge over cases; a partial total says how many requests carried it."""
+    floors = [provider_charge.amount(r.get("provider_charge_floor_usd")) for r in rows]
+    known = [f for f in floors if f is not None]
+    if not known:
+        return "—"
+    charged = sum(r.get("provider_charge_requests") or 0 for r in rows)
+    counted = sum(r.get("counted_requests") or 0 for r in rows)
+    text = dollars(sum(known))
+    if charged >= counted > 0 and len(known) == len(rows):
+        return text
+    return provider_charge.partial_text(text, charged, counted)
+
+
+def charge_flags(present, scored):
+    """One line per condition and model whose Keeplane and provider totals differ (ADR 035
+    section 9); only for models whose every case has both figures."""
+    lines = []
+    for condition in present:
+        ours, theirs = {}, {}
+        rows = scored[condition]
+        for r in rows:
+            by_model = r.get("cost_by_model") or {}
+            charges = r.get("provider_charge_by_model") or {}
+            if set(by_model) != set(charges) or not by_model:
+                for name in set(by_model) | set(charges):
+                    ours[name] = theirs[name] = None
+                continue
+            for name in by_model:
+                if ours.get(name, 0) is None:
+                    continue
+                ours[name] = ours.get(name, Decimal(0)) + Decimal(by_model[name])
+                theirs[name] = theirs.get(name, Decimal(0)) + Decimal(charges[name])
+        for name in sorted(ours):
+            if ours[name] is None:
+                continue
+            line = provider_charge.flag(f"{name} ({condition})", ours[name], theirs[name])
+            if line:
+                lines.append(line)
+    return lines
+
+
 def build_report(documents, baseline_run=None, earlier_runs=()):
     """The Markdown report from one or more results documents."""
     document = merge_documents(documents)
@@ -2146,9 +2257,9 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         "",
         (
             "| Condition | Cases | Mean F1 | Mean recall | Mean precision "
-            "| Input tokens (all kinds) | Output tokens | Real cost |"
+            "| Input tokens (all kinds) | Output tokens | Real cost | Provider charge |"
         ),
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for condition in present:
         rows = scored[condition]
@@ -2163,10 +2274,19 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             f"| {mean(r['precision'] for r in rows):.3f} "
             f"| {tokens_text(known_in)} "
             f"| {tokens_text(known_out)} "
-            f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} |"
+            f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} "
+            f"| {charge_total_text(rows)} |"
         )
+    flags = charge_flags(present, scored)
+    if flags:
+        lines += ["", *flags]
     lines += ["", *kinds_table(present, scored, document.get("rates"))]
     lines += [
+        "",
+        (
+            "Provider charge is the provider's own figure for the requests, where its "
+            "answers carry one; Real cost is Keeplane's estimate from the price list."
+        ),
         "",
         (
             "Tokens are counted by kind from `keeplane usage --json` for each case: "
@@ -2227,10 +2347,10 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     lines += [
         (
             "| PR | Scored files | Condition | F1 | Recall | Precision | New input "
-            "| Cache write | Cache read | Output tokens | Real cost | Trimmed results "
-            "| Exit | Knowledge calls | Answer |"
+            "| Cache write | Cache read | Output tokens | Real cost | Provider charge "
+            "| Trimmed results | Exit | Knowledge calls | Answer |"
         ),
-        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
     ]
     counts = {c["pr"]: len(c["scored_files"]) for c in document.get("cases", [])}
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
@@ -2254,7 +2374,7 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             f"| {tokens_text(r.get('cache_write_tokens'))} "
             f"| {tokens_text(r.get('cache_read_tokens'))} "
             f"| {tokens_text(r['output_tokens'])} "
-            f"| {cost} | {number_cell(r.get('trimmed_results'))} "
+            f"| {cost} | {charge_cell(r)} | {number_cell(r.get('trimmed_results'))} "
             f"| {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
             f"| {answer} |"
         )
@@ -2814,7 +2934,7 @@ def check_same_comparison(results, cases, prices, folder, rule=None):
             0,
         )
         if any(
-            v is None or isinstance(v, bool) or not isinstance(v, int) for v in usage
+            v is None or isinstance(v, bool) or not isinstance(v, int) for v in usage[:6]
         ):
             raise BacktestError(f"The kept case {pr} has no tokens by kind; {RETRY}")
         parts = prices.cost_parts(models[0], usage)

@@ -8,6 +8,11 @@ import tempfile
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+if __package__:
+    from . import provider_charge
+else:
+    import provider_charge
+
 REPORT_FORMAT = 1
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -119,6 +124,78 @@ def cost_by_role(rows):
     return totals
 
 
+def charge_totals(rows):
+    """``(total, by model)``: the provider's charge over the tasks and, per model, Keeplane's
+    cost beside it (ADR 035 section 9).
+
+    ``total`` is the whole figure, None unless every counted request of every task carried a
+    charge. Each model's entry has Keeplane's estimate, the provider's charge as a floor with
+    how many of the counted requests carried one, and ``provider_usd``, the whole figure or
+    None.
+    """
+    models = {}
+    for r in rows:
+        ours = r.get("cost_by_model") or {}
+        detail = r.get("charge_detail") or {}
+        for name in set(ours) | set(detail):
+            entry = models.setdefault(name, {
+                "keeplane": Decimal(0), "floor": Decimal(0), "charged": 0, "requests": 0})
+            entry["keeplane"] = (
+                None if entry["keeplane"] is None or name not in ours
+                else entry["keeplane"] + Decimal(ours[name]))
+            row = detail.get(name) or {}
+            if row.get("floor_usd") is not None:
+                entry["floor"] += Decimal(row["floor_usd"])
+            entry["charged"] += row.get("charged", 0)
+            entry["requests"] += row.get("requests", 0)
+    by_model = {}
+    for name, e in models.items():
+        whole = e["requests"] > 0 and e["charged"] >= e["requests"]
+        by_model[name] = {
+            "keeplane_usd": None if e["keeplane"] is None else str(e["keeplane"]),
+            "provider_floor_usd": str(e["floor"]) if e["charged"] else None,
+            "provider_usd": str(e["floor"]) if whole else None,
+            "charged_requests": e["charged"],
+            "requests": e["requests"],
+        }
+    found = [provider_charge.amount(r.get("provider_charge_usd")) for r in rows]
+    total = (sum(found, Decimal(0))
+             if rows and all(c is not None for c in found) else None)
+    return total, by_model
+
+
+def charge_flags(by_model):
+    """The flag lines for the models whose two totals differ too much (whole figures only)."""
+    lines = []
+    for name in sorted(by_model):
+        line = provider_charge.flag(name, by_model[name]["keeplane_usd"],
+                                    by_model[name]["provider_usd"])
+        if line:
+            lines.append(line)
+    return lines
+
+
+def charge_summary(rows):
+    """``(floor, charged, counted)`` over the tasks: the charges recorded and the requests."""
+    floors = [provider_charge.amount(r.get("provider_charge_floor_usd")) for r in rows]
+    known = [f for f in floors if f is not None]
+    return (sum(known, Decimal(0)) if known else None,
+            sum(r.get("provider_charge_requests") or 0 for r in rows),
+            sum(r.get("counted_requests") or 0 for r in rows))
+
+
+def charge_cell(r):
+    """A task's provider charge: whole, a floor saying how many requests carried it, or n/a."""
+    whole = provider_charge.amount(r.get("provider_charge_usd"))
+    if whole is not None:
+        return dollars(whole)
+    floor = provider_charge.amount(r.get("provider_charge_floor_usd"))
+    if floor is None:
+        return "n/a"
+    return provider_charge.partial_text(
+        dollars(floor), r.get("provider_charge_requests"), r.get("counted_requests"))
+
+
 def finish(report, stopped):
     """Fill in the totals from the tasks so far (a partial run is a valid report)."""
     rows = report["tasks"]
@@ -132,7 +209,15 @@ def finish(report, stopped):
               for name in ("input_tokens", "cache_write_tokens", "cache_read_tokens",
                            "output_tokens")}
     report["stopped"] = stopped
+    charge, by_model = charge_totals(rows)
     report["totals"] = {
+        "provider_charge_usd": None if charge is None else str(charge),
+        "provider_charge_floor_usd": None if charge_summary(rows)[0] is None
+        else str(charge_summary(rows)[0]),
+        "provider_charge_requests": charge_summary(rows)[1],
+        "counted_requests": charge_summary(rows)[2],
+        "by_model": by_model,
+        "charge_flags": charge_flags(by_model),
         "tasks": len(rows),
         "finished": finished,
         "cost_usd": str(total) if known else None,
@@ -167,6 +252,28 @@ def count(value):
     return "n/a" if value is None else format(value, ",")
 
 
+def charge_lines(totals):
+    """The provider-charge lines of the markdown: the total, then each model's two figures."""
+    floor = provider_charge.amount(totals.get("provider_charge_floor_usd"))
+    if floor is None:
+        return []
+    charged, counted = totals.get("provider_charge_requests", 0), totals.get("counted_requests", 0)
+    whole = provider_charge.amount(totals.get("provider_charge_usd"))
+    note = "the provider's own figure; Keeplane's cost is an estimate"
+    if whole is not None:
+        lines = ["Provider charge: %s (%s)." % (dollars(whole), note)]
+    else:
+        lines = ["Provider charge: %s (%s)." % (
+            provider_charge.partial_text(dollars(floor), charged, counted), note)]
+    for name, e in sorted((totals.get("by_model") or {}).items()):
+        theirs = e.get("provider_usd") or e.get("provider_floor_usd")
+        shown = "n/a" if theirs is None else dollars(theirs) + ("" if e.get("provider_usd") else "+")
+        ours = "n/a" if e.get("keeplane_usd") is None else dollars(e["keeplane_usd"])
+        lines.append("- %s: Keeplane's estimate %s, provider's charge %s (%d of %d requests charged)."
+                     % (plain(name), ours, shown, e.get("charged_requests", 0), e.get("requests", 0)))
+    return lines
+
+
 def markdown(report):
     totals, suite = report["totals"], report["suite"]
     lines = ["# Benchmark: %s on %s" % (plain(suite["id"]), plain(report["model"])), ""]
@@ -183,8 +290,8 @@ def markdown(report):
                  % (plain(suite["id"]), plain(suite["version"]), suite["hash"][:12]))
     lines.append("- Keeplane version: %s" % plain(report["keeplane_version"]))
     lines += ["", "| Task | Finished | Score | Seconds | Input tokens | Output tokens "
-              "| Cost | Tool calls | Failed |", "| --- | --- | ---: | ---: | ---: | ---: "
-              "| ---: | ---: | ---: |"]
+              "| Cost | Provider charge | Tool calls | Failed |",
+              "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in report["tasks"]:
         if r["kind"] == "change":
             score = "F1 %.2f" % (r["score"] or 0)
@@ -193,9 +300,10 @@ def markdown(report):
         else:
             score = "n/a"
         cost = dollars(r["cost_usd"]) if r["cost_usd"] is not None else (r["cost_note"] or "n/a")
-        lines.append("| %s | %s | %s | %s | %s | %s | %s | %d | %d |" % (
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %d | %d |" % (
             plain(r["task"]), "yes" if r["finished"] else "no", score, r["seconds"],
             count(r["input_tokens"]), count(r["output_tokens"]), cost,
+            charge_cell(r),
             r["tool_calls"], r["failed_tool_calls"]))
     if totals.get("tasks") is None:
         return "\n".join(lines) + "\n"
@@ -215,6 +323,8 @@ def markdown(report):
                   dollars(totals["cost_by_role"][r]) if totals["cost_by_role"][r] is not None
                   else "not known" for r in ("executor", "advisor"))]
                 if totals.get("cost_by_role") else []),
+              *charge_lines(totals),
+              *totals.get("charge_flags", []),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
     if report["stopped"]:

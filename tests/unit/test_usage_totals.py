@@ -41,6 +41,10 @@ def test_du_u1_a_valid_report_keeps_its_counts():
         "provider_kind": None,
         "trim_mode": None,
         **dict.fromkeys(totals.SAVINGS_COUNTS),
+        # ADR 035 section 9: an older CLI sends no charge and no estimate.
+        "provider_charge_usd": None,
+        "provider_charge_requests": None,
+        "requests_estimated": 0,
     }
     # Task 013-22: a report may mark a turn that timed out.
     assert totals.capped(report(timed_out_turns=1))["timed_out_turns"] == 1
@@ -262,3 +266,37 @@ def test_a_report_with_no_requests_needs_stored_answers():
             totals.capped(report(requests=0, stored_answer_hits=hits))
     with pytest.raises(totals.UsageError):
         totals.capped(report(requests=0))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"provider_charge_usd": "x", "provider_charge_requests": 1},
+        {"provider_charge_usd": -1, "provider_charge_requests": 1},
+        {"provider_charge_usd": True, "provider_charge_requests": 1},
+        {"provider_charge_usd": "1.5"},  # a charge needs the count of requests
+        {"provider_charge_usd": "1.5", "provider_charge_requests": 0},
+        {"requests_estimated": -1},
+        {"requests_estimated": 1.5},
+    ],
+)
+def test_du_u9_a_bad_provider_charge_or_estimate_is_refused(changes):
+    with pytest.raises(totals.UsageError):
+        totals.capped(report(**changes))
+
+
+def test_du_u9_a_provider_charge_is_kept_exactly_and_capped():
+    from decimal import Decimal
+
+    kept = totals.capped(report(provider_charge_usd="0.1234567891", provider_charge_requests=5))
+    # More requests than had usage are lowered; the dollars keep eight places.
+    assert kept["provider_charge_requests"] == 2
+    assert kept["provider_charge_usd"] == Decimal("0.12345679")
+    huge = totals.capped(report(provider_charge_usd="9" * 20, provider_charge_requests=1))
+    assert huge["provider_charge_usd"] == totals.MAX_CHARGE
+    # A request priced as an estimate counts in the token cap and never above the
+    # requests that had no usage.
+    kept = totals.capped(
+        report(requests=2, requests_without_usage=2, input_tokens=5, requests_estimated=9)
+    )
+    assert kept["requests_estimated"] == 2 and kept["input_tokens"] == 5

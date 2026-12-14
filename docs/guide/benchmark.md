@@ -52,6 +52,19 @@ tokens but its cost can't be read (usage unreadable, a model with no price among
 the models used, or the month rolled over), the run stops with "the cost could not
 be read", exit 2, because the limit can't be kept.
 
+**The provider's own charge.** Where the provider's answers carry a per-request charge
+(OpenRouter's `usage.cost`), the report shows it beside Keeplane's figure: a
+**Provider charge** column for each task, a total, and a line per model with both totals and
+how many of its counted requests carried a charge ("3 of 5 requests charged"; a figure with
+a **+** is a floor, because a request with no usage, a cut stream or a server error has no
+charge). The provider's
+figure is the provider's own; Keeplane's real cost is an estimate from the price list. A model
+whose two totals differ by more than the larger of $0.01 and 5% of the provider's total is
+named on a line with both figures. The limit counts the larger of the two figures for a
+task, a floor included. A request with no token counts is priced at the dearest request so far in the same task
+and counted as estimated (the run itself counts, in `keeplane usage`, the requests that
+did not report tokens).
+
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures
 under a **token limit** instead: twice the suite's expected tokens for all its
@@ -239,7 +252,11 @@ The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the ready-made
 benchmark on several models, one after another, against the real-provider preview,
 and then on an advisor and executor pair. It starts only when someone runs it by
 hand, never on a pull request, a push or a schedule, and it does nothing when the
-repository has no provider key secret. It spends real money.
+repository has no provider key secret. It spends real money. Runs in different lanes
+(`lane`: `main`, `b` or `c`) can run at the same time; a second run in the same lane waits
+for the first. The limits are per run, so several runs add their limits up. The lanes share one provider key and its own limit,
+so the key's usage change in the step summary includes any run in another lane at the
+same time.
 
 | Input | Meaning |
 | --- | --- |
@@ -293,6 +310,11 @@ name for it. A model on the connection is priced from its rates read that day, s
 the provider's list must give a cache read rate or no case is started; a missing cache write rate is priced at the input rate (exact for a provider that caches implicitly). Its limit is
 `max_total_usd`, at most 25 as before, and its report shows the number of trimmed
 results for each condition.
+
+In the measurement workflow, the summary also shows the change in the key's own spend over
+the run beside Keeplane's provider-charge total for the same run, with the same flag.
+Keeplane's total covers the reports that carry a charge, which are the models on the
+OpenRouter key.
 
 ## More suites and result handlers
 

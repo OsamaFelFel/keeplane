@@ -31,11 +31,12 @@ from decimal import Decimal
 from pathlib import Path
 
 if __package__:
-    from . import benchmark_extensions, benchmark_report, benchmark_suite
+    from . import benchmark_extensions, benchmark_report, benchmark_suite, provider_charge
 else:
     import benchmark_extensions
     import benchmark_report
     import benchmark_suite
+    import provider_charge
 
 CLI = Path(__file__).resolve().with_name("keeplane.py")
 DEFAULT_LIMIT = Decimal("2")
@@ -251,6 +252,10 @@ def parse_usage(text):
                 "output": int(month["output_tokens"]),
                 "cost": Decimal(cost) if cost is not None else None,
                 "status": row.get("cost_status"),
+                # The provider's own charge (ADR 035 section 9), None when none was recorded.
+                "charge": provider_charge.amount(month.get("provider_charge_usd")),
+                "charged": int(month.get("provider_charge_requests") or 0),
+                "requests": int(month.get("requests") or 0),
             }
         return found
     except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
@@ -266,6 +271,12 @@ def usage_delta(before, after):
         old = before.get(model) or {"input": 0, "cache_write": 0, "cache_read": 0,
                                     "output": 0, "cost": Decimal(0)}
         change = {k: now[k] - old[k] for k in ("input", "cache_write", "cache_read", "output")}
+        charged = now["charged"] - old.get("charged", 0)
+        requests = now["requests"] - old.get("requests", 0)
+        # The provider's charge is a floor: the charges of the requests that carried one.
+        charge = None
+        if now["charge"] is not None and charged >= 0:
+            charge = now["charge"] - (old.get("charge") or Decimal(0))
         if min(change.values()) < 0:  # The month rolled over mid-run.
             return None
         if any(change.values()):
@@ -274,7 +285,8 @@ def usage_delta(before, after):
                 cost = now["cost"] - old["cost"]
             elif now["cost"] is not None and old.get("cost") is None and model not in before:
                 cost = now["cost"]
-            change.update(cost=cost, status=now["status"])
+            change.update(cost=cost, status=now["status"], charge=charge,
+                          charged=max(charged, 0), requests=requests)
             delta[model] = change
     return delta
 
@@ -777,6 +789,9 @@ def run_task(options, suite, task, cli, drop, python):
               "seconds": None, "exit_status": None, "input_tokens": None,
               "cache_write_tokens": None, "cache_read_tokens": None,
               "output_tokens": None, "cost_usd": None, "cost_note": None,
+              "provider_charge_usd": None,
+              "provider_charge_floor_usd": None, "provider_charge_requests": 0,
+              "counted_requests": 0,
               "tool_calls": 0, "failed_tool_calls": 0}
     limit = options.timeout or task["time_limit_s"]
     with scratch_folder("keeplane-benchmark-") as scratch:
@@ -815,8 +830,27 @@ def run_task(options, suite, task, cli, drop, python):
                 record["cost_note"] = "no tokens recorded"
             elif all(v["status"] == "estimate" and v["cost"] is not None for v in delta.values()):
                 record["cost_usd"] = str(sum(costs))
+                record["cost_by_model"] = {m: str(v["cost"]) for m, v in delta.items()}
             else:
                 record["cost_note"] = "no list price"
+        if delta:
+            known = [v for v in delta.values() if v.get("charge") is not None]
+            record["provider_charge_floor_usd"] = (
+                str(sum((v["charge"] for v in known), Decimal(0))) if known else None)
+            record["provider_charge_requests"] = sum(v["charged"] for v in known)
+            record["counted_requests"] = sum(v["requests"] for v in delta.values())
+            # The whole figure only when every counted request, those with no usage
+            # included, carried a charge.
+            whole = len(known) == len(delta) and all(
+                v["charged"] >= v["requests"] > 0 for v in known)
+            record["provider_charge_usd"] = record["provider_charge_floor_usd"] if whole else None
+            record["charge_detail"] = {
+                m: {"floor_usd": None if v.get("charge") is None else str(v["charge"]),
+                    "charged": v["charged"], "requests": v["requests"]}
+                for m, v in delta.items()}
+            record["provider_charge_by_model"] = {
+                m: str(v["charge"]) for m, v in delta.items()
+                if v.get("charge") is not None and v["charged"] >= v["requests"] > 0}
         if options.pair is not None:
             record["roles"] = benchmark_report.roles_of(delta, options.roles)
         record["tool_calls"], record["failed_tool_calls"] = benchmark_report.tool_counts(out)
@@ -919,8 +953,11 @@ def run(options):
         delta = record.pop("_delta")
         message = record.pop("_message")
         report["tasks"].append(record)
-        if record["cost_usd"] is not None:
-            spent += Decimal(record["cost_usd"])
+        # A partial provider charge is a floor, and counts as well.
+        counted = provider_charge.larger(
+            record["cost_usd"], record.get("provider_charge_floor_usd"))
+        if counted is not None:
+            spent += counted
         tokens += sum(v["input"] + v["output"] for v in (delta or {}).values())
         say("   %s, %s s, exit %s" % ("finished" if record["finished"] else "not finished",
                                       record["seconds"], record["exit_status"]))

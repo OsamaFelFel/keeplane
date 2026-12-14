@@ -559,17 +559,28 @@ class Turn:
                          {"role": "user", "content": user}],
             "stream": False,
         }).encode("utf-8")
+        added = ()
+        if getattr(relay, "provider_kind", None) == "openai_compatible":
+            payload, added = usage_relay.with_usage_request(payload, (relay.netloc, self.advisor))
         try:
             status, data = relay.post_gateway(
                 "/chat/completions", payload, {"X-Keeplane-Project-ID": self.project_id},
                 ADVISOR_TIMEOUT)
+            if added and status == 400:
+                # ADR 035 section 9: once more without the fields we added; the server is
+                # remembered only if that succeeds.
+                status, data = relay.post_gateway(
+                    "/chat/completions", usage_relay.without_fields(payload, added),
+                    {"X-Keeplane-Project-ID": self.project_id}, ADVISOR_TIMEOUT)
+                if 200 <= status < 300:
+                    usage_relay.remember((relay.netloc, self.advisor), added)
         except OSError:
             raise AdvisorFailed() from None
         if not 200 <= status < 300 or len(data) > usage_relay.MAX_ANSWER:
             raise AdvisorFailed(status)
         reader = usage_relay.Reader(False)
         reader.feed(data)
-        relay.record(self.advisor, reader.finish(), reader.reported)
+        relay.record(self.advisor, reader.finish(), reader.reported, reader.charge)
         text = answer_text(data)
         if not text:
             raise AdvisorFailed(status)

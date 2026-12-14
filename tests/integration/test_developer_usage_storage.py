@@ -191,6 +191,9 @@ def test_du_s5_no_prompt_or_path_is_stored(app):
         "stored_answer_hits",
         "saved_input_tokens",
         "saved_output_tokens",
+        "provider_charge_usd",
+        "provider_charge_requests",
+        "requests_estimated",
     }
 
 

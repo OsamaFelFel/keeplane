@@ -44,6 +44,16 @@ class UsageTotal(models.Model):
     stored_answer_hits = models.BigIntegerField(null=True, blank=True)
     saved_input_tokens = models.BigIntegerField(null=True, blank=True)
     saved_output_tokens = models.BigIntegerField(null=True, blank=True)
+    # ADR 035 section 9: the provider's own charge for the requests that carried one,
+    # and how many did. Null for hours recorded before this existed, or when no answer
+    # had a charge: "not recorded", never 0.
+    provider_charge_usd = models.DecimalField(
+        max_digits=20, decimal_places=8, null=True, blank=True
+    )
+    provider_charge_requests = models.BigIntegerField(null=True, blank=True)
+    # Requests with no usage that were priced at the turn's dearest request (they are
+    # also in ``requests_without_usage``).
+    requests_estimated = models.BigIntegerField(default=0, db_default=0)
     # Turns that timed out; their requests are counted above like any others
     # (task 013-22).
     timed_out_turns = models.BigIntegerField(default=0, db_default=0)
