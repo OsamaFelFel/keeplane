@@ -558,3 +558,19 @@ def test_pch_22_the_advisor_and_the_build_follow_the_same_rule(monkeypatch):
         client.complete("s", "u", 100)
     assert ["usage" in body for body in sent] == [True, False]
     assert not usage_relay._refused
+
+
+# PCH-23
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("kind", ["openai_compatible", "anthropic"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_pch_23_a_provider_refusing_the_key_is_passed_on_once_and_not_counted(
+    provider, status, kind, stream
+):
+    Provider.script = lambda body: (status, {"error": "Provider key refused"}, "application/json")
+    with usage_relay.Relay(provider, grant=GRANT, provider_kind=kind) as relay:
+        got = through(relay, stream=stream)
+    assert got[0] == status
+    assert json.loads(got[1]) == {"error": "Provider key refused"}
+    assert len(Provider.seen) == 1
+    assert relay.usage() == {}
