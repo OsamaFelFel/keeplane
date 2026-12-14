@@ -326,7 +326,10 @@ def own_usage(
         found = {name: row[which + name] for name in (*COUNTS, TIMED_OUT, UNREPORTED)}
         found[ESTIMATED] = row[which + ESTIMATED]
         total, seen = row[which + CHARGE], row[which + CHARGE_REQUESTS]
-        found[CHARGE] = None if total is None else format(total, "f")
+        found[CHARGE] = (
+            None if total is None
+            else format(Decimal(total).quantize(Decimal("0.00000001")), "f")
+        )
         found[CHARGE_REQUESTS] = seen
         # Complete when every request that had usage carried a charge: only then is
         # the total comparable with Keeplane's own figure.
