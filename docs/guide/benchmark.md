@@ -52,6 +52,16 @@ tokens but its cost can't be read (usage unreadable, a model with no price among
 the models used, or the month rolled over), the run stops with "the cost could not
 be read", exit 2, because the limit can't be kept.
 
+**The provider's own charge.** Where the provider's answers carry a per-request charge
+(OpenRouter's `usage.cost`), the report shows it beside Keeplane's figure: a
+**Provider charge** column for each task, a total, and, per model, both totals. The provider's
+figure is the provider's own; Keeplane's real cost is an estimate from the price list. A model
+whose two totals differ by more than the larger of $0.01 and 5% of the provider's total is
+named on a line with both figures. The limit counts the larger of the two figures for a
+task. A request with no token counts is priced at the dearest request so far in the same task
+and counted as estimated (the run itself counts, in `keeplane usage`, the requests that
+did not report tokens).
+
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures
 under a **token limit** instead: twice the suite's expected tokens for all its
@@ -293,6 +303,11 @@ name for it. A model on the connection is priced from its rates read that day, s
 the provider's list must give a cache read rate or no case is started; a missing cache write rate is priced at the input rate (exact for a provider that caches implicitly). Its limit is
 `max_total_usd`, at most 25 as before, and its report shows the number of trimmed
 results for each condition.
+
+In the measurement workflow, the summary also shows the change in the key's own spend over
+the run beside Keeplane's provider-charge total for the same run, with the same flag.
+Keeplane's total covers the reports that carry a charge, which are the models on the
+OpenRouter key.
 
 ## More suites and result handlers
 

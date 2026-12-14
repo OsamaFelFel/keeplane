@@ -1235,3 +1235,33 @@ class BacktestWorkflowTests(unittest.TestCase):
         )  # only the shipped fallback
         self.assertIn('--price-list "$PRICE_LIST_FILE"', BACKTEST)
         self.assertIn("--price-list /root/price-list.json", BACKTEST)
+
+
+# ADR 035 section 9: the key's own spend change beside Keeplane's provider-charge total.
+def test_bm_m_the_charge_total_sums_reports_and_counts_those_without(tmp_path):
+    from tests.real_tasks import measure
+
+    def write(name, charge):
+        (tmp_path / name).write_text(json.dumps(
+            {"format": 1, "suite": {"id": "s"}, "totals": {"provider_charge_usd": charge}}))
+
+    write("ergo.json", "0.40")
+    write("glm.json", "0.10")
+    write("claude.json", None)
+    (tmp_path / "plan.json").write_text("{}")
+    found = measure.charge_total(tmp_path)
+    assert found == {"provider_charge_usd": "0.50", "reports": 3, "without": 1}
+    assert measure.charge_total(tmp_path / "none")["provider_charge_usd"] is None
+
+
+def test_bm_m_the_key_spend_is_shown_beside_the_total_with_the_flag():
+    from tests.real_tasks import measure
+
+    charge = {"provider_charge_usd": "0.50", "reports": 3, "without": 1}
+    agree = "\n".join(measure.charge_lines(0.52, charge))
+    assert "$0.5000" in agree and "Flag" not in agree
+    differ = "\n".join(measure.charge_lines(2.02, charge))
+    assert "Flag: the key's spend change $2.0200 and Keeplane's total $0.5000" in differ
+    assert "nothing is compared" in "\n".join(measure.charge_lines(1, None))
+    text = measure.usage_lines({"usage": 1.0, "limit": 100}, {"usage": 3.02, "limit": 100}, charge)
+    assert "Flag:" in text

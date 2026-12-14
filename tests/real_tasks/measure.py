@@ -397,7 +397,40 @@ def usage_command(options):
     return 0
 
 
-def usage_lines(before, after=None):
+def charge_total(results_dir):
+    """``{"provider_charge_usd", "reports", "without"}`` over the benchmark reports in a folder.
+
+    The sum is of the provider charges the reports record (ADR 035 section 9);
+    ``without`` counts the reports that have none (a model on another provider's key).
+    Numbers only.
+    """
+    total, found, without = Decimal(0), 0, 0
+    for path in sorted(Path(results_dir).glob("*.json")):
+        try:
+            report = json.loads(path.read_text())
+            charge = report["totals"]["provider_charge_usd"]
+            if report.get("format") != 1 or "suite" not in report:
+                continue
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        found += 1
+        try:
+            total += Decimal(charge)
+        except (InvalidOperation, TypeError, ValueError):
+            without += 1
+    return {
+        "provider_charge_usd": str(total) if found > without else None,
+        "reports": found,
+        "without": without,
+    }
+
+
+def charge_total_command(options):
+    print(json.dumps(charge_total(options.results)))
+    return 0
+
+
+def usage_lines(before, after=None, charge=None):
     """The step summary's lines about the provider key's usage (numbers only).
 
     With no ``after`` (the key is gone from the runner before the run) only the
@@ -434,7 +467,39 @@ def usage_lines(before, after=None):
             + shown(after["usage"] - before["usage"])
             + ".",
         ]
+        lines += charge_lines(after["usage"] - before["usage"], charge)
     return "\n".join(lines) + "\n"
+
+
+def charge_lines(spend, charge):
+    """The key's own spend change beside Keeplane's provider-charge total, with the flag.
+
+    Both are the provider's figures; the flag is the rule of ADR 035 section 9 (more than
+    max($0.01, 5% of the key's change)). Keeplane's total covers the reports that carry a
+    charge, which are the models on the OpenRouter key.
+    """
+    ours = (charge or {}).get("provider_charge_usd")
+    if ours is None:
+        return ["", "Keeplane recorded no provider charge for this run, so nothing is compared."]
+    gap = Decimal(str(ours)) - Decimal(str(spend))
+    line = (
+        "Keeplane's provider-charge total for this run: " + dollars4(ours) + " ("
+        + str(charge.get("reports", 0) - charge.get("without", 0))
+        + " reports with a charge, " + str(charge.get("without", 0)) + " without)."
+    )
+    lines = ["", line]
+    if abs(gap) > max(Decimal("0.01"), Decimal("0.05") * Decimal(str(spend))):
+        lines.append(
+            "Flag: the key's spend change " + dollars4(spend) + " and Keeplane's total "
+            + dollars4(ours) + " differ by " + dollars4(abs(gap)) + "."
+        )
+    else:
+        lines.append("The two agree within the flag rule (more than the larger of $0.01 and 5%).")
+    return lines
+
+
+def dollars4(value):
+    return "$" + format(Decimal(str(value)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP), "f")
 
 
 def usage_lines_command(options):
@@ -445,7 +510,8 @@ def usage_lines_command(options):
             return {}
 
     after = load(options.after) if options.after else None
-    print(usage_lines(load(options.before), after), end="")
+    charge = load(options.charge) if getattr(options, "charge", None) else None
+    print(usage_lines(load(options.before), after, charge), end="")
     return 0
 
 
@@ -872,7 +938,12 @@ def main(argv=None):
     lines = commands.add_parser("usage-lines")
     lines.add_argument("--before", required=True)
     lines.add_argument("--after")
+    lines.add_argument("--charge", help="a file with the output of charge-total")
     lines.set_defaults(handler=usage_lines_command)
+
+    total = commands.add_parser("charge-total")
+    total.add_argument("--results", required=True)
+    total.set_defaults(handler=charge_total_command)
 
     run = commands.add_parser("run")
     run.add_argument("--plan", required=True)

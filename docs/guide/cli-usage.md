@@ -163,6 +163,35 @@ whose tokens earlier that hour may belong to the old one), a line says so:
 cloud: some of its tokens couldn't be priced, so its cost may be low.
 ```
 
+## The provider's own charge
+
+Some providers put their own charge for each request in the answer. OpenRouter's
+OpenAI-style answers carry it as `usage.cost`, in US dollars (in a streamed answer, in the
+last chunk that has usage). When the answers carry it, Keeplane keeps it beside its own
+figure and shows a **Provider charge** column. It is the provider's own figure; Keeplane's
+cost is an estimate.
+
+- A dollar amount with a **+** is partial: some requests in the period carried no charge.
+  **—** means none did.
+- Below the table a line names a model whose this-month totals differ by more than the
+  larger of $0.01 and 5% of the provider's total, with both figures and the difference.
+  It appears only when every counted request carried a charge.
+- For an `openai_compatible` connection `keeplane code` asks the provider for the figures:
+  `usage: {"include": true}` on every chat request and `stream_options.include_usage` on a
+  streamed one. A server that ignores them is fine. A server that answers 400 naming one is
+  sent the request once more without it, and is not asked again until the process ends.
+- `keeplane usage --json` has `provider_charge_usd` (a dollar text, or null when none was
+  recorded), `provider_charge_requests`, `provider_charge_complete` and `requests_estimated`
+  in each period.
+
+Every request the relay or `keeplane knowledge build` sends counts, including an answer
+Keeplane then refused for its shape and a build request that timed out. A request with no
+usage is still counted as one of the requests that did not report tokens. Its tokens are
+those of the dearest request so far in the same turn or build for that model, and the line
+"N requests with no usage were priced at the dearest request so far (estimated)" says so;
+with no earlier request it adds no tokens. A request the provider refused (an HTTP error
+status) is not counted, as the provider did not run it.
+
 ## Today and this month
 
 "Today" and "this month" follow your computer's time zone (from `TZ`, or the

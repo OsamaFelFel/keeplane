@@ -94,6 +94,16 @@ limit you give it (at most $25).
   connection the relay asks the provider to send the counts
   (`stream_options.include_usage`) when the request does not say.
 
+## The provider's own charge
+
+Where the provider's answers carry a per-request charge (OpenRouter's `usage.cost`), the report
+shows it in a **Provider charge** column for each case and in the totals ("+" when some
+case has none), beside Keeplane's real cost. The provider's figure is the provider's own;
+Keeplane's real cost is an estimate from the price list. A model whose two totals differ by
+more than the larger of $0.01 and 5% of the provider's total is named on a line with both
+figures. The spending limit counts, for each case, the larger of the two figures. Every
+request counts, including a knowledge base build answer that was refused for its shape.
+
 ## The pass mark
 
 Fixed before any result. The knowledge base **passes** when its total real cost
