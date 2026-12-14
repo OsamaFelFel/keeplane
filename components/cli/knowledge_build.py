@@ -47,12 +47,22 @@ SECTION_LINES = 6  # lines in one section of conventions.md
 LINE_LIMIT = 160  # characters in one component line of README.md
 OVERVIEW_LIMIT = 900  # characters in the overview paragraph
 COMMAND_LIMIT = 140
-MARKER = re.compile(r"^[ \t]*=== (overview|components) ===[ \t]*$", re.M)
+# A section label alone or with its text after a colon: the exact markers, or the
+# same word as a heading (`## Overview`), in bold, or before a colon.
+LABEL = re.compile(
+    r"^[ \t]*(?P<pre>===[ \t]*|#{1,6}[ \t]*)?(?P<bold>\*\*)?(?P<name>overview|components)"
+    r"(?P<bold2>\*\*)?[ \t]*(?P<post>===|:)?(?P<bold3>\*\*)?[ \t]*(?P<rest>.*)$",
+    re.I,
+)
 FENCE = re.compile(r"^[ \t]*(```|~~~)[^\n]*$", re.M)
 
 NOT_WRITTEN = (
     "Not written yet: this build made no model call (`--dry-run`). "
     "Run `keeplane knowledge build` to write it."
+)
+PARSE_REMINDER = (
+    "\n\nReminder: give the answer in exactly the shape asked for above, with each "
+    "marker alone on its line, and nothing else."
 )
 NOT_USABLE = (
     "Not written: the model's answer was not in the expected shape. "
@@ -132,6 +142,7 @@ class Result:
     components: dict
     manifest: dict = field(default_factory=dict)
     skipped_paths: int = 0
+    reason: str = ""  # fixed code and shape facts of an unusable answer, never its text
     readme: str = "kept"  # written, kept, placeholder or not refreshed
     model: str = None
     dry_run: bool = False
@@ -165,6 +176,7 @@ class Result:
                 "not usable": "Overview not written: the model's answer was not in the "
                 "expected shape. Run the build again.",
             }[self.readme]
+            + (" (%s)" % self.reason if self.readme == "not usable" and self.reason else "")
         )
         if self.skipped_paths:
             out.append("%d paths with odd names were left out." % self.skipped_paths)
@@ -342,6 +354,29 @@ def readme_prompt(components, base_readme, entries):
     return "".join(parts)
 
 
+def section_labels(text):
+    """[(name, text on the label's line, label start, next line start)] per label."""
+    found, position = [], 0
+    for line in text.splitlines(keepends=True):
+        match = LABEL.match(line.rstrip("\r\n"))
+        begin, position = position, position + len(line)
+        if not match:
+            continue
+        pre, post = match.group("pre"), match.group("post")
+        decorated = bool(
+            pre or post or match.group("bold") or match.group("bold2")
+        )
+        rest = match.group("rest").strip()
+        if post == "===" or (pre and pre.startswith("===")):
+            # The exact marker stands alone on its line.
+            if not (pre and pre.startswith("===") and post == "===" and not rest):
+                continue
+        elif not decorated or (rest and post != ":"):
+            continue
+        found.append((match.group("name").lower(), rest, begin, position))
+    return found
+
+
 def json_sections(text):
     """{"overview": text, "components": lines} from the first complete JSON object, or {}."""
     start = text.find("{")
@@ -360,7 +395,7 @@ def json_sections(text):
                     if isinstance(line, str)
                 ]
             if isinstance(rows, list):
-                rows = "\n".join(row for row in rows if isinstance(row, str))
+                rows = "\n".join(component_row(row) for row in rows)
             return {
                 "overview": data["overview"],
                 "components": rows if isinstance(rows, str) else "",
@@ -369,23 +404,43 @@ def json_sections(text):
     return {}
 
 
+def component_row(row):
+    """``name: line`` from a list entry: text already so, or an object with a name and a line."""
+    if isinstance(row, str):
+        return row
+    if isinstance(row, dict) and isinstance(row.get("name"), str):
+        for key in ("line", "description", "summary"):
+            if isinstance(row.get(key), str):
+                return "%s: %s" % (row["name"], row[key])
+    return ""
+
+
+def readme_sections(text):
+    """{"overview": text, "components": text} read from an answer in any of its shapes."""
+    text = FENCE.sub("", text).strip()
+    labels = section_labels(text)
+    sections = {}
+    for number, (name, rest, _, start) in enumerate(labels):
+        end = labels[number + 1][2] if number + 1 < len(labels) else len(text)
+        sections.setdefault(name, (rest + "\n" + text[start:end]).strip())
+    return sections or json_sections(text)
+
+
+def unusable_reason(text):
+    """``(code, characters)`` for an answer parse_readme could not use; a fixed code only."""
+    sections = readme_sections(text)
+    return ("empty_overview" if sections else "no_sections"), len(text)
+
+
 def parse_readme(text, components):
     """(overview, {name: line}) from the model's answer; (None, {}) when it isn't usable.
 
     Only names of the components found by rule are taken, each once, one line,
     short; a missing or odd line is left to the fallback line. The overview is
-    one paragraph.
+    one paragraph. The sections may come as the exact markers, as headings, bold
+    or label lines, as one JSON object, inside a code fence or after some prose.
     """
-    # Any model: a code fence around the answer, prose before it, or the two
-    # sections as one JSON object are all read the same way.
-    text = FENCE.sub("", text).strip()
-    marks = list(MARKER.finditer(text))
-    sections = {}
-    if not marks:
-        sections = json_sections(text)
-    for number, mark in enumerate(marks):
-        end = marks[number + 1].start() if number + 1 < len(marks) else len(text)
-        sections.setdefault(mark.group(1), text[mark.end() : end].strip())
+    sections = readme_sections(text)
     overview = " ".join(sections.get("overview", "").split())
     if not overview:
         return None, {}
@@ -965,6 +1020,20 @@ def build_in(
             raise
         overview, lines = parse_readme(answer, components)
         if overview is None:
+            # One more ask, with the format restated, before giving up (counted).
+            try:
+                answer = complete(
+                    SYSTEM,
+                    readme_prompt(components, base, entries) + PARSE_REMINDER,
+                    README_TOKENS,
+                )
+            except BaseException:
+                files.write("index.json", index_json(commit, manifest, before))
+                raise
+            overview, lines = parse_readme(answer, components)
+        if overview is None:
+            code, chars = unusable_reason(answer)
+            result.reason = "reason: %s, text_chars=%d" % (code, chars)
             # A README that was written and reviewed stays; the note is for a missing or placeholder one.
             if not written:
                 files.write("README.md", readme_markdown(components, NOT_USABLE, {}))

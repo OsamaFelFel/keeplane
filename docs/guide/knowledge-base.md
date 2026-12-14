@@ -65,16 +65,30 @@ models`). It sends the component list (names, folders, languages, a few entry
 points) and the start of your repo's own README, and reports the tokens like a
 coding turn. The answer is checked: one paragraph, one short line per component
 that really exists, and a line made by rule for any component the model left out.
-Any model's answer is read the same way: a code fence or a few words before the
+Any model's answer is read the same way: a code fence or some words before the
 answer are ignored, a reasoning field is never taken as the answer, and the two
-sections may also come as one JSON object (the first complete one is used). A model
-that thinks before it answers can use its whole 800 tokens on the thinking and send
-no text; when an answer is empty and ended on that limit, the build asks once more
-with twice the limit (at most 8000 tokens, at most the developer's own limit for the
-model, and never lower than the first request's limit) and a short reminder of the
-format. Both requests count in the reported tokens. A
-second empty answer, or one in the wrong shape, is not written; the build says so
-and the next build tries again.
+sections may come as the exact markers, as headings (`## Overview`), in bold or as
+`Overview:` lines, or as one JSON object (the first complete one is used; the
+components may be an object or a list of names with a line). The limits stay.
+
+A model that thinks before it answers can use its whole 800 tokens on the thinking
+and send no text. A request is asked at most once more, whatever the cause, and both
+requests count in the reported tokens:
+
+- No text because the token limit ran out: four times the limit (at most 32000
+  tokens, at most the developer's own limit for the model, never lower than the first
+  limit) and a short reminder of the format.
+- No text for any other reason: the same limit and the reminder.
+- A 200 answer that carries an error: asked again after two seconds; an error again
+  says the model is unavailable, and what was written is kept.
+- An answer that is there but cannot be read as the two sections: asked once more
+  with the format restated.
+
+An answer still not usable is not written; the build says so, with a fixed reason and
+shape facts only, never any of the answer's text: for example `(reason: no_text_limit,
+finish=length, reasoning=yes)`, `no_text`, `no_message`, or, for an answer that was
+read, `no_sections` or `empty_overview` with `text_chars=<n>`. The next build tries
+again.
 
 The overview is written again only when the list of components, a component's
 folder or its languages changed. New files, entry points and tests change

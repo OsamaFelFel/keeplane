@@ -597,6 +597,13 @@ SHAPES = {
     "fence": "```\n=== overview ===\nA shop.\n=== components ===\ntools: The tools.\n```",
     "prose": "Sure, here it is.\n\n=== overview ===\nA shop.\n=== components ===\ntools: The tools.\n",
     "json": 'Here: {"overview": "A shop.", "components": {"tools": "The tools."}} done',
+    "json-list": 'x {"overview": "A shop.", "components": [{"name": "tools", "line": "The tools."}]}',
+    "json-description": '{"overview": "A shop.", "components": [{"name": "tools", "description": "The tools."}]}',
+    "heading": "## Overview\nA shop.\n\n## Components\n- tools: The tools.\n",
+    "bold": "**Overview**\nA shop.\n**Components**\ntools: The tools.\n",
+    "colon": "Overview:\nA shop.\nComponents:\ntools: The tools.\n",
+    "colon-inline": "Overview: A shop.\nComponents:\n- `tools`: The tools.\n",
+    "fenced-heading": "```markdown\n### Overview\nA shop.\n### Components\ntools: The tools.\n```",
     "json-fence": '```json\n{"overview": "A shop.", "components": ["tools: The tools."]}\n```',
 }
 
@@ -607,6 +614,38 @@ def test_kb_19_the_answer_is_read_in_any_wrapping(shape):
         SHAPES[shape], {"tools": object(), "docs": object()}
     )
     assert overview == "A shop." and lines == {"tools": "The tools."}
+
+
+@pytest.mark.parametrize(
+    "answer,code",
+    [("Here are thoughts CANARY-1.", "no_sections"), ("=== overview ===\n  \n", "empty_overview")],
+)
+def test_kb_21_an_unusable_answer_says_why_and_never_quotes_it(repo, tmp_path, answer, code):
+    calls = []
+
+    def complete(system, user, tokens=None):
+        calls.append(user)
+        return answer
+
+    result = build(repo, tmp_path / "kb", complete)
+    # One more ask, with the format restated, then the note.
+    assert len(calls) == 2 and calls[1].endswith(knowledge_build.PARSE_REMINDER)
+    assert result.readme == "not usable"
+    summary = "\n".join(result.lines())
+    assert "(reason: " + code in summary and "text_chars=" in summary
+    assert "CANARY" not in summary + (tmp_path / "kb/README.md").read_text()
+
+
+def test_kb_21_a_second_ask_that_parses_is_written(repo, tmp_path):
+    model = FakeModel()
+    first = {"n": 0}
+
+    def complete(system, user, tokens=None):
+        first["n"] += 1
+        return "no sections here" if first["n"] == 1 else model(system, user, tokens)
+
+    assert build(repo, tmp_path / "kb", complete).readme == "written"
+    assert first["n"] == 2
 
 
 def test_kb_19_json_with_no_overview_is_not_usable():
