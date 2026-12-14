@@ -1276,6 +1276,10 @@ def test_use_14_json_output(server, monkeypatch, capsys):
             # ADR 034: an older answer has no count; null is "not recorded".
             row[period]["requests_cache_unreported"] = None
             row[period]["cache_read_not_priced"] = False
+            # ADR 035 section 9: an older server has no charge and no estimate.
+            row[period].update(
+                requests_estimated=0, provider_charge_usd=None,
+                provider_charge_requests=None, provider_charge_complete=False)
     assert json.loads(out) == expected
     assert list(json.loads(out)) == [
         "time_zone",
