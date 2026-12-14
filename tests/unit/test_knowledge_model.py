@@ -176,3 +176,24 @@ def test_kb_20_the_error_then_no_text_is_a_shape_error(ask):
     bad = {"error": {"message": CANARY}}
     _, seen, error = ask([bad, reply("", finish="stop")])
     assert "reason: no_text" in refused(error) and len(seen) == 2
+
+
+def test_kb_20_complete_once_never_asks_a_second_time(ask, monkeypatch):
+    client, seen, _ = ask([reply("ok")])
+    for answers, reason in (
+        ([reply("", finish="length"), reply("ok")], "no_text_limit"),
+        ([{"error": {"message": CANARY}}, reply("ok")], None),
+    ):
+        server, seen = serve(answers)
+        once = knowledge_model.Gateway(
+            "http://127.0.0.1:%d/v1" % server.server_port, "p", "t", "m"
+        )
+        once.sleep = lambda seconds: None
+        try:
+            with pytest.raises(ConnectionError) as error:
+                once.complete_once("s", "u", 800)
+            assert len(seen) == 1 and CANARY not in str(error.value)
+            assert reason is None or reason in str(error.value)
+        finally:
+            server.shutdown()
+            server.server_close()

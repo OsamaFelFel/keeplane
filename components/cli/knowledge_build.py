@@ -373,7 +373,12 @@ def section_labels(text):
                 continue
         elif not decorated or (rest and post != ":"):
             continue
-        found.append((match.group("name").lower(), rest, begin, position))
+        exact = bool(pre and pre.startswith("===") and post == "===")
+        found.append((match.group("name").lower(), rest, begin, position, exact))
+    # With the exact markers present only they divide the answer: a component named
+    # `overview` or `components` must not cut its own line off.
+    if any(label[4] for label in found):
+        found = [label for label in found if label[4]]
     return found
 
 
@@ -420,7 +425,7 @@ def readme_sections(text):
     text = FENCE.sub("", text).strip()
     labels = section_labels(text)
     sections = {}
-    for number, (name, rest, _, start) in enumerate(labels):
+    for number, (name, rest, _, start, _exact) in enumerate(labels):
         end = labels[number + 1][2] if number + 1 < len(labels) else len(text)
         sections.setdefault(name, (rest + "\n" + text[start:end]).strip())
     return sections or json_sections(text)
@@ -935,10 +940,12 @@ def build_in(
     ref="HEAD",
     index_dir=None,
     make_index=None,
+    complete_once=None,
 ):
     """Write or update the reviewed knowledge and the index; return a Result.
 
     ``complete(system, user, max_tokens)`` is the model call (see knowledge_model.Gateway);
+    ``complete_once`` is the same without its own retry (default: ``complete``);
     it is not used, and may be None, for a dry run. ``make_index(repo, commit, folder)``
     builds the index and returns its manifest (default: knowledge_index.build_index).
     """
@@ -1021,8 +1028,10 @@ def build_in(
         overview, lines = parse_readme(answer, components)
         if overview is None:
             # One more ask, with the format restated, before giving up (counted).
+            # The first ask may already have been repeated inside `complete`, so this
+            # one is not: at most three requests for the overview.
             try:
-                answer = complete(
+                answer = (complete_once or complete)(
                     SYSTEM,
                     readme_prompt(components, base, entries) + PARSE_REMINDER,
                     README_TOKENS,

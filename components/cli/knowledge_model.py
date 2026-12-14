@@ -206,7 +206,11 @@ class Gateway:
         """The build's counts per model, with the provider's own charge where known."""
         return self.tally.rows()
 
-    def complete(self, system, user, max_tokens=None):
+    def complete_once(self, system, user, max_tokens=None):
+        """``complete`` without its own retry: exactly one request."""
+        return self.complete(system, user, max_tokens, retry=False)
+
+    def complete(self, system, user, max_tokens=None, retry=True):
         """The model's text for one system and one user message.
 
         At most one more request is made, whatever the cause, and every request is
@@ -216,10 +220,18 @@ class Gateway:
         was, after a short pause; an error again is the model being unavailable. No
         text for any other reason: asked again with the reminder and the same
         limit. An answer still without text is refused, with the cause as a code.
+        With ``retry`` false there is no second request, and the first answer's
+        cause is the one refused with.
         """
         first = self.ask(system, user, max_tokens)
         if first.text is not None:
             return first.text
+        if not retry:
+            if first.error:
+                raise ConnectionError(MODEL_DOWN.format(model=self.model))
+            raise ConnectionError(
+                BAD_ANSWER + shape_facts(first.reason(), first.finish, first.reasoning)
+            )
         if first.error:
             self.sleep(self.pause)
             second = self.ask(system, user, max_tokens)

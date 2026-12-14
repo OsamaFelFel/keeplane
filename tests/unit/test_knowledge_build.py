@@ -648,6 +648,37 @@ def test_kb_21_a_second_ask_that_parses_is_written(repo, tmp_path):
     assert first["n"] == 2
 
 
+def test_kb_19_a_component_named_like_a_section_does_not_cut_the_answer():
+    answer = (
+        "=== overview ===\nA shop.\n=== components ===\n"
+        "overview: The overview component.\ncomponents: The components.\n"
+        "tools: The tools.\n"
+    )
+    names = {"overview": 1, "components": 1, "tools": 1}
+    overview, lines = knowledge_build.parse_readme(answer, names)
+    assert overview == "A shop."
+    assert lines == {
+        "overview": "The overview component.",
+        "components": "The components.",
+        "tools": "The tools.",
+    }
+
+
+def test_kb_21_the_parse_ask_is_not_repeated_inside_the_model_call(repo, tmp_path):
+    calls = []
+
+    def complete(system, user, tokens=None):
+        calls.append("complete")
+        return "no sections"
+
+    def once(system, user, tokens=None):
+        calls.append("once")
+        return "no sections"
+
+    build(repo, tmp_path / "kb", complete, complete_once=once)
+    assert calls == ["complete", "once"]
+
+
 def test_kb_19_json_with_no_overview_is_not_usable():
     assert knowledge_build.parse_readme('{"components": {}}', {}) == (None, {})
 

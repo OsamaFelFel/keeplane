@@ -339,6 +339,9 @@ def test_pch_14_a_refused_build_answer_still_counts_its_usage(monkeypatch):
     answers = [
         {"choices": [{"message": {"content": ""}, "finish_reason": "stop"}],
          "usage": {"prompt_tokens": 1000, "completion_tokens": 400, "cost": 0.02}},
+        # An empty answer that did not stop on the limit is asked once more.
+        {"choices": [{"message": {"content": ""}, "finish_reason": "stop"}],
+         "usage": {"prompt_tokens": 1100, "completion_tokens": 300, "cost": 0.01}},
     ]
 
     class Answer:
@@ -364,9 +367,9 @@ def test_pch_14_a_refused_build_answer_still_counts_its_usage(monkeypatch):
     with pytest.raises(knowledge_model.ConnectionError):
         client.complete("s", "u", 100)
     row = client.rows()["m"]
-    assert row["requests"] == 1 and row["input_tokens"] == 1000
-    assert row["output_tokens"] == 400
-    assert Decimal(row["provider_charge_usd"]) == Decimal("0.02")
+    assert row["requests"] == 2 and row["input_tokens"] == 2100
+    assert row["output_tokens"] == 700
+    assert Decimal(row["provider_charge_usd"]) == Decimal("0.03")
 
 
 # PCH-15
