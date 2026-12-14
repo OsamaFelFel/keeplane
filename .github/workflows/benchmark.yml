@@ -54,7 +54,7 @@ on:
       suite:
         description: >-
           The benchmark suite: ready-made (five quick Python tasks) or ready-made-java
-          (five harder multi-file Java tasks on Gson; needs a JDK, set up here).
+          (eight harder multi-file Java tasks on Gson, five medium and three hard; needs a JDK, set up here).
         required: false
         default: ready-made
         type: choice

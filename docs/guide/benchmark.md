@@ -194,7 +194,7 @@ them fail.
 
 ### The harder Java tier: `ready-made-java`
 
-`keeplane benchmark run --suite ready-made-java --junit-jar FILE` runs five
+`keeplane benchmark run --suite ready-made-java --junit-jar FILE` runs eight
 multi-file tasks on the `gson` module of [Gson](https://github.com/google/gson),
 which is licensed under the Apache License 2.0 and has no runtime dependencies. The
 suite is pinned to upstream commit `b222bd63834fe33649c621ecf25b8b1d1f9b0640` and keeps
@@ -202,7 +202,9 @@ Gson's `LICENSE`; its `NOTICE` names the commit and the changes needed to compil
 with a JDK alone (the error-prone annotations removed, the generated build-config
 class written out). Each task is a copy of the library where a feature is removed or
 broken in at least two files, with a prompt that reads like an issue; the hidden tests
-are Gson's own, ported to JUnit 5 and trimmed to what the task judges.
+are Gson's own, ported to JUnit 5 and trimmed to what the task judges. Five tasks are
+medium; three are hard: in each of those the bodies of whole classes are removed,
+leaving signatures and Javadoc, and the model writes them again.
 
 | Task | What is wrong |
 | --- | --- |
@@ -211,10 +213,14 @@ are Gson's own, ported to JUnit 5 and trimmed to what the task judges.
 | `number-policy` | The number strategies are ignored or wrong. |
 | `exclusion` | Excluding fields by version, `@Expose` flags and strategies is wrong. |
 | `json-tree` | JSON tree equality, hashing and deep copies are wrong. |
+| `stream-reader-writer` | Hard: the streaming `JsonReader` and `JsonWriter` are emptied. |
+| `generic-types` | Hard: `GsonTypes`, `TypeToken` and `ConstructorConstructor` are emptied. |
+| `tree-map-and-numbers` | Hard: the ordered map, lazily parsed numbers, number limits and ISO 8601 date parsing are emptied. |
 
-The tasks are meant to be hard enough that models fail some. `expected_tokens` of the
-suite (250,000 input and 15,000 output tokens per task) is a stated estimate, not a
-measurement. If every model finishes all five tasks, the measurement report says the
+The tasks are meant to be hard enough that models fail some, and the three hard ones
+are expected to defeat some models. `expected_tokens` of the suite (1,500,000 input and
+60,000 output tokens per task) is a stated estimate, not a measurement. If every model
+finishes all eight tasks, the measurement report says the
 tier was too easy for these models; it is not retuned inside that measurement.
 
 ### How the hidden tests stay hidden

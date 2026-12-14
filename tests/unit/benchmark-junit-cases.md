@@ -7,7 +7,7 @@ backend checks has both. No model, key or network is used.
 
 | ID | Plain-English check | Expected result |
 | --- | --- | --- |
-| BJ-01 | Load `ready-made-java`. | Format 1, five junit tasks with `java_release`, `packages`, a `src/main/java` scored folder, hidden tests and an estimate of expected tokens; it is listed beside `ready-made`. |
+| BJ-01 | Load `ready-made-java`. | Format 1, eight junit tasks with `java_release`, `packages`, a `src/main/java` scored folder, hidden tests and an estimate of expected tokens; it is listed beside `ready-made`. |
 | BJ-02 | Look for the licence and notice. | Gson's licence is kept; the notice names the upstream URL and commit. |
 | BJ-03 | Search the suite's Java sources. | No error-prone, Guava, Truth or JUnit 4 reference: the code compiles with the JDK and the jar alone. |
 | BJ-04 | Look for reference solutions in the suite. | None ship with it. |
