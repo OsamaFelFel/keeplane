@@ -733,7 +733,9 @@ class Gateway:
                 self.wfile.write(raw)
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = Thread(target=self.http.serve_forever, daemon=True)
+        self.thread = Thread(
+            target=self.http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         self.thread.start()
         self.url = "http://127.0.0.1:%d/v1" % self.http.server_port
 
