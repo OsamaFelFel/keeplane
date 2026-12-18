@@ -826,9 +826,26 @@ def snapshot_row(usage):
     return [str(v) if isinstance(v, Decimal) else v for v in usage]
 
 
+SNAPSHOT_BAD = "The build usage snapshot holds a value that is not a count."
+
+
 def read_snapshot_row(row):
-    """A ``Usage`` from a snapshot row; the charge comes back as a Decimal (or None)."""
+    """A ``Usage`` from a snapshot row; the charge comes back as a Decimal (or None).
+
+    Every count must be a whole number of at least 0; only the kinds (new input,
+    cache write and read, requests without kinds) and the charge may be null.
+    Anything else is a ``BacktestError``, never a crash later on.
+    """
+    if not isinstance(row, list) or not 6 <= len(row) <= len(Usage._fields):
+        raise BacktestError(SNAPSHOT_BAD)
     found = Usage(*row)
+    nullable = ("new", "write", "read", "missing", "charge")
+    for name, value in zip(Usage._fields, found):
+        if name == "charge":
+            if value is not None and provider_charge.amount(value) is None:
+                raise BacktestError(SNAPSHOT_BAD)
+        elif count_of(value) is None and not (value is None and name in nullable):
+            raise BacktestError(SNAPSHOT_BAD)
     return found._replace(charge=provider_charge.amount(found.charge))
 
 
@@ -841,6 +858,8 @@ def charge_change(old, now, seen_before):
     if charged < 0:
         return {}
     base = old.charge if old.charge is not None else Decimal(0)
+    if now.charge < base:
+        return {}  # a total that went down is no reading (a new month)
     return {"charge": now.charge - base, "charged": charged}
 
 

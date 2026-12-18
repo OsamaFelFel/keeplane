@@ -260,6 +260,11 @@ CASES = {
         "BaselineTests.test_a_kept_case_with_no_readable_answer_is_reused_as_stored",
         "BaselineTests.test_a_kept_run_with_a_timed_out_case_is_still_refused",
     ],
+    "KBT-47": [
+        "SnapshotReadingTests.test_a_row_with_a_value_that_is_not_a_count_is_refused",
+        "SnapshotReadingTests.test_the_kinds_and_an_older_snapshot_are_still_read",
+        "SnapshotReadingTests.test_a_charge_that_went_down_leaves_no_provider_figure",
+    ],
     "KBT-46": [
         "BuildTotalsTests.test_a_snapshot_with_the_providers_charge_is_written_and_read_back",
         "BuildTotalsTests.test_the_reserve_counts_the_larger_figure",
@@ -3182,6 +3187,49 @@ class BuildTotalsTests(unittest.TestCase):
                 kb.check_build_cost(options)
             options.reserve = Decimal(6)
             self.assertIn("$5.0000", kb.check_build_cost(options))
+
+
+class SnapshotReadingTests(unittest.TestCase):
+    """KBT-47: a snapshot file is read strictly, and a charge that went down is no reading."""
+
+    def test_a_row_with_a_value_that_is_not_a_count_is_refused(self):
+        hostile = [
+            [300, "10", 100, 0, 0, 0],  # a token count as text
+            [300, None, 100, 0, 0, 0],  # a token count that is null
+            [300, 10, 100, 0, 0, 0, 0, 1, "0.1", "x"],  # charged as text
+            [300, 10, 100, 0, 0, 0, None, 1],  # unmetered null
+            [300, 10, 100, 0, 0, 0, 0, 1, "-1", 0],  # a negative charge
+            [300, 10, 100, 0, 0, 0, 0, 1, "abc", 0],  # a charge that is no number
+            [300, 10, -5, 0, 0, 0],  # a negative kind
+            [300, 10, True, 0, 0, 0],  # a boolean
+            "300",
+            [300, 10],
+        ]
+        for row in hostile:
+            with self.subTest(row=row), self.assertRaises(kb.BacktestError):
+                kb.read_snapshot_row(row)
+        with TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / "b.json", Path(tmp) / "a.json"
+            before.write_text(json.dumps({"m": [1, 1, 1, 0, 0, 0]}))
+            after.write_text(json.dumps({"m": [300, "10", 100, 0, 0, 0]}))
+            with self.assertRaises(kb.BacktestError):
+                kb.build_usage(before, after, None)
+
+    def test_the_kinds_and_an_older_snapshot_are_still_read(self):
+        found = kb.read_snapshot_row([300, 10, None, None, None, None])
+        self.assertEqual((found.new, found.charge, found.charged), (None, None, 0))
+        found = kb.read_snapshot_row([300, 10, 100, 0, 0, 0, 0, 2, "0.25", 1])
+        self.assertEqual((found.charge, found.charged), (Decimal("0.25"), 1))
+
+    def test_a_charge_that_went_down_leaves_no_provider_figure(self):
+        old = kb.Usage(100, 10, 100, 0, 0, 0, 0, 1, Decimal("0.0900"), 1)
+        now = kb.Usage(200, 20, 200, 0, 0, 0, 0, 2, Decimal("0.0810"), 2)
+        self.assertEqual(kb.charge_change(old, now, True), {})
+        delta = kb.usage_delta({"m": old}, {"m": now})
+        self.assertIsNone(delta["m"].charge)
+        fields = kb.charge_fields(delta)
+        self.assertIsNone(fields["provider_charge_floor_usd"])
+        self.assertIsNone(fields["provider_charge_usd"])
 
 
 class SwitchTests(unittest.TestCase):
