@@ -12,6 +12,8 @@ request. Usage is counted from each answer and reported like a coding turn
 """
 
 import json
+import re
+import time
 from contextlib import contextmanager
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -59,11 +61,14 @@ else:
 
 ANSWER_LIMIT = 8 * 1024 * 1024
 # A model that thinks before it answers can spend the whole token budget on the
-# thinking and send no text. The one retry asks for twice the budget
-# (never above the developer's own limit, and at most RETRY_CEILING) and repeats
-# the format in a short reminder.
-RETRY_FACTOR = 2
-RETRY_CEILING = 8000
+# thinking and send no text. The one retry asks for four times the budget (at
+# most RETRY_CEILING, never above the developer's own limit, never below the first
+# limit) and repeats the format in a short reminder.
+RETRY_FACTOR = 4
+RETRY_CEILING = 32000
+# A 200 answer that carries an error is the model being unavailable for that
+# request: it is asked once more after this many seconds.
+ERROR_PAUSE = 2.0
 FORMAT_REMINDER = (
     "\n\nReminder: give the answer itself, in exactly the format asked for above, "
     "and keep any thinking short."
@@ -90,6 +95,19 @@ BAD_ANSWER = (
 )
 
 
+def retry_limit(first, ceiling):
+    """The token limit for the retry of an answer that ran out of tokens.
+
+    Four times the first limit, at most RETRY_CEILING, never above the developer's
+    own limit for the model, never below the first limit.
+    """
+    sent = min((n for n in (first, ceiling) if n is not None), default=None)
+    bigger = min(sent * RETRY_FACTOR, RETRY_CEILING) if sent else RETRY_CEILING
+    if ceiling is not None:
+        bigger = min(bigger, ceiling)
+    return max(bigger, sent) if sent else bigger
+
+
 def answer_text(message):
     """The text of a chat answer's message, or None when it has none.
 
@@ -109,13 +127,63 @@ def answer_text(message):
     return content
 
 
-def finish_reason(data):
-    """The first choice's ``finish_reason``, or None."""
+class Answer:
+    """One request's answer, read without keeping any of its text but the content."""
+
+    def __init__(self, text, finish, reasoning, error, shaped, ceiling):
+        self.text = text
+        self.finish = finish
+        self.reasoning = reasoning
+        self.error = error
+        self.shaped = shaped  # a choice with a message object was there
+        self.ceiling = ceiling
+
+    def reason(self):
+        """The fixed code for why this answer has no text."""
+        if self.error:
+            return "error_answer"
+        if not self.shaped:
+            return "no_message"
+        return "no_text_limit" if self.finish == "length" else "no_text"
+
+
+def shape_facts(reason, finish=None, reasoning=None, text_chars=None):
+    """``" (reason: ...)"``: a code from a fixed list and shape facts, never answer text."""
+    facts = ["reason: " + reason]
+    if finish is not None:
+        facts.append(
+            "finish=" + (finish if re.fullmatch(r"[a-z_]{1,20}", finish) else "other")
+        )
+    if reasoning is not None:
+        facts.append("reasoning=" + ("yes" if reasoning else "no"))
+    if text_chars is not None:
+        facts.append("text_chars=%d" % text_chars)
+    return " (" + ", ".join(facts) + ")"
+
+
+def read_answer(data, ceiling):
+    """An ``Answer`` from a decoded chat answer."""
+    choice = None
     try:
-        reason = data["choices"][0].get("finish_reason")
-    except (KeyError, IndexError, TypeError, AttributeError):
-        return None
-    return reason if isinstance(reason, str) else None
+        choice = data["choices"][0]
+    except (KeyError, IndexError, TypeError):
+        pass
+    if not isinstance(choice, dict):
+        choice = {}
+    message = choice.get("message")
+    finish = choice.get("finish_reason")
+    finish = finish if isinstance(finish, str) else None
+    error = bool(
+        (isinstance(data, dict) and data.get("error"))
+        or choice.get("error")
+        or finish == "error"
+    )
+    reasoning = isinstance(message, dict) and any(
+        message.get(name) for name in ("reasoning", "reasoning_content", "reasoning_details")
+    )
+    return Answer(
+        answer_text(message), finish, reasoning, error, isinstance(message, dict), ceiling
+    )
 
 
 class Gateway:
@@ -132,41 +200,57 @@ class Gateway:
         self.provider_kind = provider_kind
         self.tally = usage_relay.Tally()
         self.counts = self.tally.counts
+        self.pause, self.sleep = ERROR_PAUSE, time.sleep
 
     def rows(self):
         """The build's counts per model, with the provider's own charge where known."""
         return self.tally.rows()
 
-    def complete(self, system, user, max_tokens=None):
+    def complete_once(self, system, user, max_tokens=None):
+        """``complete`` without its own retry: exactly one request."""
+        return self.complete(system, user, max_tokens, retry=False)
+
+    def complete(self, system, user, max_tokens=None, retry=True):
         """The model's text for one system and one user message.
 
-        When the answer has no text because the token budget ran out (the model
-        spent it thinking), one retry asks with a larger budget and a format
-        reminder. Both requests are counted. Any other answer without text, and
-        a retry that again has none, is refused.
+        At most one more request is made, whatever the cause, and every request is
+        counted. No text because the token limit ran out (the model spent it
+        thinking): asked again with four times the limit (see ``retry_limit``) and
+        a format reminder. A 200 answer that carries an error: asked again, as it
+        was, after a short pause; an error again is the model being unavailable. No
+        text for any other reason: asked again with the reminder and the same
+        limit. An answer still without text is refused, with the cause as a code.
+        With ``retry`` false there is no second request, and the first answer's
+        cause is the one refused with.
         """
-        data, text, ceiling = self.ask(system, user, max_tokens)
-        if text is None and finish_reason(data) == "length":
-            bigger = min(
-                (max_tokens or 0) * RETRY_FACTOR or RETRY_CEILING, RETRY_CEILING
+        first = self.ask(system, user, max_tokens)
+        if first.text is not None:
+            return first.text
+        if not retry:
+            if first.error:
+                raise ConnectionError(MODEL_DOWN.format(model=self.model))
+            raise ConnectionError(
+                BAD_ANSWER + shape_facts(first.reason(), first.finish, first.reasoning)
             )
-            if ceiling is not None:
-                bigger = min(bigger, ceiling)
-            sent = min((n for n in (max_tokens, ceiling) if n is not None), default=None)
-            # Never lower than the first request's limit (the 8000 cap included).
-            if sent is not None:
-                bigger = max(bigger, sent)
-            if sent is None or bigger > sent:
-                data, text, _ = self.ask(system, user + FORMAT_REMINDER, bigger)
-        if text is None:
-            raise ConnectionError(BAD_ANSWER)
-        return text
+        if first.error:
+            self.sleep(self.pause)
+            second = self.ask(system, user, max_tokens)
+        else:
+            limit = max_tokens
+            if first.finish == "length":
+                limit = retry_limit(max_tokens, first.ceiling)
+            second = self.ask(system, user + FORMAT_REMINDER, limit)
+        if second.text is not None:
+            return second.text
+        if second.error:
+            raise ConnectionError(MODEL_DOWN.format(model=self.model))
+        raise ConnectionError(
+            BAD_ANSWER
+            + shape_facts(second.reason(), second.finish, second.reasoning)
+        )
 
     def ask(self, system, user, max_tokens):
-        """``(data, text, ceiling)``: one request; text is None when it has none.
-
-        ``ceiling`` is the developer's own max_tokens for this model, or None.
-        """
+        """An ``Answer``: one request; its text is None when it has none."""
         body = {
             "model": self.model,
             "stream": False,
@@ -192,7 +276,7 @@ class Gateway:
             body, asked = usage_relay.with_usage_request(payload, (self.url, self.model))
         raw = self.send(opener, body, asked)
         if len(raw) > ANSWER_LIMIT:
-            raise ConnectionError(BAD_ANSWER)
+            raise ConnectionError(BAD_ANSWER + shape_facts("too_big"))
         # Every answer's usage counts, a refused or badly shaped one too (ADR 035
         # section 9): the provider charged for it whatever Keeplane did with the text.
         reader = usage_relay.Reader(False)
@@ -200,10 +284,9 @@ class Gateway:
         self.tally.record(self.model, reader.finish(), reader.reported, reader.charge)
         try:
             data = json.loads(raw)
-            message = data["choices"][0]["message"]
-        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
-            raise ConnectionError(BAD_ANSWER) from None
-        return data, answer_text(message), ceiling
+        except (ValueError, RecursionError):
+            data = None
+        return read_answer(data, ceiling)
 
     def send(self, opener, body, asked):
         """One POST to the gateway: the answer's bytes, once more without a refused field."""
