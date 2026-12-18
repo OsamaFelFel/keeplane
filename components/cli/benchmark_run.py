@@ -824,21 +824,25 @@ def run_task(options, suite, task, cli, drop, python):
               "tool_calls": 0, "failed_tool_calls": 0, "not_run": None,
               "provider_status": None}
     limit = options.timeout or task["time_limit_s"]
-    with scratch_folder("keeplane-benchmark-") as scratch:
+    with scratch_folder("keeplane-benchmark-") as scratch, \
+            scratch_folder("keeplane-answers-") as answers_root:
         work = Path(scratch) / "repo"
         shutil.copytree(str(task["dir"] / "repo"), str(work), symlinks=True)
         git_init(work, suite.id, task["id"])
         if drop:
             hand_over(Path(scratch))
         start = snapshot(work) if task["kind"] == "change" else None
-        # Where `keeplane code` writes the numbers of how the gateway answered. The turn's
-        # user writes it as the turn ends, and it is read only after every process of that
-        # user has been stopped; a missing or odd file is "unknown", never a refusal.
-        answers_dir = Path(scratch) / "answers"
-        answers_dir.mkdir(mode=0o700)
-        if drop:
-            hand_over(answers_dir)
+        # Where `keeplane code` writes the numbers of how the gateway answered. The folder
+        # is the benchmark's own (outside the task's reach, in the sticky temporary folder);
+        # the turn's user gets only the one file, to rewrite, never to replace.
+        answers_dir = Path(answers_root)
         answers_file = answers_dir / "answers.json"
+        answers_file.touch(mode=0o600)
+        mark = secrets.token_hex(8)
+        if drop:
+            answers_dir.chmod(0o755)
+            os.chown(answers_file, UNPRIVILEGED, UNPRIVILEGED)
+        file_owner = UNPRIVILEGED if drop else os.geteuid()
         try:
             before = cli.usage(work)
         except UsageUnavailable:
@@ -847,7 +851,7 @@ def run_task(options, suite, task, cli, drop, python):
         code, out, timed_out = cli.run(
             ["code", *model_arguments(options), "--timeout", str(limit),
              *pair_arguments(options.pair), task["prompt"]], work, limit + GRACE,
-            {benchmark_answers.ENV: str(answers_file)})
+            {benchmark_answers.ENV: str(answers_file), benchmark_answers.MARK_ENV: mark})
         record["seconds"] = round(time.monotonic() - started, 1)
         record["exit_status"] = "timeout" if timed_out else code
         if drop:
@@ -908,7 +912,9 @@ def run_task(options, suite, task, cli, drop, python):
         # one that did not finish can be "not run" because the turn was refused.
         if not record["finished"]:
             known = [options.model, *(options.roles or {})]
-            refusal = refusal_of(benchmark_answers.read(str(answers_file), known))
+            refusal = refusal_of(benchmark_answers.read(
+                str(answers_file), known, folder_owner=os.geteuid(), file_owner=file_owner,
+                mark=mark))
             if refusal is not None:
                 record["not_run"], record["refusal"], status, model = refusal
                 record["provider_status"], record["refused_model"] = status, model

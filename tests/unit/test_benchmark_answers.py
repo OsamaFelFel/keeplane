@@ -26,7 +26,10 @@ from tests.unit.test_cli_project_profile import (  # noqa: F401
 def answers_file(tmp_path, monkeypatch):
     path = tmp_path / "answers" / "answers.json"
     path.parent.mkdir()
+    path.touch(mode=0o600)  # the benchmark makes the file; the turn only rewrites it
     monkeypatch.setenv(benchmark_answers.ENV, str(path))
+    monkeypatch.setattr(benchmark_answers, "_state", dict(benchmark_answers._state,
+        ok=0, client=0, server=0, last=None, last_model=None, cause=None))
     return path
 
 
@@ -156,7 +159,10 @@ def test_bm_76_an_advisor_refused_before_the_executor_leaves_its_numbers(tmp_pat
     server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     path = tmp_path / "answers.json"
+    path.touch(mode=0o600)
     monkeypatch.setenv(benchmark_answers.ENV, str(path))
+    monkeypatch.setattr(benchmark_answers, "_state", dict(benchmark_answers._state,
+        ok=0, client=0, server=0, last=None, last_model=None, cause=None))
 
     class Pair:
         advisor = "advisor-model"
@@ -183,3 +189,54 @@ def test_bm_76_an_advisor_refused_before_the_executor_leaves_its_numbers(tmp_pat
     found = benchmark_answers.read(str(path), ("advisor-model", "coder"))
     assert (found["client"], found["last"], found["last_model"]) == (1, 402, "advisor-model")
     assert seen == ["/v1/chat/completions"]
+
+
+# BM-77
+def test_bm_77_a_file_the_task_wrote_first_is_replaced_not_trusted(
+    connected, runtime, relays, monkeypatch, tmp_path, answers_file  # noqa: F811
+):
+    forged = {"ok": 0, "client": 9, "server": 0, "last": 402, "last_model": "coder",
+              "cause": "sign_in", "mark": None}
+    answers_file.write_text(json.dumps(forged))
+    answered_with(monkeypatch, runtime, relays, 200)
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    found = written(answers_file)
+    assert (found["cause"], found["last"], found["client"]) == (None, 200, 0)
+
+
+# BM-78
+def test_bm_78_a_file_that_cannot_be_written_is_emptied_so_it_reads_as_unknown(
+    tmp_path, monkeypatch, answers_file  # noqa: F811
+):
+    answers_file.write_text(json.dumps({"ok": 0, "client": 9, "server": 0, "last": 402,
+                                        "last_model": None, "cause": "sign_in"}))
+    answers_file.chmod(0o400)
+    benchmark_answers.write({"2xx": 1, "4xx": 0, "5xx": 0}, 200, None)
+    answers_file.chmod(0o600)
+    # A root-run test may write through the mode; either way it never reads as the forgery.
+    found = benchmark_answers.read(str(answers_file))
+    assert found is None or (found["cause"], found["last"]) == (None, 200)
+
+
+# BM-79
+def test_bm_79_a_folder_or_file_that_is_not_as_the_benchmark_left_it_is_unknown(
+    tmp_path, monkeypatch, answers_file  # noqa: F811
+):
+    import os
+
+    monkeypatch.setenv(benchmark_answers.MARK_ENV, "m1")
+    benchmark_answers.write({"2xx": 0, "4xx": 1, "5xx": 0}, 402, "coder")
+    me = os.geteuid()
+    args = dict(folder_owner=me, file_owner=me, mark="m1")
+    assert benchmark_answers.read(str(answers_file), ("coder",), **args)["last"] == 402
+    # The marker must be echoed.
+    assert benchmark_answers.read(str(answers_file), ("coder",), **{**args, "mark": "other"}) is None
+    # A folder that others can write to, or one owned by someone else, is not trusted.
+    answers_file.parent.chmod(0o777)
+    assert benchmark_answers.read(str(answers_file), ("coder",), **args) is None
+    answers_file.parent.chmod(0o755)
+    assert benchmark_answers.read(str(answers_file), ("coder",), **{**args, "folder_owner": me + 1}) is None
+    # A file owned by someone else, or with another link, is not trusted.
+    assert benchmark_answers.read(str(answers_file), ("coder",), **{**args, "file_owner": me + 1}) is None
+    os.link(answers_file, tmp_path / "second")
+    assert benchmark_answers.read(str(answers_file), ("coder",), **args) is None

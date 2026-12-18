@@ -123,7 +123,9 @@ Keeplane reads this from numbers only (answers by class, the status and model of
 one, and whether Keeplane itself stopped the turn). A benchmark names a file in
 `KEEPLANE_BENCHMARK_ANSWERS_FILE`, and `keeplane code` writes the numbers there when it ends,
 however it ends; nothing is printed, nothing new is sent to the server, and a missing or
-odd file means "unknown", never a refusal.
+odd file means "unknown", never a refusal. A task's own code runs as the same user as the coding runtime, so it
+could rewrite these numbers before the benchmark reads them: "not run" is a report, not proof,
+and scoring always comes first, so a task that finished cannot be hidden by it.
 
 ## Task format 1
 

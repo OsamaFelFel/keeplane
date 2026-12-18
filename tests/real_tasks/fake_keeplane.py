@@ -156,7 +156,8 @@ def main(argv):
         Path(where).write_text(json.dumps({
             "ok": int(found[0]), "client": int(found[1]), "server": int(found[2]),
             "last": None if found[3] == "none" else int(found[3]),
-            "last_model": found[5] or model, "cause": found[4] or None}))
+            "last_model": found[5] or model, "cause": found[4] or None,
+            "mark": os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_MARK")}))
     if mode == "leave":
         subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(600)"],
