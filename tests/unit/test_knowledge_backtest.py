@@ -260,6 +260,10 @@ CASES = {
         "BaselineTests.test_a_kept_case_with_no_readable_answer_is_reused_as_stored",
         "BaselineTests.test_a_kept_run_with_a_timed_out_case_is_still_refused",
     ],
+    "KBT-46": [
+        "BuildTotalsTests.test_a_snapshot_with_the_providers_charge_is_written_and_read_back",
+        "BuildTotalsTests.test_the_reserve_counts_the_larger_figure",
+    ],
     "KBT-45": [
         "UsageTests.test_requests_that_did_not_report_tokens_are_counted_not_refused",
         "UsageTests.test_a_build_with_an_uncounted_request_is_priced_as_estimated",
@@ -3105,6 +3109,79 @@ class ReportTests(unittest.TestCase):
                 (build["input_tokens"], build["output_tokens"]), (1000, 200)
             )
             self.assertEqual(Decimal(build["cost_usd"]), Decimal("1.2"))
+
+
+class BuildTotalsTests(unittest.TestCase):
+    """KBT-46: the build's totals go through a JSON file with the provider's charge intact."""
+
+    def snapshot(self, folder, name, rows):
+        path = Path(folder) / name
+        options = argparse.Namespace(
+            keeplane="keeplane",
+            sandbox_users=False,
+            keep_privileges=True,
+            profile=None,
+            developer_home=None,
+            usage_snapshot=str(path),
+        )
+        with unittest.mock.patch.object(
+            kb, "run_process", return_value=(0, usage_answer(rows), False)
+        ), unittest.mock.patch.object(kb, "cli_environment", return_value={}):
+            kb.run_snapshot(options)
+        return path
+
+    def test_a_snapshot_with_the_providers_charge_is_written_and_read_back(self):
+        with TemporaryDirectory() as tmp:
+            before = self.snapshot(tmp, "b.json", [("claude-test", month(100, 10))])
+            # Three requests: one charged, one charged and one with no usage (estimated).
+            period = month(
+                2100,
+                410,
+                requests=4,
+                requests_without_usage=1,
+                provider_charge_usd="0.8000",
+                provider_charge_requests=2,
+            )
+            after = self.snapshot(tmp, "a.json", [("claude-test", period)])
+            written = json.loads(after.read_text())["claude-test"]
+            self.assertIn("0.8000", written)  # a dollar text, not a Decimal
+            prices = BudgetTests().prices(tmp, "1000", "1000")
+            build = kb.build_usage(before, after, prices)
+            self.assertEqual((build["input_tokens"], build["output_tokens"]), (2000, 400))
+            # 3 requests in the build, one with no count: 2000 in and 400 out at $1000 a
+            # million is $2.40 over the 2 counted, so the dearest figure is $1.20 and the
+            # request with no count is priced at it.
+            self.assertEqual(Decimal(build["cost_usd"]), Decimal("3.6"))
+            self.assertEqual(build["estimated_requests"], 1)
+            # The provider's charge is a floor: 2 of the 3 requests carried one.
+            self.assertEqual(Decimal(build["provider_charge_floor_usd"]), Decimal("0.8"))
+            self.assertEqual(build["provider_charge_requests"], 2)
+            self.assertIsNone(build["provider_charge_usd"])
+            self.assertEqual(build["counted_requests"], 3)
+            document = ReportTests().document("with", [1.0])
+            document["build"] = build
+            text = kb.build_report([document])
+            self.assertIn("estimated cost $3.6000", text)
+            self.assertIn("provider's own charge", text)
+            self.assertIn("1 request(s) with no count estimated", text)
+            json.dumps(build)  # plain JSON types all through
+
+    def test_the_reserve_counts_the_larger_figure(self):
+        with TemporaryDirectory() as tmp:
+            BudgetTests().prices(tmp, "1000", "1000", write="1000", read="1000")
+            before = self.snapshot(tmp, "b.json", [("claude-test", month(100, 10))])
+            period = month(1100, 210, provider_charge_usd="5.0", provider_charge_requests=1)
+            after = self.snapshot(tmp, "a.json", [("claude-test", period)])
+            options = argparse.Namespace(
+                build_usage=(before, after),
+                price_list=str(Path(tmp) / "p.json"),
+                reserve=Decimal(2),
+            )
+            # Keeplane's figure is $1.20 and inside the reserve; the provider's is not.
+            with self.assertRaises(kb.BacktestError):
+                kb.check_build_cost(options)
+            options.reserve = Decimal(6)
+            self.assertIn("$5.0000", kb.check_build_cost(options))
 
 
 class SwitchTests(unittest.TestCase):

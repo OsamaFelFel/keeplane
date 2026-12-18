@@ -804,6 +804,34 @@ def requests_total(text):
         return None
 
 
+def charge_fields(delta):
+    """The provider's charge over a change in usage: a floor over the requests that carried
+    one (``provider_charge_floor_usd``), the whole figure only when every counted request did
+    (``provider_charge_usd``), and the two counts that say which."""
+    known = [v for v in delta.values() if v.charge is not None]
+    floor = str(sum((v.charge for v in known), Decimal(0))) if known else None
+    whole = bool(delta) and len(known) == len(delta) and all(
+        v.charged >= v.requests > 0 for v in known
+    )
+    return {
+        "provider_charge_floor_usd": floor,
+        "provider_charge_requests": sum(v.charged for v in known),
+        "counted_requests": sum(v.requests for v in delta.values()),
+        "provider_charge_usd": floor if whole else None,
+    }
+
+
+def snapshot_row(usage):
+    """One model's ``Usage`` as plain JSON values: the charge is a dollar text, never a Decimal."""
+    return [str(v) if isinstance(v, Decimal) else v for v in usage]
+
+
+def read_snapshot_row(row):
+    """A ``Usage`` from a snapshot row; the charge comes back as a Decimal (or None)."""
+    found = Usage(*row)
+    return found._replace(charge=provider_charge.amount(found.charge))
+
+
 def charge_change(old, now, seen_before):
     """The provider's charge between two readings: ``charge`` (a floor: the charges of the
     requests that carried one) and ``charged``, how many did."""
@@ -1606,16 +1634,7 @@ class Runner:
         record["unmetered_requests"] = sum(v.unmetered for v in delta.values())
         # The provider's own charge (ADR 035 section 9): a floor over the requests that
         # carried one, and the whole figure only when every counted request did.
-        known = [v for v in delta.values() if v.charge is not None]
-        record["provider_charge_floor_usd"] = (
-            str(sum((v.charge for v in known), Decimal(0))) if known else None
-        )
-        record["provider_charge_requests"] = sum(v.charged for v in known)
-        record["counted_requests"] = sum(v.requests for v in delta.values())
-        whole = bool(delta) and len(known) == len(delta) and all(
-            v.charged >= v.requests > 0 for v in known
-        )
-        record["provider_charge_usd"] = record["provider_charge_floor_usd"] if whole else None
+        record.update(charge_fields(delta))
         record["provider_charge_by_model"] = {
             m: str(v.charge)
             for m, v in delta.items()
@@ -2331,7 +2350,14 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
                 f"The model's tokens to write the overview once: "
                 f"{tokens_text(build.get('input_tokens'))} input, "
                 f"{tokens_text(build.get('output_tokens'))} output, estimated cost "
-                f"{cost_text(build.get('cost_usd'))}. It is not part of the totals or the pass mark."
+                f"{cost_text(build.get('cost_usd'))}, the provider's own charge "
+                f"{charge_cell(build)}"
+                + (
+                    f", {build['estimated_requests']} request(s) with no count estimated"
+                    if build.get("estimated_requests")
+                    else ""
+                )
+                + ". It is not part of the totals or the pass mark."
             ),
         ]
     lines += ["", "## Trimmed results by condition", ""]
@@ -2453,15 +2479,21 @@ def run_snapshot(options):
             "`keeplane usage` gave nothing this command can read."
         ) from None
     Path(options.usage_snapshot).write_text(
-        json.dumps({m: list(v) for m, v in totals.items()})
+        json.dumps({m: snapshot_row(v) for m, v in totals.items()})
     )
 
 
 def build_usage(before, after, prices):
     """The knowledge base build's tokens and cost, from two usage snapshots."""
     try:
-        old = {m: Usage(*v) for m, v in json.loads(Path(before).read_text()).items()}
-        new = {m: Usage(*v) for m, v in json.loads(Path(after).read_text()).items()}
+        old = {
+            m: read_snapshot_row(v)
+            for m, v in json.loads(Path(before).read_text()).items()
+        }
+        new = {
+            m: read_snapshot_row(v)
+            for m, v in json.loads(Path(after).read_text()).items()
+        }
     except (OSError, ValueError, TypeError, AttributeError):
         raise BacktestError("Could not read the build usage snapshots.") from None
     delta = usage_delta(old, new)
@@ -2469,6 +2501,7 @@ def build_usage(before, after, prices):
     if delta is None:
         return empty
     tokens_in, tokens_out, *_ = sum_kinds(delta)
+    charges = charge_fields(delta)
     costs = [prices.cost(m, v) for m, v in delta.items()]
     known = bool(delta) and all(c is not None for c in costs)
     total = sum(costs) if known else None
@@ -2501,6 +2534,7 @@ def build_usage(before, after, prices):
         "input_tokens": tokens_in,
         "output_tokens": tokens_out,
         "cost_usd": str(total) if total is not None else None,
+        **charges,
         **({"estimated_requests": estimated} if estimated else {}),
     }
 
@@ -3025,7 +3059,12 @@ def check_build_cost(options):
     reserve = Decimal(str(options.reserve))
     if build["cost_usd"] is None:
         raise BacktestError("The knowledge base build's cost could not be estimated.")
-    cost = Decimal(build["cost_usd"])
+    # The reserve counts the larger of Keeplane's figure and the provider's charge, a
+    # partial charge as a floor (ADR 035 section 9).
+    cost = provider_charge.larger(
+        build["cost_usd"],
+        build.get("provider_charge_floor_usd") or build.get("provider_charge_usd"),
+    )
     if cost > reserve:
         raise BacktestError(
             f"The knowledge base build cost {dollars(cost)}, over its reserve of {dollars(reserve)}."
