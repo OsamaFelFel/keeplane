@@ -63,12 +63,19 @@ MODELS = (
 )
 
 
-def report(finished, planned, cost, seconds=100.0, calls=10, failed=1, stopped=None):
+def report(finished, planned, cost, seconds=100.0, calls=10, failed=1, stopped=None,
+           not_run=0, refused=None, kind=None, model=None, tokens=1):
     return {
         "planned_tasks": planned,
         "stopped": stopped,
+        "provider_refused": refused,
+        "stop_kind": kind or ("provider" if refused else None),
+        "refused_model": model,
         "totals": {
+            "input_tokens": tokens,
             "tasks": planned,
+            "not_run": not_run,
+            "ran": planned - not_run,
             "finished": finished,
             "cost_usd": None if cost is None else str(cost),
             "cost_per_finished_usd": (
@@ -554,6 +561,111 @@ class RunTests(unittest.TestCase):
         self.assertEqual(spent, Decimal("2.9"))
         self.assertFalse(failed)
         self.assertEqual([r["status"] for r in rows], ["ran"] * 3)
+
+    def test_a_provider_refusal_stops_the_later_units_on_its_connection_only(self):
+        calls = []
+        reports = {
+            "ergo": report(0, 5, "0.1", not_run=5, refused=402,
+                           stopped="Stopped: the provider refused the request (HTTP 402)"),
+            "qwen": report(3, 5, "0.4"),
+            "claude-haiku-4-5": report(4, 5, "1.0"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, _, failed = measure.run_plan(
+                self.plan(), self.options(scratch), self.runner(reports, calls)
+            )
+        # qwen shares ergo's connection and is not started; the Anthropic model carries on.
+        self.assertEqual([c[0] for c in calls], ["ergo", "claude-haiku-4-5"])
+        self.assertEqual([r["status"] for r in rows], ["ran", "skipped", "ran"])
+        self.assertIn("HTTP 402", rows[1]["stopped"])
+        self.assertIn("not run", rows[1]["stopped"])
+        self.assertFalse(failed)
+
+    def test_a_refusal_with_nothing_used_does_not_charge_the_whole_limit(self):
+        calls = []
+        reports = {
+            "ergo": report(0, 5, None, not_run=5, refused=402, tokens=0),
+            "qwen": report(1, 5, "0.4"),
+            "claude-haiku-4-5": report(1, 5, "0.1"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            _, spent, _ = measure.run_plan(
+                self.plan(), self.options(scratch), self.runner(reports, calls)
+            )
+        # ergo used nothing and qwen shares its connection: only haiku's 0.1 is spent,
+        # not ergo's whole limit of 2.
+        self.assertEqual(spent, Decimal("0.1"))
+
+    def test_an_expired_sign_in_stops_every_later_unit(self):
+        calls = []
+        reports = {
+            "ergo": report(0, 5, "0.1", not_run=5, kind="sign_in"),
+            "qwen": report(3, 5, "0.4"),
+            "claude-haiku-4-5": report(4, 5, "1.0"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, _, _ = measure.run_plan(
+                self.plan(), self.options(scratch), self.runner(reports, calls)
+            )
+        self.assertEqual([c[0] for c in calls], ["ergo"])
+        self.assertTrue(all("sign-in expired" in r["stopped"] for r in rows[1:]))
+
+    def test_a_model_the_project_does_not_allow_stops_only_that_model(self):
+        calls = []
+        reports = {
+            "ergo": report(0, 5, "0", not_run=5, kind="not_allowed"),
+            "qwen": report(3, 5, "0.4"),
+            "claude-haiku-4-5": report(4, 5, "1.0"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, _, _ = measure.run_plan(
+                self.plan(), self.options(scratch), self.runner(reports, calls)
+            )
+        self.assertEqual([c[0] for c in calls], ["ergo", "qwen", "claude-haiku-4-5"])
+
+    def test_a_pair_is_skipped_when_either_models_connection_was_refused(self):
+        calls = []
+        plan = self.plan(pair="duo=qwen:claude-haiku-4-5")
+        reports = {
+            "ergo": report(3, 5, "0.4"),
+            "qwen": report(3, 5, "0.4"),
+            "claude-haiku-4-5": report(0, 5, "0.1", not_run=5, refused=403,
+                                       model="claude-haiku-4-5"),
+            "duo": report(3, 5, "0.4"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, _, _ = measure.run_plan(
+                plan, self.options(scratch), self.runner(reports, calls), pair_ok=True
+            )
+        self.assertNotIn("duo", [c[1] for c in calls])
+        self.assertIn("HTTP 403", rows[-1]["stopped"])
+
+    def test_one_task_not_run_is_worded_in_the_singular(self):
+        rows = [
+            measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=1, refused=403)),
+            measure.row_from_report("pair duo", "y", report(3, 5, "0.5")),
+            measure.row_from_report("claude-haiku-4-5", "z", report(3, 5, "0.9")),
+        ]
+        lines = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"))
+        self.assertTrue(all("not judged: 1 task was not run" in line for line in lines))
+
+    def test_a_table_counts_only_the_tasks_that_ran(self):
+        rows = [measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=3, refused=403))]
+        text = measure.table(rows)
+        self.assertIn("2/2 that ran, 3 not run", text)
+
+    def test_the_pair_is_not_judged_when_either_side_has_tasks_not_run(self):
+        rows = [
+            measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=3, refused=403)),
+            measure.row_from_report("pair duo", "y", report(3, 5, "0.5")),
+            measure.row_from_report("claude-haiku-4-5", "z", report(3, 5, "0.9")),
+        ]
+        lines = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"))
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all("not judged: 3 tasks were not run" in line for line in lines))
+        rows[0] = measure.row_from_report("ergo", "x", report(2, 5, "0.1"))
+        self.assertTrue(all("not judged" not in line for line in
+                            measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"))))
 
     def test_no_new_model_starts_once_the_runs_limit_is_reached(self):
         calls = []

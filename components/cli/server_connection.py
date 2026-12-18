@@ -12,6 +12,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+if __package__:
+    from . import benchmark_answers
+else:
+    import benchmark_answers
+
 LIMIT = 1024 * 1024
 
 
@@ -57,6 +62,8 @@ class SignInExpired(ConnectionError):
         self.notice = EXPIRED_MORE if more else EXPIRED
         super().__init__(self.notice + " " + SIGN_IN_AGAIN, 401)
         self.result = result
+        # A benchmark that asked is told this was Keeplane's own refusal, not the provider's.
+        benchmark_answers.mark("sign_in")
 
 
 class Unreachable(ConnectionError):

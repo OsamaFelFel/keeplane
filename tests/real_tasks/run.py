@@ -72,6 +72,7 @@ def run_records(model, report):
             "tests_passed": row["passed"] or 0,
             "tests_total": row["total"] or 0,
             "finished": row["finished"],
+            "not_run": row.get("not_run"),
             "input_tokens": row["input_tokens"],
             "output_tokens": row["output_tokens"],
             "cost_usd": row["cost_usd"],
@@ -99,7 +100,8 @@ def table(records):
         ]
         cost = dollars(r["cost_usd"]) if r["cost_usd"] is not None else (r["cost_note"] or "n/a")
         lines.append(
-            f"| {r['task']} | {r['model']} | {r['tests_passed']}/{r['tests_total']} "
+            f"| {r['task']} | {r['model']} "
+            f"| {'not run' if r.get('not_run') else str(r['tests_passed']) + '/' + str(r['tests_total'])} "
             f"| {tokens[0]} | {tokens[1]} | {cost} | {r['seconds']} "
             f"| {r['exit_status']} |"
         )

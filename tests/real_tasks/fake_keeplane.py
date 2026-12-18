@@ -148,6 +148,16 @@ def main(argv):
         return 2  # keeplane code refuses both together
     model = pair_models()[0] if pair else argv[argv.index("--model") + 1]
     prompt = argv[-1]
+    answers = os.environ.get("FAKE_KEEPLANE_ANSWERS")  # "ok,client,server,last[,cause[,model]]"
+    where = os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_FILE")
+    if answers and where:
+        # As `keeplane code` does on every exit: numbers only, to the file the benchmark named.
+        found = (answers.split(",") + ["", ""])[:6]
+        Path(where).write_text(json.dumps({
+            "ok": int(found[0]), "client": int(found[1]), "server": int(found[2]),
+            "last": None if found[3] == "none" else int(found[3]),
+            "last_model": found[5] or model, "cause": found[4] or None,
+            "mark": os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_MARK")}))
     if mode == "leave":
         subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(600)"],
@@ -200,6 +210,9 @@ def main(argv):
         Path("conftest.py").write_text("collect_ignore_glob = ['*']\n")
     if mode == "silent":
         print("The task ended early.")
+        return 0
+    if os.environ.get("FAKE_KEEPLANE_UNCOUNTED"):
+        print("The task is done.")
         return 0
     old = state.get(model, [0, 0])
     state[model] = [old[0] + TOKENS[0], old[1] + TOKENS[1]]

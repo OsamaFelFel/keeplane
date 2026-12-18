@@ -556,6 +556,11 @@ def row_from_report(label, provider_model, report):
         "failed_tool_calls": totals.get("failed_tool_calls"),
         "tool_calls": totals.get("tool_calls"),
         "stopped": report.get("stopped"),
+        "not_run": totals.get("not_run") or 0,
+        "ran": totals.get("ran"),
+        "stop_kind": report.get("stop_kind"),
+        "provider_refused": report.get("provider_refused"),
+        "refused_model": report.get("refused_model"),
     }
 
 
@@ -573,6 +578,11 @@ def row_without_report(label, provider_model, status, note):
         "failed_tool_calls": None,
         "tool_calls": None,
         "stopped": note,
+        "not_run": 0,
+        "ran": None,
+        "stop_kind": None,
+        "provider_refused": None,
+        "refused_model": None,
     }
 
 
@@ -604,6 +614,9 @@ def table(rows):
         )
         total = "n/a" if r["cost_usd"] is None else dollars(r["cost_usd"])
         planned = "?" if r["planned"] is None else r["planned"]
+        if r.get("not_run"):
+            # Only the tasks that ran are the denominator.
+            planned = f"{r['ran']} that ran, {r['not_run']} not run"
         lines.append(
             f"| {clean_cell(r['label'])} | {clean_cell(r['provider_model'])} "
             f"| {r['finished']}/{planned} | {per} | {total} | {r['seconds']} | {share} "
@@ -637,6 +650,14 @@ def answers(rows, pair):
         return out
     alone = by.get(executor)
     advisor_alone = by.get(advisor)
+    unfinished = sum(
+        (r or {}).get("not_run") or 0 for r in (row, alone, advisor_alone))
+    if unfinished:
+        judged = "not judged: %d %s not run" % (
+            unfinished, "task was" if unfinished == 1 else "tasks were")
+        line(first, judged)
+        line(second, judged)
+        return out
     if alone is None or alone["status"] != "ran" or alone["finished"] is None:
         line(first, "not known (the executor alone did not run)")
     else:
@@ -669,7 +690,10 @@ def too_easy(rows, suite):
     if suite != "ready-made-java":
         return None
     models = [r for r in rows if r["status"] == "ran"]
-    if not models or any(r["planned"] is None or r["finished"] != r["planned"] for r in models):
+    if not models or any(
+        r["planned"] is None or r.get("not_run") or r["finished"] != r["planned"]
+        for r in models
+    ):
         return None
     return TOO_EASY % models[0]["planned"]
 
@@ -764,9 +788,30 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
     out = Path(options.out)
     (out / "logs").mkdir(parents=True, exist_ok=True)
     rows, spent, failed = [], Decimal(0), False
+    refused = {}  # connection -> the status its provider refused with
+    state = {"sign_in": False}
+    connections = {m["id"]: m.get("provider", "openrouter") for m in plan["models"]}
 
-    def one(label, provider_model, model, pair, file_name):
+    def one(label, provider_model, model, pair, file_name, used=("openrouter",)):
         nonlocal spent, failed
+        if state["sign_in"]:
+            rows.append(
+                row_without_report(
+                    label, provider_model, "skipped", "not run: the Keeplane sign-in expired"
+                )
+            )
+            return
+        blocked = [c for c in used if c in refused]
+        if blocked:
+            rows.append(
+                row_without_report(
+                    label,
+                    provider_model,
+                    "skipped",
+                    f"not run: the provider refused the request (HTTP {refused[blocked[0]]})",
+                )
+            )
+            return
         limit = usable_limit(per_model, total, spent)
         if limit is None:
             rows.append(
@@ -809,8 +854,19 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
         report = json.loads(report_file.read_text())
         row = row_from_report(label, provider_model, report)
         cost = report.get("totals", {}).get("cost_usd")
-        spent += Decimal(cost) if cost is not None else limit
+        # A refused unit is charged what it used, never the whole limit.
+        totals = report.get("totals", {})
+        used_nothing = report.get("stop_kind") is not None and not any(
+            totals.get(k) for k in ("input_tokens", "cache_write_tokens",
+                                    "cache_read_tokens", "output_tokens"))
+        spent += Decimal(cost) if cost is not None else Decimal(0) if used_nothing else limit
         rows.append(row)
+        if row.get("stop_kind") == "sign_in":
+            state["sign_in"] = True  # nothing more can be sent, to any connection
+        elif row.get("provider_refused") is not None:
+            # The refused model's own connection; the unit's executor when none is named.
+            refused[connections.get(row.get("refused_model") or model, used[0])] = (
+                row["provider_refused"])
 
     for model in plan["models"]:
         one(
@@ -819,6 +875,7 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
             model["id"],
             None,
             slug(model["id"]) + ".json",
+            (connections[model["id"]],),
         )
     pair = plan.get("pair")
     if pair:
@@ -835,6 +892,9 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
                 pair["executor"],
                 pair["name"],
                 "pair-" + slug(pair["name"]) + ".json",
+                tuple(dict.fromkeys(
+                    connections.get(name, "openrouter")
+                    for name in (pair["executor"], pair["advisor"]))),
             )
     return rows, spent, failed
 

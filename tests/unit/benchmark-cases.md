@@ -49,3 +49,6 @@ Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
 | MP-01 to 04 | The price route. | Rates and provider model name for a listed cloud model, null otherwise, one model id required, a sign-in required. |
 | BM-33 | A pair the server does not have. | Refused before any task, with status 2 and the server's reason. |
 | BM-50 to 56 | A run on a pair. | The report names the pair and both models and shows cost by role; no role figures without a pair; `--model` must equal the executor; the limit counts both models; an unpriced model needs `--unpriced`; neither model nor pair is refused. |
+| PCH-24 | The relay's answers by class. | Numbers only, the last status kept, nothing added to what the server receives. |
+| BM-60 to 69 | A refusal as the last answer, a success after it, a 5xx, no record, a late 429 on a finished task, Keeplane's own refusals, a refusal with no tokens, a pair's log name. | Only an unfinished task is `not run`; Keeplane's refusals are named apart; the shape of the result is unchanged. |
+| BM-70 to 76 | `keeplane code` ends normally, refused, out of time, signed out, with a model not allowed, or with the advisor refused. | The numbers file exists on every exit, with no variable nothing is written, and nothing is printed. |

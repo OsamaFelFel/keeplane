@@ -1,0 +1,129 @@
+"""The numbers a benchmark task needs from the turn: how the gateway answered, and why it stopped.
+
+A benchmark run names a file in ``KEEPLANE_BENCHMARK_ANSWERS_FILE``; ``keeplane code``
+then writes one small JSON object of numbers there on every exit (a finished turn, a
+timeout, an advisor that could not answer, an expired sign-in). Nothing is printed, and
+no text from a provider is ever kept. Without the variable none of this runs.
+
+The file belongs to the user the turn runs as, and so can be rewritten by the task's own code
+before the benchmark reads it; the benchmark checks the folder, the owner and an echoed
+marker, which keeps out stale and accidental content but not a task that sets out to forge it.
+A "not run" is therefore a report, never proof. Scoring comes first, so a task that finished
+cannot be hidden by it.
+
+The object: ``ok``, ``client`` and ``server`` (answers of class 2xx, 4xx and 5xx), ``last``
+(the status of the last answer, or null), ``last_model`` (the model that answer was for) and
+``cause`` (null, ``sign_in`` when Keeplane's own sign-in expired, or ``not_allowed`` when
+Keeplane did not allow the model).
+"""
+
+import json
+import os
+import stat
+
+ENV = "KEEPLANE_BENCHMARK_ANSWERS_FILE"
+MARK_ENV = "KEEPLANE_BENCHMARK_ANSWERS_MARK"
+CAUSES = ("sign_in", "not_allowed")
+MAX_BYTES = 2048
+MAX_COUNT = 10**9
+
+# What this process knows, never read back from the file: a task can write to the file
+# while its turn runs, so only what this process itself recorded is ever written.
+_state = {"ok": 0, "client": 0, "server": 0, "last": None, "last_model": None, "cause": None}
+
+
+def _path():
+    path = os.environ.get(ENV)
+    return path if path and os.path.isabs(path) else None
+
+
+def _save():
+    """Replace the file's content whole, in place (the folder is not ours to change).
+
+    The benchmark made the file and gave it to this user; it is never created or renamed here.
+    When it cannot be written, it is emptied if possible, so an older content cannot pass for
+    this turn's numbers: the benchmark then reads it as unknown.
+    """
+    path = _path()
+    if path is None:
+        return
+    mark = os.environ.get(MARK_ENV)
+    data = dict(_state, mark=mark if isinstance(mark, str) else None)
+    try:
+        try:
+            os.chmod(path, 0o600)  # a task may have made it read-only
+        except OSError:
+            pass
+        descriptor = os.open(path, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+        try:
+            os.write(descriptor, json.dumps(data, separators=(",", ":")).encode())
+        finally:
+            os.close(descriptor)
+    except (OSError, ValueError):
+        try:
+            os.truncate(path, 0)
+        except OSError:
+            pass
+
+
+def write(by_class, last, last_model=None):
+    """Record the relay's numbers."""
+    _state.update(ok=by_class["2xx"], client=by_class["4xx"], server=by_class["5xx"],
+                  last=last, last_model=last_model)
+    _save()
+
+
+def mark(cause):
+    """Record that Keeplane itself, not the provider, stopped the turn."""
+    if cause not in CAUSES:
+        return
+    _state["cause"] = cause
+    _save()
+
+
+def read(path, models=(), *, folder_owner=None, file_owner=None, mark=None):
+    """The file's numbers checked, or None ("unknown") when anything is not as the benchmark left it.
+
+    With owners given: the folder must be owned by ``folder_owner`` and not writable by anyone
+    else, and the file must be a regular file with one link owned by ``file_owner``. With
+    ``mark`` given the file must echo it. The file is opened without following a link, only a
+    small one is read, and nothing but numbers and the names of ``models`` is taken from it.
+    """
+    try:
+        if folder_owner is not None:
+            folder = os.lstat(os.path.dirname(path))
+            if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid != folder_owner
+                    or folder.st_mode & 0o022):
+                return None
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        try:
+            info = os.fstat(descriptor)
+            if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                    or info.st_size > MAX_BYTES or info.st_nlink != 1
+                    or (file_owner is not None and info.st_uid != file_owner)):
+                return None
+            raw = os.read(descriptor, MAX_BYTES + 1)
+        finally:
+            os.close(descriptor)
+        data = json.loads(raw)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or (mark is not None and data.get("mark") != mark):
+        return None
+    found = {}
+    for name in ("ok", "client", "server"):
+        value = data.get(name)
+        if type(value) is not int or not 0 <= value <= MAX_COUNT:
+            return None
+        found[name] = value
+    last = data.get("last")
+    if last is not None and (type(last) is not int or not 100 <= last <= 599):
+        return None
+    found["last"] = last
+    model = data.get("last_model")
+    found["last_model"] = model if isinstance(model, str) and model in models else None
+    cause = data.get("cause")
+    if cause is not None and cause not in CAUSES:
+        return None
+    found["cause"] = cause
+    return found

@@ -41,8 +41,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import result_trim
+    from . import benchmark_answers, result_trim
 else:
+    import benchmark_answers
     import result_trim
 
 # Headers that belong to one connection, not to the request or answer.
@@ -687,6 +688,10 @@ class Relay:
         # Requests the gateway never answered (009-15): `keeplane code` then
         # says the gateway can't be reached, not that the model is down.
         self.unreachable = 0
+        # Numbers only: how the gateway's answers went by class, and the last status.
+        self.answered = {"2xx": 0, "4xx": 0, "5xx": 0}
+        self.last_status = None
+        self.last_model = None
         handler = type("RelayHandler", (Handler,), {"relay": self})
         self.server = Server(("127.0.0.1", 0), handler)
         self.url = (
@@ -705,6 +710,9 @@ class Relay:
         # A turn that was cancelled or failed: don't wait; its counts so far are
         # still read (task 013-22).
         self.close(wait=0 if kind else 5.0)
+        # Whatever the exit, a benchmark that asked gets how the gateway answered.
+        by_class, last = self.answer_classes()
+        benchmark_answers.write(by_class, last, self.last_model)
 
     def close(self, wait=5.0):
         """Stop listening, then let answers still in flight finish counting."""
@@ -800,6 +808,11 @@ class Relay:
             connection.putheader("Content-Length", str(len(payload)))
             connection.endheaders(payload)
             answer = connection.getresponse()
+            try:
+                named = json.loads(payload).get("model")
+            except (ValueError, AttributeError, RecursionError):
+                named = None
+            self.note_answer(answer.status, named)
             return answer.status, answer.read(MAX_ANSWER + 1)
         except http.client.HTTPException:
             raise OSError("The gateway's answer could not be read.") from None
@@ -1117,6 +1130,7 @@ class Relay:
                 self.unreachable += 1
             reply(client, 502, GATEWAY_UNREACHABLE)
             return
+        self.note_answer(answer.status, model)
         # A request that was sent counts when it was answered, or answered with a
         # gateway or provider error (5xx: the model may have run). A 4xx is a refusal.
         counted = model is not None and (200 <= answer.status < 300 or answer.status >= 500)
@@ -1180,6 +1194,20 @@ class Relay:
                     found[3],
                 )
         return answer.status
+
+    def note_answer(self, status, model=None):
+        """Keep the class of one final upstream answer, its status and its model (numbers only)."""
+        name = {2: "2xx", 4: "4xx", 5: "5xx"}.get(status // 100)
+        with self.lock:
+            if name:
+                self.answered[name] += 1
+            self.last_status = status
+            self.last_model = model if isinstance(model, str) else None
+
+    def answer_classes(self):
+        """``(counts by class, status of the last answer or None)`` of this turn."""
+        with self.lock:
+            return dict(self.answered), self.last_status
 
     def resend(self, client, body, model, key):
         """The request again, once, on a new connection, without the refused fields."""
