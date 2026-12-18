@@ -50,6 +50,10 @@ def _save():
     mark = os.environ.get(MARK_ENV)
     data = dict(_state, mark=mark if isinstance(mark, str) else None)
     try:
+        try:
+            os.chmod(path, 0o600)  # a task may have made it read-only
+        except OSError:
+            pass
         descriptor = os.open(path, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
         try:
             os.write(descriptor, json.dumps(data, separators=(",", ":")).encode())
@@ -94,7 +98,8 @@ def read(path, models=(), *, folder_owner=None, file_owner=None, mark=None):
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
         try:
             info = os.fstat(descriptor)
-            if (not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES or info.st_nlink != 1
+            if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                    or info.st_size > MAX_BYTES or info.st_nlink != 1
                     or (file_owner is not None and info.st_uid != file_owner)):
                 return None
             raw = os.read(descriptor, MAX_BYTES + 1)

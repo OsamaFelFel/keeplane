@@ -877,20 +877,25 @@ def test_bm_66_the_file_is_read_as_numbers_only_and_a_bad_one_is_unknown(tmp_pat
     target = tmp_path / "a.json"
     good = {"ok": 0, "client": 3, "server": 0, "last": 402, "last_model": "m", "cause": None}
     target.write_text(json.dumps(good))
+    target.chmod(0o600)
     assert ba.read(str(target), ("m",))["last"] == 402
     # A model name the unit does not know is dropped; the numbers stay.
     assert ba.read(str(target), ("other",))["last_model"] is None
     for bad in ({**good, "last": 99}, {**good, "ok": -1}, {**good, "ok": True},
                 {**good, "cause": "x"}, {**good, "client": "3"}, [1], "text"):
         target.write_text(json.dumps(bad))
+        target.chmod(0o600)
         assert ba.read(str(target), ("m",)) is None
     target.write_text("not json")
+    target.chmod(0o600)
     assert ba.read(str(target)) is None
     assert ba.read(str(tmp_path / "missing.json")) is None
     target.write_text(" " * 5000)
+    target.chmod(0o600)
     assert ba.read(str(target)) is None
     link = tmp_path / "link.json"
     target.write_text(json.dumps(good))
+    target.chmod(0o600)
     link.symlink_to(target)
     assert ba.read(str(link), ("m",)) is None  # a link is never followed
 

@@ -240,3 +240,24 @@ def test_bm_79_a_folder_or_file_that_is_not_as_the_benchmark_left_it_is_unknown(
     assert benchmark_answers.read(str(answers_file), ("coder",), **{**args, "file_owner": me + 1}) is None
     os.link(answers_file, tmp_path / "second")
     assert benchmark_answers.read(str(answers_file), ("coder",), **args) is None
+
+
+# BM-80
+def test_bm_80_a_forged_read_only_file_is_replaced_by_the_relay_s_numbers(
+    tmp_path, monkeypatch, answers_file  # noqa: F811
+):
+    answers_file.write_text(json.dumps({"ok": 0, "client": 9, "server": 0, "last": 402,
+                                        "last_model": None, "cause": "sign_in", "mark": None}))
+    answers_file.chmod(0o400)
+    benchmark_answers.write({"2xx": 1, "4xx": 0, "5xx": 0}, 200, None)
+    found = benchmark_answers.read(str(answers_file))
+    assert found is not None and (found["cause"], found["last"]) == (None, 200)
+
+
+# BM-81
+@pytest.mark.parametrize("mode", [0o400, 0o640, 0o666, 0o700])
+def test_bm_81_a_file_with_another_mode_reads_as_unknown(answers_file, mode):  # noqa: F811
+    benchmark_answers.write({"2xx": 1, "4xx": 0, "5xx": 0}, 200, None)
+    assert benchmark_answers.read(str(answers_file)) is not None
+    answers_file.chmod(mode)
+    assert benchmark_answers.read(str(answers_file)) is None
