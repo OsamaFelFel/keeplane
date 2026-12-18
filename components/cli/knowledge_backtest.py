@@ -86,7 +86,12 @@ KNOWLEDGE_TOOLS = (
 )
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
 NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
-BUILD_RESERVE = Decimal("0.50")  # the build is one call of at most 800 tokens
+# The build's overview is at most three requests of at most 800 tokens asked for:
+# the first, one repeat of it (with up to four times the limit, 3,200), and one
+# more if the answer cannot be read as sections. At the dearest shipped rate
+# ($10 in, $50 out per million) and 6,000 input tokens a request: 18,000 in = $0.18
+# and 800 + 3,200 + 800 = 4,800 out = $0.24, in all $0.42 inside the $0.50 reserve.
+BUILD_RESERVE = Decimal("0.50")
 SHARE_STEP = Decimal("0.01")  # a job's share is rounded down to this (a cent)
 TITLE_LIMIT = 300  # characters of a fetched pull request title that are kept
 BODY_LIMIT = 20000  # characters of a fetched pull request description that are kept

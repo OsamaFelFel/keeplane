@@ -67,8 +67,10 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
     runs-on: ubuntu-24.04
-    # Each shard takes a few minutes; the limit is only a safety margin.
-    timeout-minutes: 15
+    # The unit shard takes about 14 minutes of CPU on a hosted runner (14:18 of tests on
+    # main) and a slow set-up step (the JUnit jar download retries on a 429 for up to
+    # 2.5 minutes) can push it over, so the limit leaves a real margin.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

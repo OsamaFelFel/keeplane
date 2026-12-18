@@ -597,6 +597,13 @@ SHAPES = {
     "fence": "```\n=== overview ===\nA shop.\n=== components ===\ntools: The tools.\n```",
     "prose": "Sure, here it is.\n\n=== overview ===\nA shop.\n=== components ===\ntools: The tools.\n",
     "json": 'Here: {"overview": "A shop.", "components": {"tools": "The tools."}} done',
+    "json-list": 'x {"overview": "A shop.", "components": [{"name": "tools", "line": "The tools."}]}',
+    "json-description": '{"overview": "A shop.", "components": [{"name": "tools", "description": "The tools."}]}',
+    "heading": "## Overview\nA shop.\n\n## Components\n- tools: The tools.\n",
+    "bold": "**Overview**\nA shop.\n**Components**\ntools: The tools.\n",
+    "colon": "Overview:\nA shop.\nComponents:\ntools: The tools.\n",
+    "colon-inline": "Overview: A shop.\nComponents:\n- `tools`: The tools.\n",
+    "fenced-heading": "```markdown\n### Overview\nA shop.\n### Components\ntools: The tools.\n```",
     "json-fence": '```json\n{"overview": "A shop.", "components": ["tools: The tools."]}\n```',
 }
 
@@ -607,6 +614,69 @@ def test_kb_19_the_answer_is_read_in_any_wrapping(shape):
         SHAPES[shape], {"tools": object(), "docs": object()}
     )
     assert overview == "A shop." and lines == {"tools": "The tools."}
+
+
+@pytest.mark.parametrize(
+    "answer,code",
+    [("Here are thoughts CANARY-1.", "no_sections"), ("=== overview ===\n  \n", "empty_overview")],
+)
+def test_kb_21_an_unusable_answer_says_why_and_never_quotes_it(repo, tmp_path, answer, code):
+    calls = []
+
+    def complete(system, user, tokens=None):
+        calls.append(user)
+        return answer
+
+    result = build(repo, tmp_path / "kb", complete)
+    # One more ask, with the format restated, then the note.
+    assert len(calls) == 2 and calls[1].endswith(knowledge_build.PARSE_REMINDER)
+    assert result.readme == "not usable"
+    summary = "\n".join(result.lines())
+    assert "(reason: " + code in summary and "text_chars=" in summary
+    assert "CANARY" not in summary + (tmp_path / "kb/README.md").read_text()
+
+
+def test_kb_21_a_second_ask_that_parses_is_written(repo, tmp_path):
+    model = FakeModel()
+    first = {"n": 0}
+
+    def complete(system, user, tokens=None):
+        first["n"] += 1
+        return "no sections here" if first["n"] == 1 else model(system, user, tokens)
+
+    assert build(repo, tmp_path / "kb", complete).readme == "written"
+    assert first["n"] == 2
+
+
+def test_kb_19_a_component_named_like_a_section_does_not_cut_the_answer():
+    answer = (
+        "=== overview ===\nA shop.\n=== components ===\n"
+        "overview: The overview component.\ncomponents: The components.\n"
+        "tools: The tools.\n"
+    )
+    names = {"overview": 1, "components": 1, "tools": 1}
+    overview, lines = knowledge_build.parse_readme(answer, names)
+    assert overview == "A shop."
+    assert lines == {
+        "overview": "The overview component.",
+        "components": "The components.",
+        "tools": "The tools.",
+    }
+
+
+def test_kb_21_the_parse_ask_is_not_repeated_inside_the_model_call(repo, tmp_path):
+    calls = []
+
+    def complete(system, user, tokens=None):
+        calls.append("complete")
+        return "no sections"
+
+    def once(system, user, tokens=None):
+        calls.append("once")
+        return "no sections"
+
+    build(repo, tmp_path / "kb", complete, complete_once=once)
+    assert calls == ["complete", "once"]
 
 
 def test_kb_19_json_with_no_overview_is_not_usable():
@@ -663,7 +733,9 @@ class Gateway:
                 self.wfile.write(raw)
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = Thread(target=self.http.serve_forever, daemon=True)
+        self.thread = Thread(
+            target=self.http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         self.thread.start()
         self.url = "http://127.0.0.1:%d/v1" % self.http.server_port
 

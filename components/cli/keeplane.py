@@ -229,7 +229,8 @@ def knowledge_build_command(args):
                 result = knowledge_build.build(directory, folder, client.complete,
                                                client.model, False, notify,
                                                rules_pointer=args.rules_pointer, ref=args.commit,
-                                               index_dir=index)
+                                               index_dir=index,
+                                               complete_once=client.complete_once)
             finally:
                 # ADR 029: usage counted so far is reported, even if the build stopped.
                 print(report(), end="", file=sys.stderr)
