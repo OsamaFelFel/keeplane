@@ -31,8 +31,9 @@ from decimal import Decimal
 from pathlib import Path
 
 if __package__:
-    from . import benchmark_extensions, benchmark_report, benchmark_suite, provider_charge
+    from . import benchmark_answers, benchmark_extensions, benchmark_report, benchmark_suite, provider_charge
 else:
+    import benchmark_answers
     import benchmark_extensions
     import benchmark_report
     import benchmark_suite
@@ -101,29 +102,31 @@ def clean_environment(environ=None):
     return {k: v for k, v in environ.items() if not SECRET_NAMES.search(k)}
 
 
-# The turn's own line about how the gateway's answers went (numbers only).
-ANSWERS_ENV = "KEEPLANE_BENCHMARK_ANSWERS"
-ANSWERS_LINE = re.compile(
-    r"^Provider answers: 2xx (\d+), 4xx (\d+), 5xx (\d+), last (\d{3}|none)\.$", re.MULTILINE)
 # A provider refusing the request for a reason that is not the model's doing: the
 # sign-in or key, the account's spending, or a rate limit.
 REFUSED_STATUSES = (401, 402, 403, 429)
+STOP_CAUSES = {
+    "sign_in": "the Keeplane sign-in expired",
+    "not_allowed": "the project does not allow this model",
+}
 
 
-def provider_refusal(output):
-    """The status of the last upstream answer when it was a refusal, else None.
+def refusal_of(answers):
+    """``(reason text, kind, status, model)`` when the turn ended in a refusal, else None.
 
-    Only the numbers of the turn's own line are read, never the provider's words.
+    ``answers`` are the checked numbers of the turn (``benchmark_answers.read``). Keeplane's
+    own refusals (the sign-in, a model the project does not allow) are named as such;
+    otherwise a last answer of 401, 402, 403 or 429 is the provider's. The reason has the
+    status number only, never the provider's words.
     """
-    found = ANSWERS_LINE.findall(output or "")
-    if not found:
+    if not answers:
         return None
-    last = found[-1][3]
-    return int(last) if last != "none" and int(last) in REFUSED_STATUSES else None
-
-
-def not_run_text(status):
-    return "provider refused the request (HTTP %d)" % status
+    if answers["cause"] in STOP_CAUSES:
+        return STOP_CAUSES[answers["cause"]], answers["cause"], None, None
+    if answers["last"] in REFUSED_STATUSES:
+        return ("provider refused the request (HTTP %d)" % answers["last"], "provider",
+                answers["last"], answers["last_model"])
+    return None
 
 
 def cli_environment(home=None):
@@ -132,7 +135,6 @@ def cli_environment(home=None):
         env["HOME"] = str(home)
         env["PATH"] = str(Path(home) / "bin") + os.pathsep + env.get("PATH", "")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env[ANSWERS_ENV] = "1"
     return env
 
 
@@ -326,10 +328,11 @@ class Cli:
         self.env = cli_environment(home)
         self.drop = drop
 
-    def run(self, arguments, cwd, timeout):
+    def run(self, arguments, cwd, timeout, extra_env=None):
         at = 2 if arguments[0] == "benchmark" else 1  # after the subcommand's name
         arguments = [*arguments[:at], *self.profile, *arguments[at:]]
-        return run_process([*self.command, *arguments], cwd, self.env, timeout, self.drop)
+        env = {**self.env, **extra_env} if extra_env else self.env
+        return run_process([*self.command, *arguments], cwd, env, timeout, self.drop)
 
     def usage(self, cwd):
         code, out, timed_out = self.run(["usage", "--json"], cwd, 60)
@@ -818,7 +821,8 @@ def run_task(options, suite, task, cli, drop, python):
               "provider_charge_usd": None,
               "provider_charge_floor_usd": None, "provider_charge_requests": 0,
               "counted_requests": 0,
-              "tool_calls": 0, "failed_tool_calls": 0, "not_run": None}
+              "tool_calls": 0, "failed_tool_calls": 0, "not_run": None,
+              "provider_status": None}
     limit = options.timeout or task["time_limit_s"]
     with scratch_folder("keeplane-benchmark-") as scratch:
         work = Path(scratch) / "repo"
@@ -827,6 +831,14 @@ def run_task(options, suite, task, cli, drop, python):
         if drop:
             hand_over(Path(scratch))
         start = snapshot(work) if task["kind"] == "change" else None
+        # Where `keeplane code` writes the numbers of how the gateway answered. The turn's
+        # user writes it as the turn ends, and it is read only after every process of that
+        # user has been stopped; a missing or odd file is "unknown", never a refusal.
+        answers_dir = Path(scratch) / "answers"
+        answers_dir.mkdir(mode=0o700)
+        if drop:
+            hand_over(answers_dir)
+        answers_file = answers_dir / "answers.json"
         try:
             before = cli.usage(work)
         except UsageUnavailable:
@@ -834,7 +846,8 @@ def run_task(options, suite, task, cli, drop, python):
         started = time.monotonic()
         code, out, timed_out = cli.run(
             ["code", *model_arguments(options), "--timeout", str(limit),
-             *pair_arguments(options.pair), task["prompt"]], work, limit + GRACE)
+             *pair_arguments(options.pair), task["prompt"]], work, limit + GRACE,
+            {benchmark_answers.ENV: str(answers_file)})
         record["seconds"] = round(time.monotonic() - started, 1)
         record["exit_status"] = "timeout" if timed_out else code
         if drop:
@@ -880,14 +893,7 @@ def run_task(options, suite, task, cli, drop, python):
         if options.pair is not None:
             record["roles"] = benchmark_report.roles_of(delta, options.roles)
         record["tool_calls"], record["failed_tool_calls"] = benchmark_report.tool_counts(out)
-        refused = provider_refusal(out) if not timed_out else None
-        if refused is not None:
-            # The provider refused the last request: the model had no chance, so this
-            # task is not a failure of the model. Its tokens and cost still count.
-            record["finished"] = None
-            record["not_run"] = not_run_text(refused)
-            record["provider_status"] = refused
-        elif task["kind"] == "tests":
+        if task["kind"] == "tests":
             record["passed"], record["total"] = score_tests(
                 work, task, python, options.score_timeout, drop, options.junit_jar)
             record["finished"] = record["passed"] == record["total"]
@@ -898,26 +904,27 @@ def run_task(options, suite, task, cli, drop, python):
             changed = [n for n in set(start) | set(end) if start.get(n) != end.get(n)]
             record["score"] = round(f1_score(changed, task["files"]), 3)
             record["finished"] = record["score"] >= F1_PASS
+        # Score first: a task that finished is finished, whatever a late answer said. Only
+        # one that did not finish can be "not run" because the turn was refused.
+        if not record["finished"]:
+            known = [options.model, *(options.roles or {})]
+            refusal = refusal_of(benchmark_answers.read(str(answers_file), known))
+            if refusal is not None:
+                record["not_run"], record["refusal"], status, model = refusal
+                record["provider_status"], record["refused_model"] = status, model
+                if delta is not None and not any(
+                        record[k] for k in ("input_tokens", "cache_write_tokens",
+                                            "cache_read_tokens", "output_tokens")):
+                    # Nothing was sent or answered: it cost nothing (not "unknown").
+                    record["cost_usd"], record["cost_note"] = "0", None
         if options.log_dir:
             Path(options.log_dir).mkdir(parents=True, exist_ok=True)
             # A pair's logs carry the pair's own name, never its executor's.
-            name = re.sub(r"[^A-Za-z0-9._-]+", "_",
-                          "%s--%s.log" % (task["id"], options.pair or options.model))
+            name = re.sub(r"[^A-Za-z0-9._-]+", "_", "%s--%s.log" % (
+                task["id"], "pair-" + options.pair if options.pair else options.model))
             (Path(options.log_dir) / name).write_text(scrub(out, os.environ))
         record["_message"] = last_message(out) if not record["tool_calls"] else ""
     return record
-
-
-def not_run_record(task, reason):
-    """A task that was never started, with the reason and no figures."""
-    return {"task": task["id"], "title": task["title"], "kind": task["kind"],
-            "finished": None, "score": None, "passed": None, "total": None,
-            "seconds": None, "exit_status": None, "input_tokens": None,
-            "cache_write_tokens": None, "cache_read_tokens": None,
-            "output_tokens": None, "cost_usd": None, "cost_note": None,
-            "provider_charge_usd": None, "provider_charge_floor_usd": None,
-            "provider_charge_requests": 0, "counted_requests": 0,
-            "tool_calls": 0, "failed_tool_calls": 0, "not_run": reason}
 
 
 def last_message(output):
@@ -1012,10 +1019,14 @@ def run(options):
             record["seconds"], record["exit_status"]))
         if record["not_run"]:
             # Stop here: the rest of the unit would meet the same refusal.
-            report["provider_refused"] = record["provider_status"]
-            stop = "Stopped: the %s, so the remaining tasks were not run." % record["not_run"]
-            for later in tasks[len(report["tasks"]):]:
-                report["tasks"].append(not_run_record(later, record["not_run"]))
+            report["stop_kind"] = record["refusal"]
+            if record["provider_status"] is not None:
+                report["provider_refused"] = record["provider_status"]
+                report["refused_model"] = record["refused_model"]
+            stop = "Stopped: %s, so the remaining tasks were not run." % record["not_run"]
+            report["not_started"] = [
+                {"task": later["id"], "not_run": record["not_run"]}
+                for later in tasks[len(report["tasks"]):]]
             benchmark_report.finish(report, stopped=stop)
             if options.json:
                 benchmark_report.write_json(options.json, report)

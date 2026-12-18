@@ -64,12 +64,15 @@ MODELS = (
 
 
 def report(finished, planned, cost, seconds=100.0, calls=10, failed=1, stopped=None,
-           not_run=0, refused=None):
+           not_run=0, refused=None, kind=None, model=None, tokens=1):
     return {
         "planned_tasks": planned,
         "stopped": stopped,
         "provider_refused": refused,
+        "stop_kind": kind or ("provider" if refused else None),
+        "refused_model": model,
         "totals": {
+            "input_tokens": tokens,
             "tasks": planned,
             "not_run": not_run,
             "ran": planned - not_run,
@@ -577,6 +580,74 @@ class RunTests(unittest.TestCase):
         self.assertIn("HTTP 402", rows[1]["stopped"])
         self.assertIn("not run", rows[1]["stopped"])
         self.assertFalse(failed)
+
+    def test_a_refusal_with_nothing_used_does_not_charge_the_whole_limit(self):
+        calls = []
+        reports = {
+            "ergo": report(0, 5, None, not_run=5, refused=402, tokens=0),
+            "qwen": report(1, 5, "0.4"),
+            "claude-haiku-4-5": report(1, 5, "0.1"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            _, spent, _ = measure.run_plan(
+                self.plan(), self.options(scratch), self.runner(reports, calls)
+            )
+        # ergo used nothing and qwen shares its connection: only haiku's 0.1 is spent,
+        # not ergo's whole limit of 2.
+        self.assertEqual(spent, Decimal("0.1"))
+
+    def test_an_expired_sign_in_stops_every_later_unit(self):
+        calls = []
+        reports = {
+            "ergo": report(0, 5, "0.1", not_run=5, kind="sign_in"),
+            "qwen": report(3, 5, "0.4"),
+            "claude-haiku-4-5": report(4, 5, "1.0"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, _, _ = measure.run_plan(
+                self.plan(), self.options(scratch), self.runner(reports, calls)
+            )
+        self.assertEqual([c[0] for c in calls], ["ergo"])
+        self.assertTrue(all("sign-in expired" in r["stopped"] for r in rows[1:]))
+
+    def test_a_model_the_project_does_not_allow_stops_only_that_model(self):
+        calls = []
+        reports = {
+            "ergo": report(0, 5, "0", not_run=5, kind="not_allowed"),
+            "qwen": report(3, 5, "0.4"),
+            "claude-haiku-4-5": report(4, 5, "1.0"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, _, _ = measure.run_plan(
+                self.plan(), self.options(scratch), self.runner(reports, calls)
+            )
+        self.assertEqual([c[0] for c in calls], ["ergo", "qwen", "claude-haiku-4-5"])
+
+    def test_a_pair_is_skipped_when_either_models_connection_was_refused(self):
+        calls = []
+        plan = self.plan(pair="duo=qwen:claude-haiku-4-5")
+        reports = {
+            "ergo": report(3, 5, "0.4"),
+            "qwen": report(3, 5, "0.4"),
+            "claude-haiku-4-5": report(0, 5, "0.1", not_run=5, refused=403,
+                                       model="claude-haiku-4-5"),
+            "duo": report(3, 5, "0.4"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, _, _ = measure.run_plan(
+                plan, self.options(scratch), self.runner(reports, calls), pair_ok=True
+            )
+        self.assertNotIn("duo", [c[1] for c in calls])
+        self.assertIn("HTTP 403", rows[-1]["stopped"])
+
+    def test_one_task_not_run_is_worded_in_the_singular(self):
+        rows = [
+            measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=1, refused=403)),
+            measure.row_from_report("pair duo", "y", report(3, 5, "0.5")),
+            measure.row_from_report("claude-haiku-4-5", "z", report(3, 5, "0.9")),
+        ]
+        lines = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"))
+        self.assertTrue(all("not judged: 1 task was not run" in line for line in lines))
 
     def test_a_table_counts_only_the_tasks_that_ran(self):
         rows = [measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=3, refused=403))]

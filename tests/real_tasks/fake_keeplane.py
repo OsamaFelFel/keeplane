@@ -148,6 +148,15 @@ def main(argv):
         return 2  # keeplane code refuses both together
     model = pair_models()[0] if pair else argv[argv.index("--model") + 1]
     prompt = argv[-1]
+    answers = os.environ.get("FAKE_KEEPLANE_ANSWERS")  # "ok,client,server,last[,cause[,model]]"
+    where = os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_FILE")
+    if answers and where:
+        # As `keeplane code` does on every exit: numbers only, to the file the benchmark named.
+        found = (answers.split(",") + ["", ""])[:6]
+        Path(where).write_text(json.dumps({
+            "ok": int(found[0]), "client": int(found[1]), "server": int(found[2]),
+            "last": None if found[3] == "none" else int(found[3]),
+            "last_model": found[5] or model, "cause": found[4] or None}))
     if mode == "leave":
         subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(600)"],
@@ -201,6 +210,9 @@ def main(argv):
     if mode == "silent":
         print("The task ended early.")
         return 0
+    if os.environ.get("FAKE_KEEPLANE_UNCOUNTED"):
+        print("The task is done.")
+        return 0
     old = state.get(model, [0, 0])
     state[model] = [old[0] + TOKENS[0], old[1] + TOKENS[1]]
     if pair:
@@ -208,10 +220,6 @@ def main(argv):
         old = state.get(advisor, [0, 0])
         state[advisor] = [old[0] + ADVICE_TOKENS[0], old[1] + ADVICE_TOKENS[1]]
     state_file.write_text(json.dumps(state))
-    answers = os.environ.get("FAKE_KEEPLANE_ANSWERS")  # "ok,client,server,last"
-    if answers and os.environ.get("KEEPLANE_BENCHMARK_ANSWERS") == "1":
-        ok, client, server, last = answers.split(",")
-        print(f"Provider answers: 2xx {ok}, 4xx {client}, 5xx {server}, last {last}.")
     print("The task is done.")
     return 0
 

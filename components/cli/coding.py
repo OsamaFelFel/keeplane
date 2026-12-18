@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 if __package__:
     from . import (
         answer_store,
+        benchmark_answers,
         caching_settings,
         knowledge_access,
         knowledge_map,
@@ -46,6 +47,7 @@ if __package__:
     )
 else:
     import answer_store
+    import benchmark_answers
     import caching_settings
     import knowledge_access
     import knowledge_map
@@ -194,8 +196,6 @@ CHECK_REFUSALS = ("external authorization failed",
 
 # Spec 004 ST11 (ADR 030): the provider refused the developer's own key during
 # a task, and the server's recheck confirmed it.
-ANSWERS_ENV = "KEEPLANE_BENCHMARK_ANSWERS"
-ANSWERS_LINE = "Provider answers: 2xx {ok}, 4xx {client}, 5xx {server}, last {last}."
 KEY_REFUSED = ("The provider refused your own key for {model}, so this task stopped. "
                "Replace it with `keeplane keys set --model {model}`. "
                "Run `keeplane keys list` to see your keys.")
@@ -210,6 +210,12 @@ WRONG_RUNTIME = ("Keeplane needs OpenCode V2 " + opencode_adapter.VERSION + ", a
                  "Keeplane settings file.")
 
 NOT_ALLOWED = "This model is not currently allowed for the project."
+
+
+def not_allowed(message):
+    """Keeplane's own refusal of a model; a benchmark that asked is told it was not the provider's."""
+    benchmark_answers.mark("not_allowed")
+    return ConnectionError(message)
 PAIR_AND_MODEL = ("--pair chooses the executor model, so --model can't be used with it. "
                   "Nothing was sent.")
 
@@ -443,6 +449,7 @@ def _route(issuer, project_id, credential, switch):
         if error.status == 404:
             return None
         if error.status == 403 and switch is not None and error.detail == MODEL_REFUSED:
+            benchmark_answers.mark("not_allowed")
             raise SwitchNotAllowed(
                 SWITCH_NOT_ALLOWED.format(model=switch, sent=NOTHING_SENT), 403) from None
         if error.status == 403 and error.detail:
@@ -457,6 +464,7 @@ def routed_model(issuer, project_id, credential, allowed, notify):
     """The model for a turn with no --model: the switch, else Keeplane's pick."""
     switch = saved_switch(project_id)
     if switch is not None and switch not in allowed:
+        benchmark_answers.mark("not_allowed")
         raise ConnectionError(
             SWITCH_NOT_ALLOWED.format(model=switch, sent=NOTHING_SENT), 403)
     routed = _route(issuer, project_id, credential, switch)
@@ -466,7 +474,7 @@ def routed_model(issuer, project_id, credential, allowed, notify):
         if routed["model_id"] is None:
             raise ConnectionError(NO_ROUTED_MODEL)
         if routed["model_id"] not in allowed:
-            raise ConnectionError(NOT_ALLOWED)
+            raise not_allowed(NOT_ALLOWED)
         notify(USING_PICK.format(model=routed["model_id"]))
         return routed["model_id"]
     if routed is None:
@@ -861,7 +869,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 chosen = model_pair.start(credential.issuer, project_id, pair,
                                           credential.access_token)
                 if chosen.executor not in allowed or chosen.advisor not in allowed:
-                    raise ConnectionError(NOT_ALLOWED)
+                    raise not_allowed(NOT_ALLOWED)
                 if chosen.note:
                     report(chosen.note)
                 model = chosen.executor
@@ -871,14 +879,14 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 model = routed_model(credential.issuer, project_id,
                                      credential.access_token, allowed, report)
                 if model not in allowed:
-                    raise ConnectionError(NOT_ALLOWED)
+                    raise not_allowed(NOT_ALLOWED)
             else:
                 if model not in allowed:
-                    raise ConnectionError(NOT_ALLOWED)
+                    raise not_allowed(NOT_ALLOWED)
                 model = chosen_model(credential.issuer, project_id, model,
                                      credential.access_token, report)
                 if model not in allowed:
-                    raise ConnectionError(NOT_ALLOWED)
+                    raise not_allowed(NOT_ALLOWED)
             settings = turn_caching_settings(credential.issuer, project_id,
                                              credential.access_token, directory,
                                              use_case, requested)
@@ -984,12 +992,6 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             # Recalls and cache hits and misses of the turn's tool server; sent with
             # the usage report (ADR 034 section 10).
             result.tool_stats = result_cache.read_stats(tools["results"], strict=True)
-        if os.environ.get(ANSWERS_ENV) == "1" and getattr(result, "answers", None):
-            # The benchmark asks for how the gateway's answers went: numbers only.
-            by_class, last = result.answers
-            result.stderr += ANSWERS_LINE.format(
-                ok=by_class["2xx"], client=by_class["4xx"], server=by_class["5xx"],
-                last="none" if last is None else last) + "\n"
         # ADR 032: what installed packages add after the turn, whatever its outcome.
         notes = turn_notes(base, index_path, prompt, notify)
         # ST11: a 401 or 403 on the developer's own key has the server recheck it

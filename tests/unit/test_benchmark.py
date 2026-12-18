@@ -792,7 +792,7 @@ def test_bm_59_the_generic_failure_names_a_reason_and_nothing_from_the_error(
         "Cannot complete this Keeplane command securely (reason: %s)." % kind)
 
 
-# ------------------------------------------------ a task the provider refused (BM-60 to BM-66)
+# ------------------------------------------------ a task the provider refused (BM-60 to BM-69)
 def answers(value):
     os.environ["FAKE_KEEPLANE_ANSWERS"] = value
 
@@ -805,24 +805,26 @@ def answered():
 
 # BM-60
 @pytest.mark.parametrize("status", [401, 402, 403, 429])
-def test_bm_60_a_refusal_as_the_last_answer_makes_the_task_not_run_and_stops_the_unit(
-    fake, answered, status, capsys
+def test_bm_60_a_refusal_as_the_last_answer_makes_an_unfinished_task_not_run_and_stops_the_unit(
+    fake, answered, status
 ):
     answers("0,3,0,%d" % status)
     report, code = drive(mode="nothing")
     first = report["tasks"][0]
-    assert first["finished"] is None and first["score"] is None and first["passed"] is None
+    # The result shape stays: finished is a boolean, the time and exit status are numbers.
+    assert first["finished"] is False and isinstance(first["seconds"], float)
+    assert first["exit_status"] == 0
     assert first["not_run"] == "provider refused the request (HTTP %d)" % status
     # What it did use is still counted.
     assert first["input_tokens"] and first["cost_usd"] is not None
-    # Every task is listed, the rest never started, and the run stops with the reason.
-    assert len(report["tasks"]) == report["planned_tasks"]
-    assert all(r["not_run"] == first["not_run"] for r in report["tasks"])
-    assert all(r["seconds"] is None for r in report["tasks"][1:])
+    # Only started tasks are listed; the rest are named apart, with the reason.
+    assert len(report["tasks"]) == 1
+    assert len(report["not_started"]) == report["planned_tasks"] - 1
     assert code == 2 and "provider refused the request (HTTP %d)" % status in report["stopped"]
-    assert report["provider_refused"] == status
+    assert report["provider_refused"] == status and report["stop_kind"] == "provider"
     totals = report["totals"]
-    assert (totals["finished"], totals["ran"], totals["not_run"]) == (0, 0, report["planned_tasks"])
+    assert (totals["tasks"], totals["finished"], totals["ran"]) == (1, 0, 0)
+    assert totals["not_run"] == report["planned_tasks"]
     assert totals["cost_usd"] is not None
 
 
@@ -849,38 +851,73 @@ def test_bm_63_the_report_says_how_many_ran_and_never_the_providers_words(fake, 
     text = benchmark_report.markdown(report)
     assert "Finished: 0 of 0 tasks that ran; 5 not run: provider refused the request (HTTP 402)." in text
     assert "| not run |" in text and "Stopped:" in text
-    assert "budget" not in json.dumps(report).lower()
 
 
 # BM-64
-def test_bm_64_a_task_that_ran_before_the_refusal_stays_in_the_denominators(fake, answered):
+def test_bm_64_score_first_a_finished_task_is_finished_whatever_a_late_answer_said(fake, answered):
+    answers("5,1,0,429")
     report, _ = drive(tasks=["fix-chunk-bug"])
-    assert report["totals"]["finished"] == 1
-    # The same run, then a refused one, both through the report's own totals.
-    refused = benchmark_run.not_run_record({"id": "x", "title": "x", "kind": "tests"}, "r (HTTP 429)")
-    report["tasks"].append(refused)
-    benchmark_report.finish(report, stopped=None)
-    text = benchmark_report.markdown(report)
-    assert "Finished: 1 of 1 tasks that ran; 1 not run: r (HTTP 429)." in text
+    assert report["tasks"][0]["finished"] is True and report["tasks"][0]["not_run"] is None
+    assert "stop_kind" not in report
 
 
 # BM-65
-def test_bm_65_a_pair_s_logs_carry_the_pair_s_name(fake, tmp_path):
+def test_bm_65_a_pair_s_logs_carry_the_pair_prefix(fake, tmp_path):
     logs = tmp_path / "logs"
     drive(model=None, pair="duo", tasks=["fix-chunk-bug"], log_dir=str(logs))
     drive(model="claude-sonnet-5-5", tasks=["fix-chunk-bug"], log_dir=str(logs))
     assert sorted(p.name for p in logs.iterdir()) == [
-        "fix-chunk-bug--claude-sonnet-5-5.log", "fix-chunk-bug--duo.log"]
+        "fix-chunk-bug--claude-sonnet-5-5.log", "fix-chunk-bug--pair-duo.log"]
 
 
 # BM-66
-def test_bm_66_only_the_turn_s_own_numbers_are_read():
-    line = "Provider answers: 2xx 0, 4xx 3, 5xx 0, last 402."
-    assert benchmark_run.provider_refusal(line) == 402
-    assert benchmark_run.provider_refusal("Provider answers: 2xx 1, 4xx 3, 5xx 0, last 200.") is None
-    assert benchmark_run.provider_refusal("last 402 budget exhausted") is None
-    assert benchmark_run.provider_refusal("") is None
-    from components.cli import coding
+def test_bm_66_the_file_is_read_as_numbers_only_and_a_bad_one_is_unknown(tmp_path):
+    from components.cli import benchmark_answers as ba
 
-    assert benchmark_run.provider_refusal(coding.ANSWERS_LINE.format(
-        ok=0, client=1, server=0, last=429)) == 429
+    target = tmp_path / "a.json"
+    good = {"ok": 0, "client": 3, "server": 0, "last": 402, "last_model": "m", "cause": None}
+    target.write_text(json.dumps(good))
+    assert ba.read(str(target), ("m",))["last"] == 402
+    # A model name the unit does not know is dropped; the numbers stay.
+    assert ba.read(str(target), ("other",))["last_model"] is None
+    for bad in ({**good, "last": 99}, {**good, "ok": -1}, {**good, "ok": True},
+                {**good, "cause": "x"}, {**good, "client": "3"}, [1], "text"):
+        target.write_text(json.dumps(bad))
+        assert ba.read(str(target), ("m",)) is None
+    target.write_text("not json")
+    assert ba.read(str(target)) is None
+    assert ba.read(str(tmp_path / "missing.json")) is None
+    target.write_text(" " * 5000)
+    assert ba.read(str(target)) is None
+    link = tmp_path / "link.json"
+    target.write_text(json.dumps(good))
+    link.symlink_to(target)
+    assert ba.read(str(link), ("m",)) is None  # a link is never followed
+
+
+# BM-67
+def test_bm_67_keeplane_s_own_refusals_are_named_apart_from_the_provider_s(fake, answered):
+    answers("0,1,0,401,sign_in")
+    report, code = drive(mode="nothing")
+    assert report["tasks"][0]["not_run"] == "the Keeplane sign-in expired"
+    assert report["stop_kind"] == "sign_in" and "provider_refused" not in report
+    answers("0,1,0,403,not_allowed")
+    report, _ = drive(mode="nothing")
+    assert report["tasks"][0]["not_run"] == "the project does not allow this model"
+    assert report["stop_kind"] == "not_allowed" and "provider_refused" not in report
+
+
+# BM-68
+def test_bm_68_a_refusal_with_no_tokens_cost_nothing(fake, answered, monkeypatch):
+    answers("0,1,0,402")
+    monkeypatch.setenv("FAKE_KEEPLANE_UNCOUNTED", "1")
+    report, _ = drive(mode="nothing", tasks=["fix-chunk-bug"])
+    task = report["tasks"][0]
+    assert task["not_run"] and task["cost_usd"] == "0" and task["cost_note"] is None
+    assert report["totals"]["cost_usd"] == "0"
+
+
+# BM-69
+def test_bm_69_an_unreadable_or_missing_file_is_unknown_not_refused(fake):
+    report, _ = drive(mode="nothing", tasks=["fix-chunk-bug"])
+    assert report["tasks"][0]["not_run"] is None

@@ -100,19 +100,30 @@ are in the report, which says it stopped and why.
 
 ### When the provider refuses a task
 
-If the last answer the provider gave a task was a refusal that is not the model's doing
-(HTTP 401, 402, 403 or 429, for example a key that ran into its spending limit), the task
-is reported as **not run**, with the status number only (never the provider's words). It
-is left out of "finished" and of the tasks that ran ("2 of 2 tasks that ran; 3 not run"),
-and the tokens and cost it did use still count. A refusal followed by an answer that worked
-is judged as usual, and so are server errors (5xx). After a refusal the run stops and the
-rest of its tasks are listed as not run. When several models are measured,
-the models on the same connection are not started either, with the same reason; models on
-another connection go on. A pair is "not judged" when it or the model it is compared with
-has tasks not run. The logs of a pair's tasks are named for the pair.
+If a task did not finish and the last answer the gateway gave it was a refusal that is not
+the model's doing (HTTP 401, 402, 403 or 429, for example a key that ran into its spending
+limit), the task is reported as **not run**, with the status number only (never the
+provider's words). A task that finished and passed its tests is finished whatever a late
+answer said. A not-run task is left out of the tasks that ran ("2 of 2 tasks that ran; 3
+not run"), and the tokens and cost it did use still count (nothing sent costs nothing).
+A refusal followed by an answer that worked is judged as usual, and so are server errors
+(5xx) and a missing record. After a refusal the run stops and the tasks it did not start
+are listed apart. The advisor's requests count like the executor's. When several models are
+measured, the models on the same connection are not started either, with the same reason (a
+pair is skipped when either of its models' connections was refused); models on another
+connection go on. A pair is "not judged" when it or the model it is compared with has tasks
+not run. The logs of a pair's tasks are named `pair-<name>`.
 
-Keeplane reads this from the numbers the relay keeps for each turn (answers by class and the
-status of the last one); nothing new is sent to the server.
+Keeplane's own refusals are told apart. An expired Keeplane sign-in is "not run: the
+Keeplane sign-in expired" and stops the whole run, since nothing more can be sent. A model
+the project does not allow is "not run: the project does not allow this model" and stops only
+that model.
+
+Keeplane reads this from numbers only (answers by class, the status and model of the last
+one, and whether Keeplane itself stopped the turn). A benchmark names a file in
+`KEEPLANE_BENCHMARK_ANSWERS_FILE`, and `keeplane code` writes the numbers there when it ends,
+however it ends; nothing is printed, nothing new is sent to the server, and a missing or
+odd file means "unknown", never a refusal.
 
 ## Task format 1
 
@@ -354,6 +365,14 @@ packages are trusted code; with none installed nothing changes.
 
 Both run in a fresh empty folder and without the caller's secret-like environment
 variables, and what they print is not used.
+
+What a handler may rely on in the report: each task's `finished` stays true or false, and
+its `seconds` and `exit_status` stay numbers. A task refused as above has `finished: false`
+and a new text field `not_run` (null on every other task). `totals.tasks` still counts the
+tasks started; new beside it are `totals.not_run` (tasks refused plus tasks never started)
+and `totals.ran`. The new top-level `not_started` lists the tasks never started (task id
+and reason), and `stop_kind` (`provider`, `sign_in` or `not_allowed`) and `provider_refused`
+(the status number) appear only on a run that stopped for that reason.
 
 ## Running a pair
 
