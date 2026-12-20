@@ -416,6 +416,24 @@ _refused = set()
 _refused_lock = threading.Lock()
 
 
+TOOLS_NOT_OFFERED = b'{"error":"The knowledge tools were not offered to the model."}'
+MAX_TOOL_NAMES = 512
+
+
+def tool_names(body):
+    """The names of the tools a chat request offers (any of the common shapes), as a set."""
+    rows = body.get("tools") if isinstance(body, dict) else None
+    names = set()
+    for row in rows[:MAX_TOOL_NAMES] if isinstance(rows, list) else ():
+        if not isinstance(row, dict):
+            continue
+        inner = row.get("function")
+        name = (inner if isinstance(inner, dict) else row).get("name")
+        if isinstance(name, str) and 0 < len(name) <= 200:
+            names.add(name)
+    return names
+
+
 def is_chat(path):
     return path.split("?")[0].rstrip("/").split("/")[-2:] == ["chat", "completions"]
 
@@ -646,6 +664,8 @@ class Relay:
         web_turn=None,
         pair=None,
         journal=None,
+        tool_prefix=None,
+        require_tools=False,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -677,6 +697,14 @@ class Relay:
         # the relay then accepts only the pair's two models, and the turn gives each
         # request its advice.
         self.pair = pair
+        # The names of the tools the first tooled request offered that start with
+        # ``tool_prefix`` (a sorted list, names only), or None before one was seen. With
+        # ``require_tools`` that first request, offering none, is refused and so is every
+        # later one: at most nothing is sent on.
+        self.tool_prefix = tool_prefix if isinstance(tool_prefix, str) and tool_prefix else None
+        self.require_tools = require_tools is True and self.tool_prefix is not None
+        self.offered = None
+        self.not_offered = False
         # An ``answer_store.Store`` for a CI turn with stored answers on, or None.
         self.answers = answers
         self.stored = {}  # model -> STORED_COUNTS
@@ -811,6 +839,22 @@ class Relay:
                     if model != advisor:  # the advisor's requests are never trimmed
                         row["trim_mode"] = self.trim_mode
             return rows
+
+    def check_offer(self, parsed):
+        """Note what the first tooled request offers; False when it must be refused."""
+        with self.lock:
+            if self.not_offered:
+                return False
+            if self.offered is not None:
+                return True
+            names = tool_names(parsed)
+            if not names:
+                return True  # a request with no tools (a title, say) says nothing
+            self.offered = sorted(n for n in names if n.startswith(self.tool_prefix))
+            if self.require_tools and not self.offered:
+                self.not_offered = True
+                return False
+            return True
 
     def record_trim(self, model, characters, results):
         with self.lock:
@@ -1106,14 +1150,19 @@ class Relay:
             client.send_error(413)
             client.close_connection = True
             return
-        model = None
+        model = parsed = None
         if client.command == "POST" and body:
             try:
-                model = json.loads(body).get("model")
+                parsed = json.loads(body)
+                model = parsed.get("model")
             except (ValueError, RecursionError, AttributeError):
-                model = None
+                model = parsed = None
         if not isinstance(model, str) or not 0 < len(model) <= 256:
             model = None
+        if self.tool_prefix is not None and parsed is not None and is_chat(path) \
+                and not self.check_offer(parsed):
+            reply(client, 409, TOOLS_NOT_OFFERED)
+            return
         if self.pair is not None and client.command == "POST":
             # ADR 035 section 5: the two models of the pair, and only those. The advice
             # (and the question to the advisor when the executor is stuck) is added

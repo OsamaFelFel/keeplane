@@ -553,6 +553,84 @@ def test_native_tool_server_gets_the_one_turn_token():
                 process.wait(timeout=2)
 
 
+class FirstRequest(BaseHTTPRequestHandler):
+    """An OpenAI-compatible stand-in that answers with text and keeps what it was sent."""
+
+    bodies: ClassVar[list] = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).bodies.append(body)
+        chunk = {"id": "stub", "object": "chat.completion.chunk", "model": body.get("model"),
+                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Done."},
+                              "finish_reason": "stop"}]}
+        usage = {"id": "stub", "object": "chat.completion.chunk", "model": body.get("model"),
+                 "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2,
+                                          "total_tokens": 12}}
+        payload = b"".join(b"data: " + json.dumps(row).encode() + b"\n\n" for row in (chunk, usage))
+        payload += b"data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def text_of(message):
+    content = message.get("content")
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return content if isinstance(content, str) else ""
+
+
+def test_native_knowledge_tools_are_offered_and_asked_first():
+    # The free proof, before any paid run: with a knowledge base, an index and the trimming
+    # tool flags, the first request the runtime sends the model offers the knowledge tools,
+    # its system text has the note, and the task text ends with the ask-first line.
+    from components.cli import knowledge_access
+
+    binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
+    if not binary:
+        pytest.skip("Set KEEPLANE_OPENCODE_V2_BIN to the pinned local runtime")
+    root_dir = Path(__file__).resolve().parents[2]
+    FirstRequest.bodies = []
+    with tempfile.TemporaryDirectory(prefix="keeplane-first-") as directory:
+        root = Path(directory)
+        project, results = root / "project", root / "results"
+        project.mkdir()
+        results.mkdir(mode=0o700)
+        shutil.copytree(root_dir / "tests/fixtures/knowledge/sample", root / "knowledge")
+        shutil.copytree(root_dir / "tests/fixtures/knowledge/index-sample", root / "index")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FirstRequest)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = run(binary, project, f"http://127.0.0.1:{server.server_port}/v1", "fixture",
+                         "Add a discount to the order total.", "synthetic-grant", 90,
+                         knowledge=root / "knowledge", index=root / "index",
+                         tools={"repo": str(project), "results": str(results), "no_cache": True},
+                         require_knowledge_tools=True)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    tooled = [b for b in FirstRequest.bodies if b.get("tools")]
+    assert tooled, "no request offered any tool"
+    first = tooled[0]
+    names = {(t.get("function") or t).get("name") for t in first["tools"]}
+    assert set(knowledge_access.TOOL_NAMES) <= names, sorted(names)
+    assert {"keeplane_recall", "keeplane_read", "keeplane_search"} <= names, sorted(names)
+    assert result.offered_tools == sorted(n for n in names if n.startswith(knowledge_access.OFFER_PREFIX))
+    system = "\n".join(text_of(m) for m in first["messages"] if m.get("role") in ("system", "developer"))
+    assert knowledge_access.ASK_FIRST in system
+    users = [text_of(m) for m in first["messages"] if m.get("role") == "user"]
+    assert users and users[-1].rstrip().endswith(knowledge_access.ASK_LINE), users[-1][-300:]
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["api-keys"]:
         native_api_keys_only(os.environ["KEEPLANE_OPENCODE_V2_BIN"])

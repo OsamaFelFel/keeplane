@@ -125,6 +125,8 @@ def main(argv):
                 )
             elif message.get("method") == "tools/list":
                 tools = TOOLS[:-1] if os.environ.get("FAKE_FOUR_TOOLS") else TOOLS
+                if "--results" in argv:  # trimming on: recall, read and search as well
+                    tools = [*tools, "recall", "read", "search"]
                 print(
                     json.dumps(
                         {
@@ -135,6 +137,12 @@ def main(argv):
                     )
                 )
             sys.stdout.flush()
+        return 0
+    if argv[:2] == ["caching", "show"]:
+        off = os.environ.get("FAKE_LAYERS_OFF")
+        print("Use case: coding")
+        print("Switch                        Allowed       On     Set by")
+        print("Knowledge layers              yes           %s    project file" % ("off" if off else "on "))
         return 0
     if argv[:2] == ["code", "--help"]:
         print(
@@ -263,6 +271,14 @@ def main(argv):
         )
     if os.environ.get("FAKE_EXIT"):
         return int(os.environ["FAKE_EXIT"])
+    if knowledge and os.environ.get("FAKE_NOT_OFFERED"):
+        print("The knowledge tools were not offered to the model, so the turn was "
+              "stopped before any request was sent on.", file=sys.stderr)
+        return 1
+    if knowledge:
+        names = ", ".join("keeplane_" + n for n in TOOLS)
+        print("Knowledge tools offered to the model: %d (%s)" % (len(TOOLS), names),
+              file=sys.stderr)
     answers = json.loads(os.environ["FAKE_ANSWERS"])
     answer = answers["with" if knowledge else "without"]
     print("I looked around.")

@@ -1914,6 +1914,52 @@ class RunTests(unittest.TestCase):
         r.options.condition = "without"
         self.assertIsInstance(r.run(), str)
 
+    def test_preflight_lists_the_tools_with_the_flags_a_turn_uses(self):
+        for trimming, shown in (("off", ["off"]), ("on", ["off", "on"])):
+            r = self.rehearse(trimming=trimming, result_cache="on" if trimming == "on" else "off")
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                r.run()
+            lines = [x for x in printed.getvalue().splitlines() if x.startswith("Knowledge server")]
+            self.assertEqual([x.split(",")[1].split(":")[0].strip() for x in lines],
+                             ["trimming " + name for name in shown])
+            self.assertIn("kb_locate", lines[0])
+            self.assertNotIn("recall", lines[0])
+            if trimming == "on":
+                for name in ("recall", "read", "search"):
+                    self.assertIn(name, lines[1])
+
+    def test_the_with_condition_is_refused_when_knowledge_layers_is_off(self):
+        r = self.rehearse()
+        r.env["FAKE_LAYERS_OFF"] = "1"
+        with self.assertRaises(kb.BacktestError) as raised:
+            r.run()
+        self.assertIn("knowledge_layers", str(raised.exception))
+        self.assertFalse(r.log.exists())  # no case was started
+
+    def test_every_with_case_requires_the_tools_and_the_report_counts_them(self):
+        r = self.rehearse()
+        r.run()
+        for seen in r.seen:
+            if seen["knowledge"]:
+                self.assertIn("--require-knowledge-tools", seen["argv"])
+            else:
+                self.assertNotIn("--require-knowledge-tools", seen["argv"])
+        for run in r.results["runs"]:
+            self.assertEqual(run["knowledge_offered"], 7 if run["condition"] == "with" else None)
+        report = (r.out / "report.md").read_text()
+        self.assertIn("Knowledge tools offered in 3 of 3 cases.", report)
+        self.assertLess(report.index("Knowledge tools offered"), report.index("Knowledge tools used"))
+
+    def test_tools_not_offered_stops_the_job_after_the_first_case(self):
+        r = self.rehearse()
+        r.env["FAKE_NOT_OFFERED"] = "1"
+        r.run()
+        runs = r.results["runs"]
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]["not_run"], "the knowledge tools were not offered to the model")
+        self.assertIn("Stopped after PR", r.results["stopped"])
+        self.assertEqual(len(r.seen), 1)
+
     def test_an_index_built_at_another_commit_is_refused(self):
         r = self.rehearse()
         write(r.index, "manifest.json", json.dumps({"commit": "0" * 40}))

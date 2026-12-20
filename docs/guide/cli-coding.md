@@ -285,6 +285,18 @@ backtest cases. Text from the repo is changed so the runtime cannot expand
 `{env:NAME}` or `{file:PATH}` in it. The runtime shows each tool with the prefix
 `keeplane_`.
 
+When the tools are offered, `keeplane code` also adds one fixed line at the end of
+your task text, where the model reads it last: "Before you search or read files,
+ask the knowledge base: call keeplane_kb_locate with the words of this request."
+The note starts with the same ask-first sentence. The line holds nothing from your
+repo or your task, and without the tools your task text is sent exactly as you
+wrote it. After the turn `keeplane code` prints one line, `Knowledge tools offered
+to the model: 7 (...)`, with the names of the knowledge tools the model's first
+request offered and no arguments or content. `--require-knowledge-tools` stops the
+turn before any request is sent on if the model is not offered them, or if the
+knowledge base is not served. When the project's `knowledge_layers` setting is off,
+`keeplane code` prints one line saying the knowledge base is switched off.
+
 | Tool | What it answers |
 | --- | --- |
 | `kb_locate(query)` | Where to work: the named parts (or files without any) that best match the requirement's words, ranked, with file, line and what matched |

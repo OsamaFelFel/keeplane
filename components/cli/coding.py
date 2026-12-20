@@ -720,6 +720,20 @@ def problem_message(problem, model, alternatives):
     return message + SWITCH[problem] + ": " + ", ".join(alternatives) + "."
 
 
+KNOWLEDGE_OFF_NOTICE = ("The knowledge base is switched off for this project "
+                        "(the knowledge_layers setting), so this task runs without it.")
+KNOWLEDGE_OFF = ("The knowledge base is switched off for this project (the knowledge_layers "
+                 "setting), but this run needs it, so nothing was sent.")
+OFFERED_PREFIX = "Knowledge tools offered to the model: "
+
+
+def offered_line(offered):
+    """The one line that says which knowledge tools the model was offered (names only)."""
+    if not offered:
+        return OFFERED_PREFIX + "0\n"
+    return OFFERED_PREFIX + "{} ({})\n".format(len(offered), ", ".join(offered))
+
+
 def turn_notes(base, index_path, prompt, notify):
     """The closing notes of installed packages for a turn that ended, or "".
 
@@ -774,7 +788,8 @@ def store_installed():
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
         notify=None, knowledge=None, index=None, trim=None, use_case="coding",
-        stored_answers=None, tool_result_cache=None, pair=None):
+        stored_answers=None, tool_result_cache=None, pair=None,
+        require_knowledge_tools=False):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
     Tool results are kept by commit (ADR 034) unless ``trim`` is False or
@@ -809,6 +824,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         raise ConnectionError(str(error)) from None
     # Spec 013 K3: the repo's knowledge base, if it has one; a path given with
     # --knowledge that holds none is refused before anything is sent.
+    if require_knowledge_tools and not early.on("knowledge_layers"):
+        raise ConnectionError(KNOWLEDGE_OFF)
     try:
         base = (knowledge_access.find(directory, knowledge)
                 if early.on("knowledge_layers") else None)
@@ -908,6 +925,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                     credential.access_token)[1]}
             cache = cache and settings.on("provider_caching")
             if base is not None and not settings.on("knowledge_layers"):
+                if require_knowledge_tools:
+                    raise ConnectionError(KNOWLEDGE_OFF)
+                if notify:
+                    notify(KNOWLEDGE_OFF_NOTICE)
                 base, index_path = None, None  # a level above turned it off
             # ADR 036: the server records the turn when web access is on for the project.
             web_turn = server_web_turn(credential.issuer, project_id, credential.access_token)
@@ -962,6 +983,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 journal=journal,
                 **({} if answers is None else {"answers": answers}),
                 **({} if base is None else {"knowledge": base, "index": index_path}),
+                **({"require_knowledge_tools": True} if require_knowledge_tools else {}),
                 **({} if tools is None else {"trimming": trimming, "tools": tools}),
                 **({} if web_turn is None else {"web_turn": web_turn}),
                 **({"server": credential.issuer, "ext_routes": store_routes}
@@ -994,12 +1016,19 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                     notes = notes.replace(secret, "[redacted]")
                 stopped.keeplane_notes = notes
             raise
+        except opencode_adapter.KnowledgeToolsNotOffered as error:
+            journal.close()
+            raise ConnectionError(str(error)) from None
         except ValueError as error:
             journal.close()
             # The adapter's exact-version check; other ValueErrors stay generic.
             if str(error).startswith("This prototype requires OpenCode V2"):
                 raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
             raise
+        if base is not None and index_path is not None:
+            # Names only: which knowledge tools the model was offered (a backtest reads this).
+            offered = getattr(result, "offered_tools", None)
+            result.stderr += offered_line(offered)
         if tools is not None:
             # Recalls and cache hits and misses of the turn's tool server; sent with
             # the usage report (ADR 034 section 10).

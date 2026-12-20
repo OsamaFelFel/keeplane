@@ -156,6 +156,14 @@ scores, tokens and cost alike. Cases that ran in one condition only are listed
 apart with no totals. The report shows new input, cache write and cache read
 apart, per case and in the totals, with the rate used for each.
 
+Before any case is spent, the job starts the tool server with the flags a turn uses
+(with and without trimming), lists the tool names it got, and refuses to start
+when the `knowledge_layers` setting is off. Each case with the knowledge base runs
+with `--require-knowledge-tools`, so a first request that does not offer the
+tools stops the job with "the knowledge tools were not offered to the model"
+before more is sent. The report says "Knowledge tools offered in N of M cases"
+next to "Knowledge tools used in N of M cases".
+
 The report also shows **questions used**: for each of the tools
 (`kb_locate`, `kb_overview`, `kb_uses`, `kb_entry_points`, `kb_tests_for`, `kb_touches`, `kb_changes_with`)
 how many calls the model made and the characters of the answers, with tokens
