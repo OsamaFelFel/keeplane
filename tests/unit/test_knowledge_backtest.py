@@ -251,7 +251,11 @@ CASES = {
         "NamedCaseTests.test_the_selection_script_refuses_a_pull_request_not_chosen",
         "NamedCaseTests.test_the_plan_counts_only_the_named_cases",
         "NamedCaseTests.test_the_run_runs_only_the_named_cases_in_order_and_says_so",
-        "NamedCaseTests.test_a_run_of_named_cases_is_not_a_kept_run_to_reuse",
+        "NamedCaseTests.test_the_set_of_cases_of_a_kept_run_is_compared_before_anything_else",
+        "BaselineTests.test_a_kept_run_of_the_same_named_cases_is_reused",
+        "BaselineTests.test_a_kept_run_of_other_cases_than_the_named_ones_is_refused",
+        "BaselineTests.test_a_kept_run_of_every_case_is_refused_for_named_cases",
+        "BaselineTests.test_the_named_cases_must_be_the_kept_files_own_say",
         "SwitchCombinationTests.test_usage_answers_give_the_trimmed_fields_and_never_stop_a_case",
         "SwitchCombinationTests.test_each_case_record_carries_the_trimmed_fields",
         "SwitchCombinationTests.test_a_kept_record_without_the_trimmed_fields_is_still_valid",
@@ -2468,11 +2472,16 @@ class BaselineTests(unittest.TestCase):
         values.update(over)
         return argparse.Namespace(**values)
 
-    def keep(self, runs=None, **results):
+    def keep(self, runs=None, kept_named=None, **results):
+        # kept_named: the pull requests the kept run was asked to run (a run of named cases).
+        chosen = [c for n in kept_named for c in self.cases if c["pr"] == n] if kept_named else self.cases
         runs = runs or [
             run_record(c["pr"], "without", 0.4, models=["claude-test-2026"])
-            for c in self.cases
+            for c in chosen
         ]
+        if kept_named:
+            results.setdefault("named_cases", list(kept_named))
+            results.setdefault("case_count", len(kept_named))
         truth = self.truth
         (self.kept / "logs").mkdir(exist_ok=True)
         for r in runs:
@@ -2486,11 +2495,11 @@ class BaselineTests(unittest.TestCase):
         document = {
             "conditions": ["without"],
             "stopped": None,
-            "case_count": len(self.cases),
+            "case_count": len(chosen),
             "runs": runs,
             "model": "claude-test",
             "cases": [
-                {"pr": c["pr"], "scored_files": self.truth[c["pr"]]} for c in self.cases
+                {"pr": c["pr"], "scored_files": self.truth[c["pr"]]} for c in chosen
             ],
             "cases_sha256": kb.file_sha256(self.cases_file),
             "base_commit": kb.read_cases(self.cases_file)["base_commit"],
@@ -2498,7 +2507,53 @@ class BaselineTests(unittest.TestCase):
             **results,
         }
         (self.kept / "results.json").write_text(json.dumps(document))
-        kb.write_key(self.options())
+        kb.write_key(
+            self.options(named_cases=" ".join(map(str, kept_named)) if kept_named else None)
+        )
+
+    def test_a_kept_run_of_the_same_named_cases_is_reused(self):
+        a, b, c = (x["pr"] for x in self.cases)
+        self.keep(kept_named=[a, b])
+        # The same set is accepted, in the order named or another.
+        for named in (f"{a} {b}", f"{b},{a}"):
+            self.assertIn("matches", kb.check_baseline(self.options(named_cases=named)))
+
+    def test_a_kept_run_of_other_cases_than_the_named_ones_is_refused(self):
+        a, b, c = (x["pr"] for x in self.cases)
+        self.keep(kept_named=[a, b])
+        for named, expected in (
+            (f"{a}", f"only in the kept run: #{b}"),  # the kept run has one more
+            (f"{a} {b} {c}", f"only in this run: #{c}"),  # the kept run has one fewer
+            (f"{a} {c}", f"only in this run: #{c}"),  # one other
+            (None, "holds 2 cases and this run 3"),  # no cases: a kept run of two is not all
+        ):
+            with self.assertRaises(kb.BacktestError, msg=str(named)) as caught:
+                kb.check_baseline(self.options(named_cases=named))
+            self.assertIn("did not run the same cases", str(caught.exception))
+            self.assertIn(expected, str(caught.exception))
+
+    def test_a_kept_run_of_every_case_is_refused_for_named_cases(self):
+        a, b, c = (x["pr"] for x in self.cases)
+        self.keep()
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(self.options(named_cases=f"{a} {b}"))
+        self.assertIn(f"only in the kept run: #{c}", str(caught.exception))
+        self.assertIn("holds 3 cases and this run 2", str(caught.exception))
+        # Without cases the reuse is as before.
+        self.assertIn("matches", kb.check_baseline(self.options()))
+
+    def test_the_named_cases_must_be_the_kept_files_own_say(self):
+        a, b, c = (x["pr"] for x in self.cases)
+        # The key says two cases, the case records hold three (or the other way round).
+        self.keep(named_cases=[a, b])
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options(named_cases=f"{a} {b}"))
+        self.keep(kept_named=[a, b])
+        saved = json.loads((self.kept / "baseline-key.json").read_text())
+        saved["key"]["named_cases"] = [a, "x"]
+        (self.kept / "baseline-key.json").write_text(json.dumps(saved))
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options(named_cases=f"{a} {b}"))
 
     def test_a_matching_complete_baseline_is_accepted(self):
         self.keep()
@@ -3770,7 +3825,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--no-result-cache", plan)
         backtest = self.job("backtest")
         self.assertIn("*[!0-9\\ ]*)", backtest)
-        self.assertGreaterEqual(backtest.count('--named-cases "$NAMED"'), 2)
+        self.assertGreaterEqual(backtest.count('--named-cases "$NAMED"'), 3)
+        # The kept run's cases are compared where it is fetched, before the build.
+        fetch = backtest.split("- name: Fetch the kept run")[1].split("- name:")[0]
+        self.assertIn('--check-baseline "$KEPT_DIR"', fetch)
+        self.assertIn('--named-cases "$NAMED"', fetch)
+        self.assertLess(
+            backtest.index("- name: Fetch the kept run"),
+            backtest.index("- name: Build the knowledge base"),
+        )
         self.assertNotIn("inputs.cases", backtest)
 
     def test_the_secret_is_named_once_in_the_first_step_and_masked(self):
@@ -4303,9 +4366,13 @@ class NamedCaseTests(unittest.TestCase):
             options.named_cases = "1 2 1"
             with self.assertRaises(kb.BacktestError):
                 kb.run_plan(options)
+            # A kept run is allowed with named cases: it is checked when fetched, and
+            # the plan counts only the named cases.
             options.named_cases, options.condition, options.reuse_baseline = "1 2", "both", True
-            with self.assertRaises(kb.BacktestError):
-                kb.run_plan(options)
+            plan = json.loads(kb.run_plan(options))
+            self.assertEqual(plan["case_count"], 2)
+            self.assertEqual(plan["conditions"], ["with"])
+            self.assertEqual(plan["job_share"], "1.50")
 
     def test_the_run_runs_only_the_named_cases_in_order_and_says_so(self):
         r = Rehearsal(self, {"with": [], "without": []}, trimming="on", result_cache="off")
@@ -4349,14 +4416,23 @@ class NamedCaseTests(unittest.TestCase):
             bad.run()
         self.assertFalse(bad.log.exists())
 
-    def test_a_run_of_named_cases_is_not_a_kept_run_to_reuse(self):
-        options = argparse.Namespace(named_cases="1 2", check_baseline="x", baseline_run="1")
-        with TemporaryDirectory() as tmp:
-            Path(tmp, "baseline-key.json").write_text(json.dumps({"key": {}, "run_id": "1"}))
-            Path(tmp, "results.json").write_text("{}")
-            options.check_baseline = tmp
-            with self.assertRaisesRegex(kb.BacktestError, "named cases"):
-                kb.check_baseline(options)
+    def test_the_set_of_cases_of_a_kept_run_is_compared_before_anything_else(self):
+        cases = [{"pr": n} for n in (1, 2, 3)]
+        same = {"named_cases": [2, 1], "runs": [{"pr": 1}, {"pr": 2}]}
+        key = {"named_cases": [1, 2]}
+        self.assertEqual([c["pr"] for c in kb.check_same_case_set(key, same, cases, [2, 1])], [2, 1])
+        for kept_key, results, named in (
+            (key, same, [1]),
+            (key, same, [1, 2, 3]),
+            ({}, {"runs": [{"pr": n} for n in (1, 2, 3)]}, [1, 2]),
+            (key, {"named_cases": [1, 2], "runs": [{"pr": 1}, {"pr": 1}]}, [1, 2]),
+            (key, {"named_cases": "12", "runs": []}, [1, 2]),
+            ({"named_cases": [True, 2]}, same, [1, 2]),
+        ):
+            with self.assertRaises(kb.BacktestError):
+                kb.check_same_case_set(kept_key, results, cases, named)
+        # No cases named: every case of the file, as the kept run of all of them.
+        self.assertEqual(len(kb.check_same_case_set({}, {"runs": [{"pr": n} for n in (1, 2, 3)]}, cases, [])), 3)
 
 
 class SwitchCombinationTests(unittest.TestCase):

@@ -70,7 +70,7 @@ on:
         default: 46d3716f09850139544a80c5a809d28d825c5570
         type: string
       baseline_run:
-        description: Optional ID of an earlier run whose kept result without the knowledge base is reused (skips the without job; not with conditions without)
+        description: Optional ID of an earlier run whose kept result without the knowledge base is reused (skips the without job; not with conditions without; with cases, the kept run must have run exactly those cases)
         required: false
         default: ""
         type: string
@@ -614,8 +614,10 @@ jobs:
           esac
           echo "BASE=$base" >> "$GITHUB_ENV"
       # Before anything is paid for: the kept run must match this run exactly
-      # (model, cases, prompt, runtime, settings, limits) and hold all 20
-      # finished cases. The kept commit must be an ancestor of this one, and the
+      # (model, cases, prompt, runtime, settings, limits) and hold exactly the cases
+      # this run runs (all 20, or the same named cases in any order), all finished.
+      # This is the first use of the kept files, before the preview, the build or
+      # any case. The kept commit must be an ancestor of this one, and the
       # diff from it may change only knowledge_*.py, docs, tests, Markdown, this
       # workflow and added lines in keeplane.py.
       - name: Fetch the kept run
@@ -627,8 +629,12 @@ jobs:
           MODEL: ${{ steps.keys.outputs.model }}
           TRIMMING: ${{ needs.plan.outputs.trimming }}
           RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
+          NAMED: ${{ needs.plan.outputs.named }}
         run: |
           set -eu
+          case "$NAMED" in
+            *[!0-9\ ]*) echo "::error::The plan's named cases hold something that is not a number"; exit 1 ;;
+          esac
           case "$BASELINE_RUN" in
             ""|*[!0-9]*) echo "::error::baseline_run is a run ID: digits only"; exit 1 ;;
           esac
@@ -648,7 +654,7 @@ jobs:
           gh run download "$BASELINE_RUN" -n "backtest-without-$BASELINE_RUN" -D "$KEPT_DIR"
           python3 components/cli/knowledge_backtest.py --check-baseline "$KEPT_DIR" \
             --cases "$INPUTS/cases.md" --model "$MODEL" \
-            --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
+            --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" --named-cases "$NAMED" \
             --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
             --harness-commit "$GITHUB_SHA" --baseline-run "$BASELINE_RUN" --harness-repo . \
             --kept-commit "$(printf '%s' "$run_json" | jq -r .head_sha)"
