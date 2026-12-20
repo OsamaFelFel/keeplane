@@ -25,7 +25,7 @@ from model_registry.models import ModelApproval
 from model_registry.policy import DjangoModelPolicy, ModelPolicyUnavailable
 from projects.services import DjangoProjectStore
 from usage import totals
-from usage.models import UsageTotal
+from usage.models import SeenReport, UsageTotal
 
 PATH = "/api/runtime/usage"
 NOW = datetime(2026, 11, 9, 15, 20, tzinfo=dt_timezone.utc)
@@ -756,3 +756,43 @@ def test_du_09_a_stream_of_large_charges_never_fails_the_write(usage):
         assert post(usage, body).status_code == 204
     assert UsageTotal.objects.get().provider_charge_usd == totals.MAX_CHARGE_TOTAL
     assert totals.MAX_CHARGE_TOTAL < Decimal(10) ** 12
+
+
+# DU-25 (task 017-15) A report with an ID the server has already had adds nothing.
+def test_du_25_the_same_report_id_is_counted_once(usage):
+    ident = str(uuid.uuid4())
+    for _ in range(3):
+        assert post(usage, report(report_id=ident)).status_code == 204
+    assert UsageTotal.objects.get().requests == 3  # one report of 3 requests
+    # Another ID adds; the same ID from another account is its own report.
+    assert post(usage, report(report_id=str(uuid.uuid4()))).status_code == 204
+    assert UsageTotal.objects.get(user_id=usage.developer.id).requests == 6
+    assert post(usage, report(report_id=ident), token=usage.other.token).status_code == 204
+    assert UsageTotal.objects.get(user_id=usage.other.id).requests == 3
+    # An older CLI sends none: every report adds, as before.
+    for _ in range(2):
+        assert post(usage, report()).status_code == 204
+    assert UsageTotal.objects.get(user_id=usage.developer.id).requests == 12
+
+
+@pytest.mark.parametrize("bad", ["", "x", 7, True, ["a"], {"a": 1}, "1" * 40])
+def test_du_25_a_wrong_report_id_is_refused(usage, bad):
+    assert post(usage, report(report_id=bad)).status_code == 400
+    assert not UsageTotal.objects.exists()
+
+
+def test_du_25_a_report_that_is_refused_does_not_use_up_its_id(usage):
+    ident = str(uuid.uuid4())
+    assert post(usage, report(report_id=ident, model="outside")).status_code == 403
+    assert post(usage, report(report_id=ident, requests=0)).status_code == 400
+    assert post(usage, report(report_id=ident)).status_code == 204
+    assert UsageTotal.objects.get().requests == 3
+
+
+def test_du_25_seen_ids_are_deleted_with_the_totals_they_belong_to(usage):
+    old = str(uuid.uuid4())
+    assert post(usage, report(report_id=old)).status_code == 204
+    usage.clock.now = NOW + timedelta(days=75)
+    assert post(usage, report(report_id=str(uuid.uuid4()))).status_code == 204
+    assert not SeenReport.objects.filter(report_id=old).exists()
+    assert SeenReport.objects.count() == 1

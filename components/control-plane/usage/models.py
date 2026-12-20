@@ -65,3 +65,23 @@ class UsageTotal(models.Model):
             )
         ]
         indexes = [models.Index(fields=["hour"], name="usage_total_hour")]
+
+
+class SeenReport(models.Model):
+    """A report ID the server has already added, so a report sent twice counts once.
+
+    Only the ID and the time it was first seen: no counts, no project, no model. Rows
+    older than the usage totals' retention are deleted with them.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    report_id = models.UUIDField()
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "report_id"], name="usage_seen_report_user_id"
+            )
+        ]
+        indexes = [models.Index(fields=["seen_at"], name="usage_seen_report_at")]

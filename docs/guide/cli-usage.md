@@ -201,6 +201,7 @@ with no earlier request it adds no tokens. Each kind of answer counts like this:
 | The answer is 2xx but has no usage, or a stream ends before its usage chunk | One request with no usage, priced as above. A cut stream has no charge. |
 | The gateway or provider answered 5xx (502, 504 and the like) | One request with no usage, priced as above: the model may have run. |
 | A build request that timed out after it was sent | One request with no usage. |
+| A request was sent and the process stopped before any answer (killed, crashed, cut off by an outer time limit, or the turn was cancelled while it waited) | One request with no usage, priced as above, found in the journal (see "Every request is written down"). |
 | The provider refused with 4xx (401, 403, 429 and the like) | Not counted: the model did not run. |
 | Keeplane could not reach the gateway at all | Not counted. |
 
@@ -303,7 +304,36 @@ After each `keeplane code` turn, the CLI sends your Keeplane server one report
 per model the turn used: the project, the model, input tokens (all kinds),
 cache write and cache read tokens, output tokens, the number of model calls and how many came back without token counts. A report
 holds no prompt, answer, file or path, and the server takes the account from
-your sign-in, never from the report.
+your sign-in, never from the report. `keeplane knowledge build` reports after
+each request returns, so a build that stops part way has already recorded what it
+spent. Every report also carries a random `report_id`, the same on every resend, and
+the server adds a report whose ID it has already had only once (a report with no ID,
+from an older CLI, is always added).
+
+### Every request is written down
+
+While a turn or a build runs, the CLI writes each request to a small journal file, once
+when the request is sent and once when it is answered. The journal is in a
+`usage-journal` folder next to your credential profile (by default
+`~/.config/keeplane/usage-journal`): the folder is mode 0700 and each file 0600, both
+owned by you, and a link or a file of another owner is refused. A line holds the server
+and project and account IDs, the request's number, time and model, the token counts by
+kind, whether the answer had usage, the provider's charge, the class of the HTTP status
+(2xx, 4xx or 5xx), and report IDs. It never holds a token, a key, a prompt, an answer
+or a provider's error text. A turn removes its journal once the server has accepted
+its reports.
+
+If a process is killed, crashes or is cut off before it reports (for example a case
+that hits its time limit), its journal stays. The next signed-in command that talks to
+the server (`keeplane code`, `keeplane usage`, `keeplane knowledge build`, and so the
+benchmark and the backtest, which read `keeplane usage` after each case) first
+reports it and removes it, so `keeplane usage` shows every request that was sent. A
+request that was sent and never answered is reported as one request with no usage,
+priced at the dearest request of its model and counted as estimated. A journal of
+another server or another account is left alone; one more than 30 days old is reported
+if it can be and removed either way. A turn that is still running keeps its journal
+locked, so it is never reported early. If the journal can't be written (for example the
+disk is full) the turn carries on and reports at its end, as before.
 
 The counts come from the gateway's own answers. For one turn, `keeplane code`
 starts a small relay on `127.0.0.1` and points the coding runtime at it. The
@@ -341,8 +371,9 @@ expired during the turn), the turn still finishes as usual and `code` adds:
 Keeplane couldn't record this task's usage of cloud, so `keeplane usage` may show less than you used.
 ```
 
-That turn's usage is then missing: usage can undercount. A turn that stops
-because your sign-in expired is not reported.
+The journal then stays, and the next signed-in command sends the report again with
+the same ID, so it is counted once. A turn that stops because your sign-in expired is
+not reported, and has nothing to report.
 
 ## A turn that times out or is cancelled
 

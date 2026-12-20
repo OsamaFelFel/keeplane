@@ -524,6 +524,43 @@ class Tally:
         self.dearest = {}
 
     def record(self, model, found, reported=True, charge=None):
+        """Count one request (see ``count``); return what it added: ``{name: amount}``.
+
+        The amounts are the model's ``COUNTS`` that changed and, when the request
+        carried a provider charge, ``provider_charge_usd`` (as text) and
+        ``provider_charge_requests``. A request journal and a per-request report use it.
+        """
+        with self.lock:
+            row = self.counts.get(model) or dict.fromkeys(COUNTS, 0)
+            before = dict(row)
+            charged = self.charges.get(model, [Decimal(0), 0])
+            before_charge = (charged[0], charged[1])
+            self.count(model, found, reported, charge)
+            row = self.counts[model]
+            added = {name: row[name] - before[name] for name in row}
+            now = self.charges.get(model, [Decimal(0), 0])
+            if now[1] != before_charge[1]:
+                added["provider_charge_usd"] = format(now[0] - before_charge[0], "f")
+                added["provider_charge_requests"] = now[1] - before_charge[1]
+            return added
+
+    def with_unanswered(self, models):
+        """``rows()`` as if each model in ``models`` had one more request with no answer.
+
+        Such a request was sent and never answered (it was cut off): it counts as one
+        request with no usage, priced at the dearest request so far (ADR 035 section 9).
+        This tally is not changed.
+        """
+        with self.lock:
+            other = Tally()
+            other.counts = {m: dict(r) for m, r in self.counts.items()}
+            other.charges = {m: list(c) for m, c in self.charges.items()}
+            other.dearest = dict(self.dearest)
+        for model in models:
+            other.count(model, None)
+        return other.rows()
+
+    def count(self, model, found, reported=True, charge=None):
         """Count one request. ``reported``: its answer carried a cache field.
 
         ``charge`` is the provider's own charge for it, when the answer had one. A
@@ -608,6 +645,7 @@ class Relay:
         ext_routes=True,
         web_turn=None,
         pair=None,
+        journal=None,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -683,6 +721,14 @@ class Relay:
         # so far (for a request with no usage) of this turn.
         self.tally = Tally(self.lock)
         self.counts = self.tally.counts
+        # A ``usage_journal.Journal`` of this turn's requests, or None. Each request is
+        # written when it is sent and when it is answered, so a turn that is killed
+        # still leaves a record of what it sent. ``pending`` holds the requests sent
+        # and not yet answered (number -> model); ``cut`` is set once the turn gave up
+        # waiting for answers still on their way.
+        self.journal = journal
+        self.pending = {}
+        self.cut = False
         self.active = set()
         self.upstreams = []  # (host, port) of every connection made, for checks
         # Requests the gateway never answered (009-15): `keeplane code` then
@@ -726,6 +772,9 @@ class Relay:
             while self.active and time.monotonic() < deadline:
                 self.lock.wait(deadline - time.monotonic())
             stuck = list(self.active)
+        if stuck:
+            with self.lock:
+                self.cut = True
         for connection in stuck:  # The runtime is gone; unblock their reads.
             try:
                 if connection.sock is not None:
@@ -748,6 +797,13 @@ class Relay:
                 if model in rows:
                     rows[model].update(
                         {k: v for k, v in row.items() if k.startswith("provider_charge")})
+            if getattr(self, "pending", None):
+                # Sent and never answered (the turn was cut off): each counts as one
+                # request with no usage, priced at the dearest request of its model.
+                for model, row in self.tally.with_unanswered(
+                    list(self.pending.values())
+                ).items():
+                    rows.setdefault(model, {}).update(row)
             # The mode the turn ran in, only when trimming was allowed for it.
             if getattr(self, "trimming", None) is not None:
                 advisor = getattr(getattr(self, "pair", None), "advisor", None)
@@ -770,9 +826,33 @@ class Relay:
             row["saved_input_tokens"] += meta["input_tokens"]
             row["saved_output_tokens"] += meta["output_tokens"]
 
-    def record(self, model, found, reported=True, charge=None):
-        """Count one request; see ``Tally.record``."""
+    def record(self, model, found, reported=True, charge=None, number=None):
+        """Count one request; see ``Tally.record``.
+
+        ``number`` is the request's number in the journal (from ``begin``); a request
+        the journal has not seen yet (the advisor's) is written as sent and answered here.
+        """
+        if number is None:
+            number = self.begin(model)
         self.tally.record(model, found, reported, charge)
+        self.finish(number, True, found, reported, charge, 2)
+
+    def begin(self, model):
+        """Write a request as sent; its number, or None with no journal or model."""
+        if getattr(self, "journal", None) is None or model is None:
+            return None
+        number = self.journal.sent(model)
+        with self.lock:
+            self.pending[number] = model
+        return number
+
+    def finish(self, number, counted, found=None, reported=True, charge=None, status=0):
+        """Write a request as answered. ``counted`` is false for a refusal or no answer."""
+        if number is None:
+            return
+        self.journal.answered(number, counted, found, reported, charge, status)
+        with self.lock:
+            self.pending.pop(number, None)
 
     def connection(self):
         if self.scheme == "https":
@@ -1095,6 +1175,7 @@ class Relay:
                 self.lock.notify_all()
 
     def exchange(self, client, upstream, body, model, key=None, asked=()):
+        number = self.begin(model) if client.command == "POST" else None
         try:
             upstream.putrequest(
                 client.command, client.path, skip_host=True, skip_accept_encoding=True
@@ -1120,6 +1201,7 @@ class Relay:
                 # that second request works.
                 held = answer.read(MAX_REFUSAL + 1)
                 if len(held) <= MAX_REFUSAL:
+                    self.finish(number, False, status=answer.status // 100)
                     status = self.resend(client, without_fields(body, asked), model, key)
                     if status is not None and 200 <= status < 300:
                         remember((self.netloc, model), asked)
@@ -1128,6 +1210,10 @@ class Relay:
         except (OSError, http.client.HTTPException):
             with self.lock:
                 self.unreachable += 1
+                cut = getattr(self, "cut", False)
+            if not cut:
+                self.finish(number, False)
+            # A request still waiting when the turn gave up stays sent and unanswered.
             reply(client, 502, GATEWAY_UNREACHABLE)
             return
         self.note_answer(answer.status, model)
@@ -1181,7 +1267,9 @@ class Relay:
         finally:
             found = reader.finish() if counted else None
             if counted:
-                self.record(model, found, reader.reported, reader.charge)
+                self.record(model, found, reader.reported, reader.charge, number)
+            else:
+                self.finish(number, False, status=answer.status // 100)
             if finished and keep and found is not None and (whole or answer.chunked):
                 # Only an answer that arrived complete (a length or the chunked
                 # end, never one ended by the connection closing) and whose

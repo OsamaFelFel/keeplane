@@ -165,7 +165,8 @@ def tool_counts(stats):
 
 
 def report_turn(issuer, project_id, credential, counts, timed_out=False,
-                provider_kind=None, tool_stats=None, trimming=False, stored=False):
+                provider_kind=None, tool_stats=None, trimming=False, stored=False,
+                ids=None, before=None, after=None):
     """Send one report per model the turn used; return a warning line or "".
 
     A turn that timed out is reported the same way, marked as timed out.
@@ -173,6 +174,11 @@ def report_turn(issuer, project_id, credential, counts, timed_out=False,
     Each report also names the provider kind, and carries the relay's trimming and
     stored-answer counts that the model's row holds (ADR 034 section 10). The turn's
     tool server counts are not per model: they go with the model with most requests.
+
+    ``ids`` gives a report ID for each model: it is sent as ``report_id``, and the
+    server adds a report with an ID it has already had only once. ``before(model)`` is
+    called just before a model's report is sent and ``after(model)`` once the server
+    has accepted it (the request journal's ``reporting`` and ``reported`` lines).
 
     A report that fails never fails the turn: the developer is told that
     their usage may be low (ADR 029).
@@ -216,12 +222,19 @@ def report_turn(issuer, project_id, credential, counts, timed_out=False,
             payload.update(tools)
         if timed_out:
             payload[TIMED_OUT] = 1
+        if ids and ids.get(model):
+            payload["report_id"] = ids[model]
+        if before is not None:
+            before(model)
         try:
             request(
                 issuer, ROUTE, credential, method="POST", expected=204, payload=payload
             )
         except ConnectionError:  # The server, the network or an expired sign-in.
             failed.append(model)
+        else:
+            if after is not None:
+                after(model)
     if not failed:
         return ""
     return NOT_RECORDED.format(models=joined(failed)) + "\n"
@@ -720,6 +733,13 @@ def show(profile_path, zone=None, as_json=False):
     zone = machine_time_zone() if zone is None else zone
     with opened(profile_path) as profile:
         credential = profile.load()
+        # Usage a turn or build sent and did not report (it was stopped) is reported
+        # first, so what is shown includes it.
+        if __package__:
+            from . import usage_journal
+        else:
+            import usage_journal
+        usage_journal.recover(profile_path, credential)
         try:
             data, utc = fetch(credential.issuer, credential.access_token, zone)
         except ConnectionError as error:

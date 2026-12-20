@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from . import costs, origin_hour
 from . import savings as savings_report
-from .models import UsageTotal
+from .models import SeenReport, UsageTotal
 
 COUNTS = (
     "input_tokens",
@@ -205,11 +205,17 @@ def retention_cutoff(now=None):
 
 
 def delete_old_totals(now=None):
-    return UsageTotal.objects.filter(hour__lt=retention_cutoff(now)).delete()[0]
+    cutoff = retention_cutoff(now)
+    SeenReport.objects.filter(seen_at__lt=cutoff).delete()
+    return UsageTotal.objects.filter(hour__lt=cutoff).delete()[0]
 
 
-def add(user_id, model_id, counts, now=None):
-    """Add one capped report to the developer's total for this hour and model."""
+def add(user_id, model_id, counts, now=None, report_id=None):
+    """Add one capped report to the developer's total for this hour and model.
+
+    A report with an ID already seen for this developer adds nothing and returns
+    False. A report with no ID (an older CLI) is always added.
+    """
     increase = {
         name: Least(F(name) + counts.get(name, 0), MAX_TOTAL)
         for name in (*COUNTS, TIMED_OUT)
@@ -248,6 +254,16 @@ def add(user_id, model_id, counts, now=None):
         whole - increase["cache_write_tokens"],
     )
     with transaction.atomic():
+        if report_id is not None:
+            try:
+                with transaction.atomic():
+                    SeenReport.objects.create(
+                        user_id=user_id,
+                        report_id=report_id,
+                        seen_at=now or timezone.now(),
+                    )
+            except IntegrityError:
+                return False
         # Ordered against Keeplane recording the model's provider, and the hour
         # read after that, so the report lands either before or after it.
         origin_hour.adding_report(model_id)
@@ -263,6 +279,7 @@ def add(user_id, model_id, counts, now=None):
                 # Another copy created this hour's row first; add to it.
                 rows.update(**increase)
         delete_old_totals(now)
+    return True
 
 
 def time_zone(name):
