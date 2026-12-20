@@ -39,6 +39,7 @@ if __package__:
         gateway_endpoint,
         model_alternatives,
         model_choice,
+        model_price,
         caching_settings as server_caching_settings,
         models,
         prompt_caching,
@@ -76,6 +77,7 @@ else:
         gateway_endpoint,
         model_alternatives,
         model_choice,
+        model_price,
         caching_settings as server_caching_settings,
         models,
         prompt_caching,
@@ -763,6 +765,29 @@ def trimming_setup(directory, project_id, trim, notify):
             {"repo": str(directory), "results": str(folder)})
 
 
+def cap_rates(issuer, token, models, given=None):
+    """Dollars per million tokens by kind, for a turn's cost cap: ``{model: rates}``.
+
+    ``given`` (``{"new", "write", "read", "output"}``) is used for the first model when
+    the caller knows the exact rates; otherwise each model's list rates come from the
+    server, which has no cache discount (every input kind at the input rate), so the
+    estimate can only be too high, never too low. A model with no price has no entry:
+    only the provider's own charges count for it.
+    """
+    rates = {}
+    for index, model in enumerate(models):
+        if given is not None and index == 0:
+            rates[model] = dict(given)
+            continue
+        price = model_price(issuer, model, token)["price"]
+        if price is not None:
+            rates[model] = {"new": price["input_per_million"],
+                            "write": price["input_per_million"],
+                            "read": price["input_per_million"],
+                            "output": price["output_per_million"]}
+    return rates
+
+
 def store_installed():
     """Whether a result store is installed (one is all the cache will use)."""
     try:
@@ -774,7 +799,8 @@ def store_installed():
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
         notify=None, knowledge=None, index=None, trim=None, use_case="coding",
-        stored_answers=None, tool_result_cache=None, pair=None):
+        stored_answers=None, tool_result_cache=None, pair=None,
+        max_usd=None, cost_rates=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
     Tool results are kept by commit (ADR 034) unless ``trim`` is False or
@@ -946,6 +972,11 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         # The routes of an installed result store stay closed unless one is in use.
         store_routes = (tools is not None and not tools.get("no_cache")
                         and store_installed())
+        rates = None
+        if max_usd is not None:
+            rates = cap_rates(credential.issuer, credential.access_token,
+                              [model] + ([pair_turn.advisor] if pair_turn is not None else []),
+                              cost_rates)
         # Every request is written to this journal as it is sent and answered, so a
         # turn that is killed is still reported by the next signed-in command.
         journal = usage_journal.Journal.start(
@@ -960,6 +991,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},
                 journal=journal,
+                **({} if max_usd is None else {"max_usd": max_usd, "rates": rates}),
                 **({} if answers is None else {"answers": answers}),
                 **({} if base is None else {"knowledge": base, "index": index_path}),
                 **({} if tools is None else {"trimming": trimming, "tools": tools}),
@@ -977,7 +1009,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             warning, accepted = usage_journal.report(
                 journal, credential.issuer, project_id, credential.access_token,
                 getattr(stopped, "usage", None),
-                timed_out=isinstance(stopped, opencode_adapter.TimedOut),
+                timed_out=(isinstance(stopped, opencode_adapter.TimedOut)
+                           and not isinstance(stopped, opencode_adapter.CostCapped)),
                 provider_kind=kinds)
             journal.close(remove=accepted)
             if warning and notify:

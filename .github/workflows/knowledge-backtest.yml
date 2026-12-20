@@ -64,6 +64,11 @@ on:
         required: false
         default: "25"
         type: string
+      max_usd_per_case:
+        description: Optional cost cap for each case in US dollars (above 0 and not above max_total_usd; empty means no cap). The relay of a case refuses further requests once the case's cost so far (the larger of Keeplane's estimate and the provider's charge, counted as each request returns) reaches it, and the case is scored like one that timed out. The request in flight is finished and counted, so a case can pass the cap by one request. A capped run is not compared with a kept run that had no cap, so a baseline_run kept without it is refused
+        required: false
+        default: ""
+        type: string
       cutoff:
         description: The full 40-character commit SHA of the target repo the cases are chosen at or before (default is DolphinScheduler dev)
         required: false
@@ -145,6 +150,7 @@ jobs:
       build_reserve: ${{ steps.plan.outputs.build_reserve }}
       expected_cost: ${{ steps.plan.outputs.expected_cost }}
       limit: ${{ steps.plan.outputs.limit }}
+      case_cap: ${{ steps.plan.outputs.case_cap }}
       named: ${{ steps.plan.outputs.named }}
       price_list: ${{ steps.plan.outputs.price_list }}
       connection_models: ${{ steps.plan.outputs.connection_models }}
@@ -164,6 +170,7 @@ jobs:
           grep -q -e '--knowledge' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --knowledge"; exit 1; }
           grep -q -e '--trim' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --trim, so trimming can't be turned on"; exit 1; }
           grep -q -e '--no-trim' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --no-trim, so trimming can't be turned off"; exit 1; }
+          grep -q -e '--max-usd' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --max-usd, so a case can't be capped"; exit 1; }
           grep -q -e '--no-result-cache' "$RUNNER_TEMP/code-help.txt" || { echo "::error::keeplane code has no --no-result-cache, so the tool-result cache can't be turned off apart from trimming"; exit 1; }
           for name in code build serve; do
             grep -q -e '--index' "$RUNNER_TEMP/$name-help.txt" || { echo "::error::keeplane $name has no --index, so the with run can't use the index"; exit 1; }
@@ -175,6 +182,7 @@ jobs:
           PROVIDER: ${{ inputs.provider }}
           PROVIDER_MODEL: ${{ inputs.provider_model }}
           REQUESTED_LIMIT: ${{ inputs.max_total_usd }}
+          REQUESTED_CASE_CAP: ${{ inputs.max_usd_per_case }}
           REQUESTED_CUTOFF: ${{ inputs.cutoff }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
           TRIMMING: ${{ inputs.trimming }}
@@ -251,6 +259,9 @@ jobs:
           case "$REQUESTED_LIMIT" in
             ""|*[!0-9.]*) echo "::error::max_total_usd is a number of US dollars"; exit 1 ;;
           esac
+          case "$REQUESTED_CASE_CAP" in
+            *[!0-9.]*) echo "::error::max_usd_per_case is a number of US dollars, or empty for no cap"; exit 1 ;;
+          esac
           case "$REQUESTED_CUTOFF" in
             *[!0-9a-f]*) echo "::error::The cutoff is a full 40-character commit SHA"; exit 1 ;;
           esac
@@ -281,7 +292,7 @@ jobs:
           # shellcheck disable=SC2086
           python3 components/cli/knowledge_backtest.py --plan $reuse $price_arg \
             --condition "$CONDITIONS_INPUT" --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" \
-            --named-cases "$NAMED_CASES" \
+            --named-cases "$NAMED_CASES" ${REQUESTED_CASE_CAP:+--max-case-usd "$REQUESTED_CASE_CAP"} \
             --max-total-usd "$REQUESTED_LIMIT" --model "$REQUESTED_MODEL" > "$RUNNER_TEMP/plan.json"
           {
             echo "conditions=$(jq -c .conditions "$RUNNER_TEMP/plan.json")"
@@ -291,6 +302,7 @@ jobs:
             echo "build_reserve=$(jq -r .build_reserve "$RUNNER_TEMP/plan.json")"
             echo "expected_cost=$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")"
             echo "limit=$(jq -r .limit "$RUNNER_TEMP/plan.json")"
+            echo "case_cap=$REQUESTED_CASE_CAP"
             echo "named=$(jq -r .named_cases "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
           {
@@ -309,6 +321,9 @@ jobs:
             fi
             if [ -n "$(jq -r .named_cases "$RUNNER_TEMP/plan.json")" ]; then
               echo "- Named cases: $(jq -r .named_cases "$RUNNER_TEMP/plan.json") ($(jq -r .case_count "$RUNNER_TEMP/plan.json") cases, in this order); the expected cost and the shares use that number."
+            fi
+            if [ -n "$REQUESTED_CASE_CAP" ]; then
+              echo "- Each case is capped at \$$REQUESTED_CASE_CAP: its relay refuses further requests once the case's cost so far reaches it (the request in flight is finished and counted, so a case can pass it by one request), and the case is scored like one that timed out. The expected cost counts no case above its cap."
             fi
             echo "- Trimming: $TRIMMING. Result cache: $RESULT_CACHE. Conditions: $CONDITIONS_INPUT.$(if [ -n "$COMPARE_RUN" ]; then echo " The report is compared with the kept run $COMPARE_RUN (report only: nothing is reused and no job is skipped)."; fi)"
             echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. A case cannot be stopped mid-run."
@@ -628,6 +643,7 @@ jobs:
           BASELINE_RUN: ${{ inputs.baseline_run }}
           MODEL: ${{ steps.keys.outputs.model }}
           TRIMMING: ${{ needs.plan.outputs.trimming }}
+          CASE_CAP: ${{ needs.plan.outputs.case_cap }}
           RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
           NAMED: ${{ needs.plan.outputs.named }}
         run: |
@@ -655,6 +671,7 @@ jobs:
           python3 components/cli/knowledge_backtest.py --check-baseline "$KEPT_DIR" \
             --cases "$INPUTS/cases.md" --model "$MODEL" \
             --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" --named-cases "$NAMED" \
+            ${CASE_CAP:+--max-case-usd "$CASE_CAP"} \
             --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
             --harness-commit "$GITHUB_SHA" --baseline-run "$BASELINE_RUN" --harness-repo . \
             --kept-commit "$(printf '%s' "$run_json" | jq -r .head_sha)"
@@ -820,6 +837,7 @@ jobs:
           CONDITION: ${{ matrix.condition }}
           JOB_SHARE: ${{ needs.plan.outputs.job_share }}
           TRIMMING: ${{ needs.plan.outputs.trimming }}
+          CASE_CAP: ${{ needs.plan.outputs.case_cap }}
           RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
           NAMED: ${{ needs.plan.outputs.named }}
         # The runtime is built for musl, so the cases run in Alpine with host
@@ -841,7 +859,7 @@ jobs:
             -v "$INPUTS:/root/inputs:ro" \
             -v "$PRICE_LIST_FILE:/root/price-list.json:ro" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
-            -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e TRIMMING -e RESULT_CACHE -e NAMED -e PYTHONDONTWRITEBYTECODE=1 \
+            -e DEVELOPER_HOME -e MODEL -e CONDITION -e JOB_SHARE -e TRIMMING -e RESULT_CACHE -e NAMED -e CASE_CAP -e PYTHONDONTWRITEBYTECODE=1 \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git >/dev/null
@@ -857,6 +875,7 @@ jobs:
                 --knowledge /root/inputs/knowledge --index /root/inputs/index \
                 --repo /root/target --model "$MODEL" --condition "$CONDITION" \
                 --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" --named-cases "$NAMED" \
+                ${CASE_CAP:+--max-case-usd "$CASE_CAP"} \
                 --max-cost "$JOB_SHARE" --timeout 300 --out /root/results/run \
                 --price-list /root/price-list.json \
                 --keeplane "python /opt/cli/keeplane.py" \
@@ -869,6 +888,7 @@ jobs:
         env:
           MODEL: ${{ steps.keys.outputs.model }}
           TRIMMING: ${{ needs.plan.outputs.trimming }}
+          CASE_CAP: ${{ needs.plan.outputs.case_cap }}
           RESULT_CACHE: ${{ needs.plan.outputs.result_cache }}
           NAMED: ${{ needs.plan.outputs.named }}
         run: |
@@ -877,6 +897,7 @@ jobs:
             python3 components/cli/knowledge_backtest.py --write-key "$KEYS/baseline-key.json" \
               --out "$RESULTS/run" --cases "$INPUTS/cases.md" --model "$MODEL" \
               --trimming "$TRIMMING" --result-cache "$RESULT_CACHE" --named-cases "$NAMED" \
+              ${CASE_CAP:+--max-case-usd "$CASE_CAP"} \
               --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
               --harness-commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
           fi

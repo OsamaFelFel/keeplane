@@ -103,6 +103,8 @@ CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
 # `keeplane code` exits 124 when its own limit is reached; the harness records
 # "timeout" when it had to stop the command itself.
 TIMED_OUT = (124, "timeout")
+# `keeplane code --max-usd` exits 125 when it stopped a turn at its cost cap.
+COST_CAPPED = 125
 PRICED_USAGE = "from the usage it recorded before it was stopped"
 PRICED_DEAREST = "the dearest case so far in the job"
 PRICED_EXPECTED = "the expected cost per case"
@@ -1402,6 +1404,15 @@ def timed_out_run(record):
     return record.get("exit_status") in TIMED_OUT
 
 
+def capped_run(record):
+    """A case `keeplane code` stopped at its own cost cap (only with a cap set)."""
+    return bool(record.get("cost_cap")) and record.get("exit_status") == COST_CAPPED
+
+
+def cap_text(record):
+    return "stopped at its cost cap of " + dollars(record["cost_cap"])
+
+
 def dollars(value):
     return "$" + format(Decimal(value).quantize(Decimal("0.0001")), "f")
 
@@ -1481,6 +1492,11 @@ class Runner:
             "knowledge_calls": 0,
             "questions": {},
             "models": [],
+            **(
+                {"cost_cap": str(options.max_case_usd)}
+                if getattr(options, "max_case_usd", None) is not None
+                else {}
+            ),
         }
         with scratch_folder("keeplane-backtest-") as scratch, \
                 scratch_folder("keeplane-answers-") as answers_root:
@@ -1531,6 +1547,18 @@ class Runner:
                 *self.profile,
             ]
             command.append("--trim" if options.trimming == "on" else "--no-trim")
+            cap = getattr(options, "max_case_usd", None)
+            if cap is not None:
+                # The relay of the turn refuses further requests once the case's cost so
+                # far reaches the cap; the rates are this run's own price list's.
+                row = self.prices.rows[options.model]
+                command += [
+                    "--max-usd",
+                    format(cap, "f"),
+                    "--cost-rates",
+                    ",".join(format(row[k], "f") for k in ("new", "write", "read")) + ","
+                    + format(row["output"], "f"),
+                ]
             if condition == "with":
                 command += ["--knowledge", str(self.knowledge)]
                 command += ["--index", str(self.index)]
@@ -1573,7 +1601,11 @@ class Runner:
         record["knowledge_calls"] = sum(
             v["calls"] for v in record["questions"].values()
         )
-        if timed_out_run(record):
+        if capped_run(record):
+            # Stopped at its cost cap: scored by the same rule as a case that timed out.
+            files, parsed = [], False
+            record["capped"] = True
+        elif timed_out_run(record):
             # ADR 031 section 9: a case that timed out is an answer with no files.
             files, parsed = [], False
             record["timed_out"] = True
@@ -1594,6 +1626,7 @@ class Runner:
             record["not_run"], record["refusal"], status, _ = refusal
             record["provider_status"] = status
             record.pop("timed_out", None)
+            record.pop("capped", None)
             if delta is not None and not delta:
                 # Nothing was sent or answered: it cost nothing (not "unknown").
                 record["cost_usd"], record["cost_note"] = "0", None
@@ -1613,9 +1646,10 @@ class Runner:
         the first case, the plan's expected cost per case. A charge counts
         towards the spending and the projection stop like any cost.
         """
-        if not timed_out_run(record):
+        if not (timed_out_run(record) or capped_run(record)):
             return
-        record["timed_out"] = True
+        if not capped_run(record):
+            record["timed_out"] = True
         if record["cost_usd"] is not None:
             record["priced_as"] = PRICED_USAGE
             return
@@ -1779,6 +1813,32 @@ def file_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def dollar_amount(text):
+    """A number of US dollars from a command-line value (the range is checked later)."""
+    try:
+        return Decimal(text)
+    except ArithmeticError:
+        raise argparse.ArgumentTypeError("must be a number of US dollars") from None
+
+
+def check_case_cap(cap, limit):
+    """The cost cap of one case, or None for none: above zero and not above the limit."""
+    if cap is None:
+        return None
+    try:
+        cap = Decimal(str(cap))
+    except ArithmeticError:
+        raise BacktestError("The cost cap of a case is a number of US dollars.") from None
+    if not cap.is_finite() or cap <= 0:
+        raise BacktestError("The cost cap of a case must be more than zero.")
+    if limit is not None and cap > Decimal(str(limit)):
+        raise BacktestError(
+            f"The cost cap of a case ({dollars(cap)}) is above the spending limit "
+            f"({dollars(limit)})."
+        )
+    return cap
+
+
 def run_backtest(options):
     """Run the cases; write results.json and report.md after every case."""
     if not options.cases or not options.model or not options.out:
@@ -1807,6 +1867,7 @@ def run_backtest(options):
         raise BacktestError("--max-cost is required and must be more than zero.")
     if options.max_cost > MAX_TOTAL:
         raise BacktestError(f"--max-cost is at most {dollars(MAX_TOTAL)}.")
+    check_case_cap(getattr(options, "max_case_usd", None), options.max_cost)
     document = read_cases(options.cases)
     named = parse_named_cases(getattr(options, "named_cases", None))
     if named:
@@ -1827,8 +1888,13 @@ def run_backtest(options):
         if options.keeplane
         else default_keeplane_command()
     )
+    cap = getattr(options, "max_case_usd", None)
     expected = sum(
-        expected_cost(prices, options.model, len(document["cases"]), condition)
+        capped_cost(
+            expected_cost(prices, options.model, len(document["cases"]), condition),
+            len(document["cases"]),
+            cap,
+        )
         for condition in conditions
     )
     print(
@@ -1850,6 +1916,7 @@ def run_backtest(options):
         "max_cost": str(options.max_cost),
         "expected_cost": str(expected),
         "timeout": options.timeout,
+        "max_case_usd": None if cap is None else str(cap),
         "trimming": options.trimming,
         "result_cache": options.result_cache,
         "stopped": None,
@@ -1918,6 +1985,13 @@ def run_backtest(options):
                     f"exit {record['exit_status']}",
                     flush=True,
                 )
+                if record.get("capped"):
+                    print(
+                        f"   {cap_text(record).capitalize()}: scored as an answer with "
+                        f"no files, priced {dollars(record['cost_usd'])} "
+                        f"({record['priced_as']}); carrying on.",
+                        flush=True,
+                    )
                 if record.get("timed_out"):
                     print(
                         f"   Timed out: scored as an answer with no files, "
@@ -1996,7 +2070,9 @@ def pass_mark(with_runs, without_runs, case_count):
     # A case that timed out and was priced (ADR 031 section 9) is a scored case
     # with no files; any other failed run gives no verdict.
     priced_timeouts = [
-        r for r in runs if r.get("timed_out") and r.get("cost_usd") is not None
+        r
+        for r in runs
+        if (r.get("timed_out") or r.get("capped")) and r.get("cost_usd") is not None
     ]
     failed = [r for r in runs if r.get("exit_status") != 0 and r not in priced_timeouts]
     if any(r.get("priced_as") == PRICED_PARTLY for r in runs):
@@ -2039,12 +2115,16 @@ def pass_mark(with_runs, without_runs, case_count):
     scores = f"mean F1 {f1_with:.3f} with, {f1_without:.3f} without"
     costs = f"real cost {dollars(cost_with)} with, {dollars(cost_without)} without"
     proof = NOT_PROOF.format(n=case_count)
-    if priced_timeouts:
-        proof = (
-            f"{len(priced_timeouts)} timed-out "
-            f"{'case was' if len(priced_timeouts) == 1 else 'cases were'} scored "
-            "as an answer with no files and priced as listed below. " + proof
-        )
+    for label, kept in (
+        ("timed-out", [r for r in priced_timeouts if r.get("timed_out")]),
+        ("cost-capped", [r for r in priced_timeouts if r.get("capped")]),
+    ):
+        if kept:
+            proof = (
+                f"{len(kept)} {label} "
+                f"{'case was' if len(kept) == 1 else 'cases were'} scored "
+                "as an answer with no files and priced as listed below. " + proof
+            )
     if cheaper and no_worse:
         return True, (
             f"Pass: the knowledge base cost {percent(cost_with, cost_without)} "
@@ -2090,6 +2170,8 @@ def merge_documents(documents):
             raise BacktestError("The results files are for different cases.")
         if document.get("timeout") != first.get("timeout"):
             raise BacktestError("The results files used different per-case limits.")
+        if document.get("max_case_usd") != first.get("max_case_usd"):
+            raise BacktestError("The results files used different per-case cost caps.")
         merged["runs"] += document.get("runs", [])
         for condition in document.get("conditions", []):
             if condition not in merged["conditions"]:
@@ -2304,6 +2386,13 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         f"n = {n}, single run. A difference of a few points is noise at this size.",
         "",
     ]
+    if document.get("max_case_usd"):
+        lines += [
+            f"Each case was capped at {dollars(document['max_case_usd'])}: its cost so far "
+            "is checked as each request returns, and it passes the cap by at most the "
+            "request in flight.",
+            "",
+        ]
     if baseline_run:
         lines += [
             f"The run without the knowledge base is the kept result of workflow run {baseline_run}.",
@@ -2512,6 +2601,8 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         )
         if r.get("timed_out"):
             answer = "no files (timed out)"
+        if r.get("capped"):
+            answer = f"no files ({cap_text(r)})"
         scores = (
             ("n/a", "n/a", "n/a")
             if r.get("not_run")
@@ -2530,6 +2621,32 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             f"| {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
             f"| {answer} |"
         )
+    capped = [r for r in ordered if r.get("capped")]
+    if capped:
+        lines += [
+            "",
+            "## Cases stopped at their cost cap",
+            "",
+            (
+                "Each was stopped by the cost cap of one case (the larger of Keeplane's "
+                "estimate and the provider's charge, counted as each request returned). "
+                "The request in flight when the cap was reached was finished and "
+                "counted, so a case can pass its cap by one request. Each is scored as "
+                "an answer with no files, like a case that timed out, and the job went "
+                "on to the next case. Its cost counts in the totals and the spending "
+                "limit."
+            ),
+            "",
+            "| PR | Condition | Exit | Seconds | Cost cap | Cost | How it was priced |",
+            "| ---: | --- | --- | ---: | ---: | ---: | --- |",
+        ]
+        for r in capped:
+            cost = dollars(r["cost_usd"]) if r.get("cost_usd") is not None else "n/a"
+            lines.append(
+                f"| #{r['pr']} | {r['condition']} | {r.get('exit_status')} "
+                f"| {r.get('seconds')} | {dollars(r['cost_cap'])} | {cost} "
+                f"| {r.get('priced_as') or 'n/a'} |"
+            )
     timed = [r for r in ordered if r.get("timed_out")]
     if timed:
         lines += [
@@ -2677,8 +2794,17 @@ def expected_cost(prices, model, cases, condition):
     return per_token * EXPECTED_INPUT_TOKENS[condition] * cases / PER_MILLION
 
 
+def capped_cost(cost, cases, cap):
+    """An expected cost with a cost cap per case: no case is expected to cost more than
+    its cap (a case can pass it only by the one request in flight), so the cases cost
+    at most ``cap`` each. Without a cap, ``cost`` as it is."""
+    if cap is None or cases <= 0:
+        return cost
+    return min(cost, Decimal(str(cap)) * cases)
+
+
 def plan_budget(
-    total, reuse_baseline, prices, model, cases=CASE_COUNT, condition="both"
+    total, reuse_baseline, prices, model, cases=CASE_COUNT, condition="both", case_cap=None
 ):
     """Split one spending limit over the jobs that spend, and state the expected cost.
 
@@ -2712,6 +2838,7 @@ def plan_budget(
             "kept for building the knowledge base."
         )
     prices.require_cache_rates(model)
+    case_cap = check_case_cap(case_cap, total)
     conditions = (
         ["without"]
         if without_only
@@ -2730,6 +2857,12 @@ def plan_budget(
         per_condition["without"] = EXPECTED_WITHOUT_ONLY_PER_CASE * cases
     elif reuse_baseline:
         per_condition["with"] = EXPECTED_REUSED_WITH_PER_CASE * cases
+    if case_cap is not None and case_cap > share:
+        raise BacktestError(
+            f"The cost cap of a case ({dollars(case_cap)}) is above a job's share of "
+            f"the limit ({dollars(share)}), so a case could never reach it."
+        )
+    per_condition = {c: capped_cost(v, cases, case_cap) for c, v in per_condition.items()}
     for condition, cost in per_condition.items():
         if cost > share:
             raise BacktestError(
@@ -2765,6 +2898,7 @@ def run_plan(options):
         options.model,
         len(named) if named else options.case_count,
         options.condition,
+        getattr(options, "max_case_usd", None),
     )
     plan["named_cases"] = " ".join(str(n) for n in named)
     plan["case_count"] = len(named) if named else options.case_count
@@ -2876,6 +3010,12 @@ def baseline_key(options, models, timeout=None):
         "trimming": options.trimming,
         "result_cache": options.result_cache,
         "per_case_timeout": options.timeout if timeout is None else timeout,
+        # None for no cap: a key written before the cap existed reads the same.
+        "case_cost_cap": (
+            None
+            if getattr(options, "max_case_usd", None) is None
+            else str(options.max_case_usd)
+        ),
         "answer_limit": ANSWER_LIMIT,
         "harness_commit": options.harness_commit,
         "cutoff": document.get("cutoff_commit"),
@@ -3251,6 +3391,7 @@ COMPARED_FIELDS = (
     ("Relay and tool server", "relay_sha256"),
     ("Prompt", "prompt_sha256"),
     ("Per-case limit (s)", "per_case_timeout"),
+    ("Per-case cost cap ($)", "case_cost_cap"),
     ("Trimming", "trimming"),
     ("Result cache", "result_cache"),
 )
@@ -3277,6 +3418,8 @@ def key_fields(document, key):
         fields["cutoff"] = document.get("cutoff_commit")
     if fields.get("per_case_timeout") is None:
         fields["per_case_timeout"] = document.get("timeout")
+    if fields.get("case_cost_cap") is None:
+        fields["case_cost_cap"] = document.get("max_case_usd") or "none"
     return fields
 
 
@@ -3389,6 +3532,11 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
     lines.append(
         "| Mean F1 | "
         + " | ".join(f"{mean(r['f1'] for r in runs):.3f}" for runs in (mine, theirs))
+        + " |"
+    )
+    lines.append(
+        "| Stopped at the cost cap | "
+        + " | ".join(str(sum(1 for r in runs if r.get("capped"))) for runs in (mine, theirs))
         + " |"
     )
     lines.append(
@@ -3686,6 +3834,14 @@ def add_arguments(parser):
         "it stops before a case that could pass it",
     )
     parser.add_argument(
+        "--max-case-usd",
+        type=dollar_amount,
+        help="A cost cap for each case in US dollars (above zero, not above --max-cost): "
+        "once a case's cost so far reaches it, no further request of the case is sent "
+        "and the case is stopped like one that timed out. The request in flight is "
+        "finished and counted, so a case can pass the cap by one request. Default: no cap",
+    )
+    parser.add_argument(
         "--trimming",
         choices=ON_OFF,
         default="off",
@@ -3811,6 +3967,7 @@ DEFAULTS = {
     "this_key": None,
     "compare_commit": None,
     "max_total_usd": None,
+    "max_case_usd": None,
     "reuse_baseline": False,
     "case_count": CASE_COUNT,
     "write_key": None,
@@ -3847,7 +4004,7 @@ def with_defaults(args):
     values.update({k: v for k, v in vars(args).items() if k in DEFAULTS})
     if values["repo"] is None:
         values["repo"] = Path.cwd()
-    for name in ("max_cost", "max_total_usd", "reserve"):
+    for name in ("max_cost", "max_total_usd", "reserve", "max_case_usd"):
         if values[name] is not None:
             values[name] = Decimal(str(values[name]))
     return argparse.Namespace(**values)

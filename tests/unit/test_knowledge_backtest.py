@@ -1965,6 +1965,175 @@ class RunTests(unittest.TestCase):
             r.run()
 
 
+class CaseCapTests(unittest.TestCase):
+    """A cost cap on each case: a case stopped at it is reported as that (KBT-CAP)."""
+
+    def rehearse(self, cap="1", **kw):
+        r = Rehearsal(self, {"with": [], "without": []}, **kw)
+        r.options.condition = "with"
+        r.options.max_case_usd = None if cap is None else Decimal(cap)
+        return r
+
+    def test_the_cap_and_the_run_prices_reach_each_case_command(self):
+        r = self.rehearse()
+        r.run()
+        for seen in r.seen:
+            argv = seen["argv"]
+            self.assertEqual(argv[argv.index("--max-usd") + 1], "1")
+            # New, write, read and output, per million: the run's own price list.
+            self.assertEqual(argv[argv.index("--cost-rates") + 1], "1,1.25,0.1,1")
+        none = self.rehearse(cap=None)
+        none.run()
+        for seen in none.seen:
+            self.assertNotIn("--max-usd", seen["argv"])
+            self.assertNotIn("--cost-rates", seen["argv"])
+        self.assertIsNone(none.results["max_case_usd"])
+        self.assertEqual(r.results["max_case_usd"], "1")
+
+    def test_a_case_stopped_at_its_cap_is_scored_priced_and_the_job_goes_on(self):
+        r = self.rehearse(tokens="1000,200")
+        r.env["FAKE_CAP_CALLS"] = "2"
+        r.env["FAKE_CAP_RECORDS"] = "500000,1000"
+        r.run()
+        runs = r.results["runs"]
+        self.assertEqual(len(runs), 3)  # the next case still ran
+        capped = runs[1]
+        self.assertEqual(capped["exit_status"], 125)
+        self.assertTrue(capped["capped"])
+        self.assertNotIn("timed_out", capped)
+        self.assertNotIn("not_run", capped)
+        self.assertEqual(capped["cost_cap"], "1")
+        # Scored as an answer with no files, by the rule of a case that timed out.
+        self.assertEqual((capped["files"], capped["parsed"], capped["f1"]), ([], False, 0.0))
+        # What it recorded is its cost, and it counts in the run's spending.
+        self.assertEqual(Decimal(capped["cost_usd"]), Decimal("0.501"))
+        self.assertEqual(capped["priced_as"], kb.PRICED_USAGE)
+        self.assertNotIn("charged", capped)
+        self.assertGreater(kb.spent(runs), Decimal("0.501"))
+        self.assertIsNone(r.results["stopped"])
+        self.assertEqual(runs[2]["exit_status"], 0)
+        self.assertNotIn("capped", runs[0])
+        self.assertNotIn("capped", runs[2])
+
+    def test_a_capped_case_is_named_in_the_table_and_in_its_own_section(self):
+        r = self.rehearse()
+        r.env["FAKE_CAP_CALLS"] = "2"
+        r.env["FAKE_CAP_RECORDS"] = "500000,1000"
+        r.run()
+        report = (r.out / "report.md").read_text()
+        capped = r.results["runs"][1]
+        self.assertIn("no files (stopped at its cost cap of $1.0000)", report)
+        self.assertIn("## Cases stopped at their cost cap", report)
+        self.assertIn(
+            f"| #{capped['pr']} | with | 125 | {capped['seconds']} | $1.0000 "
+            f"| $0.5010 | {kb.PRICED_USAGE} |",
+            report,
+        )
+        self.assertIn("pass its cap by one request", report.replace("\n", " "))
+        self.assertIn("Each case was capped at $1.0000", report)
+        self.assertNotIn("## Cases that timed out", report)
+        self.assertNotIn("not run:", report)
+
+    def test_a_capped_case_with_no_usage_is_charged_like_a_timed_out_one(self):
+        r = self.rehearse(tokens="1000000,0")
+        r.env["FAKE_CAP_CALLS"] = "3"
+        r.run()
+        third = r.results["runs"][2]
+        self.assertTrue(third["capped"] and third["charged"])
+        self.assertEqual(third["priced_as"], kb.PRICED_DEAREST)
+        self.assertEqual(Decimal(third["cost_usd"]), Decimal(1))
+
+    def test_exit_125_without_a_cap_is_an_ordinary_failure(self):
+        r = self.rehearse(cap=None)
+        r.env["FAKE_CAP_CALLS"] = "2"
+        r.env["FAKE_CAP_RECORDS"] = "500000,1000"
+        r.run()
+        failed = r.results["runs"][1]
+        self.assertEqual(failed["exit_status"], 125)
+        self.assertNotIn("capped", failed)
+        self.assertNotIn("cost_cap", failed)
+
+    def test_a_capped_case_gives_a_verdict_like_a_priced_timeout_and_says_so(self):
+        capped = dict(
+            run_record(1, "with", 0.0, 1000, exit_status=125),
+            capped=True, cost_cap="1", cost_usd="0.5010", priced_as=kb.PRICED_USAGE,
+        )
+        good = [run_record(2, "with", 1.0, 1000)]
+        without = [run_record(1, "without", 0.0, 2000), run_record(2, "without", 1.0, 2000)]
+        passed, text = kb.pass_mark([capped, *good], without, 2)
+        self.assertIsNotNone(passed, text)
+        self.assertIn("1 cost-capped case was scored as an answer with no files", text)
+        plain = {k: v for k, v in capped.items() if k != "capped"}
+        passed, text = kb.pass_mark([plain, *good], without, 2)
+        self.assertIsNone(passed)
+
+    def test_the_cap_is_part_of_the_kept_runs_key(self):
+        r = self.rehearse(cap=None)
+        options = kb.with_defaults(r.options)
+        uncapped = kb.baseline_key(options, ["claude-test"])
+        self.assertIsNone(uncapped["case_cost_cap"])
+        options.max_case_usd = Decimal("0.5")
+        capped = kb.baseline_key(options, ["claude-test"])
+        self.assertEqual(capped["case_cost_cap"], "0.5")
+        differing = [k for k in capped if capped[k] != uncapped.get(k)]
+        self.assertEqual(differing, ["case_cost_cap"])
+        # A key written before the cap existed reads as no cap.
+        old = {k: v for k, v in uncapped.items() if k != "case_cost_cap"}
+        self.assertEqual(old.get("case_cost_cap"), uncapped["case_cost_cap"])
+        self.assertNotEqual(old.get("case_cost_cap"), capped["case_cost_cap"])
+        self.assertEqual(kb.key_fields({}, old)["case_cost_cap"], "none")
+        self.assertEqual(kb.key_fields({"max_case_usd": "0.5"}, {})["case_cost_cap"], "0.5")
+        self.assertIn(("Per-case cost cap ($)", "case_cost_cap"), kb.COMPARED_FIELDS)
+
+    def test_results_with_different_caps_are_not_combined(self):
+        a = {"model": "m", "runs": [], "conditions": [], "max_case_usd": "1"}
+        b = dict(a, max_case_usd=None)
+        with self.assertRaises(kb.BacktestError):
+            kb.merge_documents([a, b])
+        self.assertEqual(kb.merge_documents([a, dict(a)])["max_case_usd"], "1")
+
+    def test_the_cap_must_be_above_zero_and_not_above_the_limit(self):
+        for bad in ("0", "-1", "abc", "NaN", "Infinity", "20"):
+            with self.subTest(cap=bad), self.assertRaises(kb.BacktestError):
+                kb.check_case_cap(bad, Decimal(15))
+        self.assertIsNone(kb.check_case_cap(None, Decimal(15)))
+        self.assertEqual(kb.check_case_cap("15", Decimal(15)), Decimal(15))
+        r = self.rehearse(cap="16")
+        with self.assertRaises(kb.BacktestError):
+            r.run()
+        self.assertEqual(r.seen if r.log.exists() else [], [])
+
+    def test_the_plan_counts_no_case_above_its_cap(self):
+        prices, model = kb.Prices(self.rehearse().prices), "claude-test"
+        plain = kb.plan_budget(Decimal(25), False, prices, model)
+        capped = kb.plan_budget(Decimal(25), False, prices, model, case_cap=Decimal("0.05"))
+        self.assertLess(Decimal(capped["expected_cost"]), Decimal(plain["expected_cost"]))
+        each = Decimal(capped["expected_per_condition"]["with"])
+        self.assertEqual(each, Decimal("0.05") * kb.CASE_COUNT)
+        # A cap above the whole limit, or above a job's share, is refused.
+        for cap in (Decimal(26), Decimal("12.26")):
+            with self.subTest(cap=cap), self.assertRaises(kb.BacktestError):
+                kb.plan_budget(Decimal(25), False, prices, model, case_cap=cap)
+        # A cap that is high changes nothing.
+        same = kb.plan_budget(Decimal(25), False, prices, model, case_cap=Decimal(12))
+        self.assertEqual(same["expected_cost"], plain["expected_cost"])
+        with self.assertRaises(kb.BacktestError):
+            kb.plan_budget(Decimal(25), False, prices, model, case_cap=Decimal(0))
+
+    def test_the_command_line_reads_the_option(self):
+        parsed = kb.add_arguments(argparse.ArgumentParser()).parse_args(
+            ["--max-case-usd", "0.75"]
+        )
+        self.assertEqual(kb.with_defaults(parsed).max_case_usd, Decimal("0.75"))
+        self.assertIsNone(kb.with_defaults(kb.add_arguments(argparse.ArgumentParser()).parse_args([])).max_case_usd)
+        for text in (".", "abc", "1.2.3", ""):
+            with self.subTest(text=text), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    kb.add_arguments(argparse.ArgumentParser()).parse_args(
+                        ["--max-case-usd", text]
+                    )
+
+
 class TimeoutTests(unittest.TestCase):
     """ADR 031 section 9: a case that times out is priced and the job goes on."""
 
@@ -3813,6 +3982,37 @@ class WorkflowTests(unittest.TestCase):
             self.assertRegex(trigger, rf"default: \"?{default}\"?\n")
         self.assertNotIn("max_cost", trigger)
         self.assertIn("40-character commit SHA", self.TEXT)
+
+    def test_the_cost_cap_input_is_optional_checked_in_the_plan_and_passed_on(self):
+        trigger = self.code().split("\npermissions:")[0]
+        self.assertRegex(
+            trigger, r"      max_usd_per_case:\n(?:        .*\n)*?        default: \"\"\n"
+        )
+        self.assertRegex(
+            trigger, r"      max_usd_per_case:\n(?:        .*\n)*?        required: false\n"
+        )
+        plan = self.job("plan")
+        # The input reaches the shell only through env:, and is checked before any money.
+        self.assertIn("REQUESTED_CASE_CAP: ${{ inputs.max_usd_per_case }}", plan)
+        self.assertIn('case "$REQUESTED_CASE_CAP" in', plan)
+        self.assertIn("*[!0-9.]*)", plan.split('case "$REQUESTED_CASE_CAP" in')[1].split("esac")[0])
+        self.assertIn('${REQUESTED_CASE_CAP:+--max-case-usd "$REQUESTED_CASE_CAP"}', plan)
+        self.assertIn("case_cap: ${{ steps.plan.outputs.case_cap }}", plan)
+        self.assertIn('echo "case_cap=$REQUESTED_CASE_CAP"', plan)
+        self.assertIn("--max-usd", plan)  # the CLI must offer it before any money
+        backtest = self.job("backtest")
+        self.assertEqual(backtest.count("CASE_CAP: ${{ needs.plan.outputs.case_cap }}"), 3)
+        self.assertGreaterEqual(backtest.count('${CASE_CAP:+--max-case-usd "$CASE_CAP"}'), 3)
+        self.assertIn("-e CASE_CAP", backtest)
+        # The cap is part of what a kept run must match and of this run's key.
+        fetch = backtest.split("- name: Fetch the kept run")[1].split("- name:")[0]
+        self.assertIn('${CASE_CAP:+--max-case-usd "$CASE_CAP"}', fetch)
+        key = backtest.split("- name: Write the run's key")[1].split("- name:")[0]
+        self.assertIn('${CASE_CAP:+--max-case-usd "$CASE_CAP"}', key)
+        # The input is never written into a script, only read from the environment.
+        for text in (plan, backtest):
+            self.assertNotIn("inputs.max_usd_per_case }}\"", text)
+        self.assertEqual(self.code().count("inputs.max_usd_per_case"), 1)
 
     def test_the_cases_input_is_checked_in_the_plan_and_again_in_the_case_jobs(self):
         trigger = self.code().split("\npermissions:")[0]
