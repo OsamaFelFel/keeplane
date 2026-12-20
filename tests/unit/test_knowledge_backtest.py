@@ -279,6 +279,9 @@ CASES = {
         "RefusedCaseTests.test_the_case_log_keeps_the_status_and_none_of_the_body",
         "LogScrubTests.test_a_recorded_refusal_event_keeps_only_its_status",
         "LogScrubTests.test_any_error_key_at_any_depth_is_reduced",
+        "LogScrubTests.test_the_runtimes_own_error_shape_keeps_its_status_and_none_of_its_words",
+        "LogScrubTests.test_other_spellings_of_an_error_holder_are_reduced_the_same_way",
+        "LogScrubTests.test_a_kept_type_is_a_plain_word_or_event",
         "LogScrubTests.test_a_multi_line_error_dump_is_not_kept",
         "LogScrubTests.test_message_only_lines_and_a_body_before_the_status_are_not_kept",
         "LogScrubTests.test_a_cut_event_and_trailing_junk_are_handled",
@@ -4675,6 +4678,53 @@ class LogScrubTests(unittest.TestCase):
             )
         )
         self.assertEqual(out["p"]["error"], {"name": "Boom", "statusCode": 429})
+
+    def test_the_runtimes_own_error_shape_keeps_its_status_and_none_of_its_words(self):
+        event = {
+            "type": "error",
+            "error": {
+                "name": "APIError",
+                "data": {"message": "m user_x", "statusCode": 402, "responseBody": "user_x"},
+            },
+        }
+        out = json.loads(self.troubled(json.dumps(event)))
+        self.assertEqual(
+            out, {"type": "error", "error": {"name": "APIError", "statusCode": 402}}
+        )
+        shaped = {"type": "x", "error": {"response": {"status": "429", "body": "user_x"}}}
+        self.assertEqual(
+            json.loads(self.troubled(json.dumps(shaped)))["error"], {"status": 429}
+        )
+        # The trouble is seen with numbers that look clean, and the stop words are plain.
+        line = json.dumps(event)
+        self.assertTrue(log_scrub.troubled("loose user_x\n" + line, clean=True))
+        self.assertNotIn("user_x", log_scrub.scrub_log("loose user_x\n" + line, clean=True))
+        clean = {"ok": 1, "client": 0, "server": 0, "last": 200, "last_model": None, "cause": None}
+        self.assertEqual(
+            log_scrub.stop_text("Done user_x\n" + line, clean),
+            "the runtime stopped with an error",
+        )
+
+    def test_other_spellings_of_an_error_holder_are_reduced_the_same_way(self):
+        for key in ("Error", "ERR", "err", "errors", "Errors"):
+            event = {"type": "step", key: {"message": "user_x", "status": 500}}
+            out = json.loads(self.troubled(json.dumps(event)))
+            self.assertEqual(out[key], {"status": 500}, key)
+        listed = {"type": "step", "errors": [{"message": "user_x", "statusCode": 402}, "user_x"]}
+        out = self.troubled(json.dumps(listed))
+        self.assertNotIn("user_x", out)
+        self.assertEqual(json.loads(out)["errors"], [{"statusCode": 402}, {}])
+        for kind in ("ERROR", "Error"):
+            event = {"type": kind, "message": "user_x", "err": {"message": "user_x", "status": 402}}
+            out = json.loads(log_scrub.scrub_log(json.dumps(event), clean=True))
+            self.assertEqual(out, {"type": kind, "error": {"status": 402}})
+
+    def test_a_kept_type_is_a_plain_word_or_event(self):
+        for kind in ("x" * 65, "has space user_x", {"a": "user_x"}, ["user_x"], 5):
+            event = {"type": kind, "error": {"message": "user_x", "status": 402}}
+            out = log_scrub.scrub_log(json.dumps(event), clean=True)
+            self.assertNotIn("user_x", out)
+            self.assertEqual(json.loads(out)["type"], "event")
 
     def test_a_multi_line_error_dump_is_not_kept(self):
         out = self.troubled(

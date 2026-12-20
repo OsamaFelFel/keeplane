@@ -23,7 +23,6 @@ ANSI = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])"
 )
 WORD = re.compile(r"[A-Za-z0-9._-]{1,64}")
-KEPT_EVENT = ("type", "timestamp")
 DECODER = json.JSONDecoder()
 
 
@@ -47,29 +46,46 @@ def status_number(value):
     return None
 
 
+ERROR_KEYS = ("error", "err", "errors")
+
+
+def plain_word(value):
+    """``value`` when it is a short plain word, else None."""
+    return value if isinstance(value, str) and WORD.fullmatch(value) else None
+
+
 def reduce_error(value):
-    """What may be kept of whatever sits under an ``error`` key."""
+    """What may be kept of whatever sits under an error key.
+
+    A plain ``type`` or ``name`` and a ``status`` or ``statusCode`` (read from the object
+    itself, else from its ``data`` or ``response``): nothing else of any of them. A list is
+    reduced item by item.
+    """
+    if isinstance(value, list):
+        return [reduce_error(item) or {} for item in value]
     if not isinstance(value, dict):
         return None if value is None or value is False else {}
     kept = {}
     for name in ("type", "name"):
-        word = value.get(name)
-        if isinstance(word, str) and WORD.fullmatch(word):
-            kept[name] = word
-    for name in ("status", "statusCode"):
-        found = status_number(value.get(name))
-        if found is not None:
-            kept[name] = found
+        if plain_word(value.get(name)):
+            kept[name] = value[name]
+    for source in (value, value.get("data"), value.get("response")):
+        if not isinstance(source, dict):
+            continue
+        for name in ("status", "statusCode"):
+            found = status_number(source.get(name))
+            if found is not None and name not in kept:
+                kept[name] = found
     return kept
 
 
 def scrub_value(value):
-    """``value`` with every ``error`` reduced, and whether one was found."""
+    """``value`` with every error key reduced, and whether one was found."""
     found = False
     if isinstance(value, dict):
         result = {}
         for key, item in value.items():
-            if key == "error":
+            if isinstance(key, str) and key.lower() in ERROR_KEYS:
                 found = found or bool(item)
                 result[key] = reduce_error(item)
             else:
@@ -82,20 +98,31 @@ def scrub_value(value):
     return value, False
 
 
+def is_error_event(event):
+    kind = event.get("type")
+    return isinstance(kind, str) and kind.lower() == "error"
+
+
 def scrub_error_event(event):
     """A top-level error event: its type, its time and the reduced error."""
-    kept = {}
-    for name in KEPT_EVENT:
-        value = event.get(name)
-        if isinstance(value, str):
-            kept[name] = value[:64]
-        elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            kept[name] = value
-    error = reduce_error(event.get("error")) or {}
-    for name in ("status", "statusCode"):
-        found = status_number(event.get(name))
-        if found is not None and name not in error:
-            error[name] = found
+    kept = {"type": plain_word(event.get("type")) or "event"}
+    stamp = event.get("timestamp")
+    if isinstance(stamp, str):
+        kept["timestamp"] = stamp[:64]
+    elif isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
+        kept["timestamp"] = stamp
+    error = {}
+    for key, item in event.items():
+        if isinstance(key, str) and key.lower() in ERROR_KEYS and key not in kept:
+            error = reduce_error(item)
+            break
+    if not isinstance(error, (dict, list)):
+        error = {}
+    if isinstance(error, dict):
+        for name in ("status", "statusCode"):
+            found = status_number(event.get(name))
+            if found is not None and name not in error:
+                error[name] = found
     kept["error"] = error
     return kept
 
@@ -127,10 +154,12 @@ def classify(line):
         text = ANSI.sub("", line.lstrip("\ufeff")).lstrip()
         return ("cut", line) if text.startswith("{") else ("loose", line)
     try:
-        if event.get("type") == "error":
+        if is_error_event(event):
             return "error", json.dumps(scrub_error_event(event), separators=(",", ":"))
         scrubbed, found = scrub_value(event)
         if found:
+            if "type" in scrubbed and not plain_word(scrubbed["type"]):
+                scrubbed["type"] = "event"
             return "error", json.dumps(scrubbed, separators=(",", ":"))
     except RecursionError:
         return "cut", line
