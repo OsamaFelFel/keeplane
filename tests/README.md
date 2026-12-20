@@ -36,8 +36,8 @@ gateway and one with the managed gateway (the
 [release journey](e2e/developer-journey-release-cases.md) cases). A case that
 is skipped or never runs fails its job.
 The separate `real-model.yml` workflow runs the [real-model journey](e2e/real-model-journey-cases.md)
-(one coding task on a real cloud model) on a push to `main` and on request, never
-on a pull request, and only when the repository has the Actions secret
+(one coding task on a real cloud model) only on request, never
+on a push or a pull request, and only when the repository has the Actions secret
 `LIVE_ANTHROPIC_API_KEY` or `LIVE_OPENAI_API_KEY`; without one it ends green with
 a notice. [Its limits](unit/real-model-workflow-cases.md) are pinned by a unit test.
 Each spec's scenario map names the cases that prove every scenario, and a

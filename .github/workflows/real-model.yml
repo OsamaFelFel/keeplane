@@ -5,15 +5,13 @@ name: Real-model developer journey
 # with the pinned OpenCode runtime, and the usage shows tokens and a cost.
 # It needs a provider key in the repository Actions secret LIVE_ANTHROPIC_API_KEY
 # or LIVE_OPENAI_API_KEY (Anthropic is used when both exist). With neither, the
-# run is green and says so in a notice. It runs only on a push to main and on a
-# manual request, never on a pull request or anything a fork can start, because
+# run is green and says so in a notice. It runs only on a manual request, never
+# on a push, a pull request, a schedule or anything a fork can start, because
 # it spends the owner's money. The key is read in one step, written to a private
 # file that is deleted at the end, and never put in a later step's environment,
 # a command line or an artifact.
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       model:
