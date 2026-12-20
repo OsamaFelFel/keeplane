@@ -295,6 +295,25 @@ CASES = {
         "LogScrubTests.test_the_answers_record_says_whether_the_turn_was_clean",
         "LogScrubTests.test_the_words_about_a_stop_never_come_from_a_troubled_turn",
     ],
+    "KBT-50": [
+        "CaseCapTests.test_the_cap_and_the_run_prices_reach_each_case_command",
+        "CaseCapTests.test_a_case_stopped_at_its_cap_is_scored_priced_and_the_job_goes_on",
+        "CaseCapTests.test_a_capped_case_is_named_in_the_table_and_in_its_own_section",
+        "CaseCapTests.test_a_capped_case_with_no_usage_is_charged_like_a_timed_out_one",
+        "CaseCapTests.test_exit_125_without_a_cap_is_an_ordinary_failure",
+        "CaseCapTests.test_a_capped_case_gives_a_verdict_like_a_priced_timeout_and_says_so",
+    ],
+    "KBT-51": [
+        "CaseCapTests.test_the_cap_is_part_of_the_kept_runs_key",
+        "CaseCapTests.test_the_same_cap_spelled_differently_is_the_same_key",
+        "CaseCapTests.test_results_with_different_caps_are_not_combined",
+        "CaseCapTests.test_the_cap_must_be_above_zero_and_not_above_the_limit",
+        "CaseCapTests.test_the_plan_counts_no_case_above_its_cap",
+        "CaseCapTests.test_the_command_line_reads_the_option",
+    ],
+    "KBT-52": [
+        "WorkflowTests.test_the_cost_cap_input_is_optional_checked_in_the_plan_and_passed_on",
+    ],
     "KBT-47": [
         "SnapshotReadingTests.test_a_row_with_a_value_that_is_not_a_count_is_refused",
         "SnapshotReadingTests.test_the_kinds_and_an_older_snapshot_are_still_read",
