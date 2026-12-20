@@ -412,8 +412,8 @@ def main():
         "output are not changed"))
     code.add_argument("--max-usd", type=money_amount, metavar="USD", help=(
         "Stop the turn once what it has cost reaches this many US dollars (the larger "
-        "of the estimate and the provider's charges). The request in flight is finished "
-        "and counted, so the turn can pass the cap by one request"))
+        "of the estimate and the provider's charges). Requests already in flight when "
+        "the cap is reached are finished and counted, so the turn can pass the cap"))
     code.add_argument("--cost-rates", type=cost_rates, metavar="NEW,WRITE,READ,OUTPUT",
                       help=argparse.SUPPRESS)
     code.add_argument("prompt")
@@ -712,8 +712,10 @@ def main():
         notes = getattr(capped, "keeplane_notes", "")
         if notes:
             print(notes)
-        print("Coding turn stopped at its cost cap of $%s; review any edits before retrying."
-              % format(capped.cap, "f"), file=sys.stderr)
+        print("Coding turn stopped at its cost cap of $%s%s; review any edits before retrying."
+              % (format(capped.cap, "f"),
+                 " (%s)" % capped.reason if getattr(capped, "reason", None) else ""),
+              file=sys.stderr)
         return 125
     except subprocess.TimeoutExpired as expired:
         # Task 013-22: what the runtime wrote before it was stopped is kept, then

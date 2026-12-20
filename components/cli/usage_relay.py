@@ -139,6 +139,7 @@ COST_CAPPED = (
 )
 PER_MILLION = Decimal(1_000_000)
 RATE_KINDS = ("new", "write", "read", "output")
+CAP_BLIND = "its cost could not be read"
 
 
 class RelayError(ValueError):
@@ -680,6 +681,9 @@ class Relay:
                 raise RelayError("The relay's rates need four prices per model.") from None
         # Set once the turn's recorded cost has reached the cap (see ``check_cap``).
         self.capped = threading.Event()
+        # Why the turn was stopped: None for its cost reaching the cap, or a plain
+        # reason when the turn's cost could not be counted (a cap must not go blind).
+        self.cap_reason = None
         if token is not None and (not isinstance(token, str) or not token):
             raise RelayError("The relay's runtime token must be text.")
         # The runtime proves itself with `token` (the grant itself when none is
@@ -865,8 +869,22 @@ class Relay:
         """
         if number is None:
             number = self.begin(model)
+        blind = False
+        if getattr(self, "max_usd", None) is not None:
+            # With a cap, a request whose cost cannot be counted must not count as zero:
+            # no usage and none to price it by, or no rates for its model and no charge.
+            # A model whose rates are all zero is free: it can never reach a cap.
+            rate = self.rates.get(model)
+            free = rate is not None and not any(rate.values())
+            blind = not free and (
+                (found is None and (rate is None or self.tally.dearest.get(model) is None))
+                or (found is not None and rate is None and charge is None)
+            )
         self.tally.record(model, found, reported, charge)
         self.finish(number, True, found, reported, charge, 2)
+        if blind:
+            self.cap_reason = self.cap_reason or CAP_BLIND
+            self.capped.set()
         self.check_cap()
 
     def cost_so_far(self):
@@ -930,6 +948,9 @@ class Relay:
         the runtime's. The answer is read up to ``MAX_ANSWER``; any problem with the
         connection raises ``OSError``.
         """
+        if getattr(self, "capped", None) is not None and self.capped.is_set():
+            # The turn's cost cap was reached: not even the advisor is asked.
+            raise OSError("The turn reached its cost cap.")
         connection = self.connection()
         connection.timeout = min(self.timeout, timeout)
         with self.lock:

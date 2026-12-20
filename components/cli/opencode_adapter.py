@@ -85,6 +85,7 @@ class CostCapped(subprocess.TimeoutExpired):
     """
 
     cap = None
+    reason = None
 
 
 class Cancelled(KeyboardInterrupt):
@@ -199,7 +200,12 @@ def _wait_or_stop(process, input, timeout, stop, command, step=0.25):
         if left is not None and left <= 0:
             raise subprocess.TimeoutExpired(command, timeout)
         try:
-            return process.communicate(input, timeout=step if left is None else min(step, left))
+            done = process.communicate(input, timeout=step if left is None else min(step, left))
+            if stop.is_set():
+                # The runtime ended by itself (its request was refused) as the cap was
+                # reached: the turn is still a capped one.
+                raise CostCapped(command, timeout, output=done[0], stderr=done[1])
+            return done
         except subprocess.TimeoutExpired:
             input = None  # sent with the first call; later calls only read
 
@@ -570,6 +576,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             stopped.usage = relay.usage()
             if isinstance(stopped, CostCapped):
                 stopped.cap = max_usd
+                stopped.reason = relay.cap_reason
             if isinstance(stopped, subprocess.TimeoutExpired):
                 stopped.output = redacted(_text(stopped.output), grant, token)
                 stopped.stderr = redacted(_text(stopped.stderr), grant, token)

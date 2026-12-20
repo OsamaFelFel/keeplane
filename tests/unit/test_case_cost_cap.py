@@ -275,3 +275,210 @@ def test_the_cap_rates_are_the_given_ones_or_the_servers_list_rates(monkeypatch)
     # No cache discount: every input kind at the input rate, so never too low.
     assert rates == {"a": {"new": "3", "write": "3", "read": "3", "output": "15"}}
     assert asked == ["a", "unpriced"]
+
+
+# ------------------------------------------------------- the race at the stop
+
+
+class FlipsOnce(threading.Event):
+    """An event that reads unset once, then set: the cap is reached as the runtime ends."""
+
+    def __init__(self):
+        super().__init__()
+        self.reads = 0
+
+    def is_set(self):
+        self.reads += 1
+        return self.reads > 1
+
+
+def test_a_runtime_that_ends_by_itself_as_the_cap_is_reached_is_still_capped():
+    # CC-10: refused after the cap, the runtime exits 1 within the same poll step. The
+    # turn is a capped one (exit 125), never a failed one.
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import sys; print('{\"type\":\"error\"}'); sys.exit(1)"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    with pytest.raises(opencode_adapter.CostCapped):
+        opencode_adapter._wait_or_stop(process, "", 30, FlipsOnce(), ["runtime"], step=5)
+    # Never set: a runtime that ends is just returned.
+    process = subprocess.Popen(
+        [sys.executable, "-c", "print('done')"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    assert opencode_adapter._wait_or_stop(process, "", 30, threading.Event(), ["r"])[0] == "done\n"
+
+
+# ----------------------------------------------------- a cap never goes blind
+
+
+def test_a_first_request_with_no_readable_usage_stops_the_turn(gateway):
+    # CC-11: it must not count as zero; with nothing to price it by the turn is stopped.
+    gateway.usage = {}
+    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="0.01", rates=RATES) as relay:
+        assert ask(relay) == 200
+        assert relay.capped.is_set()
+        assert relay.cap_reason == usage_relay.CAP_BLIND
+        assert ask(relay) == 403
+
+
+def test_a_later_request_with_no_usage_is_priced_at_the_dearest_so_far(gateway):
+    # CC-12
+    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="0.25", rates=RATES) as relay:
+        assert ask(relay) == 200
+        gateway.usage = {}
+        assert ask(relay) == 200
+        assert relay.cost_so_far() == Decimal("0.2")
+        assert not relay.capped.is_set()
+        assert ask(relay) == 200
+        assert relay.capped.is_set() and relay.cap_reason is None
+        assert relay.cost_so_far() == Decimal("0.3")
+
+
+def test_a_model_with_no_rates_needs_a_charge(gateway):
+    # CC-13
+    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="5") as relay:
+        assert ask(relay) == 200
+        assert relay.capped.is_set() and relay.cap_reason == usage_relay.CAP_BLIND
+    gateway.usage = {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.4}
+    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="5") as relay:
+        assert [ask(relay) for _ in range(3)] == [200] * 3
+        assert not relay.capped.is_set() and relay.cost_so_far() == Decimal("1.2")
+
+
+def test_a_free_model_is_never_blind_and_counts_charges_only(gateway):
+    # CC-14
+    free = {"claude-test": dict.fromkeys(("new", "write", "read", "output"), 0)}
+    gateway.usage = {}
+    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="0.01", rates=free) as relay:
+        assert [ask(relay) for _ in range(3)] == [200] * 3
+        assert not relay.capped.is_set()
+    gateway.usage = {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.02}
+    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="0.01", rates=free) as relay:
+        assert [ask(relay), ask(relay)] == [200, 403]
+
+
+def test_a_capped_relay_does_not_ask_the_advisor(gateway):
+    # CC-15
+    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="0.05", rates=RATES) as relay:
+        ask(relay)
+        assert relay.capped.is_set()
+        sent = len(gateway.seen)
+        with pytest.raises(OSError):
+            relay.post_gateway("/chat/completions", b"{}", {}, 5)
+        assert len(gateway.seen) == sent
+
+
+# ------------------------------------------------ the wiring, option to relay
+
+from tests.unit.test_cli_project_profile import (  # noqa: E402,F401
+    code,
+    connected,
+    runtime,
+)
+
+
+@pytest.fixture
+def adapter(monkeypatch):
+    seen = []
+
+    def run(*args, **kwargs):
+        seen.append(kwargs)
+        return subprocess.CompletedProcess(args, 0, "Done.\n", "")
+
+    monkeypatch.setattr(opencode_adapter, "run", run)
+    return seen
+
+
+def test_the_option_reaches_the_adapter(connected, runtime, adapter, monkeypatch, tmp_path):  # noqa: F811
+    # CC-16
+    import uuid
+
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
+                "--max-usd", "0.5", "--cost-rates", "1,2,3,4") == 0
+    assert adapter[0]["max_usd"] == Decimal("0.5")
+    assert adapter[0]["rates"] == {
+        "coder": {"new": Decimal(1), "write": Decimal(2), "read": Decimal(3), "output": Decimal(4)}}
+    adapter.clear()
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    assert "max_usd" not in adapter[0]
+
+
+def test_a_cap_with_no_price_and_no_rates_is_refused_before_any_request(  # noqa: F811
+    connected, runtime, adapter, monkeypatch, tmp_path, capsys  # noqa: F811
+):
+    # CC-17
+    import uuid
+    from components.cli import coding
+
+    monkeypatch.setattr(
+        coding, "model_price", lambda *a: {"model": "coder", "price": None, "provider_model": None})
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
+                "--max-usd", "0.5") == 1
+    assert "needs rates or a provider that reports its charge" in capsys.readouterr().err
+    assert adapter == []
+
+
+def test_free_rates_are_allowed_with_a_notice(connected, runtime, adapter, monkeypatch, tmp_path, capsys):  # noqa: F811
+    # CC-18
+    import uuid
+
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path,
+                "--max-usd", "0.5", "--cost-rates", "0,0,0,0") == 0
+    assert "only the provider's own charges count" in capsys.readouterr().err
+
+
+def stand_in_runtime(tmp_path, requests=10):
+    """A runtime that posts `requests` chat requests through the relay it is configured
+    with, and ends with exit 1 when one is refused (as the real one does)."""
+    binary = tmp_path / "opencode"
+    binary.write_text(
+        "#!%s\n" % sys.executable
+        + '''
+import json, os, sys, urllib.request, urllib.error
+if "--version" in sys.argv:
+    print("2.0.27"); raise SystemExit(0)
+sys.stdin.read()
+def find(value):
+    if isinstance(value, dict):
+        if "baseURL" in value:
+            return value["baseURL"]
+        for item in value.values():
+            found = find(item)
+            if found:
+                return found
+    return None
+base = find(json.loads(os.environ["OPENCODE_CONFIG_CONTENT"]))
+for number in range(%d):
+    request = urllib.request.Request(
+        base + "/chat/completions", json.dumps({"model": "claude-test", "messages": []}).encode(),
+        {"Authorization": "Bearer " + os.environ["KEEPLANE_RUNTIME_GRANT"],
+         "Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(request).read()
+    except urllib.error.HTTPError:
+        print(json.dumps({"type": "error"}))
+        raise SystemExit(1)
+print(json.dumps({"type": "text"}))
+''' % requests
+    )
+    binary.chmod(0o755)
+    return binary
+
+
+def test_a_real_turn_through_the_adapter_stops_at_its_cap(gateway, tmp_path):
+    # CC-19: the option reaches the relay and the stop reaches the runtime's wait. Dropping
+    # max_usd or rates from the relay's call, or the stop event from the turn, fails this.
+    binary = stand_in_runtime(tmp_path)
+    with pytest.raises(opencode_adapter.CostCapped) as stopped:
+        opencode_adapter.run(
+            binary, tmp_path, gateway.url, "claude-test", "go", GRANT, 60,
+            max_usd=Decimal("0.25"), rates=RATES,
+        )
+    assert stopped.value.cap == Decimal("0.25")
+    assert stopped.value.usage["claude-test"]["requests"] == 3
+    assert len(gateway.seen) == 3
+    # With no cap the same runtime finishes all ten.
+    gateway.seen.clear()
+    done = opencode_adapter.run(binary, tmp_path, gateway.url, "claude-test", "go", GRANT, 60)
+    assert done.returncode == 0 and len(gateway.seen) == 10

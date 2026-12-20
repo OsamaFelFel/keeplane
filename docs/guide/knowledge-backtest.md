@@ -152,7 +152,7 @@ the runtime the way it does at its time limit, with its own exit status, 125, an
 
 **The cap is not exact.** The request in flight when the cap is reached is finished and
 counted, and a case that sends several requests at once finishes each one in flight, so a
-case can pass its cap by one request (or by the few that were in flight). Do not read the
+case can pass its cap by the cost of the requests that were in flight. Do not read the
 cap as a ceiling on what a case costs.
 
 A case stopped at its cap is reported as that, not as `not run` (that is for a case the
@@ -173,7 +173,7 @@ a different relay either.
 In the plan, a cap above the limit (or above a job's share of it) is refused, and the
 expected cost counts no case above its cap, so a run that would not fit the share with
 cases at the usual cost can fit with a cap. The expected cost is still an estimate: with a
-cap no case is expected to cost more than the cap plus the request in flight.
+cap no case is expected to cost more than the cap plus the requests in flight.
 
 `keeplane code --max-usd` works on its own too: with no `--cost-rates` it takes the model's
 list rates from the server, which have no cache discount, so the estimate can only be too
@@ -346,7 +346,7 @@ its share is refused before anything is paid for. Two rules stop a job early:
 
 Either way, and also when a case's cost cannot be estimated, the run stops
 and there is no verdict. A case cannot be stopped mid-run (its 300 second limit
-bounds it). The cost shown is always an estimate from the shipped list rates,
+bounds it; with a cost cap it also stops soon after its own cost reaches the cap). The cost shown is always an estimate from the shipped list rates,
 never a bill.
 
 **The kept baseline.** The without job uploads its results as an artifact with

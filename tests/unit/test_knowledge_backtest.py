@@ -2029,7 +2029,7 @@ class CaseCapTests(unittest.TestCase):
             f"| $0.5010 | {kb.PRICED_USAGE} |",
             report,
         )
-        self.assertIn("pass its cap by one request", report.replace("\n", " "))
+        self.assertIn("so a case can pass its cap", report.replace("\n", " "))
         self.assertIn("Each case was capped at $1.0000", report)
         self.assertNotIn("## Cases that timed out", report)
         self.assertNotIn("not run:", report)
@@ -2084,6 +2084,16 @@ class CaseCapTests(unittest.TestCase):
         self.assertEqual(kb.key_fields({}, old)["case_cost_cap"], "none")
         self.assertEqual(kb.key_fields({"max_case_usd": "0.5"}, {})["case_cost_cap"], "0.5")
         self.assertIn(("Per-case cost cap ($)", "case_cost_cap"), kb.COMPARED_FIELDS)
+
+    def test_the_same_cap_spelled_differently_is_the_same_key(self):
+        r = self.rehearse(cap=None)
+        options = kb.with_defaults(r.options)
+        keys = []
+        for spelling in ("0.5", "0.50", "0.500"):
+            options.max_case_usd = Decimal(spelling)
+            keys.append(kb.baseline_key(options, ["claude-test"])["case_cost_cap"])
+        self.assertEqual(set(keys), {"0.5"})
+        self.assertEqual(kb.cap_text_of(Decimal("10")), "10")
 
     def test_results_with_different_caps_are_not_combined(self):
         a = {"model": "m", "runs": [], "conditions": [], "max_case_usd": "1"}

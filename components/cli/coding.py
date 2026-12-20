@@ -765,6 +765,11 @@ def trimming_setup(directory, project_id, trim, notify):
             {"repo": str(directory), "results": str(folder)})
 
 
+NO_CAP_BASIS = ("A cost cap needs rates or a provider that reports its charge: this "
+                "model has no price on the server. Give its rates with --cost-rates, or "
+                "run without --max-usd.")
+
+
 def cap_rates(issuer, token, models, given=None):
     """Dollars per million tokens by kind, for a turn's cost cap: ``{model: rates}``.
 
@@ -977,6 +982,13 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             rates = cap_rates(credential.issuer, credential.access_token,
                               [model] + ([pair_turn.advisor] if pair_turn is not None else []),
                               cost_rates)
+            own = rates.get(model)
+            if own is None:
+                # Nothing to count the turn's cost by: refuse before the first request.
+                raise ConnectionError(NO_CAP_BASIS)
+            if not any(own.values()) and notify:
+                notify("Cost cap: the rates for %s are all zero (a free model), so only "
+                       "the provider's own charges count towards the cap." % model)
         # Every request is written to this journal as it is sent and answered, so a
         # turn that is killed is still reported by the next signed-in command.
         journal = usage_journal.Journal.start(

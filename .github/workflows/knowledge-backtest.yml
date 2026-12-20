@@ -65,7 +65,7 @@ on:
         default: "25"
         type: string
       max_usd_per_case:
-        description: Optional cost cap for each case in US dollars (above 0 and not above max_total_usd; empty means no cap). The relay of a case refuses further requests once the case's cost so far (the larger of Keeplane's estimate and the provider's charge, counted as each request returns) reaches it, and the case is scored like one that timed out. The request in flight is finished and counted, so a case can pass the cap by one request. A capped run is not compared with a kept run that had no cap, so a baseline_run kept without it is refused
+        description: Optional cost cap for each case in US dollars (above 0 and not above max_total_usd; empty means no cap). The relay of a case refuses further requests once the case's cost so far (the larger of Keeplane's estimate and the provider's charge, counted as each request returns) reaches it, and the case is scored like one that timed out. Requests already in flight when the cap is reached are finished and counted, so a case can pass the cap. A capped run is not compared with a kept run that had no cap, so a baseline_run kept without it is refused
         required: false
         default: ""
         type: string
@@ -323,10 +323,10 @@ jobs:
               echo "- Named cases: $(jq -r .named_cases "$RUNNER_TEMP/plan.json") ($(jq -r .case_count "$RUNNER_TEMP/plan.json") cases, in this order); the expected cost and the shares use that number."
             fi
             if [ -n "$REQUESTED_CASE_CAP" ]; then
-              echo "- Each case is capped at \$$REQUESTED_CASE_CAP: its relay refuses further requests once the case's cost so far reaches it (the request in flight is finished and counted, so a case can pass it by one request), and the case is scored like one that timed out. The expected cost counts no case above its cap."
+              echo "- Each case is capped at \$$REQUESTED_CASE_CAP: its relay refuses further requests once the case's cost so far reaches it (requests already in flight when it is reached are finished and counted, so a case can pass it), and the case is scored like one that timed out. The expected cost counts no case above its cap."
             fi
             echo "- Trimming: $TRIMMING. Result cache: $RESULT_CACHE. Conditions: $CONDITIONS_INPUT.$(if [ -n "$COMPARE_RUN" ]; then echo " The report is compared with the kept run $COMPARE_RUN (report only: nothing is reused and no job is skipped)."; fi)"
-            echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. A case cannot be stopped mid-run."
+            echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. $(if [ -n "$REQUESTED_CASE_CAP" ]; then echo "A case is stopped soon after its own cost reaches the cap above (its 300 second limit bounds it otherwise)."; else echo "A case cannot be stopped mid-run."; fi)"
             if [ -n "$BASELINE_RUN" ]; then
               echo "- The run without the knowledge base is reused from run $BASELINE_RUN, so only the run with it is paid for."
             fi
@@ -543,7 +543,7 @@ jobs:
           {
             echo "## Spending: $CONDITION job"
             echo
-            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE$(if [ "$RESERVE" != 0.00 ]; then echo " (the build is held to \$$RESERVE)"; fi). The limit is enforced before each case with a 25% margin over the dearest case and after each case by a projection of the cases left; a case cannot be stopped mid-run."
+            echo "Expected cost for the run about \$$EXPECTED; limit for the whole run \$$LIMIT; this job stops at \$$JOB_SHARE$(if [ "$RESERVE" != 0.00 ]; then echo " (the build is held to \$$RESERVE)"; fi). The limit is enforced before each case with a 25% margin over the dearest case and after each case by a projection of the cases left; a case cannot be stopped mid-run unless a per-case cost cap is set."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$PROVIDER" = openrouter ]; then
             secret_name=LIVE_OPENAI_COMPATIBLE_API_KEY

@@ -1493,7 +1493,7 @@ class Runner:
             "questions": {},
             "models": [],
             **(
-                {"cost_cap": str(options.max_case_usd)}
+                {"cost_cap": cap_text_of(options.max_case_usd)}
                 if getattr(options, "max_case_usd", None) is not None
                 else {}
             ),
@@ -1554,7 +1554,7 @@ class Runner:
                 row = self.prices.rows[options.model]
                 command += [
                     "--max-usd",
-                    format(cap, "f"),
+                    cap_text_of(cap),
                     "--cost-rates",
                     ",".join(format(row[k], "f") for k in ("new", "write", "read")) + ","
                     + format(row["output"], "f"),
@@ -1813,6 +1813,11 @@ def file_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def cap_text_of(cap):
+    """A cap as one text, whatever its spelling (0.5 and 0.50 are the same cap)."""
+    return None if cap is None else format(Decimal(str(cap)).normalize(), "f")
+
+
 def dollar_amount(text):
     """A number of US dollars from a command-line value (the range is checked later)."""
     try:
@@ -1916,7 +1921,7 @@ def run_backtest(options):
         "max_cost": str(options.max_cost),
         "expected_cost": str(expected),
         "timeout": options.timeout,
-        "max_case_usd": None if cap is None else str(cap),
+        "max_case_usd": cap_text_of(cap),
         "trimming": options.trimming,
         "result_cache": options.result_cache,
         "stopped": None,
@@ -2389,8 +2394,8 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     if document.get("max_case_usd"):
         lines += [
             f"Each case was capped at {dollars(document['max_case_usd'])}: its cost so far "
-            "is checked as each request returns, and it passes the cap by at most the "
-            "request in flight.",
+            "is checked as each request returns, and requests in flight when the cap is reached are "
+            "finished and counted, so it can pass the cap.",
             "",
         ]
     if baseline_run:
@@ -2630,8 +2635,8 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             (
                 "Each was stopped by the cost cap of one case (the larger of Keeplane's "
                 "estimate and the provider's charge, counted as each request returned). "
-                "The request in flight when the cap was reached was finished and "
-                "counted, so a case can pass its cap by one request. Each is scored as "
+                "Requests in flight when the cap was reached were finished and "
+                "counted, so a case can pass its cap. Each is scored as "
                 "an answer with no files, like a case that timed out, and the job went "
                 "on to the next case. Its cost counts in the totals and the spending "
                 "limit."
@@ -2796,7 +2801,7 @@ def expected_cost(prices, model, cases, condition):
 
 def capped_cost(cost, cases, cap):
     """An expected cost with a cost cap per case: no case is expected to cost more than
-    its cap (a case can pass it only by the one request in flight), so the cases cost
+    its cap (a case can pass it only by the requests in flight), so the cases cost
     at most ``cap`` each. Without a cap, ``cost`` as it is."""
     if cap is None or cases <= 0:
         return cost
@@ -3012,9 +3017,7 @@ def baseline_key(options, models, timeout=None):
         "per_case_timeout": options.timeout if timeout is None else timeout,
         # None for no cap: a key written before the cap existed reads the same.
         "case_cost_cap": (
-            None
-            if getattr(options, "max_case_usd", None) is None
-            else str(options.max_case_usd)
+            cap_text_of(getattr(options, "max_case_usd", None))
         ),
         "answer_limit": ANSWER_LIMIT,
         "harness_commit": options.harness_commit,
@@ -3838,8 +3841,8 @@ def add_arguments(parser):
         type=dollar_amount,
         help="A cost cap for each case in US dollars (above zero, not above --max-cost): "
         "once a case's cost so far reaches it, no further request of the case is sent "
-        "and the case is stopped like one that timed out. The request in flight is "
-        "finished and counted, so a case can pass the cap by one request. Default: no cap",
+        "and the case is stopped like one that timed out. Requests in flight "
+        "are finished and counted, so a case can pass the cap. Default: no cap",
     )
     parser.add_argument(
         "--trimming",
