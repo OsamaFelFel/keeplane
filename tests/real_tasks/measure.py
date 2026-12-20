@@ -800,7 +800,8 @@ def report_text(
     if capped:
         lines += [
             "",
-            "Tasks stopped at their cost cap (not finished, their cost counted): "
+            "Tasks stopped at their cost cap (their cost counted; each counts as finished "
+            "only if its work passed its tests): "
             + "; ".join(f"{label} {count}" for label, count in capped)
             + ". Requests in flight when a cap is reached are finished and counted, so a cap "
             "can be passed by those.",
