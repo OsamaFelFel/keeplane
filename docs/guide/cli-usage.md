@@ -306,7 +306,7 @@ cache write and cache read tokens, output tokens, the number of model calls and 
 holds no prompt, answer, file or path, and the server takes the account from
 your sign-in, never from the report. `keeplane knowledge build` reports after
 each request returns, so a build that stops part way has already recorded what it
-spent. Every report also carries a random `report_id`, the same on every resend, and
+spent. Every report also carries a `report_id`, worked out from the journal's random ID, the model and the numbers of the requests the report covers, so it is the same on every resend, and
 the server adds a report whose ID it has already had only once (a report with no ID,
 from an older CLI, is always added).
 
@@ -327,11 +327,19 @@ If a process is killed, crashes or is cut off before it reports (for example a c
 that hits its time limit), its journal stays. The next signed-in command that talks to
 the server (`keeplane code`, `keeplane usage`, `keeplane knowledge build`, and so the
 benchmark and the backtest, which read `keeplane usage` after each case) first
-reports it and removes it, so `keeplane usage` shows every request that was sent. A
+reports it and removes it, so `keeplane usage` shows every request that was sent. A request is in one report for
+ever: a report is written to the journal, with exactly what is sent, before it is sent,
+and if it is sent again (the server's answer was lost, or it was down) it is sent again
+as that same report with the same ID, never as part of a larger one. This takes at most
+5 seconds for each report and 15 seconds in all; what is left stays for the next
+command. A
 request that was sent and never answered is reported as one request with no usage,
 priced at the dearest request of its model and counted as estimated. A journal of
-another server or another account is left alone; one more than 30 days old is reported
-if it can be and removed either way. A turn that is still running keeps its journal
+another server or another account is left alone. One more than 30 days old is
+removed after sending only the requests no report covers; a report that was written and
+never accepted is not sent again that late, because the server may have forgotten its
+ID. A count or charge in a journal that can't be used is dropped from that request
+(it counts with no usage, or no charge). A turn that is still running keeps its journal
 locked, so it is never reported early. If the journal can't be written (for example the
 disk is full) the turn carries on and reports at its end, as before.
 
@@ -373,7 +381,8 @@ Keeplane couldn't record this task's usage of cloud, so `keeplane usage` may sho
 
 The journal then stays, and the next signed-in command sends the report again with
 the same ID, so it is counted once. A turn that stops because your sign-in expired is
-not reported, and has nothing to report.
+not reported at that point; the requests it had already had answered stay in the
+journal, and the next command you run after signing in again reports them.
 
 ## A turn that times out or is cancelled
 

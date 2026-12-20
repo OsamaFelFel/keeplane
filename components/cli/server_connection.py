@@ -100,7 +100,7 @@ def origin(server):
 RESERVED_HEADERS = frozenset({"authorization", "accept", "content-type", "host", "content-length"})
 
 
-def request(server, path, credential, *, method="GET", expected=200, payload=None, query=None, headers=None):
+def request(server, path, credential, *, method="GET", expected=200, payload=None, query=None, headers=None, timeout=10):
     server = origin(server)
     if not isinstance(credential, str) or re.fullmatch(r"[A-Za-z0-9._~-]{1,4096}", credential) is None:
         raise ConnectionError("Supply an opaque Keeplane session credential.")
@@ -125,7 +125,7 @@ def request(server, path, credential, *, method="GET", expected=200, payload=Non
     # No ambient proxy, cookies, browser password store or redirect can carry the credential elsewhere.
     opener = build_opener(ProxyHandler({}), NoRedirects())
     try:
-        with opener.open(outgoing, timeout=10) as response:
+        with opener.open(outgoing, timeout=timeout) as response:
             if response.status != expected or (expected != 204 and response.headers.get_content_type() != "application/json"):
                 raise ConnectionError("The server returned an unexpected response.")
             body = response.read(LIMIT + 1)

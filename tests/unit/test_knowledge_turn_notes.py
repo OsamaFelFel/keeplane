@@ -365,7 +365,7 @@ def drive(monkeypatch, tmp_path, base, index, turn):
     work = tmp_path / "repo"
     work.mkdir(exist_ok=True)
     return notices, lambda: coding.run(
-        "profile",
+        tmp_path / "profile",
         None,
         None,
         "coder",

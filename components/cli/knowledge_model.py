@@ -204,11 +204,13 @@ class Gateway:
         # A ``usage_journal.Journal`` and a ``reporter(rows, numbers)`` that sends
         # them (``connected`` sets both): each request is written as sent and as
         # answered, and its usage is reported as soon as it returns, so a build that
-        # stops later has already recorded what it spent. ``unsent`` holds what the
-        # server has not accepted yet (number -> model, amounts).
+        # stops later has already recorded what it spent. ``unsent`` holds the numbers
+        # whose report the server has not accepted yet, and ``retry()`` sends those
+        # reports again as they were.
         self.journal = None
         self.reporter = None
-        self.unsent = {}
+        self.unsent = set()
+        self.retry = None
         self.warning = ""
         self.number = None
 
@@ -347,8 +349,9 @@ class Gateway:
         """Count one request, write it as answered and report it; never raises.
 
         A request that was refused or never answered (``counted`` false) is only
-        written. A counted one is reported at once, on its own (``unsent`` keeps it
-        for ``settle`` when the server didn't accept it).
+        written. A counted one is reported at once, on its own, as a report of its own:
+        a request is in one report for ever, so one the server did not accept is sent
+        again by ``finish`` as that same report, with the same ID.
         """
         added = None
         if counted:
@@ -356,27 +359,19 @@ class Gateway:
         if self.journal is not None and number is not None:
             self.journal.answered(number, counted, found, reported, charge, status)
         if added is not None and self.reporter is not None and number is not None:
-            self.unsent[number] = (self.model, added)
-            self.settle([number])
-
-    def settle(self, numbers):
-        """Report the unsent requests ``numbers``; what is not accepted stays unsent."""
-        rows, covered = {}, {}
-        for number in numbers:
-            model, added = self.unsent[number]
-            usage_journal.add_rows(rows.setdefault(model, {}), added)
-            covered.setdefault(model, []).append(number)
-        warning, accepted = self.reporter(rows, covered)
-        self.warning = warning or self.warning
-        if accepted:
-            for number in numbers:
-                self.unsent.pop(number, None)
-        return warning
+            warning, accepted = self.reporter({self.model: added}, {self.model: [number]})
+            if not accepted:
+                self.unsent.add(number)
+            self.warning = warning or self.warning
 
     def finish(self):
-        """Report what the server hasn't accepted yet; a warning line or ""."""
+        """Send again the reports the server hasn't accepted; a warning line or ""."""
         if self.unsent:
-            self.settle(sorted(self.unsent))
+            warning, accepted = self.retry()
+            if accepted:
+                self.unsent.clear()
+            else:
+                self.warning = warning
         return self.warning if self.unsent else ""
 
     def refusal(self, status, text):
@@ -459,6 +454,9 @@ def connected(profile_path, project_id, name, model, gateway, directory, notify)
             )
 
         client.reporter = send
+        client.retry = lambda: usage_journal.send_pending(
+            journal, credential.issuer, credential.access_token
+        )
 
         def report():
             warning = client.finish()

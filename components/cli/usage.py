@@ -164,26 +164,15 @@ def tool_counts(stats):
     }
 
 
-def report_turn(issuer, project_id, credential, counts, timed_out=False,
-                provider_kind=None, tool_stats=None, trimming=False, stored=False,
-                ids=None, before=None, after=None):
-    """Send one report per model the turn used; return a warning line or "".
-
-    A turn that timed out is reported the same way, marked as timed out.
+def payloads(project_id, counts, timed_out=False, provider_kind=None, tool_stats=None,
+             trimming=False, stored=False):
+    """``(model, payload)`` for each model a turn's counts hold a report for.
 
     Each report also names the provider kind, and carries the relay's trimming and
     stored-answer counts that the model's row holds (ADR 034 section 10). The turn's
     tool server counts are not per model: they go with the model with most requests.
-
-    ``ids`` gives a report ID for each model: it is sent as ``report_id``, and the
-    server adds a report with an ID it has already had only once. ``before(model)`` is
-    called just before a model's report is sent and ``after(model)`` once the server
-    has accepted it (the request journal's ``reporting`` and ``reported`` lines).
-
-    A report that fails never fails the turn: the developer is told that
-    their usage may be low (ADR 029).
+    A turn that timed out is marked as timed out. A payload holds only counts.
     """
-    failed = []
     tools = tool_counts(tool_stats)
     busiest = max(
         (m for m, r in (counts or {}).items() if isinstance(r, dict)),
@@ -222,19 +211,48 @@ def report_turn(issuer, project_id, credential, counts, timed_out=False,
             payload.update(tools)
         if timed_out:
             payload[TIMED_OUT] = 1
+        yield model, payload
+
+
+def send_payload(issuer, credential, payload, timeout=None):
+    """Send one report; True when the server accepted it (204)."""
+    try:
+        extra = {} if timeout is None else {"timeout": timeout}
+        request(issuer, ROUTE, credential, method="POST", expected=204,
+                payload=payload, **extra)
+    except ConnectionError:  # The server, the network or an expired sign-in.
+        return False
+    return True
+
+
+def report_turn(issuer, project_id, credential, counts, timed_out=False,
+                provider_kind=None, tool_stats=None, trimming=False, stored=False,
+                ids=None, before=None, after=None):
+    """Send one report per model the turn used; return a warning line or "".
+
+    A turn that timed out is reported the same way, marked as timed out (see ``payloads``).
+
+    ``ids`` gives a report ID for each model: it is sent as ``report_id``, and the
+    server adds a report with an ID it has already had only once. ``before(model,
+    payload)`` is called just before a model's report is sent and ``after(model)`` once
+    the server has accepted it (the request journal's ``reporting`` and ``reported``
+    lines).
+
+    A report that fails never fails the turn: the developer is told that
+    their usage may be low (ADR 029).
+    """
+    failed = []
+    for model, payload in payloads(project_id, counts, timed_out, provider_kind,
+                                   tool_stats, trimming, stored):
         if ids and ids.get(model):
             payload["report_id"] = ids[model]
         if before is not None:
-            before(model)
-        try:
-            request(
-                issuer, ROUTE, credential, method="POST", expected=204, payload=payload
-            )
-        except ConnectionError:  # The server, the network or an expired sign-in.
-            failed.append(model)
-        else:
+            before(model, payload)
+        if send_payload(issuer, credential, payload):
             if after is not None:
                 after(model)
+        else:
+            failed.append(model)
     if not failed:
         return ""
     return NOT_RECORDED.format(models=joined(failed)) + "\n"

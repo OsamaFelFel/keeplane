@@ -1022,7 +1022,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             for secret in secrets:
                 result.stdout = result.stdout.replace(secret, "[redacted]")
                 result.stderr = result.stderr.replace(secret, "[redacted]")
-            journal.close()  # nothing was counted; the next command clears it
+            # Requests already answered in this turn stay in the journal; the next
+            # signed-in command reports them.
+            journal.close()
             raise SignInExpired(more=refused, result=result)
         stopped = (outage(result, credential.issuer, credential.access_token)
                    if result.returncode and not key_refused else None)
