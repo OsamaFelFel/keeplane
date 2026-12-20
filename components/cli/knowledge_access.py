@@ -49,6 +49,17 @@ ASK_FIRST = (
     "open only what the answers name, and search further only when they are not "
     "enough. If it does name them, open those directly."
 )
+# The name every question tool has for the model (the runtime shows a server's tool
+# as server name, underscore, tool name); what the relay looks for in a request.
+OFFER_PREFIX = SERVER + "_kb_"
+# One fixed line added at the end of the developer's turn text when the question
+# tools are offered: the model reads the turn text last, where a long system prompt
+# is easy to read past. No repo or developer text in it.
+ASK_LINE = (
+    "Before you search or read files, ask the knowledge base: call "
+    + TOOL_NAMES[TOOLS.index("kb_locate")]
+    + " with the words of this request."
+)
 START = knowledge_text.START
 END = knowledge_text.END
 OVERVIEW_LIMIT = knowledge_text.OVERVIEW_LIMIT
@@ -260,14 +271,13 @@ def note(root, tools=True, extensions=None, cached=False):
         if extensions is None:
             extensions = loaded_extensions()
         return (
-            "This repo has a knowledge base, answered by tools from an index of the "
+            ASK_FIRST
+            + "\nThis repo has a knowledge base, answered by tools from an index of the "
             "code. The overview and the conventions are given on request through "
             + TOOL_NAMES[TOOLS.index("kb_overview")]
             + ".\n"
             + tool_lines()
             + extension_lines(extensions)
-            + ASK_FIRST
-            + "\n"
             + (PREFER_LINE % (SERVER + "_read", SERVER + "_search", SERVER + "_recall") if cached else "")
         )
     parts = [
@@ -290,6 +300,11 @@ def note(root, tools=True, extensions=None, cached=False):
                 + END.format(name=name)
             )
     return "".join(parts)
+
+
+def turn_text(prompt, served):
+    """The developer's turn text, with the ask-first line after it when tools are offered."""
+    return prompt + "\n\n" + ASK_LINE if served else prompt
 
 
 def note_source(root, tools=True, extensions=None, cached=False):

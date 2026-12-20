@@ -410,6 +410,9 @@ def main():
         "Don't keep the answers of read, search and question tools (the "
         "tool-result cache); trimming, where it is on, and recall of trimmed "
         "output are not changed"))
+    code.add_argument("--require-knowledge-tools", action="store_true", help=(
+        "Stop before a request is sent on if the knowledge tools are not offered to "
+        "the model (used by the knowledge backtest)"))
     code.add_argument("--max-usd", type=money_amount, metavar="USD", help=(
         "Stop the turn once what it has cost reaches this many US dollars (the larger "
         "of the estimate and the provider's charges). Requests already in flight when "
@@ -670,6 +673,7 @@ def main():
                         use_case=args.use_case, stored_answers=args.stored_answers,
                         **({"tool_result_cache": False} if args.no_result_cache else {}),
                         **({"pair": args.pair} if args.pair else {}),
+                        **({"require_knowledge_tools": True} if args.require_knowledge_tools else {}),
                         **({"max_usd": args.max_usd, "cost_rates": args.cost_rates}
                            if args.max_usd is not None else {}),
                         notify=lambda message: print(message, file=sys.stderr),

@@ -87,6 +87,13 @@ KNOWLEDGE_TOOLS = (
     "kb_touches",
     "kb_changes_with",
 )
+TRIM_TOOLS = ("recall", "read", "search")  # added by --repo and --results
+KNOWLEDGE_LAYERS_OFF = (
+    "The knowledge base is switched off by the knowledge_layers setting, so the with "
+    "condition would run without it. Nothing was sent."
+)
+TOOLS_NOT_OFFERED = "the knowledge tools were not offered to the model"
+OFFERED = re.compile(r"^Knowledge tools offered to the model: (\d+)", re.M)
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
 NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
 # The build's overview is at most three requests of at most 800 tokens asked for:
@@ -1343,8 +1350,34 @@ def prompt_for(requirement, rule=None):
 # ------------------------------------------------------------------ running
 
 
-def serve_check(command, env, drop, timeout=30):
-    """The knowledge server must answer MCP ``initialize`` and ``tools/list``."""
+def keeplane_lines(out):
+    """The lines `keeplane code` printed itself (the runtime's events are JSON objects)."""
+    return [line for line in out.splitlines() if not line.lstrip().startswith("{")]
+
+
+def offered_count(out):
+    """How many knowledge tools the model was offered, from `keeplane code`'s own line."""
+    found = OFFERED.findall("\n".join(keeplane_lines(out)))
+    return int(found[0]) if found else None
+
+
+def keeplane_stop(out):
+    """The reason `keeplane code` stopped a with case before sending a request on, or None."""
+    for line in keeplane_lines(out):
+        text = line.lower()
+        if TOOLS_NOT_OFFERED in text:
+            return TOOLS_NOT_OFFERED
+        if "knowledge_layers" in text and "nothing was sent" in text:
+            return "the knowledge base is switched off by the knowledge_layers setting"
+    return None
+
+
+def serve_check(command, env, drop, timeout=30, extra=()):
+    """The knowledge server must answer MCP ``initialize`` and ``tools/list``.
+
+    ``extra`` are the other tool names the command's flags add (recall, read and search
+    with ``--repo`` and ``--results``). Returns the sorted names the server listed.
+    """
     requests = [
         {
             "jsonrpc": "2.0",
@@ -1392,12 +1425,16 @@ def serve_check(command, env, drop, timeout=30):
             "The knowledge server did not answer initialize and tools/list."
         )
     names = sorted(t.get("name") for t in tools if isinstance(t, dict))
-    if names != sorted(KNOWLEDGE_TOOLS):
+    wanted = sorted((*KNOWLEDGE_TOOLS, *extra))
+    if names != wanted:
         raise BacktestError(
             "The knowledge server lists the wrong tools; it must list exactly "
-            + ", ".join(KNOWLEDGE_TOOLS)
+            + ", ".join(wanted)
+            + ". It listed "
+            + ", ".join(str(n) for n in names)
             + "."
         )
+    return names
 
 
 def timed_out_run(record):
@@ -1455,19 +1492,51 @@ class Runner:
                 "`keeplane code` does not offer --knowledge and --index, so the "
                 "with condition can't use a knowledge base."
             )
-        serve_check(
-            [
-                *self.options.keeplane,
-                "knowledge",
-                "serve",
-                "--knowledge",
-                str(self.knowledge),
-                "--index",
-                str(self.index),
-            ],
-            self.env,
-            self.drop,
+        command = [
+            *self.options.keeplane,
+            "knowledge",
+            "serve",
+            "--knowledge",
+            str(self.knowledge),
+            "--index",
+            str(self.index),
+        ]
+        # The flags a turn uses: trimming off serves the question tools alone; with
+        # trimming on the turn also gives --repo, --results and --no-tool-cache.
+        with scratch_folder("keeplane-preflight-") as folder:
+            listed = {"off": serve_check(command, self.env, self.drop)}
+            if self.options.trimming == "on":
+                results = Path(folder) / "results"
+                results.mkdir(mode=0o700)
+                if self.drop:
+                    hand_over(folder)
+                listed["on"] = serve_check(
+                    [*command, "--repo", str(folder), "--results", str(results),
+                     "--no-tool-cache"],
+                    self.env,
+                    self.drop,
+                    extra=TRIM_TOOLS,
+                )
+        for name, names in listed.items():
+            print(f"Knowledge server, trimming {name}: {', '.join(names)}", flush=True)
+        self.check_layers_on()
+
+    def check_layers_on(self):
+        """Refuse, before any model request, when ``knowledge_layers`` is switched off."""
+        code, out, timed_out = run_process(
+            [*self.options.keeplane, "caching", "show", "--directory",
+             str(self.options.repo), *self.profile],
+            Path.cwd(), self.env, 60, self.drop,
         )
+        if timed_out or code != 0:
+            return  # each case's own --require-knowledge-tools still stops it
+        for line in out.splitlines():
+            # "Knowledge layers   <allowed yes|no>   <on|off>   <set by>"
+            words = line.split()
+            if words[:2] == ["Knowledge", "layers"] and len(words) >= 4 and (
+                words[2] == "no" or words[3] == "off"
+            ):
+                raise BacktestError(KNOWLEDGE_LAYERS_OFF)
 
     def run_case(self, case, condition):
         options = self.options
@@ -1562,6 +1631,8 @@ class Runner:
             if condition == "with":
                 command += ["--knowledge", str(self.knowledge)]
                 command += ["--index", str(self.index)]
+                # Stops the case before a request is sent on if the tools are not offered.
+                command.append("--require-knowledge-tools")
             command += result_cache_flags(options)
             command.append(prompt_for(case["requirement"], self.rule))
             started = time.monotonic()
@@ -1601,6 +1672,8 @@ class Runner:
         record["knowledge_calls"] = sum(
             v["calls"] for v in record["questions"].values()
         )
+        # Printed by `keeplane code` itself (names are not read here, only the count).
+        record["knowledge_offered"] = offered_count(out) if condition == "with" else None
         if capped_run(record):
             # Stopped at its cost cap: scored by the same rule as a case that timed out.
             files, parsed = [], False
@@ -1630,6 +1703,17 @@ class Runner:
             if delta is not None and not delta:
                 # Nothing was sent or answered: it cost nothing (not "unknown").
                 record["cost_usd"], record["cost_note"] = "0", None
+        elif condition == "with" and not record["parsed"] and not capped_run(record):
+            # (A case stopped at its cost cap keeps that reason: money first.)
+            stop = keeplane_stop(out)
+            if stop is not None:
+                # `keeplane code` refused before a request was sent on, so the job stops
+                # here with the reason, and the money not spent is not asked for.
+                record["not_run"], record["refusal"], record["provider_status"] = (
+                    stop, "keeplane", None)
+                record.pop("timed_out", None)
+                if delta is not None and not delta:
+                    record["cost_usd"], record["cost_note"] = "0", None
         logs = Path(options.out) / "logs"
         logs.mkdir(exist_ok=True)
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"pr-{case['pr']}--{condition}.log")
@@ -2444,7 +2528,9 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         lines += [document["stopped"], ""]
     if by_condition["with"]:
         used = sum(1 for r in scored["with"] if r.get("knowledge_calls"))
+        offered = sum(1 for r in scored["with"] if r.get("knowledge_offered"))
         lines += [
+            f"Knowledge tools offered in {offered} of {len(scored['with'])} cases.",
             f"Knowledge tools used in {used} of {len(scored['with'])} cases.",
             "",
         ]

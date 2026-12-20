@@ -10,8 +10,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -77,6 +78,14 @@ SIGN_IN_WORDS = ("auth", "login", "apikey", "accesstoken", "refreshtoken", "bear
 TimedOut = subprocess.TimeoutExpired
 
 
+NOT_OFFERED_STOPPED = ("The knowledge tools were not offered to the model, so the turn was "
+                       "stopped before any request was sent on.")
+
+
+class KnowledgeToolsNotOffered(ValueError):
+    """A turn that must offer the knowledge tools could not (or did not)."""
+
+
 class CostCapped(subprocess.TimeoutExpired):
     """A turn stopped because its recorded cost reached its cap (``--max-usd``).
 
@@ -138,12 +147,23 @@ def _keep_partial(error, process):
     error.output, error.stderr = output, errors
 
 
-def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(), stop=None):
+def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(), stop=None, kill=None):
     if cancelled is not None and cancelled.requested:
         raise Cancelled
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, env=env, cwd=cwd,
                                start_new_session=True, pass_fds=pass_fds)
+    if kill is not None:
+        # Ends the runtime at once when the relay says the required tools did not come.
+        finished = threading.Event()
+
+        def watch():
+            while not finished.is_set():
+                if kill.wait(0.05):
+                    with suppress(ProcessLookupError, PermissionError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    return
+        threading.Thread(target=watch, daemon=True).start()
     try:
         try:
             if cancelled is not None:
@@ -183,6 +203,8 @@ def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(
             raise
         return subprocess.CompletedProcess(command, process.returncode, output, errors)
     finally:
+        if kill is not None:
+            finished.set()  # the watcher is done with the process
         if cancelled is not None:
             cancelled.active = False
         for stream in (process.stdin, process.stdout, process.stderr):
@@ -372,7 +394,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None, pair=None, journal=None, max_usd=None, rates=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None, pair=None, journal=None, require_knowledge_tools=False, max_usd=None, rates=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -395,6 +417,13 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     ``pair`` is a ``model_pair.Turn`` (ADR 035 section 5): the relay then accepts only the
     pair's two models and gives the executor its advisor's advice, and the prompt goes to
     the executor with the advisor's plan added. ``model`` is the pair's executor.
+
+    When the knowledge tools are served, the turn text gets one fixed ask-first line, and the
+    relay notes which of them the first tooled request offered (``result.offered_tools``:
+    names only, ``None`` when no request offered any tool). With ``require_knowledge_tools``
+    a first request that offers none is refused, nothing is sent on, and
+    ``KnowledgeToolsNotOffered`` is raised; so it is before anything starts when there are
+    no knowledge tools to serve.
     """
     if os.name != "posix":
         raise ValueError("This prototype currently supports macOS and Linux.")
@@ -424,6 +453,11 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     directory = str(Path(directory).expanduser().resolve(strict=True))
     if not Path(directory).is_dir():
         raise ValueError("The working directory must be a directory.")
+    served = knowledge is not None and index is not None
+    if require_knowledge_tools and not served:
+        raise KnowledgeToolsNotOffered(
+            "The knowledge tools were not offered to the model: no knowledge base and "
+            "index are served for this turn.")
     instruction_snapshot = snapshot(directory, instructions) if instructions else None
     if session is not None and (not isinstance(session, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session) is None):
         raise ValueError("Provide a native session ID.")
@@ -447,6 +481,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                               prompt_cache=prompt_cache is True,
                               provider_kind=provider_kind, answers=answers,
                               context_window=context_window, pair=pair,
+                              **({} if not served else {
+                                  "tool_prefix": knowledge_access.OFFER_PREFIX,
+                                  "require_tools": require_knowledge_tools is True}),
                               **({} if journal is None else {"journal": journal}),
                               **({} if max_usd is None else {"max_usd": max_usd, "rates": rates}),
                               **({} if trimming is None else {"trimming": trimming}),
@@ -502,11 +539,10 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 relay.server.server_address[1], usage_relay.SERVER_ROUTE)
         if knowledge is not None or tools is not None or web:
             # No index folder (no Git here): the note only, with no question tools.
-            served = knowledge if knowledge is not None and index is not None else None
-            if served is not None or tools is not None or web:
+            if served or tools is not None or web:
                 config["mcp"] = {"servers": {
                     knowledge_access.SERVER: knowledge_access.server_entry(
-                        served, index if served is not None else None,
+                        knowledge if served else None, index if served else None,
                         store_url=store_url, web=web, **(tools or {}))}}
         if knowledge is not None:
             # The note rides with the instruction plugin: context text only.
@@ -556,6 +592,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         if pair is not None:
             # The advisor's plan, before the executor's first step (ADR 035 section 5).
             prompt = pair.begin(relay, directory, prompt)
+        prompt = knowledge_access.turn_text(prompt, served)
         command = [binary, "run", "--standalone", "--format", "json", "--model", PROVIDER + "/" + model]
         if session:
             command += ["--session", session]
@@ -565,6 +602,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 input=prompt, env=environment, cwd=directory,
                 timeout=timeout,
                 cancelled=cancelled,
+                **({"kill": relay.stop} if require_knowledge_tools else {}),
                 pass_fds=(state.lock,) if state else (),
                 **({} if max_usd is None else {"stop": relay.capped}),
             )
@@ -573,6 +611,10 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             # were answered and cost tokens. Count them, and keep the partial
             # event stream, for the caller to report before it re-raises.
             relay.close(wait=1)
+            if (require_knowledge_tools and relay.offered is None and relay.refusals
+                    and not isinstance(stopped, CostCapped)):
+                # Cut off while still refused for missing tools: that is the cause.
+                raise KnowledgeToolsNotOffered(NOT_OFFERED_STOPPED) from None
             stopped.usage = relay.usage()
             if isinstance(stopped, CostCapped):
                 stopped.cap = max_usd
@@ -585,6 +627,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         # answer still on its way has been counted.
         relay.close()
         result.usage = relay.usage()
+        result.offered_tools = relay.offered
+        if relay.not_offered and require_knowledge_tools:
+            raise KnowledgeToolsNotOffered(NOT_OFFERED_STOPPED)
         result.gateway_unreachable = relay.unreachable
         for secret in (grant, token):
             result.stdout = result.stdout.replace(secret, "[redacted]")

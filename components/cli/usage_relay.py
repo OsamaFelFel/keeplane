@@ -425,6 +425,28 @@ _refused = set()
 _refused_lock = threading.Lock()
 
 
+# Seconds from the first refused request that the runtime is given to list the tool
+# server's tools (it lists them about 30 ms after the server starts, but its first
+# request does not wait for that). The runtime asks again about 2 s after a 409.
+TOOLS_GRACE = 20.0
+TOOLS_NOT_OFFERED = b'{"error":"The knowledge tools were not offered to the model."}'
+MAX_TOOL_NAMES = 512
+
+
+def tool_names(body):
+    """The names of the tools a chat request offers (any of the common shapes), as a set."""
+    rows = body.get("tools") if isinstance(body, dict) else None
+    names = set()
+    for row in rows[:MAX_TOOL_NAMES] if isinstance(rows, list) else ():
+        if not isinstance(row, dict):
+            continue
+        inner = row.get("function")
+        name = (inner if isinstance(inner, dict) else row).get("name")
+        if isinstance(name, str) and 0 < len(name) <= 200:
+            names.add(name)
+    return names
+
+
 def is_chat(path):
     return path.split("?")[0].rstrip("/").split("/")[-2:] == ["chat", "completions"]
 
@@ -655,6 +677,10 @@ class Relay:
         web_turn=None,
         pair=None,
         journal=None,
+        tool_prefix=None,
+        require_tools=False,
+        grace=None,
+        clock=time.monotonic,
         max_usd=None,
         rates=None,
     ):
@@ -712,6 +738,18 @@ class Relay:
         # the relay then accepts only the pair's two models, and the turn gives each
         # request its advice.
         self.pair = pair
+        # The names of the tools, starting with ``tool_prefix``, that the first tooled
+        # request forwarded to the model offered (a sorted list, names only; empty when the
+        # grace ran out), or None before one was forwarded. See ``check_offer``.
+        self.tool_prefix = tool_prefix if isinstance(tool_prefix, str) and tool_prefix else None
+        self.require_tools = require_tools is True and self.tool_prefix is not None
+        self.offered = None
+        self.not_offered = False
+        self.grace = TOOLS_GRACE if grace is None else grace
+        self.clock = clock
+        self.first_refusal = None
+        self.refusals = 0  # requests refused until the tools came, for the report
+        self.stop = threading.Event()  # set when required tools did not come in time
         # An ``answer_store.Store`` for a CI turn with stored answers on, or None.
         self.answers = answers
         self.stored = {}  # model -> STORED_COUNTS
@@ -846,6 +884,39 @@ class Relay:
                     if model != advisor:  # the advisor's requests are never trimmed
                         row["trim_mode"] = self.trim_mode
             return rows
+
+    def check_offer(self, parsed):
+        """Judge one request: True to forward it, False to refuse it (retryable).
+
+        While the tool server may still be starting, the runtime's first tooled request can
+        list only its own tools. Until a tooled request has been forwarded, one that lacks the
+        knowledge tools is refused so the runtime asks again with them, for ``grace`` seconds
+        from the first such refusal. After that it is forwarded (the turn is never blocked by
+        a broken tool server) and recorded as offering none, or, when the tools are required,
+        refused and the turn is stopped. Requests with no tools at all pass.
+        """
+        with self.lock:
+            if self.offered is not None:
+                return True
+            names = tool_names(parsed)
+            if not names:
+                return True  # a request with no tools (a title, say) says nothing
+            found = sorted(n for n in names if n.startswith(self.tool_prefix))
+            if found:
+                self.offered = found
+                return True
+            now = self.clock()
+            if self.first_refusal is None:
+                self.first_refusal = now
+            if now - self.first_refusal < self.grace:
+                self.refusals += 1
+                return False
+            self.not_offered = True
+            if self.require_tools:
+                self.stop.set()
+                return False
+            self.offered = []
+            return True
 
     def record_trim(self, model, characters, results):
         with self.lock:
@@ -1190,14 +1261,19 @@ class Relay:
             # The turn's cost cap was reached: nothing more goes to the model.
             reply(client, 403, COST_CAPPED)
             return
-        model = None
+        model = parsed = None
         if client.command == "POST" and body:
             try:
-                model = json.loads(body).get("model")
+                parsed = json.loads(body)
+                model = parsed.get("model")
             except (ValueError, RecursionError, AttributeError):
-                model = None
+                model = parsed = None
         if not isinstance(model, str) or not 0 < len(model) <= 256:
             model = None
+        if self.tool_prefix is not None and parsed is not None and is_chat(path) \
+                and not self.check_offer(parsed):
+            reply(client, 409, TOOLS_NOT_OFFERED)
+            return
         if self.pair is not None and client.command == "POST":
             # ADR 035 section 5: the two models of the pair, and only those. The advice
             # (and the question to the advisor when the executor is stuck) is added

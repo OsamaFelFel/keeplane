@@ -523,7 +523,8 @@ def test_kns_20_note_says_ask_first_only_when_the_place_is_not_named(
         assert phrase in ask
     assert not knowledge_access.SUBSTITUTION.search(ask)
     assert knowledge_access.neutral(ask, 10000) == ask
-    assert text.index(ask) > text.index(knowledge_access.TOOL_NAMES[0])
+    # The ask-first sentence leads the note.
+    assert text.startswith(ask)
 
 
 def test_kns_20_ask_first_is_absent_without_tools(tmp_path, base):

@@ -134,9 +134,7 @@ def test_knx_02_the_note_has_a_line_for_each_extension_tool(base, installed):
     text = knowledge_access.note(base, tools=True)
     line = "- keeplane_kb_echo(text): Echoes the question.\n"
     assert line in text
-    assert text == plain.replace(
-        knowledge_access.ASK_FIRST, line + knowledge_access.ASK_FIRST
-    )
+    assert text.replace(line, "", 1) == plain
     assert len(plain) <= 1200
     # Not in the note without the tools.
     assert "kb_echo" not in knowledge_access.note(base, tools=False)

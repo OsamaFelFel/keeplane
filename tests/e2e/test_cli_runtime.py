@@ -553,6 +553,160 @@ def test_native_tool_server_gets_the_one_turn_token():
                 process.wait(timeout=2)
 
 
+class FirstRequest(BaseHTTPRequestHandler):
+    """An OpenAI-compatible stand-in that answers with text and keeps what it was sent."""
+
+    bodies: ClassVar[list] = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).bodies.append(body)
+        chunk = {"id": "stub", "object": "chat.completion.chunk", "model": body.get("model"),
+                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Done."},
+                              "finish_reason": "stop"}]}
+        usage = {"id": "stub", "object": "chat.completion.chunk", "model": body.get("model"),
+                 "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2,
+                                          "total_tokens": 12}}
+        payload = b"".join(b"data: " + json.dumps(row).encode() + b"\n\n" for row in (chunk, usage))
+        payload += b"data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def text_of(message):
+    content = message.get("content")
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return content if isinstance(content, str) else ""
+
+
+def test_native_knowledge_tools_are_offered_and_asked_first():
+    # The free proof, before any paid run: with a knowledge base, an index and the trimming
+    # tool flags, the first request the runtime sends the model offers the knowledge tools,
+    # its system text has the note, and the task text ends with the ask-first line.
+    from components.cli import knowledge_access
+
+    binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
+    if not binary:
+        pytest.skip("Set KEEPLANE_OPENCODE_V2_BIN to the pinned local runtime")
+    root_dir = Path(__file__).resolve().parents[2]
+    FirstRequest.bodies = []
+    with tempfile.TemporaryDirectory(prefix="keeplane-first-") as directory:
+        root = Path(directory)
+        project, results = root / "project", root / "results"
+        project.mkdir()
+        results.mkdir(mode=0o700)
+        shutil.copytree(root_dir / "tests/fixtures/knowledge/sample", root / "knowledge")
+        shutil.copytree(root_dir / "tests/fixtures/knowledge/index-sample", root / "index")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FirstRequest)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = run(binary, project, f"http://127.0.0.1:{server.server_port}/v1", "fixture",
+                         "Add a discount to the order total.", "synthetic-grant", 90,
+                         knowledge=root / "knowledge", index=root / "index",
+                         tools={"repo": str(project), "results": str(results), "no_cache": True},
+                         require_knowledge_tools=True)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    tooled = [b for b in FirstRequest.bodies if b.get("tools")]
+    assert tooled, "no request offered any tool"
+    # The runtime's first tooled request can come before it has listed the tool server's
+    # tools; the relay holds that one back, so every tooled request that reached the model
+    # carries the knowledge tools.
+    for body in tooled:
+        listed = {(t.get("function") or t).get("name") for t in body["tools"]}
+        assert set(knowledge_access.TOOL_NAMES) <= listed, sorted(listed)
+    first = tooled[0]
+    names = {(t.get("function") or t).get("name") for t in first["tools"]}
+    assert set(knowledge_access.TOOL_NAMES) <= names, sorted(names)
+    assert "keeplane_recall" in names, sorted(names)
+    assert result.offered_tools == sorted(n for n in names if n.startswith(knowledge_access.OFFER_PREFIX))
+    system = "\n".join(text_of(m) for m in first["messages"] if m.get("role") in ("system", "developer"))
+    assert knowledge_access.ASK_FIRST in system
+    users = [text_of(m) for m in first["messages"] if m.get("role") == "user"]
+    assert users and users[-1].rstrip().endswith(knowledge_access.ASK_LINE), users[-1][-300:]
+
+
+def never_up_turn(binary, require, grace):
+    """A turn whose tool server never answers; (outcome, seconds, requests the stub got)."""
+    import time
+
+    from components.cli import knowledge_access, opencode_adapter
+
+    root_dir = Path(__file__).resolve().parents[2]
+    FirstRequest.bodies = []
+    real_entry = knowledge_access.server_entry
+
+    def silent(*args, **kwargs):
+        entry = real_entry(*args, **kwargs)
+        entry["command"] = [sys.executable, "-c", "import time; time.sleep(120)"]
+        return entry
+
+    with tempfile.TemporaryDirectory(prefix="keeplane-down-") as directory, \
+            patch.object(knowledge_access, "server_entry", silent), \
+            patch.object(opencode_adapter, "check_settings", lambda *a, **k: None), \
+            patch.object(usage_relay, "TOOLS_GRACE", grace):
+        root = Path(directory)
+        project = root / "project"
+        project.mkdir()
+        shutil.copytree(root_dir / "tests/fixtures/knowledge/sample", root / "knowledge")
+        shutil.copytree(root_dir / "tests/fixtures/knowledge/index-sample", root / "index")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FirstRequest)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        started = time.monotonic()
+        try:
+            try:
+                outcome = run(binary, project, f"http://127.0.0.1:{server.server_port}/v1", "fixture",
+                              "Add a discount.", "synthetic-grant", 90,
+                              knowledge=root / "knowledge", index=root / "index",
+                              require_knowledge_tools=require)
+            except opencode_adapter.KnowledgeToolsNotOffered as error:
+                outcome = error
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+    return outcome, time.monotonic() - started, list(FirstRequest.bodies)
+
+
+def test_native_required_tools_that_never_come_stop_the_turn():
+    from components.cli import opencode_adapter
+
+    binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
+    if not binary:
+        pytest.skip("Set KEEPLANE_OPENCODE_V2_BIN to the pinned local runtime")
+    outcome, seconds, bodies = never_up_turn(binary, True, 5.0)
+    assert isinstance(outcome, opencode_adapter.KnowledgeToolsNotOffered), outcome
+    assert "not offered" in str(outcome)
+    assert seconds < 5.0 + 25, seconds  # the grace, one more retry, not the turn limit
+    assert not [b for b in bodies if b.get("tools")]  # nothing tooled reached the model
+
+
+def test_native_tools_that_never_come_do_not_block_a_normal_turn():
+    binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
+    if not binary:
+        pytest.skip("Set KEEPLANE_OPENCODE_V2_BIN to the pinned local runtime")
+    outcome, seconds, bodies = never_up_turn(binary, False, 5.0)
+    assert outcome.returncode == 0, (outcome.stdout, outcome.stderr)
+    assert outcome.offered_tools == []
+    tooled = [b for b in bodies if b.get("tools")]
+    assert tooled  # forwarded after the grace
+    assert not any(n.startswith("keeplane_kb_")
+                   for b in tooled for n in {(t.get("function") or t).get("name") for t in b["tools"]})
+    assert seconds > 5.0
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["api-keys"]:
         native_api_keys_only(os.environ["KEEPLANE_OPENCODE_V2_BIN"])
