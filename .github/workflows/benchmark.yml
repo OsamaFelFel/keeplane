@@ -14,10 +14,13 @@ name: Benchmark
 # members alone, so tasks that are already measured are not bought again.
 #
 # Spending: each model has max_usd_per_model (at most 5), the whole run has
-# max_total_usd (at most 15). A model stops at the real cost it was given, and no new
-# model or pair starts once the real costs add up to the run's limit. A model on a
-# ":free" provider name has rates 0, so the whole workflow can be started once at no
-# cost to check the plumbing.
+# max_total_usd (at most 15), and max_usd_per_task optionally caps one task. A model stops at
+# the real cost it was given, and no new model or pair starts once the real costs add up to
+# the run's limit. Inside a task, the turn is also stopped at the smallest of what is left of
+# the model's limit (itself at most what is left of the run's) and max_usd_per_task; requests
+# in flight when a cap is reached are finished and counted, so a limit can still be passed
+# by those. A model on a ":free" provider name has rates 0, so the whole workflow can be
+# started once at no cost to check the plumbing.
 #
 # The harder Java tier needs a JDK and the JUnit console jar. Both are set up in steps
 # that come before the step that reads a secret, and only pinned steps run before it: the
@@ -108,6 +111,11 @@ on:
         description: Most the whole run may cost in US dollars (above 0, at most 15); no new model starts once the real costs reach it
         required: false
         default: "6"
+        type: string
+      max_usd_per_task:
+        description: Most one task may cost in US dollars (optional; above 0, at most max_usd_per_model); each task is also stopped at what is left of its model's limit
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -231,6 +239,7 @@ jobs:
           PAIR_ONLY: ${{ inputs.pair_only }}
           PER_MODEL: ${{ inputs.max_usd_per_model }}
           TOTAL: ${{ inputs.max_total_usd }}
+          PER_TASK: ${{ inputs.max_usd_per_task }}
         run: |
           set -euo pipefail
           mkdir -p "$RESULTS"
@@ -241,6 +250,7 @@ jobs:
           python3 -m tests.real_tasks.measure plan \
             --models "$REQUESTED_MODELS" --pair "$REQUESTED_PAIR" \
             --max-usd-per-model "$PER_MODEL" --max-total-usd "$TOTAL" \
+            --max-usd-per-task "$PER_TASK" \
             --suite "$SUITE" --tasks "$REQUESTED_TASKS" --pair-only "$PAIR_ONLY" \
             --base-url "$OPENROUTER_BASE_URL" --pairs-supported "$pairs" \
             --openrouter-key-file "$OPENROUTER_KEY_FILE" --anthropic-key-file "$ANTHROPIC_KEY_FILE" \

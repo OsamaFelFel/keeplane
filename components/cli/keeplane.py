@@ -304,7 +304,7 @@ def benchmark_command(args):
     if args.benchmark_action == "pair":
         return benchmark_pair(args)
     options = benchmark_run.Options(
-        model=args.model, pair=args.pair, max_usd=args.max_usd, unpriced=args.unpriced,
+        model=args.model, pair=args.pair, max_usd=args.max_usd, max_task_usd=args.max_task_usd, unpriced=args.unpriced,
         suite=args.suite, tasks=[t for t in (args.tasks or "").split(",") if t],
         json=args.json, profile=args.profile_given,
         turn_command=shlex.split(args.turn_command) if args.turn_command else None,
@@ -509,6 +509,10 @@ def main():
                            "another (the executor is the model)")
     bench_run.add_argument("--max-usd", type=Decimal, metavar="N",
                            help="Stop when the real cost reaches N dollars. Default: 2, most: 20")
+    bench_run.add_argument("--max-task-usd", type=Decimal, metavar="N",
+                           help="Stop a task's turn when its cost reaches N dollars (at most 20). "
+                                "Each turn is also stopped at what is left of --max-usd; "
+                                "requests in flight are finished and counted")
     bench_run.add_argument("--unpriced", action="store_true", help=(
         "Run a model that has no price, with no cost figures, under a token limit "
         "of twice the suite's expected tokens"))

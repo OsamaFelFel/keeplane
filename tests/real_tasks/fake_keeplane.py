@@ -6,7 +6,10 @@ It speaks only what the runner uses: ``FAKE_KEEPLANE_TOUCH`` (comma-separated na
 (built by the CLI's own formatter) or ``--json`` from a small state file, ``benchmark
 price`` prints a price (``FAKE_KEEPLANE_PRICE``: ``none`` for no price), and ``code``
 "solves" the task by copying its reference solution (``solutions/<id>``) in, then adds
-tokens to the model's total, prints tool events and a closing line. ``FAKE_KEEPLANE_STATE`` names the state file;
+tokens to the model's total, prints tool events and a closing line. ``FAKE_KEEPLANE_STATE`` names the state file; ``FAKE_KEEPLANE_ARGS`` names a file that gets
+the arguments of each ``code`` turn, one JSON line each; ``FAKE_KEEPLANE_SCALE`` (default 1) multiplies the
+tokens of a turn, and a turn given ``--max-usd`` that would cost the cap or more stops at the cap
+(tokens counted up to it, nothing solved, exit 125) as the real turn does;
 ``FAKE_KEEPLANE_MODE`` is ``solve`` (default; one successful tool call), ``tools-fail``
 (five tool calls, all errors), ``no-tools`` (answers with no tool call), ``nothing``, ``tamper`` (also
 overwrites the scoring test), ``hang``, ``fail``, ``no-usage``, ``silent`` (answers but records no
@@ -16,6 +19,7 @@ no model.
 """
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -148,6 +152,16 @@ def main(argv):
         return 2  # keeplane code refuses both together
     model = pair_models()[0] if pair else argv[argv.index("--model") + 1]
     prompt = argv[-1]
+    if os.environ.get("FAKE_KEEPLANE_ARGS"):
+        with open(os.environ["FAKE_KEEPLANE_ARGS"], "a") as seen:
+            seen.write(json.dumps(argv[:-1]) + "\n")
+    scale = int(os.environ.get("FAKE_KEEPLANE_SCALE", "1"))
+    counts = {model: [TOKENS[0] * scale, TOKENS[1] * scale]}
+    if pair:
+        counts[pair_models()[1]] = [ADVICE_TOKENS[0] * scale, ADVICE_TOKENS[1] * scale]
+    turn_cost = sum((RATES[0] * c[0] + RATES[1] * c[1]) / 1_000_000 for c in counts.values())
+    cap = float(argv[argv.index("--max-usd") + 1]) if "--max-usd" in argv else None
+    capped = cap is not None and priced(model) and turn_cost >= cap
     answers = os.environ.get("FAKE_KEEPLANE_ANSWERS")  # "ok,client,server,last[,cause[,model]]"
     where = os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_FILE")
     if answers and where:
@@ -190,7 +204,7 @@ def main(argv):
         for folder in suite_folder.iterdir():
             task = folder / "task.json"
             if task.is_file() and json.loads(task.read_text())["prompt"] == prompt:
-                if mode not in ("nothing", "shadow", "tools-fail", "no-tools"):
+                if mode not in ("nothing", "shadow", "tools-fail", "no-tools") and not capped:
                     shutil.copytree(solutions / folder.name, Path.cwd(), dirs_exist_ok=True)
                 break
     for name in filter(None, os.environ.get("FAKE_KEEPLANE_TOUCH", "").split(",")):
@@ -219,13 +233,14 @@ def main(argv):
     if os.environ.get("FAKE_KEEPLANE_UNCOUNTED"):
         print("The task is done.")
         return 0
-    old = state.get(model, [0, 0])
-    state[model] = [old[0] + TOKENS[0], old[1] + TOKENS[1]]
-    if pair:
-        advisor = pair_models()[1]
-        old = state.get(advisor, [0, 0])
-        state[advisor] = [old[0] + ADVICE_TOKENS[0], old[1] + ADVICE_TOKENS[1]]
+    share = min(1.0, cap / turn_cost) if capped else 1.0  # The turn is stopped at its cap.
+    for name, (tokens_in, tokens_out) in counts.items():
+        old = state.get(name, [0, 0])
+        state[name] = [old[0] + math.ceil(tokens_in * share), old[1] + math.ceil(tokens_out * share)]
     state_file.write_text(json.dumps(state))
+    if capped:
+        print("Coding turn stopped at its cost cap of $%s." % cap, file=sys.stderr)
+        return 125
     print("The task is done.")
     return 0
 

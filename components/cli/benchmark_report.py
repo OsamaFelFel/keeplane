@@ -222,6 +222,7 @@ def finish(report, stopped):
         "tasks": len(rows),
         # Tasks the provider (or Keeplane) refused, and those never started after that.
         "not_run": refused + len(report.get("not_started") or []),
+        "cost_capped": sum(1 for r in rows if r.get("cost_capped_usd")),
         "ran": len(rows) - refused,
         "finished": finished,
         "cost_usd": str(total) if known else None,
@@ -305,7 +306,8 @@ def markdown(report):
             score = "n/a"
         cost = dollars(r["cost_usd"]) if r["cost_usd"] is not None else (r["cost_note"] or "n/a")
         lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %d | %d |" % (
-            plain(r["task"]), "not run" if r.get("not_run") else "yes" if r["finished"] else "no",
+            plain(r["task"]), "not run" if r.get("not_run") else "yes" if r["finished"]
+            else "no (cost cap)" if r.get("cost_capped_usd") else "no",
             score, r["seconds"],
             count(r["input_tokens"]), count(r["output_tokens"]), cost,
             charge_cell(r),
@@ -329,7 +331,12 @@ def markdown(report):
             totals["finished"], totals["ran"], totals["not_run"], plain(reason, 80))
     else:
         finished_line = "Finished: %d of %d tasks." % (totals["finished"], report["planned_tasks"])
+    capped = [r for r in report["tasks"] if r.get("cost_capped_usd")]
     lines += ["", finished_line,
+              *["Task %s was stopped at its cost cap of %s%s." % (
+                  plain(r["task"]), dollars(r["cost_capped_usd"]),
+                  "" if not r["finished"] else ", and its work passed" if r["kind"] == "tests"
+                  else ", and its work scored as finished") for r in capped],
               "Real cost: %s." % cost,
               *(["Real cost by role: executor %s, advisor %s." % tuple(
                   dollars(totals["cost_by_role"][r]) if totals["cost_by_role"][r] is not None
