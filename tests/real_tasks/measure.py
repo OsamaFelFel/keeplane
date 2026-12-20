@@ -37,6 +37,8 @@ from tests.real_tasks.collect import slug
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
 PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 PAIR_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+TASK_ID = re.compile(r"[a-z0-9-]{1,63}")
+SUITES = Path(__file__).resolve().parents[2] / "components" / "cli" / "benchmark_suites"
 PROVIDERS = ("openrouter", "anthropic")
 MAX_MODELS = 8
 DEFAULT_PER_MODEL = Decimal(2)
@@ -46,6 +48,7 @@ MAX_TOTAL = Decimal(15)
 RATE_SOURCE = "openrouter /models"
 PAIRS_UNAVAILABLE = "pairs are not available"
 PAIR_NOT_RUN = "not run: pairs not available"
+MEMBERS_NOT_RUN = "the members were not run alone in this run"
 TOO_FEW = "Five tasks are too few to judge."
 CENT = Decimal("0.0001")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -115,6 +118,40 @@ def parse_pair(text, models):
     if executor not in ids or advisor not in ids:
         raise Refused("The pair's executor and advisor must both be in models")
     return name, executor, advisor
+
+
+def suite_task_ids(suite, folder=SUITES):
+    """The task ids of a suite, read from its own task folders."""
+    if not re.fullmatch(r"[a-z0-9-]{1,63}", suite or ""):
+        raise Refused("There is no suite with that name")
+    tasks = Path(folder) / suite / "tasks"
+    if not tasks.is_dir():
+        raise Refused("There is no suite called " + suite)
+    return sorted(p.name for p in tasks.iterdir() if (p / "task.json").is_file())
+
+
+def parse_tasks(text, known):
+    """The chosen task ids, in the order given; empty means all (an empty list).
+
+    Ids are separated by commas or spaces. Each uses lowercase letters, digits and
+    dashes only, none twice, at most the suite's number of tasks, and each is one of
+    the suite's tasks. A refusal names an id only after it passed the character check.
+    """
+    tokens = [t for t in re.split(r"[,\s]+", text or "") if t]
+    for token in tokens:
+        if not TASK_ID.fullmatch(token):
+            raise Refused(
+                "A task id is lowercase letters, numbers and dashes only; "
+                "give them separated by commas or spaces"
+            )
+    if len(set(tokens)) != len(tokens):
+        raise Refused("A task id is given twice")
+    if len(tokens) > len(known):
+        raise Refused(f"The suite has {len(known)} tasks; at most that many ids")
+    for token in tokens:
+        if token not in known:
+            raise Refused("The suite has no task called " + token)
+    return tokens
 
 
 def parse_limit(text, default, most, name):
@@ -249,10 +286,21 @@ def build_plan(
     listing,
     today,
     pairs_supported=False,
+    tasks_text="",
+    known_tasks=(),
+    pair_only=False,
 ):
-    """The checked plan: models with rates, the pair and the two limits."""
+    """The checked plan: models with rates, the pair, the tasks and the two limits."""
     models = parse_models(models_text)
     pair = parse_pair(pair_text, models)
+    tasks = parse_tasks(tasks_text, list(known_tasks))
+    if pair_only and pair is None:
+        raise Refused("pair_only needs a pair: give pair as name=executor:advisor")
+    if pair_only and not pairs_supported:
+        raise Refused(
+            "pair_only needs pairs, and this benchmark command offers none; "
+            "no model was called"
+        )
     per_model = parse_limit(
         per_model_text, DEFAULT_PER_MODEL, MAX_PER_MODEL, "max_usd_per_model"
     )
@@ -278,6 +326,9 @@ def build_plan(
         if pair is None
         else {"name": pair[0], "executor": pair[1], "advisor": pair[2]},
         "pairs_supported": bool(pairs_supported),
+        "pair_only": bool(pair_only),
+        "tasks": tasks,
+        "partial": bool(tasks) and len(tasks) < len(known_tasks),
         "max_usd_per_model": format(per_model, "f"),
         "max_total_usd": format(total, "f"),
     }
@@ -285,6 +336,7 @@ def build_plan(
 
 def plan_command(options):
     models = parse_models(options.models)
+    known = suite_task_ids(options.suite) if (options.tasks or "").strip() else []
     listing = []
     if any(p == "openrouter" for _, p, _ in models):
         base = check_https(options.base_url)
@@ -300,6 +352,9 @@ def plan_command(options):
         listing,
         datetime.now(timezone.utc).date().isoformat(),
         options.pairs_supported == "true",
+        options.tasks,
+        known,
+        options.pair_only == "yes",
     )
     needs = {p for _, p, _ in models}
     for provider, path in (
@@ -333,6 +388,7 @@ def plan_command(options):
         "anthropic_args=" + " ".join("--model " + name for name in anthropic),
         "has_connection=" + ("true" if connection else "false"),
         "has_anthropic=" + ("true" if anthropic else "false"),
+        "tasks=" + ",".join(plan["tasks"]),
         "pair_arg="
         + (
             "--pair {name}={executor}:{advisor}".format(**plan["pair"])
@@ -349,6 +405,13 @@ def plan_command(options):
         f"- Models: {len(plan['models'])}; limit per model ${plan['max_usd_per_model']}, "
         f"limit for the run ${plan['max_total_usd']}.",
     ]
+    summary.append(
+        "- Tasks: only " + ", ".join(plan["tasks"]) + "."
+        if plan["tasks"]
+        else "- Tasks: all of the suite."
+    )
+    if plan["pair_only"]:
+        summary.append("- Only the pair runs; no model runs alone.")
     for m in plan["models"]:
         if m["rates"]:
             r = m["rates"]
@@ -625,7 +688,7 @@ def table(rows):
     return "\n".join(lines) + "\n"
 
 
-def answers(rows, pair):
+def answers(rows, pair, pair_only=False):
     """The two yes/no lines. ``rows`` are the table rows by label."""
     if pair is None:
         return []
@@ -647,6 +710,11 @@ def answers(rows, pair):
         )
         line(first, reason)
         line(second, reason)
+        return out
+    if pair_only:
+        judged = "not judged: " + MEMBERS_NOT_RUN
+        line(first, judged)
+        line(second, judged)
         return out
     alone = by.get(executor)
     advisor_alone = by.get(advisor)
@@ -685,9 +753,12 @@ TOO_EASY = (
 )
 
 
-def too_easy(rows, suite):
-    """The note for a harder-tier run in which every model finished every task."""
-    if suite != "ready-made-java":
+def too_easy(rows, suite, partial=False):
+    """The note for a harder-tier run in which every model finished every task.
+
+    Not for a run of some of the tier's tasks: that says nothing about the tier.
+    """
+    if suite != "ready-made-java" or partial:
         return None
     models = [r for r in rows if r["status"] == "ran"]
     if not models or any(
@@ -698,7 +769,10 @@ def too_easy(rows, suite):
     return TOO_EASY % models[0]["planned"]
 
 
-def report_text(rows, pair, per_model, total, spent, suite=None):
+def report_text(
+    rows, pair, per_model, total, spent, suite=None, tasks=(), partial=False,
+    pair_only=False,
+):
     lines = [
         "# Benchmark: several models",
         "",
@@ -709,16 +783,20 @@ def report_text(rows, pair, per_model, total, spent, suite=None):
         "",
         TOO_FEW,
     ]
+    if tasks:
+        lines += ["", "Tasks run: only " + ", ".join(tasks) + "."]
+    if pair_only:
+        lines += ["", "Only the pair ran; no model was run alone (" + MEMBERS_NOT_RUN + ")."]
     lines += [
         "",
         "Costs are the real cost `keeplane usage` shows for each task, at the "
         "rates registered on the connection or in the shipped price list (an "
         "estimate, never a bill).",
     ]
-    note = too_easy(rows, suite)
+    note = too_easy(rows, suite, partial)
     if note:
         lines += ["", note]
-    found = answers(rows, pair)
+    found = answers(rows, pair, pair_only)
     if found:
         lines += ["", "## The pair", ""] + found
     return "\n".join(lines) + "\n"
@@ -868,7 +946,8 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
             refused[connections.get(row.get("refused_model") or model, used[0])] = (
                 row["provider_refused"])
 
-    for model in plan["models"]:
+    pair_only = bool(plan.get("pair_only"))
+    for model in [] if pair_only else plan["models"]:
         one(
             model["id"],
             model["provider_model"],
@@ -896,6 +975,8 @@ def run_plan(plan, options, run_one=execute, pair_ok=False):
                     connections.get(name, "openrouter")
                     for name in (pair["executor"], pair["advisor"]))),
             )
+        if pair_only and rows and rows[-1]["status"] != "ran":
+            failed = True  # the one thing asked for did not run
     return rows, spent, failed
 
 
@@ -909,6 +990,8 @@ def run_command(options):
         else [sys.executable, str(task_run.CLI)]
     )
     options.benchmark = [sys.executable, str(task_run.CLI)]
+    if not options.tasks and plan.get("tasks"):
+        options.tasks = ",".join(plan["tasks"])
     pair_ok = (
         bool(options.pair_status)
         and Path(options.pair_status).is_file()
@@ -921,14 +1004,20 @@ def run_command(options):
         Decimal(plan["max_usd_per_model"]),
         Decimal(plan["max_total_usd"]),
     )
-    text = report_text(rows, pair_tuple, per_model, total, spent, getattr(options, "suite", None))
+    pair_only = bool(plan.get("pair_only"))
+    text = report_text(
+        rows, pair_tuple, per_model, total, spent, getattr(options, "suite", None),
+        plan.get("tasks") or (), bool(plan.get("partial")), pair_only,
+    )
     out = Path(options.out)
     (out / "report.md").write_text(text)
     (out / "summary.json").write_text(
         json.dumps(
             {
                 "rows": rows,
-                "answers": answers(rows, pair_tuple),
+                "answers": answers(rows, pair_tuple, pair_only),
+                "tasks": plan.get("tasks") or [],
+                "pair_only": pair_only,
                 "spent_usd": str(spent),
                 "limits": {
                     "per_model": plan["max_usd_per_model"],
@@ -992,6 +1081,9 @@ def main(argv=None):
     plan.add_argument("--max-total-usd", default="")
     plan.add_argument("--base-url", default=OPENROUTER_BASE_URL)
     plan.add_argument("--pairs-supported", choices=("true", "false"), default="false")
+    plan.add_argument("--suite", default="ready-made")
+    plan.add_argument("--tasks", default="", help="Task ids of the suite; empty is all")
+    plan.add_argument("--pair-only", choices=("yes", "no"), default="no")
     plan.add_argument("--openrouter-key-file")
     plan.add_argument("--anthropic-key-file")
     plan.add_argument(

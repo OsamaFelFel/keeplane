@@ -9,6 +9,10 @@ name: Benchmark
 # runs when someone starts it by hand, never on pull requests, pushes or a schedule,
 # and it does nothing when the repository has no provider key secret.
 #
+# Inputs that make a run small: tasks picks some tasks of the suite (checked against the
+# suite's own task folders in the plan step), and pair_only runs the pair without running its
+# members alone, so tasks that are already measured are not bought again.
+#
 # Spending: each model has max_usd_per_model (at most 5), the whole run has
 # max_total_usd (at most 15). A model stops at the real cost it was given, and no new
 # model or pair starts once the real costs add up to the run's limit. A model on a
@@ -66,6 +70,25 @@ on:
         options:
           - ready-made
           - ready-made-java
+      tasks:
+        description: >-
+          Optional task ids of the chosen suite to run instead of all of them, separated by
+          commas or spaces: lowercase letters, numbers and dashes, none twice, each a task
+          of the suite. Empty runs every task.
+        required: false
+        default: ""
+        type: string
+      pair_only:
+        description: >-
+          yes runs only the pair: the models in models are still added (the pair needs both),
+          but none runs alone. Needs pair, and fails before any model request when the
+          benchmark command offers no pairs. no runs every model and then the pair.
+        required: false
+        default: "no"
+        type: choice
+        options:
+          - "no"
+          - "yes"
       lane:
         description: >-
           Runs in different lanes can run at the same time; each still has its own limits.
@@ -203,6 +226,9 @@ jobs:
         env:
           REQUESTED_MODELS: ${{ inputs.models }}
           REQUESTED_PAIR: ${{ inputs.pair }}
+          SUITE: ${{ inputs.suite }}
+          REQUESTED_TASKS: ${{ inputs.tasks }}
+          PAIR_ONLY: ${{ inputs.pair_only }}
           PER_MODEL: ${{ inputs.max_usd_per_model }}
           TOTAL: ${{ inputs.max_total_usd }}
         run: |
@@ -215,6 +241,7 @@ jobs:
           python3 -m tests.real_tasks.measure plan \
             --models "$REQUESTED_MODELS" --pair "$REQUESTED_PAIR" \
             --max-usd-per-model "$PER_MODEL" --max-total-usd "$TOTAL" \
+            --suite "$SUITE" --tasks "$REQUESTED_TASKS" --pair-only "$PAIR_ONLY" \
             --base-url "$OPENROUTER_BASE_URL" --pairs-supported "$pairs" \
             --openrouter-key-file "$OPENROUTER_KEY_FILE" --anthropic-key-file "$ANTHROPIC_KEY_FILE" \
             --out "$RESULTS" --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -285,6 +312,8 @@ jobs:
         if: steps.keys.outputs.run == 'true'
         env:
           SUITE: ${{ inputs.suite }}
+          # The plan's checked list (lowercase letters, numbers, dashes and commas).
+          TASKS: ${{ steps.plan.outputs.tasks }}
         # As in the real task set: the runtime is built for musl, so the tasks run in
         # Alpine with libstdc++ and host networking to reach the preview. The container
         # is root only to set things up and to run `keeplane benchmark run`; the turn,
@@ -299,7 +328,7 @@ jobs:
           if [ "$SUITE" = ready-made-java ]; then
             java_mount=(-v "$RUNNER_TEMP/junit/junit-console.jar:/root/junit-console.jar:ro")
           fi
-          docker run --rm --network host "${java_mount[@]}" -e SUITE \
+          docker run --rm --network host "${java_mount[@]}" -e SUITE -e TASKS \
             -v "$GITHUB_WORKSPACE:/root/src:ro" -w /root/src \
             -v "$DEVELOPER_HOME:$DEVELOPER_HOME" \
             -v "$RESULTS:/root/results" \
@@ -313,6 +342,10 @@ jobs:
                 apk add --no-cache openjdk17-jdk >/dev/null
                 javac -version
                 junit_args="--suite ready-made-java --junit-jar /root/junit-console.jar --timeout 900 --score-timeout 600"
+              fi
+              task_args=""
+              if [ -n "$TASKS" ]; then
+                task_args="--tasks $TASKS"
               fi
               chmod 0700 /root
               [ "$(stat -c %a /root)" = 700 ] && [ "$(stat -c %u /root)" = 0 ]
@@ -328,7 +361,7 @@ jobs:
                 --out /root/results --pair-status /root/results/pair-status \
                 --python /opt/score-venv/bin/python \
                 --keeplane "python /opt/cli/keeplane.py" \
-                --developer-home "$DEVELOPER_HOME" --sandbox-users $junit_args
+                --developer-home "$DEVELOPER_HOME" --sandbox-users $junit_args $task_args
             '
       - name: Show the results
         if: ${{ !cancelled() && steps.keys.outputs.run == 'true' }}

@@ -3737,7 +3737,7 @@ class WorkflowTests(unittest.TestCase):
         )
 
     def job(self, name):
-        order = ["plan", "backtest", "report"]
+        order = ["plan", "key-before", "backtest", "key-after", "report"]
         text = self.code().split(f"\n  {name}:\n")[1]
         if name != "report":
             text = text.split(f"\n  {order[order.index(name) + 1]}:\n")[0]
@@ -3775,9 +3775,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_secret_is_named_once_in_the_first_step_and_masked(self):
         # One secret for each provider, each named once, in the first step only.
-        self.assertEqual(self.TEXT.count("secrets."), 2)
+        # Plus the two small jobs that read the OpenRouter key's usage (each in its first step).
+        self.assertEqual(self.TEXT.count("secrets."), 4)
         self.assertEqual(self.TEXT.count("secrets.LIVE_ANTHROPIC_API_KEY"), 1)
-        self.assertEqual(self.TEXT.count("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY"), 1)
+        self.assertEqual(self.TEXT.count("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY"), 3)
         first_step = self.job("backtest").split("- uses:")[0]
         self.assertIn("secrets.LIVE_ANTHROPIC_API_KEY", first_step)
         self.assertIn("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY", first_step)
@@ -3881,7 +3882,7 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertNotIn("secrets.", plan)
         # Both case jobs (with and without) wait for it.
-        self.assertIn("needs: plan", self.job("backtest"))
+        self.assertIn("needs: [plan, key-before]", self.job("backtest"))
 
     def test_the_kept_run_must_be_this_workflow_by_hand_on_this_commit_and_repo(self):
         fetch = (
@@ -4036,7 +4037,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("GITHUB_STEP_SUMMARY", plan)
         self.assertIn("conditions=", plan)
         self.assertIn("job_share", plan)
-        self.assertIn("needs: plan", self.job("backtest"))
+        self.assertIn("needs: [plan, key-before]", self.job("backtest"))
         self.assertIn("--reserve", self.job("backtest"))
         self.assertNotIn("secrets.", plan)
 
@@ -4077,7 +4078,7 @@ class WorkflowTests(unittest.TestCase):
         # Only the first step of the case jobs sees a secret (one for each
         # provider), and none of the new inputs goes near it or into a container's
         # key-like names.
-        self.assertEqual(self.TEXT.count("secrets."), 2)
+        self.assertEqual(self.TEXT.count("secrets."), 4)
         for step in ("Build the knowledge base", "Run the cases"):
             text = self.TEXT.split(f"- name: {step}")[1].split("      - name:")[0]
             self.assertNotIn("KEY", text)

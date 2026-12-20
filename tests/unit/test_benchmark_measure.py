@@ -806,6 +806,238 @@ class RunTests(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin", "PYTHONDONTWRITEBYTECODE": "1"})
 
 
+class TaskListTests(unittest.TestCase):
+    KNOWN = ["exclusion", "field-naming", "generic-types"]
+
+    def test_a_good_list_is_kept_in_order_with_commas_or_spaces(self):
+        self.assertEqual(
+            measure.parse_tasks("generic-types, exclusion", self.KNOWN),
+            ["generic-types", "exclusion"],
+        )
+        self.assertEqual(
+            measure.parse_tasks("exclusion  field-naming,generic-types", self.KNOWN),
+            ["exclusion", "field-naming", "generic-types"],
+        )
+
+    def test_empty_means_all(self):
+        for text in ("", "   ", None, " , "):
+            self.assertEqual(measure.parse_tasks(text, self.KNOWN), [])
+
+    def test_an_unknown_id_is_refused_and_named(self):
+        with self.assertRaises(measure.Refused) as caught:
+            measure.parse_tasks("exclusion nope", self.KNOWN)
+        self.assertIn("nope", str(caught.exception))
+
+    def test_a_repeated_id_is_refused(self):
+        with self.assertRaises(measure.Refused):
+            measure.parse_tasks("exclusion,exclusion", self.KNOWN)
+
+    def test_bad_characters_are_refused_without_echoing_them(self):
+        for text in ("Exclusion", "a_b", "{env:X}", "x/../y", "$(id)", "a;b", "exclusion\u00e9"):
+            with self.assertRaises(measure.Refused) as caught:
+                measure.parse_tasks(text, self.KNOWN)
+            self.assertNotIn(text.split()[0], str(caught.exception))
+
+    def test_more_ids_than_the_suite_has_is_refused(self):
+        with self.assertRaises(measure.Refused):
+            measure.parse_tasks("a b c d", self.KNOWN)
+
+    def test_the_suites_own_folders_give_the_known_ids(self):
+        java = measure.suite_task_ids("ready-made-java")
+        self.assertEqual(len(java), 8)
+        self.assertIn("exclusion", java)
+        self.assertEqual(len(measure.suite_task_ids("ready-made")), 5)
+        for bad in ("nope", "../x", ""):
+            with self.assertRaises(measure.Refused):
+                measure.suite_task_ids(bad)
+
+    def plan_args(self, scratch, *extra):
+        return [
+            "plan", "--models", "ergo=openrouter:amazon/ergo-1.0",
+            "--skip-key-check", "--out", scratch,
+            "--github-output", str(Path(scratch) / "outputs"), *extra,
+        ]
+
+    def run_plan_command(self, scratch, *extra):
+        with (
+            mock.patch.object(measure, "fetch_json", return_value={"data": LISTING}),
+            mock.patch("builtins.print"),
+            mock.patch("sys.stderr"),
+        ):
+            return measure.main(self.plan_args(scratch, *extra))
+
+    def test_the_plan_keeps_the_chosen_tasks_for_the_run(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            code = self.run_plan_command(
+                scratch, "--suite", "ready-made-java", "--tasks", "exclusion generic-types"
+            )
+            self.assertEqual(code, 0)
+            plan = json.loads((Path(scratch) / "plan.json").read_text())
+            self.assertEqual(plan["tasks"], ["exclusion", "generic-types"])
+            self.assertTrue(plan["partial"])
+            self.assertIn(
+                "tasks=exclusion,generic-types\n", (Path(scratch) / "outputs").read_text()
+            )
+
+    def test_no_tasks_is_all_and_an_unknown_id_writes_no_plan(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            self.assertEqual(self.run_plan_command(scratch, "--suite", "ready-made"), 0)
+            plan = json.loads((Path(scratch) / "plan.json").read_text())
+            self.assertEqual((plan["tasks"], plan["partial"]), ([], False))
+            self.assertIn("tasks=\n", (Path(scratch) / "outputs").read_text())
+        with tempfile.TemporaryDirectory() as scratch:
+            code = self.run_plan_command(
+                scratch, "--suite", "ready-made", "--tasks", "exclusion"  # a Java task
+            )
+            self.assertEqual(code, 1)
+            self.assertFalse((Path(scratch) / "plan.json").exists())
+
+    def test_all_the_tasks_listed_is_not_a_partial_run(self):
+        known = measure.suite_task_ids("ready-made")
+        plan = measure.build_plan(
+            "ergo=openrouter:amazon/ergo-1.0", "", "2", "6", LISTING, "2026-12-13",
+            tasks_text=" ".join(known), known_tasks=known,
+        )
+        self.assertFalse(plan["partial"])
+
+    def test_the_run_passes_the_plans_tasks_to_the_benchmark_command(self):
+        seen = []
+
+        def run_one(options, model, pair, limit, report_file):
+            seen.append(options.tasks)
+            report_file.write_text(json.dumps(report(1, 2, "0.1")))
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as scratch:
+            plan_file = Path(scratch) / "plan.json"
+            plan = measure.build_plan(
+                "ergo=openrouter:amazon/ergo-1.0", "", "2", "6", LISTING, "2026-12-13",
+                tasks_text="a-b c", known_tasks=["a-b", "c", "d"],
+            )
+            plan_file.write_text(json.dumps(plan))
+            with (
+                mock.patch.object(measure, "execute", run_one),
+                mock.patch("builtins.print"),
+            ):
+                code = measure.main(
+                    ["run", "--plan", str(plan_file), "--out", scratch + "/o",
+                     "--suite", "ready-made-java"]
+                )
+            self.assertEqual(code, 0)
+        self.assertEqual(seen, ["a-b,c"])
+
+    def test_a_subset_report_names_the_tasks_and_keeps_its_sentences_true(self):
+        rows = [measure.row_from_report("ergo", "p/ergo", report(2, 2, "0.5"))]
+        text = measure.report_text(
+            rows, None, Decimal(2), Decimal(6), Decimal("0.5"),
+            "ready-made-java", ("exclusion", "field-naming"), True,
+        )
+        self.assertIn("Tasks run: only exclusion, field-naming.", text)
+        self.assertIn("| 2/2 |", text)
+        self.assertIn(measure.TOO_FEW, text)
+        self.assertNotIn("too easy", text)  # two of eight finished says nothing of the tier
+        full = measure.report_text(
+            rows, None, Decimal(2), Decimal(6), Decimal("0.5"), "ready-made-java"
+        )
+        self.assertIn("too easy", full)
+        self.assertNotIn("Tasks run", full)
+
+
+class PairOnlyTests(unittest.TestCase):
+    PAIR = "duo=ergo:claude-haiku-4-5"
+
+    def plan(self, pair=PAIR, pairs=True, only=True):
+        return measure.build_plan(
+            MODELS, pair, "2", "6", LISTING, "2026-12-13", pairs, pair_only=only
+        )
+
+    def test_it_is_refused_without_a_pair(self):
+        with self.assertRaises(measure.Refused) as caught:
+            self.plan(pair="")
+        self.assertIn("pair", str(caught.exception))
+
+    def test_it_is_refused_when_pairs_are_not_available_before_any_request(self):
+        with self.assertRaises(measure.Refused) as caught:
+            self.plan(pairs=False)
+        self.assertIn("no model was called", str(caught.exception))
+        with tempfile.TemporaryDirectory() as scratch:
+            with (
+                mock.patch.object(measure, "fetch_json", return_value={"data": LISTING}),
+                mock.patch("builtins.print"),
+                mock.patch("sys.stderr"),
+            ):
+                code = measure.main(
+                    ["plan", "--models", MODELS, "--pair", self.PAIR, "--pair-only", "yes",
+                     "--pairs-supported", "false", "--skip-key-check", "--out", scratch]
+                )
+            self.assertEqual(code, 1)
+            self.assertFalse((Path(scratch) / "plan.json").exists())
+
+    def test_the_models_are_still_registered_but_only_the_pair_runs(self):
+        plan = self.plan()
+        self.assertTrue(plan["pair_only"])
+        self.assertEqual(len(plan["models"]), 3)
+        calls = []
+
+        def run_one(options, model, pair, limit, report_file):
+            calls.append((model, pair, limit))
+            report_file.write_text(json.dumps(report(3, 5, "1.5")))
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, spent, failed = measure.run_plan(
+                plan, argparse.Namespace(out=scratch), run_one, pair_ok=True
+            )
+        self.assertEqual(calls, [("ergo", "duo", Decimal("2.0000"))])
+        self.assertEqual([r["label"] for r in rows], ["pair duo"])
+        self.assertEqual((spent, failed), (Decimal("1.5"), False))
+
+    def test_the_limits_still_apply_to_the_pair(self):
+        plan = measure.build_plan(
+            MODELS, self.PAIR, "1.5", "1", LISTING, "2026-12-13", True, pair_only=True
+        )
+        calls = []
+
+        def run_one(options, model, pair, limit, report_file):
+            calls.append(limit)
+            report_file.write_text(json.dumps(report(1, 5, "0.4")))
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as scratch:
+            measure.run_plan(plan, argparse.Namespace(out=scratch), run_one, pair_ok=True)
+        self.assertEqual(calls, [Decimal("1.0000")])  # the run's limit is the lower one
+
+    def test_a_pair_that_could_not_run_fails_the_run_not_a_silent_success(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, spent, failed = measure.run_plan(
+                self.plan(), argparse.Namespace(out=scratch), lambda *a: (0, ""), pair_ok=False
+            )
+        self.assertEqual([r["status"] for r in rows], ["refused"])
+        self.assertTrue(failed)
+        self.assertEqual(spent, 0)
+
+    def test_the_two_answers_say_the_members_were_not_run_and_invent_no_numbers(self):
+        rows = [measure.row_from_report("pair duo", "ergo + claude-haiku-4-5", report(3, 5, "0.9"))]
+        found = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"), True)
+        self.assertEqual(len(found), 2)
+        for line in found:
+            self.assertIn("the members were not run alone in this run", line)
+            self.assertNotIn("**yes**", line)
+            self.assertNotIn("**no**", line)
+        text = measure.report_text(
+            rows, ("duo", "ergo", "claude-haiku-4-5"), Decimal(2), Decimal(6), Decimal("0.9"),
+            pair_only=True,
+        )
+        self.assertIn("Only the pair ran; no model was run alone", text)
+        self.assertNotIn("not run: pairs not available", text)
+        self.assertNotIn("| ergo |", text)  # the members are not rows, so no "not run" faults
+
+    def test_a_pair_that_did_not_run_keeps_its_own_reason(self):
+        rows = [measure.row_without_report("pair duo", "x", "refused", measure.PAIR_NOT_RUN)]
+        found = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"), True)
+        self.assertIn("not run (pairs not available)", found[0])
+
+
 class ReportTests(unittest.TestCase):
     def rows(
         self, pair_finished, executor_finished=2, pair_cost="0.9", advisor_cost="1.2"
@@ -1168,6 +1400,25 @@ class BenchmarkWorkflowTests(unittest.TestCase):
             self.assertIn("          - " + option + "\n", lane)
         self.assertIn("OPENROUTER_BASE_URL: https://openrouter.ai/api/v1", WORKFLOW)
 
+    def test_the_tasks_and_pair_only_inputs_are_checked_in_the_plan_step_and_reach_it_by_env(self):
+        code = WORKFLOW.split("jobs:")[0]
+        tasks = code.split("      tasks:\n")[1].split("      pair_only:")[0]
+        self.assertRegex(tasks, r'default: ""\n        type: string')
+        pair_only = code.split("      pair_only:\n")[1].split("      lane:")[0]
+        self.assertIn("type: choice", pair_only)
+        self.assertRegex(pair_only, r'default: "no"')
+        self.assertRegex(pair_only, r'- "no"\n          - "yes"')
+        plan = WORKFLOW.split("- name: Check the inputs and read the rates")[1].split("- name:")[0]
+        for env in ("REQUESTED_TASKS: ${{ inputs.tasks }}", "PAIR_ONLY: ${{ inputs.pair_only }}",
+                    "SUITE: ${{ inputs.suite }}"):
+            self.assertIn(env, plan)
+        self.assertIn('--suite "$SUITE" --tasks "$REQUESTED_TASKS" --pair-only "$PAIR_ONLY"', plan)
+        run = WORKFLOW.split("- name: Run the models")[1].split("- name: Show")[0]
+        self.assertIn("TASKS: ${{ steps.plan.outputs.tasks }}", run)
+        self.assertIn("-e SUITE -e TASKS", run)
+        self.assertIn('task_args="--tasks $TASKS"', run)
+        self.assertIn("$junit_args $task_args", run)
+
     def test_the_limits_default_to_two_and_six(self):
         self.assertRegex(
             WORKFLOW,
@@ -1330,17 +1581,65 @@ class BacktestWorkflowTests(unittest.TestCase):
             BACKTEST, r"provider:\n(?:        .*\n)*?        default: anthropic"
         )
         self.assertIn("- openrouter", BACKTEST)
-        self.assertEqual(BACKTEST.count("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY"), 1)
+        # The case job, and the two jobs that read the key's usage before and after.
+        self.assertEqual(BACKTEST.count("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY"), 3)
         self.assertEqual(BACKTEST.count("secrets.LIVE_ANTHROPIC_API_KEY"), 1)
-        self.assertEqual(BACKTEST.count("secrets."), 2)
+        self.assertEqual(BACKTEST.count("secrets."), 4)
 
     def test_the_keys_are_read_in_each_jobs_first_step_only(self):
-        job = BACKTEST.split("  backtest:")[1]
+        job = BACKTEST.split("\n  backtest:\n")[1].split("\n  key-after:\n")[0]
         first = job.split("      - uses: actions/checkout", 1)[0]
         self.assertIn("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY", first)
         self.assertIn("::add-mask::", first)
         self.assertIn("chmod 600", first)
         self.assertNotIn("secrets.", job.split("      - uses: actions/checkout", 1)[1])
+
+    def job(self, name):
+        text = BACKTEST.split(f"\n  {name}:\n")[1]
+        return re.split(r"\n  [a-z-]+:\n", text)[0]
+
+    def test_the_keys_usage_is_read_before_any_paid_job_and_after_all_of_them(self):
+        before, after, run = self.job("key-before"), self.job("key-after"), self.job("backtest")
+        self.assertIn("inputs.provider == 'openrouter'", before.split("runs-on:")[0])
+        self.assertIn("needs: [plan, key-before]", run)
+        self.assertIn("needs.key-before.result != 'failure'", run)
+        self.assertIn("needs: [plan, key-before, backtest]", after)
+        self.assertIn("always()", after.split("runs-on:")[0])
+        self.assertIn("needs.key-before.outputs.numbers != ''", after.split("runs-on:")[0])
+        # The build and both case jobs are in the one job that every reading brackets.
+        self.assertLess(BACKTEST.index("\n  key-before:\n"), BACKTEST.index("\n  backtest:\n"))
+        self.assertLess(BACKTEST.index("\n  backtest:\n"), BACKTEST.index("\n  key-after:\n"))
+
+    def test_the_reading_jobs_see_the_secret_only_in_their_first_step(self):
+        for name in ("key-before", "key-after"):
+            job = self.job(name)
+            self.assertEqual(job.count("${{ secrets."), 1)
+            self.assertIn("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY", job)
+            self.assertNotIn("LIVE_ANTHROPIC", job)
+            steps = job.split("    steps:\n")[1]
+            first = steps.split("      - uses: actions/checkout", 1)[0]
+            self.assertIn("secrets.LIVE_OPENAI_COMPATIBLE_API_KEY", first)
+            self.assertIn("::add-mask::", first)
+            self.assertIn("umask 077", first)
+            self.assertIn("chmod 600", first)
+            self.assertIn("exit 0", first)  # a missing secret skips, never fails
+            self.assertNotIn("secrets.", steps.split("      - uses: actions/checkout", 1)[1])
+            # Only the pinned checkout may come before the first step that reads the key.
+            self.assertNotIn("uses:", first)
+            self.assertNotIn("curl", job)
+            self.assertNotRegex(job, r"(?i)bearer \$")
+            self.assertIn("if: always()", job.split("Remove the key file")[1].split("run:")[0])
+            self.assertRegex(job, r"rm -f \"\$OPENROUTER_HEADER_FILE\"|rm -f \"\$RUNNER_TEMP/openrouter.header\"")
+
+    def test_the_numbers_are_kept_apart_from_the_keys_of_earlier_runs(self):
+        after = self.job("key-after")
+        self.assertIn("name: key-usage-${{ github.run_id }}", after)
+        self.assertNotIn("name: backtest-key", after)
+        self.assertIn("key-usage.json", after)
+        self.assertIn("jq -c '{usage, limit}'", after)
+        self.assertIn(">> \"$GITHUB_STEP_SUMMARY\"", after)
+        for name in ("key-before", "key-after"):
+            self.assertNotIn("${{ inputs.", self.job(name).split("    steps:\n")[1])
 
     def test_a_connection_model_is_set_up_with_a_key_file_path_never_a_value(self):
         step = BACKTEST.split("- name: Add the model and sign a developer in")[1].split(
