@@ -102,8 +102,8 @@ NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
 # output tokens and $1 per million input tokens, and 4,000 input tokens a request
 # (3,000 characters of the repository's README and the component lines): 12,000 in =
 # $0.012 and 16,800 out = $0.0504, in all about $0.06 inside the $0.50 reserve. A model
-# with dearer rates (above about $27 per million output tokens) can pass the reserve,
-# and the plan refuses it before anything is paid for.
+# with dearer rates (how dear depends on its input rate too) can pass the reserve, and
+# the plan refuses it before anything is paid for.
 BUILD_RESERVE = Decimal("0.50")
 SHARE_STEP = Decimal("0.01")  # a job's share is rounded down to this (a cent)
 TITLE_LIMIT = 300  # characters of a fetched pull request title that are kept
@@ -3547,12 +3547,29 @@ OVERVIEW_FROM_INDEX_NOTE = (
 )
 
 
+INDEX_MARK_LIMIT = 64 * 1024  # bytes of index.json that are read for the mark
+
+
 def overview_from_index(after):
     """True when the knowledge base next to the build's usage files says its overview
-    was put together from the index (a fixed word in its index.json, nothing else)."""
+    was put together from the index (a fixed word in its index.json, nothing else).
+
+    The folder comes from a downloaded artifact: a link is never followed and a file
+    over INDEX_MARK_LIMIT is not read.
+    """
+    folder = Path(after).parent / "knowledge"
     try:
-        text = (Path(after).parent / "knowledge" / "index.json").read_text()
-        return json.loads(text)["overview_source"] == "index"
+        if folder.is_symlink():
+            return False
+        descriptor = os.open(
+            str(folder / "index.json"),
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+        )
+        with os.fdopen(descriptor, "rb") as handle:
+            raw = handle.read(INDEX_MARK_LIMIT + 1)
+        if len(raw) > INDEX_MARK_LIMIT:
+            return False
+        return json.loads(raw.decode("utf-8"))["overview_source"] == "index"
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return False
 

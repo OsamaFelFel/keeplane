@@ -3559,6 +3559,61 @@ class ReportTests(unittest.TestCase):
                 index.write_text(text)
                 self.assertFalse(kb.overview_from_index(after))
 
+    def test_the_mark_is_not_read_through_a_link_or_from_a_huge_file(self):
+        with TemporaryDirectory() as tmp:
+            after = Path(tmp) / "build-usage-after.json"
+            outside = Path(tmp) / "outside.json"
+            outside.write_text('{"overview_source": "index"}')
+            folder = Path(tmp) / "knowledge"
+            folder.mkdir()
+            (folder / "index.json").symlink_to(outside)
+            self.assertFalse(kb.overview_from_index(after))
+            (folder / "index.json").unlink()
+            (folder / "index.json").write_text(
+                '{"overview_source": "index", "pad": "' + "x" * kb.INDEX_MARK_LIMIT + '"}'
+            )
+            self.assertFalse(kb.overview_from_index(after))
+        with TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            (real).mkdir()
+            (real / "index.json").write_text('{"overview_source": "index"}')
+            (Path(tmp) / "knowledge").symlink_to(real)
+            self.assertFalse(kb.overview_from_index(Path(tmp) / "after.json"))
+
+    def test_the_report_command_sets_the_line_from_the_build_folder(self):
+        for marked in (True, False):
+            with TemporaryDirectory() as tmp:
+                BudgetTests().prices(tmp, "1", "1", write="1", read="1")
+                before = Path(tmp) / "build-usage-before.json"
+                after = Path(tmp) / "build-usage-after.json"
+                before.write_text(json.dumps({"claude-test": [100, 10, 100, 0, 0, 0]}))
+                after.write_text(json.dumps({"claude-test": [1100, 210, 1100, 0, 0, 0]}))
+                (Path(tmp) / "knowledge").mkdir()
+                (Path(tmp) / "knowledge" / "index.json").write_text(
+                    '{"overview_source": "%s"}' % ("index" if marked else "model")
+                )
+                (Path(tmp) / "r.json").write_text(
+                    json.dumps(self.document("with", [1.0]))
+                )
+                out = Path(tmp) / "out"
+                options = kb.add_arguments(argparse.ArgumentParser()).parse_args(
+                    [
+                        "--report", f"{tmp}/r.json", "--out", str(out),
+                        "--build-usage", str(before), str(after),
+                        "--price-list", f"{tmp}/p.json",
+                    ]
+                )
+                kb.run(options)
+                text = (out / "report.md").read_text()
+                line = "The overview was put together from the index"
+                self.assertEqual(line in text, marked)
+                self.assertEqual(
+                    json.loads((out / "results.json").read_text())["build"].get(
+                        "overview_from_index"
+                    ),
+                    True if marked else None,
+                )
+
     def test_the_build_usage_is_the_change_between_two_snapshots(self):
         with TemporaryDirectory() as tmp:
             before, after = Path(tmp) / "b.json", Path(tmp) / "a.json"

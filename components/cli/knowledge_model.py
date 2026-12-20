@@ -119,9 +119,10 @@ class NoText(ConnectionError):
     a gateway that is down, a refused model or an over-big request are not this.
     """
 
-    def __init__(self, message, code):
+    def __init__(self, message, code, facts=""):
         super().__init__(message)
         self.code = code
+        self.facts = facts  # the fixed shape facts of the answer (see ``shape_facts``)
 
 
 NO_TEXT_CODES = ("no_text", "no_text_limit", "allowance")
@@ -154,7 +155,11 @@ def refusal(answer):
     """The refusal of an answer without text: ``NoText`` for the causes that are that."""
     code = answer.reason()
     if code in NO_TEXT_CODES:
-        return NoText(refusal_text(answer), code)
+        return NoText(
+            refusal_text(answer),
+            code,
+            shape_facts(code, answer.finish, answer.reasoning, less_reasoning=answer.less),
+        )
     return ConnectionError(refusal_text(answer))
 
 
@@ -362,6 +367,7 @@ class Gateway:
                         asked=self.output_asked,
                     ),
                     "allowance",
+                    shape_facts("allowance"),
                 )
             self.output_asked += sent_limit
         less, state = (), None

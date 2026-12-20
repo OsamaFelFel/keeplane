@@ -98,8 +98,12 @@ then put together from the index, without the model: a plain listing of the
 top-level areas and the documents already written (the list of components below it is
 as always). The build says "The model gave no overview text (<code>), so the overview
 was put together from the index." with the code `no_text`, `no_text_limit` or
-`allowance`, exits 0, and marks `index.json` (`"overview_source": "index"`) so it can be
-seen later. The next build asks the model for the overview again. A gateway that is
+`allowance` (or "no usable overview text" when the model's earlier answer had text that
+could not be read), prints the answer's fixed facts on a second line, exits 0, and marks
+`index.json` (`"overview_source": "index"`) so it can be seen later. When the model has
+already written an overview, that one is kept as it is and the line says so ("... so the
+earlier overview was kept."); the listing is written only when there is none yet or the
+one there is itself a listing. The next build asks the model for the overview again. A gateway that is
 down, a refused model or a request that is too big still stop the build.
 
 The overview is written again only when the list of components, a component's

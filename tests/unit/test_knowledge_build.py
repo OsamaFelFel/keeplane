@@ -702,15 +702,21 @@ def test_kb_26_no_text_puts_the_overview_together_from_the_index(repo, tmp_path,
     marked = json.loads((folder / "index.json").read_text())
     assert marked["overview_source"] == "index" and marked["overview_basis"]
     assert any("put together from the index" in line for line in result.lines())
-    assert knowledge_access_valid(folder)
+    assert knowledge_access_valid(folder, repo)
 
 
-def knowledge_access_valid(folder):
-    from components.cli import knowledge_access
+def knowledge_access_valid(folder, repo=None):
+    """The real readers accept the folder and give its overview back."""
+    from components.cli import knowledge_access, knowledge_serve
 
-    return knowledge_access.is_knowledge_base(Path(folder)) if hasattr(
-        knowledge_access, "is_knowledge_base"
-    ) else (Path(folder) / "README.md").is_file() and (Path(folder) / "index.json").is_file()
+    folder = Path(folder)
+    assert knowledge_access.find(folder.parent, folder) == folder.resolve()
+    assert "plain listing from the index" in knowledge_access.overview(folder)
+    if repo is not None:
+        server = knowledge_serve.Knowledge(folder, repo / ".git/keeplane/index")
+        text = knowledge_serve.overview(server, "overview")
+        assert "plain listing from the index" in text
+    return True
 
 
 def test_kb_26_the_next_build_asks_the_model_again_and_clears_the_mark(repo, tmp_path):
@@ -763,6 +769,90 @@ def test_kb_26_the_second_ask_giving_no_text_falls_back_too(repo, tmp_path):
         repo, tmp_path / "kb", lambda *a: "no sections", complete_once=once
     )
     assert result.readme == "from index" and result.reason == "reason: no_text_limit"
+
+
+def _no_text(code, facts=" (reason: no_text_limit, finish=length, reasoning=yes, less_reasoning=sent)"):
+    from components.cli import knowledge_model
+
+    def complete(system, user, tokens=None):
+        raise knowledge_model.NoText("PROVIDER-TEXT", code, facts)
+
+    return complete
+
+
+def test_kb_26_an_overview_the_model_wrote_is_kept_byte_for_byte(repo, tmp_path):
+    folder = tmp_path / "kb"
+    build(repo, folder, FakeModel(overview="Reviewed words."))
+    before = (folder / "README.md").read_bytes()
+    index = json.loads((folder / "index.json").read_text())
+    write_file(repo, "extra/app.py", "x = 1\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@x.test",
+         "commit", "-q", "-m", "more"],
+        check=True,
+    )
+    said = []
+    result = build(repo, folder, _no_text("no_text_limit"), notify=said.append)
+    assert result.readme == "earlier kept"
+    assert (folder / "README.md").read_bytes() == before
+    assert (
+        "The model gave no overview text (no_text_limit), so the earlier overview was kept."
+        in said
+    )
+    after = json.loads((folder / "index.json").read_text())
+    assert "overview_source" not in after and after["overview_basis"] == index["overview_basis"]
+    assert any("earlier overview was kept" in line for line in result.lines())
+
+
+def test_kb_26_an_earlier_fallback_is_replaced_by_a_fresh_fallback(repo, tmp_path):
+    folder = tmp_path / "kb"
+    build(repo, folder, _no_text("no_text"))
+    (folder / "README.md").write_text((folder / "README.md").read_text() + "STALE\n")
+    result = build(repo, folder, _no_text("no_text"))
+    assert result.readme == "from index"
+    assert "STALE" not in (folder / "README.md").read_text()
+    assert json.loads((folder / "index.json").read_text())["overview_source"] == "index"
+
+
+def test_kb_26_the_facts_reach_the_log_and_only_fixed_ones(repo, tmp_path):
+    said = []
+    build(repo, tmp_path / "kb", _no_text("no_text_limit"), notify=said.append)
+    assert "The answer's facts: (reason: no_text_limit, finish=length, reasoning=yes, less_reasoning=sent)" in said
+    said = []
+    build(
+        repo, tmp_path / "kb2", _no_text("no_text", " (reason: PROVIDER-TEXT)"),
+        notify=said.append,
+    )
+    assert not any("facts" in line or "PROVIDER" in line for line in said)
+
+
+def test_kb_26_unreadable_text_then_no_text_is_worded_truthfully(repo, tmp_path):
+    from components.cli import knowledge_model
+
+    def once(system, user, tokens=None):
+        raise knowledge_model.NoText("x", "allowance", " (reason: allowance)")
+
+    said = []
+    build(repo, tmp_path / "kb", lambda *a: "no sections", complete_once=once,
+          notify=said.append)
+    assert (
+        "The model gave no usable overview text (allowance), so the overview was put "
+        "together from the index." in said
+    )
+    assert not any("gave no overview text" in line for line in said)
+
+
+def test_kb_26_a_failure_on_a_marked_base_keeps_the_mark(repo, tmp_path):
+    folder = tmp_path / "kb"
+    build(repo, folder, _no_text("no_text"))
+
+    def broken(system, user, tokens=None):
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        build(repo, folder, broken)
+    assert json.loads((folder / "index.json").read_text())["overview_source"] == "index"
 
 
 def test_kb_26_the_overview_budget_is_the_ladder():

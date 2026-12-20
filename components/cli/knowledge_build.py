@@ -52,7 +52,15 @@ OVERVIEW_OUTPUT_BUDGET = README_TOKENS * (1 + 4 + 16)
 OVERVIEW_FROM_INDEX = "index"
 NO_TEXT_CODES = ("no_text", "no_text_limit", "allowance")
 FROM_INDEX_LINE = (
-    "The model gave no overview text (%s), so the overview was put together from the index."
+    "The model gave no %soverview text (%s), so the overview was put together from the index."
+)
+KEPT_LINE = (
+    "The model gave no %soverview text (%s), so the earlier overview was kept."
+)
+# The facts of an answer without text, printed only when they are exactly fixed codes.
+FACTS = re.compile(
+    r" \(reason: [a-z_]{1,20}(, (finish=[a-z_]{1,20}|reasoning=(yes|no)|text_chars=\d{1,9}"
+    r"|less_reasoning=(sent|dropped|own)))*\)"
 )
 README_BASE = 3000  # characters of the repo's own README given to the model
 LISTED = 5  # entry points, tests and documents listed for one component
@@ -188,6 +196,8 @@ class Result:
                 "`keeplane knowledge build` to refresh it.",
                 "not usable": "Overview not written: the model's answer was not in the "
                 "expected shape. Run the build again.",
+                "earlier kept": "Overview not changed: the model gave no text for a new "
+                "one, so the earlier overview was kept. Run the build again.",
                 "from index": "Overview put together from the index: the model gave no "
                 "text for it. Run the build again to have the model write it.",
             }[self.readme]
@@ -1073,12 +1083,15 @@ def build_in(
             )
         marked = None
         missing = None  # the code of a model that gave no text, once it has
+        facts = ""  # its fixed shape facts
+        unusable = ""  # "usable " when an earlier answer had text that could not be read
         try:
             answer = complete(
                 SYSTEM, readme_prompt(components, base, entries), README_TOKENS
             )
         except BaseException as error:
             missing = no_text_code(error)
+            facts = getattr(error, "facts", "")
             if missing is None:
                 # What was written stays; the overview is tried again by the next build.
                 files.write("index.json", index_json(commit, manifest, before, was))
@@ -1088,6 +1101,7 @@ def build_in(
             # One more ask, with the format restated, before giving up (counted).
             # The first ask may already have been repeated inside `complete`, so this
             # one is not: at most three requests for the overview.
+            unusable = "usable "
             try:
                 answer = (complete_once or complete)(
                     SYSTEM,
@@ -1096,21 +1110,36 @@ def build_in(
                 )
             except BaseException as error:
                 missing = no_text_code(error)
+                facts = getattr(error, "facts", "")
                 if missing is None:
                     files.write("index.json", index_json(commit, manifest, before, was))
                     raise
             else:
                 overview, lines = parse_readme(answer, components)
         if missing:
-            # Never a dead end: the overview is put together from the index, said on
-            # one line, marked in index.json (the next build asks the model again).
-            notify(FROM_INDEX_LINE % missing)
-            files.write(
-                "README.md", readme_markdown(components, index_overview(components, files), {})
-            )
-            result.readme = "from index"
+            # Never a dead end. Said on one line with the answer's fixed facts.
+            if FACTS.fullmatch(facts or ""):
+                facts = facts.strip()
+            else:
+                facts = ""
             result.reason = "reason: " + missing
-            marked = OVERVIEW_FROM_INDEX
+            if written and not was:
+                # An overview the model wrote stays, byte for byte; the next build asks again.
+                notify(KEPT_LINE % (unusable, missing))
+                result.readme = "earlier kept"
+                basis = before
+            else:
+                # None yet, or the one there is itself put together from the index: it is
+                # put together again, marked in index.json (the next build asks again).
+                notify(FROM_INDEX_LINE % (unusable, missing))
+                files.write(
+                    "README.md",
+                    readme_markdown(components, index_overview(components, files), {}),
+                )
+                result.readme = "from index"
+                marked = OVERVIEW_FROM_INDEX
+            if facts:
+                notify("The answer's facts: " + facts)
         elif overview is None:
             code, chars = unusable_reason(answer)
             result.reason = "reason: %s, text_chars=%d" % (code, chars)
