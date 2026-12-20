@@ -130,7 +130,9 @@ def test_kb_20_never_a_third_request_and_the_cause_is_a_code(ask):
     client, seen, error = ask([reply(None, finish="length", reasoning=CANARY)] * 3)
     message = refused(error)
     assert len(seen) == 2 and client.counts["m"]["requests"] == 2
-    assert message.endswith("(reason: no_text_limit, finish=length, reasoning=yes)")
+    assert message.endswith(
+        "(reason: no_text_limit, finish=length, reasoning=yes, less_reasoning=sent)"
+    )
 
 
 @pytest.mark.parametrize("finish", ["stop", None, "content_filter"])
@@ -226,7 +228,7 @@ def budgeted(monkeypatch):
     monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
     servers = []
 
-    def run(answers, budget=7200, max_tokens=800, once=False):
+    def run(answers, budget=16800, max_tokens=800, once=False):
         server, seen = serve(answers)
         servers.append(server)
         client = knowledge_model.Gateway(
@@ -259,20 +261,34 @@ def test_kb_20_all_reasoning_at_the_first_limit_and_text_at_the_larger_one(budge
     assert client.output_asked == 4000
 
 
-def test_kb_20_a_second_repeat_is_made_when_the_allowance_has_room(budgeted):
+def test_kb_26_the_repeats_grow_four_times_each_time(budgeted):
     client, seen, text = budgeted(
         [reply(None, finish="length", reasoning="t")] * 2 + [reply("ok")]
     )
-    assert text == "ok" and [s["max_tokens"] for s in seen] == [800, 3200, 3200]
-    assert client.output_asked == 7200
+    assert text == "ok" and [s["max_tokens"] for s in seen] == [800, 3200, 12800]
+    assert client.output_asked == 16800
+    assert [s.get("reasoning_effort") for s in seen] == [None, "low", "low"]
+
+
+def test_kb_26_the_ladder_stays_under_the_developers_own_limit(budgeted, monkeypatch):
+    monkeypatch.setattr(
+        knowledge_model.request_settings, "for_model", lambda model: {"max_tokens": 5000}
+    )
+    client, seen, text = budgeted(
+        [reply(None, finish="length", reasoning="t")] * 2 + [reply("ok")]
+    )
+    assert text == "ok" and [s["max_tokens"] for s in seen] == [800, 3200, 5000]
 
 
 def test_kb_20_never_text_names_the_limit_and_stops_at_three_requests(budgeted):
     client, seen, error = budgeted([reply(None, finish="length", reasoning=CANARY)] * 5)
     message = refused(error)
     assert len(seen) == 3 and client.counts["m"]["requests"] == 3
-    assert "used its whole output limit of 3200 tokens on reasoning" in message
-    assert message.endswith("(reason: no_text_limit, finish=length, reasoning=yes)")
+    assert "used its whole output limit of 12800 tokens on reasoning" in message
+    assert message.endswith(
+        "(reason: no_text_limit, finish=length, reasoning=yes, less_reasoning=sent)"
+    )
+    assert isinstance(error, knowledge_model.NoText) and error.code == "no_text_limit"
 
 
 def test_kb_20_the_allowance_stops_a_request_that_would_pass_it(budgeted):
@@ -282,11 +298,42 @@ def test_kb_20_the_allowance_stops_a_request_that_would_pass_it(budgeted):
     message = refused(error)
     assert len(seen) == 2 and "would pass the 5000" in message
     assert "800 already" not in message and "4000 already asked" in message
+    assert isinstance(error, knowledge_model.NoText) and error.code == "allowance"
 
 
 def test_kb_20_without_an_allowance_there_is_one_repeat_only(budgeted):
     _, seen, error = budgeted([reply(None, finish="length", reasoning="t")] * 3, budget=None)
     assert len(seen) == 2 and "output limit of 3200 tokens" in refused(error)
+
+
+def test_kb_26_the_facts_say_whether_the_lower_effort_was_sent_dropped_or_own(
+    budgeted, monkeypatch
+):
+    _, _, error = budgeted([reply(None, finish="length", reasoning="t")] * 3)
+    assert "less_reasoning=sent" in refused(error)
+    monkeypatch.setattr(
+        knowledge_model.request_settings,
+        "for_model",
+        lambda model: {"reasoning_effort": "high"},
+    )
+    _, seen, error = budgeted([reply(None, finish="length", reasoning="t")] * 3)
+    assert "less_reasoning=own" in refused(error)
+    assert {s["reasoning_effort"] for s in seen} == {"high"}
+    monkeypatch.undo()
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    monkeypatch.setattr(knowledge_model.usage_relay, "was_refused", lambda key, name: True)
+    _, seen, error = budgeted([reply(None, finish="length", reasoning="t")] * 3)
+    assert "less_reasoning=dropped" in refused(error)
+    assert all("reasoning_effort" not in s for s in seen)
+    # The first request never asked for less, so its facts name nothing.
+    assert "less_reasoning" not in knowledge_model.shape_facts("no_text", "stop", False)
+
+
+def test_kb_26_a_gateway_that_is_down_or_an_error_answer_is_not_no_text(budgeted):
+    _, _, error = budgeted([{"error": {"message": CANARY}}] * 2)
+    assert not isinstance(error, knowledge_model.NoText)
+    _, _, error = budgeted([{"choices": []}] * 2)
+    assert not isinstance(error, knowledge_model.NoText)
 
 
 def test_kb_20_every_request_is_journaled_and_reported_once(budgeted):
@@ -334,6 +381,41 @@ def test_kb_20_a_server_that_refuses_the_lower_effort_is_asked_again_without_it(
         assert knowledge_model.usage_relay.was_refused(
             (client.url, client.model), "reasoning_effort"
         )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_kb_26_a_refusal_after_a_400_retry_says_dropped(monkeypatch):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            if "reasoning_effort" in body:
+                raw, code = b'{"error":"unknown field reasoning_effort"}', 400
+            else:
+                raw, code = json.dumps(reply(None, finish="length", reasoning="t")).encode(), 200
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        client = knowledge_model.Gateway(
+            "http://127.0.0.1:%d/v1" % server.server_port, "p", "t", "refuses-effort-2"
+        )
+        with pytest.raises(ConnectionError) as error:
+            client.complete("s", "u", 800)
+        assert "less_reasoning=dropped" in str(error.value)
+        assert error.value.facts.endswith("less_reasoning=dropped)")
     finally:
         server.shutdown()
         server.server_close()

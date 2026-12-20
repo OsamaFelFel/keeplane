@@ -42,11 +42,26 @@ else:
 FORMAT = 1
 README_TOKENS = 800
 # All the output tokens the overview's requests may ask for together: the first
-# request, two repeats at four times the limit (a model that reasons can spend a
-# whole limit before it writes) and nothing more. A request that would pass it is
-# not sent (see knowledge_model.Gateway.output_budget), which keeps the build in its
-# reserve (see knowledge_backtest.BUILD_RESERVE).
-OVERVIEW_OUTPUT_BUDGET = README_TOKENS * 9
+# request, a repeat at four times its limit and one more at four times that (a model
+# that reasons can spend a whole limit before it writes): 800, 3,200 and 12,800, and
+# nothing more. A request that would pass it is not sent (see
+# knowledge_model.Gateway.output_budget), which keeps the build in its reserve (see
+# knowledge_backtest.BUILD_RESERVE).
+OVERVIEW_OUTPUT_BUDGET = README_TOKENS * (1 + 4 + 16)
+# index.json says when the overview was put together from the index (no model text).
+OVERVIEW_FROM_INDEX = "index"
+NO_TEXT_CODES = ("no_text", "no_text_limit", "allowance")
+FROM_INDEX_LINE = (
+    "The model gave no %soverview text (%s), so the overview was put together from the index."
+)
+KEPT_LINE = (
+    "The model gave no %soverview text (%s), so the earlier overview was kept."
+)
+# The facts of an answer without text, printed only when they are exactly fixed codes.
+FACTS = re.compile(
+    r" \(reason: [a-z_]{1,20}(, (finish=[a-z_]{1,20}|reasoning=(yes|no)|text_chars=\d{1,9}"
+    r"|less_reasoning=(sent|dropped|own)))*\)"
+)
 README_BASE = 3000  # characters of the repo's own README given to the model
 LISTED = 5  # entry points, tests and documents listed for one component
 SECTION_LINES = 6  # lines in one section of conventions.md
@@ -149,7 +164,7 @@ class Result:
     manifest: dict = field(default_factory=dict)
     skipped_paths: int = 0
     reason: str = ""  # fixed code and shape facts of an unusable answer, never its text
-    readme: str = "kept"  # written, kept, placeholder or not refreshed
+    readme: str = "kept"  # written, kept, placeholder, not refreshed, not usable or from index
     model: str = None
     dry_run: bool = False
     stale_readme: bool = False
@@ -181,6 +196,10 @@ class Result:
                 "`keeplane knowledge build` to refresh it.",
                 "not usable": "Overview not written: the model's answer was not in the "
                 "expected shape. Run the build again.",
+                "earlier kept": "Overview not changed: the model gave no text for a new "
+                "one, so the earlier overview was kept. Run the build again.",
+                "from index": "Overview put together from the index: the model gave no "
+                "text for it. Run the build again to have the model write it.",
             }[self.readme]
             + (" (%s)" % self.reason if self.readme == "not usable" and self.reason else "")
         )
@@ -905,23 +924,60 @@ def saved_basis(text):
     return value if isinstance(value, str) else None
 
 
-def index_json(commit, manifest, basis):
-    return (
-        json.dumps(
-            {
-                "format": FORMAT,
-                "commit": commit,
-                "overview_basis": basis,
-                "index": {
-                    "format": manifest.get("format"),
-                    "parser": manifest.get("parser"),
-                },
-            },
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
+def saved_source(text):
+    """OVERVIEW_FROM_INDEX when the saved index.json marks the overview as put together."""
+    try:
+        value = json.loads(text)["overview_source"] if text else None
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return value if value == OVERVIEW_FROM_INDEX else None
+
+
+def index_json(commit, manifest, basis, source=None):
+    data = {
+        "format": FORMAT,
+        "commit": commit,
+        "overview_basis": basis,
+        "index": {
+            "format": manifest.get("format"),
+            "parser": manifest.get("parser"),
+        },
+    }
+    if source:
+        data["overview_source"] = source
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+
+def index_overview(components, files):
+    """An overview paragraph from the index alone: the areas and the documents written."""
+    areas = {}
+    for component in components.values():
+        top = component.path.strip("/").split("/")[0] or "."
+        areas[top] = areas.get(top, 0) + 1
+    names = sorted(areas)
+    shown = ", ".join(plain(name, 60) for name in names[:12])
+    if len(names) > 12:
+        shown += ", and %d more" % (len(names) - 12)
+    documents = [
+        name
+        for name in ("components.md", "conventions.md", "rules.md", "sources.md")
+        if files.exists(name)
+    ]
+    text = "The model gave no text for this overview, so it is a plain listing from the index. "
+    text += "The repository has %d components in these top-level areas: %s. " % (
+        len(components),
+        shown,
     )
+    if documents:
+        text += "Documents already written: %s." % ", ".join(documents)
+    return plain(text, OVERVIEW_LIMIT)
+
+
+def no_text_code(error):
+    """The code of a model that gave no text, or None for any other failure."""
+    # Duck-typed: knowledge_model.NoText carries one of the fixed codes.
+    code = getattr(error, "code", None)
+    return code if isinstance(code, str) and code in NO_TEXT_CODES else None
 
 
 def relative_folder(repo, folder):
@@ -989,6 +1045,7 @@ def build_in(
     components_text = components_markdown(components, index)
     basis = overview_basis(components)
     before = saved_basis(files.read("index.json"))
+    marked = was = saved_source(files.read("index.json"))  # overview put together?
     files.write("components.md", components_text)
     files.write(
         "conventions.md", conventions_markdown(convention_files(repo, found), commit)
@@ -1002,12 +1059,13 @@ def build_in(
     written = current is not None and not any(
         text in current for text in NOT_WRITTEN_TEXTS
     )
-    if written and before == basis:
+    if written and before == basis and not marked:
         result.readme = "kept"
     elif dry_run:
         if current is None:
             files.write("README.md", readme_markdown(components, NOT_WRITTEN, {}))
             result.readme = "placeholder"
+            marked = None
         else:
             result.readme = "not refreshed"
             basis = before  # the overview still describes the earlier components
@@ -1023,41 +1081,79 @@ def build_in(
             entries.setdefault(knowledge_map.component_of(row["file"]), []).append(
                 row["kind"] + " " + row["name"]
             )
+        marked = None
+        missing = None  # the code of a model that gave no text, once it has
+        facts = ""  # its fixed shape facts
+        unusable = ""  # "usable " when an earlier answer had text that could not be read
         try:
             answer = complete(
                 SYSTEM, readme_prompt(components, base, entries), README_TOKENS
             )
-        except BaseException:
-            # What was written stays; the overview is tried again by the next build.
-            files.write("index.json", index_json(commit, manifest, before))
-            raise
-        overview, lines = parse_readme(answer, components)
-        if overview is None:
+        except BaseException as error:
+            missing = no_text_code(error)
+            facts = getattr(error, "facts", "")
+            if missing is None:
+                # What was written stays; the overview is tried again by the next build.
+                files.write("index.json", index_json(commit, manifest, before, was))
+                raise
+        overview, lines = (None, {}) if missing else parse_readme(answer, components)
+        if overview is None and not missing:
             # One more ask, with the format restated, before giving up (counted).
             # The first ask may already have been repeated inside `complete`, so this
             # one is not: at most three requests for the overview.
+            unusable = "usable "
             try:
                 answer = (complete_once or complete)(
                     SYSTEM,
                     readme_prompt(components, base, entries) + PARSE_REMINDER,
                     README_TOKENS,
                 )
-            except BaseException:
-                files.write("index.json", index_json(commit, manifest, before))
-                raise
-            overview, lines = parse_readme(answer, components)
-        if overview is None:
+            except BaseException as error:
+                missing = no_text_code(error)
+                facts = getattr(error, "facts", "")
+                if missing is None:
+                    files.write("index.json", index_json(commit, manifest, before, was))
+                    raise
+            else:
+                overview, lines = parse_readme(answer, components)
+        if missing:
+            # Never a dead end. Said on one line with the answer's fixed facts.
+            if FACTS.fullmatch(facts or ""):
+                facts = facts.strip()
+            else:
+                facts = ""
+            result.reason = "reason: " + missing
+            if written and not was:
+                # An overview the model wrote stays, byte for byte; the next build asks again.
+                notify(KEPT_LINE % (unusable, missing))
+                result.readme = "earlier kept"
+                basis = before
+            else:
+                # None yet, or the one there is itself put together from the index: it is
+                # put together again, marked in index.json (the next build asks again).
+                notify(FROM_INDEX_LINE % (unusable, missing))
+                files.write(
+                    "README.md",
+                    readme_markdown(components, index_overview(components, files), {}),
+                )
+                result.readme = "from index"
+                marked = OVERVIEW_FROM_INDEX
+            if facts:
+                notify("The answer's facts: " + facts)
+        elif overview is None:
             code, chars = unusable_reason(answer)
             result.reason = "reason: %s, text_chars=%d" % (code, chars)
             # A README that was written and reviewed stays; the note is for a missing or placeholder one.
             if not written:
                 files.write("README.md", readme_markdown(components, NOT_USABLE, {}))
+            else:
+                marked = was
             result.readme = "not usable"
             basis = before if written else None
         else:
             files.write("README.md", readme_markdown(components, overview, lines))
             result.readme = "written"
-    files.write("index.json", index_json(commit, manifest, basis))
+    files.write("index.json", index_json(commit, manifest, basis, marked))
     return result
 
 

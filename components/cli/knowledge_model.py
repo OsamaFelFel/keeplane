@@ -71,6 +71,8 @@ RETRY_CEILING = 32000
 # every request settings file already knows (it is dropped, and remembered, for a
 # server that refuses it).
 LENGTH_RETRIES = 2
+# Every repeat after a cut-off answer asks for four times the limit before it (see
+# ``retry_limit``): 800, then 3,200, then 12,800 for the overview.
 LESS_REASONING = ("reasoning_effort", "low")
 # A 200 answer that carries an error is the model being unavailable for that
 # request: it is asked once more after this many seconds.
@@ -110,6 +112,22 @@ OVER_ALLOWANCE = (
 )
 
 
+class NoText(ConnectionError):
+    """A model that gave no text (or the allowance for asking again ran out).
+
+    ``code`` is one of the fixed codes ``no_text``, ``no_text_limit`` or ``allowance``;
+    a gateway that is down, a refused model or an over-big request are not this.
+    """
+
+    def __init__(self, message, code, facts=""):
+        super().__init__(message)
+        self.code = code
+        self.facts = facts  # the fixed shape facts of the answer (see ``shape_facts``)
+
+
+NO_TEXT_CODES = ("no_text", "no_text_limit", "allowance")
+
+
 def retry_limit(first, ceiling):
     """The token limit for the retry of an answer that ran out of tokens.
 
@@ -128,7 +146,21 @@ def refusal_text(answer):
     text = BAD_ANSWER
     if answer.finish == "length" and answer.limit is not None and answer.reasoning:
         text += USED_LIMIT.format(limit=answer.limit)
-    return text + shape_facts(answer.reason(), answer.finish, answer.reasoning)
+    return text + shape_facts(
+        answer.reason(), answer.finish, answer.reasoning, less_reasoning=answer.less
+    )
+
+
+def refusal(answer):
+    """The refusal of an answer without text: ``NoText`` for the causes that are that."""
+    code = answer.reason()
+    if code in NO_TEXT_CODES:
+        return NoText(
+            refusal_text(answer),
+            code,
+            shape_facts(code, answer.finish, answer.reasoning, less_reasoning=answer.less),
+        )
+    return ConnectionError(refusal_text(answer))
 
 
 def answer_text(message):
@@ -155,6 +187,9 @@ class Answer:
 
     def __init__(self, text, finish, reasoning, error, shaped, ceiling, limit=None):
         self.limit = limit  # the output limit this request was sent with
+        # Whether the lower reasoning effort was "sent", "dropped" (this server refuses
+        # it) or the developer's "own" setting was kept; None when none was asked for.
+        self.less = None
         self.text = text
         self.finish = finish
         self.reasoning = reasoning
@@ -171,7 +206,7 @@ class Answer:
         return "no_text_limit" if self.finish == "length" else "no_text"
 
 
-def shape_facts(reason, finish=None, reasoning=None, text_chars=None):
+def shape_facts(reason, finish=None, reasoning=None, text_chars=None, less_reasoning=None):
     """``" (reason: ...)"``: a code from a fixed list and shape facts, never answer text."""
     facts = ["reason: " + reason]
     if finish is not None:
@@ -182,6 +217,8 @@ def shape_facts(reason, finish=None, reasoning=None, text_chars=None):
         facts.append("reasoning=" + ("yes" if reasoning else "no"))
     if text_chars is not None:
         facts.append("text_chars=%d" % text_chars)
+    if less_reasoning in ("sent", "dropped", "own"):
+        facts.append("less_reasoning=" + less_reasoning)
     return " (" + ", ".join(facts) + ")"
 
 
@@ -270,7 +307,7 @@ class Gateway:
         if not retry:
             if first.error:
                 raise ConnectionError(MODEL_DOWN.format(model=self.model))
-            raise ConnectionError(refusal_text(first))
+            raise refusal(first)
         if first.error:
             self.sleep(self.pause)
             second = self.ask(system, user, max_tokens)
@@ -280,7 +317,7 @@ class Gateway:
                 limit, lessen = retry_limit(max_tokens, first.ceiling), True
             second = self.ask(system, user + FORMAT_REMINDER, limit, lessen)
             # Still no text at the limit, and an allowance for the build to ask again:
-            # one more request at the same larger limit (it counts like any other).
+            # one more request at four times that limit (it counts like any other).
             extra = LENGTH_RETRIES - 1 if self.output_budget is not None else 0
             while (
                 extra > 0
@@ -289,12 +326,13 @@ class Gateway:
                 and second.finish == "length"
             ):
                 extra -= 1
+                limit = retry_limit(limit, second.ceiling)
                 second = self.ask(system, user + FORMAT_REMINDER, limit, True)
         if second.text is not None:
             return second.text
         if second.error:
             raise ConnectionError(MODEL_DOWN.format(model=self.model))
-        raise ConnectionError(refusal_text(second))
+        raise refusal(second)
 
     def ask(self, system, user, max_tokens, lessen=False):
         """An ``Answer``: one request; its text is None when it has none.
@@ -322,20 +360,24 @@ class Gateway:
         sent_limit = body.get("max_tokens")
         if self.output_budget is not None and sent_limit is not None:
             if self.output_asked + sent_limit > self.output_budget:
-                raise ConnectionError(
+                raise NoText(
                     OVER_ALLOWANCE.format(
                         limit=sent_limit,
                         allowance=self.output_budget,
                         asked=self.output_asked,
-                    )
+                    ),
+                    "allowance",
+                    shape_facts("allowance"),
                 )
             self.output_asked += sent_limit
-        less = ()
-        if lessen and LESS_REASONING[0] not in body and not usage_relay.was_refused(
-            (self.url, self.model), LESS_REASONING[0]
-        ):
+        less, state = (), None
+        if lessen and LESS_REASONING[0] in body:
+            state = "own"
+        elif lessen and usage_relay.was_refused((self.url, self.model), LESS_REASONING[0]):
+            state = "dropped"
+        elif lessen:
             body[LESS_REASONING[0]] = LESS_REASONING[1]
-            less = (LESS_REASONING[0],)
+            less, state = (LESS_REASONING[0],), "sent"
         payload = json.dumps(body).encode("utf-8")
         # No ambient proxy or redirect can carry the credential elsewhere.
         opener = build_opener(ProxyHandler({}), NoRedirects())
@@ -358,6 +400,9 @@ class Gateway:
             data = None
         answer = read_answer(data, ceiling)
         answer.limit = sent_limit
+        if state == "sent" and usage_relay.was_refused((self.url, self.model), LESS_REASONING[0]):
+            state = "dropped"  # the server refused it on this very request
+        answer.less = state
         return answer
 
     def send(self, opener, body, asked):
