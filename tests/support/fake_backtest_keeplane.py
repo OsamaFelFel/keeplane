@@ -14,7 +14,8 @@ command does: no answer, "Coding turn timed out", exit 124, and no usage recorde
 those ``code`` calls end with the gateway's last answer being that status (recorded in the
 answers file the harness names), a made-up provider error event and exit 1, with usage
 recorded unless ``FAKE_REFUSE_NO_USAGE``; with ``FAKE_REFUSE_AFTER_ANSWER`` the call gives
-its answer first. No network, no model.
+its answer first. ``FAKE_STOP_CALLS`` ("2:sign_in", "3:not_allowed") makes those calls end
+as Keeplane's own stop, with no answer from the gateway. No network, no model.
 """
 
 import json
@@ -191,6 +192,22 @@ def main(argv):
             os.environ["FAKE_SILENT"] = "1"
         os.environ["FAKE_EXIT"] = "124"
         os.environ["FAKE_TIMEOUT_NOTE"] = "1"
+    # As the real command does on every exit: the numbers of how the gateway answered.
+    if os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_FILE"):
+        from components.cli import benchmark_answers
+
+        benchmark_answers.write({"2xx": 1, "4xx": 0, "5xx": 0}, 200, model)
+        stopped = dict(
+            pair.split(":")
+            for pair in os.environ.get("FAKE_STOP_CALLS", "").split(",")
+            if pair
+        ).get(str(call))
+        if stopped:
+            # Keeplane's own stop (``sign_in`` or ``not_allowed``): no answer from the gateway.
+            benchmark_answers.write({"2xx": 0, "4xx": 0, "5xx": 0}, None, None)
+            benchmark_answers.mark(stopped)
+            print("Keeplane stopped the turn.")
+            return 1
     refused = dict(
         pair.split(":") for pair in os.environ.get("FAKE_REFUSE_CALLS", "").split(",") if pair
     ).get(str(call))
@@ -198,9 +215,7 @@ def main(argv):
         # The gateway's last answer was a refusal; a made-up provider event is printed.
         from components.cli import benchmark_answers
 
-        benchmark_answers.write(
-            {"2xx": 0, "4xx": 1, "5xx": 0}, int(refused), model
-        )
+        benchmark_answers.write({"2xx": 0, "4xx": 1, "5xx": 0}, int(refused), model)
         print(
             json.dumps(
                 {

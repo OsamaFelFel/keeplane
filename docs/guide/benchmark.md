@@ -112,7 +112,7 @@ are listed apart. The advisor's requests count like the executor's. When several
 measured, the models on the same connection are not started either, with the same reason (a
 pair is skipped when either of its models' connections was refused); models on another
 connection go on. A pair is "not judged" when it or the model it is compared with has tasks
-not run. The logs of a pair's tasks are named `pair-<name>`. A saved task log keeps a refusal's status but none of the provider's message, headers or body.
+not run. The logs of a pair's tasks are named `pair-<name>`. A saved task log keeps a refusal's status but none of the provider's words: under any `error` key only a plain type or name and the status stay, and lines of plain runtime text are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event (otherwise "[N lines of runtime text not kept]"). The words of a stop message never come from the runtime's text after trouble: they say only "the gateway answered HTTP nnn" or "the runtime stopped with an error".
 
 Keeplane's own refusals are told apart. An expired Keeplane sign-in is "not run: the
 Keeplane sign-in expired" and stops the whole run, since nothing more can be sent. A model

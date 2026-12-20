@@ -106,28 +106,8 @@ def clean_environment(environ=None):
 # A provider refusing the request for a reason that is not the model's doing: the
 # sign-in or key, the account's spending, or a rate limit.
 REFUSED_STATUSES = benchmark_answers.REFUSED_STATUSES
-STOP_CAUSES = {
-    "sign_in": "the Keeplane sign-in expired",
-    "not_allowed": "the project does not allow this model",
-}
-
-
-def refusal_of(answers):
-    """``(reason text, kind, status, model)`` when the turn ended in a refusal, else None.
-
-    ``answers`` are the checked numbers of the turn (``benchmark_answers.read``). Keeplane's
-    own refusals (the sign-in, a model the project does not allow) are named as such;
-    otherwise a last answer of 401, 402, 403 or 429 is the provider's. The reason has the
-    status number only, never the provider's words.
-    """
-    if not answers:
-        return None
-    if answers["cause"] in STOP_CAUSES:
-        return STOP_CAUSES[answers["cause"]], answers["cause"], None, None
-    if answers["last"] in REFUSED_STATUSES:
-        return ("provider refused the request (HTTP %d)" % answers["last"], "provider",
-                answers["last"], answers["last_model"])
-    return None
+STOP_CAUSES = benchmark_answers.STOP_CAUSES
+refusal_of = benchmark_answers.refusal_of
 
 
 def cli_environment(home=None):
@@ -911,27 +891,30 @@ def run_task(options, suite, task, cli, drop, python):
             record["finished"] = record["score"] >= F1_PASS
         # Score first: a task that finished is finished, whatever a late answer said. Only
         # one that did not finish can be "not run" because the turn was refused.
-        if not record["finished"]:
-            known = [options.model, *(options.roles or {})]
-            refusal = refusal_of(benchmark_answers.read(
-                str(answers_file), known, folder_owner=os.geteuid(), file_owner=file_owner,
-                mark=mark))
-            if refusal is not None:
-                record["not_run"], record["refusal"], status, model = refusal
-                record["provider_status"], record["refused_model"] = status, model
-                if delta is not None and not any(
-                        record[k] for k in ("input_tokens", "cache_write_tokens",
-                                            "cache_read_tokens", "output_tokens")):
-                    # Nothing was sent or answered: it cost nothing (not "unknown").
-                    record["cost_usd"], record["cost_note"] = "0", None
+        known = [options.model, *(options.roles or {})]
+        answers = benchmark_answers.read(
+            str(answers_file), known, folder_owner=os.geteuid(), file_owner=file_owner,
+            mark=mark)
+        refusal = None if record["finished"] else refusal_of(answers)
+        if refusal is not None:
+            record["not_run"], record["refusal"], status, model = refusal
+            record["provider_status"], record["refused_model"] = status, model
+            if delta is not None and not any(
+                    record[k] for k in ("input_tokens", "cache_write_tokens",
+                                        "cache_read_tokens", "output_tokens")):
+                # Nothing was sent or answered: it cost nothing (not "unknown").
+                record["cost_usd"], record["cost_note"] = "0", None
         if options.log_dir:
             Path(options.log_dir).mkdir(parents=True, exist_ok=True)
             # A pair's logs carry the pair's own name, never its executor's.
             name = re.sub(r"[^A-Za-z0-9._-]+", "_", "%s--%s.log" % (
                 task["id"], "pair-" + options.pair if options.pair else options.model))
             (Path(options.log_dir) / name).write_text(
-                scrub(log_scrub.scrub_log(out), os.environ))
-        record["_message"] = last_message(log_scrub.scrub_log(out)) if not record["tool_calls"] else ""
+                scrub(log_scrub.scrub_log(out, log_scrub.answers_clean(answers)), os.environ))
+        # Words about a stopped task never come from the provider's text: plain runtime
+        # text only when the turn had no trouble, else the status or a plain note.
+        record["_message"] = (
+            log_scrub.stop_text(out, answers) if not record["tool_calls"] else "")
     return record
 
 

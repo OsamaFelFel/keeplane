@@ -1398,15 +1398,6 @@ def serve_check(command, env, drop, timeout=30):
         )
 
 
-def refused_statuses():
-    return benchmark_answers.REFUSED_STATUSES
-
-
-def refusal_text(status):
-    """The reason a case was not run: the status number only, never the provider's words."""
-    return "provider refused the request (HTTP %d)" % status
-
-
 def timed_out_run(record):
     return record.get("exit_status") in TIMED_OUT
 
@@ -1596,9 +1587,12 @@ class Runner:
         )
         # Score first: a case with a readable answer keeps its score, whatever a late
         # answer said. Only one with none is "not run" because the provider refused.
-        if not record["parsed"] and answers and answers["last"] in refused_statuses():
-            record["not_run"] = refusal_text(answers["last"])
-            record["provider_status"] = answers["last"]
+        refusal = None if record["parsed"] else benchmark_answers.refusal_of(answers)
+        if refusal is not None:
+            # The same reading as the benchmark's: Keeplane's own stops (the sign-in, a
+            # model not allowed) are named as such, a provider's refusal by its status only.
+            record["not_run"], record["refusal"], status, _ = refusal
+            record["provider_status"] = status
             record.pop("timed_out", None)
             if delta is not None and not delta:
                 # Nothing was sent or answered: it cost nothing (not "unknown").
@@ -1606,7 +1600,9 @@ class Runner:
         logs = Path(options.out) / "logs"
         logs.mkdir(exist_ok=True)
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"pr-{case['pr']}--{condition}.log")
-        (logs / name).write_text(scrub(log_scrub.scrub_log(out), os.environ))
+        (logs / name).write_text(
+            scrub(log_scrub.scrub_log(out, log_scrub.answers_clean(answers)), os.environ)
+        )
         return record
 
     def price_timeout(self, record, runs):
@@ -1909,10 +1905,12 @@ def run_backtest(options):
                         f"exit {record['exit_status']}",
                         flush=True,
                     )
-                    results["stopped"] = (
-                        f"Stopped after PR #{case['pr']}: the provider refused the "
-                        f"request (HTTP {record['provider_status']})."
+                    reason = (
+                        f"the provider refused the request (HTTP {record['provider_status']})"
+                        if record["refusal"] == "provider"
+                        else record["not_run"]
                     )
+                    results["stopped"] = f"Stopped after PR #{case['pr']}: {reason}."
                     print(results["stopped"], flush=True)
                     break
                 print(
@@ -1964,6 +1962,12 @@ def default_keeplane_command():
 def mean(values):
     values = list(values)
     return sum(values) / len(values) if values else 0.0
+
+
+def mean_text(values):
+    """A mean to three decimals, or "n/a" when there is no case to take it over."""
+    values = list(values)
+    return f"{mean(values):.3f}" if values else "n/a"
 
 
 def percent(part, other):
@@ -2327,12 +2331,14 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             "The two conditions ran on different model IDs, so there is no verdict.",
             "",
         ]
-    elif len(present) == 2 and not_run:
-        lines += [
-            "No verdict: the provider refused a request, so the run stopped before "
-            "every case ran.",
-            "",
-        ]
+    elif not_run:
+        first = not_run[0]
+        why = (
+            f"the provider refused the request (HTTP {first['provider_status']})"
+            if first.get("refusal") == "provider"
+            else first["not_run"]
+        )
+        lines += [f"No verdict: {why}, so the run stopped before every case ran.", ""]
     elif len(present) == 2 and document.get("stopped"):
         lines += ["No verdict: the spending limit stopped the run.", ""]
     elif len(present) == 2:
@@ -2372,9 +2378,9 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         missing = len(rows) - len(costs)
         label = {"with": "With knowledge base", "without": "Without"}[condition]
         lines.append(
-            f"| {label} | {len(rows)} | {mean(r['f1'] for r in rows):.3f} "
-            f"| {mean(r['recall'] for r in rows):.3f} "
-            f"| {mean(r['precision'] for r in rows):.3f} "
+            f"| {label} | {len(rows)} | {mean_text(r['f1'] for r in rows)} "
+            f"| {mean_text(r['recall'] for r in rows)} "
+            f"| {mean_text(r['precision'] for r in rows)} "
             f"| {tokens_text(known_in)} "
             f"| {tokens_text(known_out)} "
             f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} "
@@ -2404,9 +2410,9 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             "## Cases not run",
             "",
             (
-                "The provider refused the request, so these cases are scored as nothing "
-                "and are in no mean, no count and no comparison above. What they spent "
-                "before the refusal counts toward the spending limit."
+                "These cases were not run, so they are scored as nothing and are in no "
+                "mean, no count and no comparison above. What they spent before the stop "
+                "counts toward the spending limit."
             ),
             "",
             "| PR | Condition | Why | Real cost | Provider charge |",

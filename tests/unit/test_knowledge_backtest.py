@@ -270,13 +270,23 @@ CASES = {
         "RefusedCaseTests.test_a_late_refusal_after_a_readable_answer_keeps_the_score",
         "RefusedCaseTests.test_a_refusal_with_no_usage_costs_nothing_and_is_not_an_unknown_cost",
         "RefusedCaseTests.test_a_kept_run_with_a_case_not_run_is_never_reused",
+        "RefusedCaseTests.test_a_provider_refusal_has_the_exact_verdict_line_and_a_first_case_gives_n_a",
+        "RefusedCaseTests.test_a_sign_in_expiry_and_a_model_not_allowed_are_not_provider_refusals",
+        "RefusedCaseTests.test_a_refused_case_is_not_priced_as_a_timeout_or_an_unmetered_case",
+        "RefusedCaseTests.test_the_comparison_with_a_kept_run_leaves_out_a_case_not_run",
     ],
     "KBT-49": [
         "RefusedCaseTests.test_the_case_log_keeps_the_status_and_none_of_the_body",
         "LogScrubTests.test_a_recorded_refusal_event_keeps_only_its_status",
-        "LogScrubTests.test_any_event_with_an_error_object_is_reduced",
-        "LogScrubTests.test_a_normal_line_is_unchanged",
-        "LogScrubTests.test_a_plain_line_with_a_status_and_a_body_is_cut_at_the_status",
+        "LogScrubTests.test_any_error_key_at_any_depth_is_reduced",
+        "LogScrubTests.test_a_multi_line_error_dump_is_not_kept",
+        "LogScrubTests.test_message_only_lines_and_a_body_before_the_status_are_not_kept",
+        "LogScrubTests.test_a_cut_event_and_trailing_junk_are_handled",
+        "LogScrubTests.test_an_event_behind_a_prefix_is_read_as_the_event",
+        "LogScrubTests.test_a_very_deep_line_does_not_crash_the_scrubber",
+        "LogScrubTests.test_loose_text_is_kept_only_when_there_was_no_trouble",
+        "LogScrubTests.test_the_answers_record_says_whether_the_turn_was_clean",
+        "LogScrubTests.test_the_words_about_a_stop_never_come_from_a_troubled_turn",
     ],
     "KBT-47": [
         "SnapshotReadingTests.test_a_row_with_a_value_that_is_not_a_count_is_refused",
@@ -4442,7 +4452,11 @@ class RefusedCaseTests(unittest.TestCase):
         self.assertNotIn("could not be estimated", stop)
         report = (r.out / "report.md").read_text()
         self.assertIn("not run: provider refused the request (HTTP 402)", report)
-        self.assertIn("No verdict", report)
+        self.assertIn(
+            "No verdict: the provider refused the request (HTTP 402), so the run "
+            "stopped before every case ran.",
+            report,
+        )
 
     def test_the_refused_case_is_in_no_mean_and_its_cost_is_counted(self):
         r = self.rehearse("3:402")
@@ -4554,6 +4568,64 @@ class RefusedCaseTests(unittest.TestCase):
         self.assertIn("not run", str(caught.exception))
 
 
+    def test_a_provider_refusal_has_the_exact_verdict_line_and_a_first_case_gives_n_a(self):
+        r = self.rehearse("1:402")  # the very first case, in the with condition
+        r.run()
+        report = (r.out / "report.md").read_text()
+        self.assertIn(
+            "No verdict: the provider refused the request (HTTP 402), so the run "
+            "stopped before every case ran.",
+            report,
+        )
+        self.assertNotIn("Only one condition was run", report)
+        totals = report.split("## Totals")[1].split("## ")[0]
+        self.assertIn("| With knowledge base | 0 | n/a | n/a | n/a |", totals)
+        self.assertNotIn("0.000", totals)
+
+    def test_a_sign_in_expiry_and_a_model_not_allowed_are_not_provider_refusals(self):
+        for cause, words in (
+            ("sign_in", "the Keeplane sign-in expired"),
+            ("not_allowed", "the project does not allow this model"),
+        ):
+            with self.subTest(cause=cause):
+                r = Rehearsal(self, {"with": [], "without": []})
+                r.env["FAKE_STOP_CALLS"] = f"3:{cause}"
+                r.run()
+                runs = r.results["runs"]
+                self.assertEqual(len(runs), 3)  # the whole run stops
+                self.assertEqual(runs[2]["not_run"], words)
+                self.assertEqual(runs[2]["refusal"], cause)
+                self.assertIsNone(runs[2]["provider_status"])
+                self.assertEqual(
+                    r.results["stopped"], f"Stopped after PR #{runs[2]['pr']}: {words}."
+                )
+                report = (r.out / "report.md").read_text()
+                self.assertNotIn("provider refused", report)
+                self.assertIn(f"No verdict: {words}, so the run stopped", report)
+                self.assertIn(f"not run: {words}", report)
+                # Not scored as a failure: no F1 0.00 counted in a mean.
+                totals = report.split("## Totals")[1].split("## ")[0]
+                self.assertRegex(totals, r"\| With knowledge base \| 1 \|")
+
+    def test_a_refused_case_is_not_priced_as_a_timeout_or_an_unmetered_case(self):
+        r = self.rehearse("3:402")
+        with (
+            unittest.mock.patch.object(kb.Runner, "price_timeout") as timeout,
+            unittest.mock.patch.object(kb.Runner, "price_unmetered") as unmetered,
+        ):
+            r.run()
+        self.assertEqual(timeout.call_count, 2)
+        self.assertEqual(unmetered.call_count, 2)
+
+    def test_the_comparison_with_a_kept_run_leaves_out_a_case_not_run(self):
+        shared = SharedCaseTests()
+        this = shared.results({1: "1", 2: "1"})
+        kept = shared.results({1: "1", 2: "1"})
+        this["runs"][0]["not_run"] = "provider refused the request (HTTP 402)"
+        text = shared.section(this, kept)
+        self.assertIn("Compared on 1 cases both runs have (this run 1, kept run 2)", text)
+
+
 class LogScrubTests(unittest.TestCase):
     """KBT-49: a saved log keeps a refusal's status and none of the provider's words."""
 
@@ -4562,58 +4634,126 @@ class LogScrubTests(unittest.TestCase):
         "timestamp": 1700000000,
         "error": {
             "type": "api_error",
-            "message": "made-up message naming user_made_up_0000",
+            "message": "made-up message naming user_x",
             "status": 402,
-            "headers": {"x-id": "acct-0000"},
-            "response": {"body": '{"user_id":"user_made_up_0000"}'},
+            "headers": {"x-id": "acct-x"},
+            "response": {"body": '{"user_id":"user_x"}'},
         },
     }
 
+    def troubled(self, *lines):
+        return log_scrub.scrub_log("\n".join(lines) + "\n", clean=False)
+
     def test_a_recorded_refusal_event_keeps_only_its_status(self):
-        out = log_scrub.scrub_line(json.dumps(self.EVENT))
+        text = self.troubled("before", json.dumps(self.EVENT), "after")
         self.assertEqual(
-            json.loads(out),
-            {"type": "error", "timestamp": 1700000000,
-             "error": {"type": "api_error", "status": 402}},
+            text.splitlines(),
+            [
+                "[1 lines of runtime text not kept]",
+                '{"type":"error","timestamp":1700000000,"error":{"type":"api_error","status":402}}',
+                "[1 lines of runtime text not kept]",
+            ],
         )
-        text = log_scrub.scrub_log("before\n" + json.dumps(self.EVENT) + "\nafter")
-        self.assertEqual(text.splitlines()[0::2], ["before", "after"])
-        self.assertNotIn("user_made_up_0000", text)
+        self.assertNotIn("user_x", text)
 
-    def test_any_event_with_an_error_object_is_reduced(self):
+    def test_any_error_key_at_any_depth_is_reduced(self):
         for event in (
-            {"type": "step", "error": {"name": "Boom", "data": {"statusCode": 429, "message": "x y"}}},
-            {"type": "error", "message": "words", "statusCode": 429},
-            {"type": "error", "error": "plain words"},
+            {"type": "tool_use", "part": {"state": {"status": "error", "error": "words user_x"}}},
+            {"type": "x", "properties": {"error": {"name": "Boom", "statusCode": "429",
+             "data": {"responseBody": "user_x", "statusCode": 500}, "message": "user_x"}}},
+            {"type": "error", "message": "user_x", "statusCode": 429},
+            {"type": "error", "error": "plain user_x"},
+            {"type": "step", "list": [{"error": {"message": "user_x", "cause": {"a": "user_x"}}}]},
         ):
-            out = json.loads(log_scrub.scrub_line(json.dumps(event)))
-            self.assertNotIn("words", json.dumps(out))
-            self.assertNotIn("x y", json.dumps(out))
-            self.assertEqual(out["type"], event["type"])
-        self.assertEqual(
-            json.loads(log_scrub.scrub_line(json.dumps(
-                {"type": "step", "error": {"data": {"statusCode": 429}}}
-            )))["error"],
-            {"status": 429},
+            out = self.troubled(json.dumps(event))
+            self.assertNotIn("user_x", out)
+            self.assertNotIn("words", out)
+        out = json.loads(
+            self.troubled(
+                json.dumps({"type": "x", "p": {"error": {"name": "Boom", "statusCode": "429",
+                 "message": "m", "type": "bad type!"}}})
+            )
         )
+        self.assertEqual(out["p"]["error"], {"name": "Boom", "statusCode": 429})
 
-    def test_a_normal_line_is_unchanged(self):
-        for line in (
-            "",
-            "I looked around.",
-            '{"type":"text","part":{"text":"Done {\\"files\\": [] }"}}',
-            '{"type":"tool_use","error":null,"part":{"tool":"read"}}',
-            "HTTP 429 Too Many Requests",
-            "not {json at all",
-        ):
-            self.assertEqual(log_scrub.scrub_line(line), line)
+    def test_a_multi_line_error_dump_is_not_kept(self):
+        out = self.troubled(
+            "APICallError: Insufficient balance",
+            "  statusCode: 402,",
+            "  responseBody: '{\"user\":\"user_x\"}',",
+        )
+        self.assertEqual(out, "[3 lines of runtime text not kept]\n")
 
-    def test_a_plain_line_with_a_status_and_a_body_is_cut_at_the_status(self):
-        for line in (
-            'Error: 402 {"error":{"message":"made-up user_made_up_0000"}}',
-            "request failed: HTTP 403: User user_made_up_0000 may not do that",
-            'APIError status=429 body="made-up words"',
-        ):
-            out = log_scrub.scrub_line(line)
-            self.assertRegex(out, r"[45]\d\d$")
-            self.assertNotIn("made-up", out)
+    def test_message_only_lines_and_a_body_before_the_status_are_not_kept(self):
+        out = self.troubled(
+            "AI_APICallError: Insufficient balance for user_x",
+            "Error 402 Payment required for user_x",
+            "user_x has no credit left (HTTP 402)",
+        )
+        self.assertNotIn("user_x", out)
+
+    def test_a_cut_event_and_trailing_junk_are_handled(self):
+        cut = '{"type":"error","error":{"type":"x","message":"user_x asked'
+        junk = '{"type":"error","error":{"message":"user_x","status":402}} trailing user_x'
+        out = log_scrub.scrub_log(cut + "\n" + junk, clean=True)
+        self.assertNotIn("user_x", out)
+        self.assertIn('"status":402', out)
+        # A cut event is never kept, and it makes the log one with trouble.
+        out = log_scrub.scrub_log("plain user_x\n" + cut, clean=True)
+        self.assertNotIn("user_x", out)
+
+    def test_an_event_behind_a_prefix_is_read_as_the_event(self):
+        event = json.dumps(self.EVENT)
+        for prefix in ("\ufeff", "\x1b[31m", "ERROR user_x: ", "\x1b[1;31mfailed\x1b[0m "):
+            out = log_scrub.scrub_log(prefix + event, clean=True)
+            self.assertNotIn("user_x", out)
+            self.assertIn('"status":402', out)
+            self.assertEqual(len(out.splitlines()), 1)
+
+    def test_a_very_deep_line_does_not_crash_the_scrubber(self):
+        deep = '{"a":' * 5000
+        out = log_scrub.scrub_log(deep + "\nuser_x\n", clean=True)
+        self.assertNotIn("user_x", out)
+        nested = '{"error":' * 3000 + "1" + "}" * 3000
+        self.assertNotIn("user_x", log_scrub.scrub_log(nested + " user_x", clean=True))
+
+    def test_loose_text_is_kept_only_when_there_was_no_trouble(self):
+        text = (
+            "I looked around.\n"
+            '{"type":"text","part":{"text":"Done {\\"files\\": [] }"}}\n'
+            '{"type":"tool_use","error":null,"part":{"tool":"read"}}\n'
+            "HTTP 429 Too Many Requests in a tool's output\n"
+            "not {json at all\n"
+            "\n"
+        )
+        self.assertEqual(log_scrub.scrub_log(text, clean=True), text)
+        self.assertNotIn("Too Many", log_scrub.scrub_log(text, clean=False))
+        # An error event anywhere makes the whole log one with trouble.
+        mixed = text + json.dumps(self.EVENT) + "\n"
+        out = log_scrub.scrub_log(mixed, clean=True)
+        self.assertNotIn("Too Many", out)
+        self.assertIn("lines of runtime text not kept", out)
+        self.assertIn('{"type":"text"', out)  # events without an error stay
+
+    def test_the_answers_record_says_whether_the_turn_was_clean(self):
+        ok = {"ok": 3, "client": 0, "server": 0, "last": 200, "last_model": None, "cause": None}
+        self.assertTrue(log_scrub.answers_clean(ok))
+        for bad in (None, {**ok, "client": 1}, {**ok, "server": 1}, {**ok, "cause": "sign_in"}):
+            self.assertFalse(log_scrub.answers_clean(bad))
+
+    def test_the_words_about_a_stop_never_come_from_a_troubled_turn(self):
+        line = "Error 402 Payment required for user_x"
+        refused = {"ok": 0, "client": 1, "server": 0, "last": 402, "last_model": None, "cause": None}
+        self.assertEqual(log_scrub.stop_text(line, refused), "the gateway answered HTTP 402")
+        self.assertEqual(
+            log_scrub.stop_text(line, None), "the runtime stopped with an error"
+        )
+        clean = {**refused, "client": 0, "last": 200}
+        self.assertEqual(log_scrub.stop_text("one\nThe end.\n", clean), "The end.")
+        # An error event in the log is trouble even when the numbers look clean.
+        self.assertEqual(
+            log_scrub.stop_text(json.dumps(self.EVENT) + "\nThe end.", clean),
+            "the runtime stopped with an error",
+        )
+        for text in (line, json.dumps(self.EVENT)):
+            self.assertNotIn("user_x", log_scrub.stop_text(text, refused))
