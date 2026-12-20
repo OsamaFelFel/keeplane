@@ -2755,12 +2755,9 @@ def run_plan(options):
     check_switches(
         options.trimming, options.result_cache, options.condition, options.reuse_baseline
     )
+    # With a kept run, the named cases are checked against the cases that run held
+    # when it is fetched (check_baseline), before the build and before any case.
     named = parse_named_cases(getattr(options, "named_cases", None))
-    if named and options.reuse_baseline:
-        raise BacktestError(
-            "cases names some of the cases, and baseline_run reuses a run of all of "
-            "them: leave one of them out."
-        )
     plan = plan_budget(
         options.max_total_usd,
         options.reuse_baseline,
@@ -3114,6 +3111,52 @@ def check_same_comparison(results, cases, prices, folder, rule=None):
             )
 
 
+def _pr_list(value):
+    """A list of pull request numbers from a kept file, or None if it is not one."""
+    if not isinstance(value, list) or any(
+        isinstance(n, bool) or not isinstance(n, int) for n in value
+    ):
+        return None
+    return value
+
+
+def check_same_case_set(kept_key, results, cases, named):
+    """The cases of this run, when the kept run held exactly that set of cases.
+
+    ``named`` is the list the run names (empty: every case of the cases file). The
+    kept run's own key, its results and its case records must all say the same set
+    of pull requests, in any order. Read from the kept files only, as data: nothing
+    in them is run. Refuses with counts and numbers only.
+    """
+    chosen = choose_named(cases, named) if named else list(cases)
+    wanted = [c["pr"] for c in chosen]
+    every = [c["pr"] for c in cases]
+    declared = [
+        _pr_list(kept_key.get("named_cases", every)),
+        _pr_list(results.get("named_cases", every)),
+        _pr_list([r.get("pr") for r in results.get("runs", []) if isinstance(r, dict)]),
+    ]
+    if any(d is None for d in declared):
+        raise BacktestError(f"The kept run's list of cases is not readable; {RETRY}")
+    for held in declared:
+        if len(held) != len(set(held)) or set(held) != set(wanted):
+            only_kept = sorted(set(held) - set(wanted))
+            only_here = sorted(set(wanted) - set(held))
+            parts = [f"the kept run holds {len(set(held))} cases and this run {len(wanted)}"]
+            if only_kept:
+                parts.append("only in the kept run: " + ", ".join(f"#{n}" for n in only_kept))
+            if only_here:
+                parts.append("only in this run: " + ", ".join(f"#{n}" for n in only_here))
+            if len(held) != len(set(held)):
+                parts.append("the kept run lists a case twice")
+            raise BacktestError(
+                "The kept run did not run the same cases as this run ("
+                + "; ".join(parts)
+                + f"); {RETRY}"
+            )
+    return chosen
+
+
 def check_baseline(options):
     """Refuse a kept run whose key differs in any field, or that is incomplete."""
     folder = Path(options.check_baseline)
@@ -3130,12 +3173,11 @@ def check_baseline(options):
         options.baseline_run
     ):
         raise BacktestError("The kept run's key is for a different workflow run.")
-    if kept.get("named_cases") or results.get("named_cases") or getattr(options, "named_cases", None):
-        raise BacktestError(
-            "A run of named cases is not a kept result to reuse: it does not hold "
-            "every case; " + RETRY
-        )
     document = read_cases(options.cases)
+    wanted_cases = check_same_case_set(
+        kept, results, document["cases"],
+        parse_named_cases(getattr(options, "named_cases", None)),
+    )
     for field, wanted in (
         ("model", options.model),
         ("cases_sha256", file_sha256(options.cases)),
@@ -3151,7 +3193,8 @@ def check_baseline(options):
     differing = sorted(
         k
         for k in expected
-        if k not in UNEQUAL_FIELDS_NOT_COMPARED and kept.get(k) != expected[k]
+        # The named cases were compared as sets above: their order is not part of it.
+        if k not in UNEQUAL_FIELDS_NOT_COMPARED + ("named_cases",) and kept.get(k) != expected[k]
     )
     if differing or not kept.get("resolved_models"):
         raise BacktestError(
@@ -3159,7 +3202,7 @@ def check_baseline(options):
             + ", ".join(differing or ["resolved_models"])
             + "); run without baseline_run to pay for a new one."
         )
-    complete_baseline(results, read_cases(options.cases)["cases"])
+    complete_baseline(results, wanted_cases)
     # The commit comes from the run API (--kept-commit); the key must agree.
     if kept.get("harness_commit") != options.kept_commit:
         raise BacktestError(

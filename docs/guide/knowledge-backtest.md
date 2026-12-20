@@ -175,7 +175,7 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `provider_model` | empty | With `openrouter`, the provider's own model name (for example `qwen/qwen3-coder-next`); empty with `anthropic` |
 | `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
-| `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without) |
+| `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without; with `cases`, the kept run must have run exactly those cases) |
 | `trimming` | `off` | `on` passes `--trim` to every case (trimming is on by default in the CLI, by provider); `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
 | `result_cache` | `off` | `on` keeps the answers of read, search and question tools in each case's own cache (needs `trimming` on); `off` keeps none |
 | `cases` | empty | Optional PR numbers to run instead of all 20, space- or comma-separated, digits only, at most 20, none twice, each one the normal choice picks at the cutoff; they run in this order |
@@ -265,8 +265,14 @@ file stays the normal choice, so its hash is the whole set's and the key field
 "Cases hash" still matches a kept run of all 20; the list goes to the runner
 separately and is rechecked in the case jobs. Only those cases run, in that order.
 The expected cost and the shares use the number named. The results and the key
-record the list, and a run of named cases is refused as a `baseline_run` (it does
-not hold every case).
+record the list. A run of named cases can be a `baseline_run` only for a run with
+the same named cases: the job that fetches the kept run compares the set of pull
+requests in the kept run's key, results and case records with the set this run
+names, before the preview starts, the build or any case is sent to a model. The
+order does not matter. A missing case, an extra case, or a kept run of all 20 with
+`cases` set (or a kept run of named cases with `cases` empty) is refused, with the
+counts and the pull request numbers that differ. Everything else the reuse checks
+(model, cutoff, trimming, result cache, the key) is checked as before.
 
 **Cost.** The plan job prints the expected cost and the limit before anything
 is paid for. The knowledge base build gets a fixed reserve of $0.50 (it is one
