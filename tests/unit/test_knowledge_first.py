@@ -213,3 +213,105 @@ def test_kf_07_time_limit_while_refused(tmp_path, monkeypatch, knowledge, requir
         opencode_adapter.run(str(binary), str(directory), served.GATEWAY, "coder", "Fix it.",
                              "synthetic-grant", knowledge=base, index=index,
                              require_knowledge_tools=required)
+
+
+# KF-08 With a cost cap and the knowledge tools together: the order of the checks in `forward`.
+CAP_RATES = {"coder": {"new": 1_000_000, "write": 0, "read": 0, "output": 1_000_000}}
+
+
+def test_kf_08_cap_first_then_held_back_requests_neither_counted_nor_journaled(gateway, tmp_path):
+    from components.cli import usage_journal
+
+    Gateway.seen.clear()
+    journal = usage_journal.Journal.start(tmp_path, "https://k.example", "p", "a")
+    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX, journal=journal,
+                           max_usd="1", rates=CAP_RATES, clock=Clock()) as relay:
+        assert call(relay.url, body=chat("read"))[0] == 409  # held back for the tools
+        assert Gateway.seen == [] and relay.pending == {}
+        assert call(relay.url, body=chat(*KB))[0] == 200  # the retry; it crosses the cap
+        deadline = __import__("time").monotonic() + 5
+        while not relay.capped.is_set() and __import__("time").monotonic() < deadline:
+            __import__("time").sleep(0.01)
+        assert relay.capped.is_set()
+        # Capped: nothing goes on, whatever the tools; the answer is the cap's (403), not 409.
+        for body in (chat(), chat("read"), chat(*KB)):
+            assert call(relay.url, body=body)[0] == 403
+    assert len(Gateway.seen) == 1
+    assert sum(r["requests"] for r in relay.usage().values()) == 1
+    journal.close()
+
+
+# KF-09 A turn that is both capped and refused for tools reports the cap.
+@pytest.mark.parametrize("raised", ["cap", "time", "none"])
+def test_kf_09_stops_each_raise_their_own_exception(tmp_path, monkeypatch, knowledge, gateway, raised):
+    base, index = knowledge
+
+    def stand_in(command, **kw):
+        config = json.loads(kw["env"]["OPENCODE_CONFIG_CONTENT"])
+        url = config["providers"]["keeplane"]["settings"]["baseURL"]
+        token = kw["env"]["KEEPLANE_RUNTIME_GRANT"]
+        assert call(url, body=chat("read"), grant=token)[0] == 409  # refused for missing tools
+        if raised == "cap":
+            raise opencode_adapter.CostCapped(command, 1)
+        if raised == "time":
+            raise subprocess.TimeoutExpired(command, 1)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(
+        c, 0, "opencode v2.0.27\n", ""))
+    monkeypatch.setattr(opencode_adapter, "coding_turn", stand_in)
+    binary = tmp_path / "runtime"
+    binary.touch()
+    directory = tmp_path / "repository"
+    directory.mkdir()
+    expected = {"cap": opencode_adapter.CostCapped,
+                "time": opencode_adapter.KnowledgeToolsNotOffered,  # the tools were the cause
+                "none": None}[raised]
+    arguments = (str(binary), str(directory), gateway.url, "coder", "Fix it.", GRANT)
+    options = dict(knowledge=base, index=index, require_knowledge_tools=True,
+                   max_usd=__import__("decimal").Decimal("5"), rates=CAP_RATES)
+    if expected is None:
+        # A runtime that ends with the tools still refused: the not-offered stop is
+        # raised only once the relay has set its stop (not here), so the result stands.
+        assert opencode_adapter.run(*arguments, **options).offered_tools is None
+    else:
+        with pytest.raises(expected):
+            opencode_adapter.run(*arguments, **options)
+
+
+# KF-10 The runtime is ended by the knowledge-tools stop while the cap's stop is also wired.
+def test_kf_10_kill_event_ends_the_runtime_and_is_independent_of_the_cap_stop():
+    import sys
+    import threading
+
+    kill, stop = threading.Event(), threading.Event()
+    threading.Timer(0.3, kill.set).start()
+    result = opencode_adapter.coding_turn(
+        [sys.executable, "-c", "import time; time.sleep(60)"], input="", env=None, cwd=None,
+        timeout=60, kill=kill, stop=stop)
+    assert result.returncode != 0 and not stop.is_set()
+
+
+# KF-11 The two stops end `keeplane code` with distinct statuses and words.
+def test_kf_11_distinct_exit_statuses_and_messages(monkeypatch, capsys):
+    import sys
+    from decimal import Decimal
+
+    from components.cli import keeplane
+    from components.cli.server_connection import ConnectionError as Refused
+
+    def attempt(error):
+        def run(*args, **kwargs):
+            raise error
+        monkeypatch.setattr(keeplane.coding, "run", run)
+        monkeypatch.setattr(keeplane.sign_in_again, "signed_in", lambda profile: True)
+        monkeypatch.setattr(sys, "argv", ["keeplane", "code", "--require-knowledge-tools", "go"])
+        status = keeplane.main()
+        return status, capsys.readouterr().err
+
+    capped = opencode_adapter.CostCapped(["r"], 1)
+    capped.cap = Decimal("0.5")
+    status, err = attempt(capped)
+    assert status == 125 and "stopped at its cost cap" in err
+    status, err = attempt(Refused("The knowledge tools were not offered to the model, so ..."))
+    assert status == 1 and "not offered" in err and "cost cap" not in err

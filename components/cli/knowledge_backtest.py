@@ -1703,7 +1703,8 @@ class Runner:
             if delta is not None and not delta:
                 # Nothing was sent or answered: it cost nothing (not "unknown").
                 record["cost_usd"], record["cost_note"] = "0", None
-        elif condition == "with" and not record["parsed"]:
+        elif condition == "with" and not record["parsed"] and not capped_run(record):
+            # (A case stopped at its cost cap keeps that reason: money first.)
             stop = keeplane_stop(out)
             if stop is not None:
                 # `keeplane code` refused before a request was sent on, so the job stops
