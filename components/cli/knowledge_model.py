@@ -391,11 +391,16 @@ class Gateway:
                 # Any 400 to a request with fields we added is tried once more without
                 # them; the server is remembered only if that succeeds. A request with
                 # the lower reasoning effort loses that field first, alone.
-                gone = (LESS_REASONING[0],) if LESS_REASONING[0] in asked else asked
-                left = tuple(name for name in asked if name not in gone)
-                again = self.send(opener, usage_relay.without_fields(body, gone), left)
-                usage_relay.remember((self.url, self.model), gone)
-                return again
+                mentions = LESS_REASONING[0] in raw.lower()
+                if LESS_REASONING[0] in asked and mentions:
+                    gone = (LESS_REASONING[0],)
+                else:
+                    gone = tuple(n for n in asked if n != LESS_REASONING[0])
+                if gone:
+                    left = tuple(name for name in asked if name not in gone)
+                    again = self.send(opener, usage_relay.without_fields(body, gone), left)
+                    usage_relay.remember((self.url, self.model), gone)
+                    return again
             raise self.refusal(error.code, raw.lower()) from None
         except (URLError, OSError) as error:
             reason = getattr(error, "reason", error)

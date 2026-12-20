@@ -326,7 +326,12 @@ jobs:
               echo "- Each case is capped at \$$REQUESTED_CASE_CAP: its relay refuses further requests once the case's cost so far reaches it (requests already in flight when it is reached are finished and counted, so a case can pass it), and the case is scored like one that timed out. The expected cost counts no case above its cap."
             fi
             echo "- Trimming: $TRIMMING. Result cache: $RESULT_CACHE. Conditions: $CONDITIONS_INPUT.$(if [ -n "$COMPARE_RUN" ]; then echo " The report is compared with the kept run $COMPARE_RUN (report only: nothing is reused and no job is skipped)."; fi)"
-            echo "- The limit is enforced before each case with a 25% margin over the dearest case so far, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. $(if [ -n "$REQUESTED_CASE_CAP" ]; then echo "A case is stopped soon after its own cost reaches the cap above (its 300 second limit bounds it otherwise)."; else echo "A case cannot be stopped mid-run."; fi)"
+            if [ -n "$REQUESTED_CASE_CAP" ]; then
+              HOLD_TEXT="by holding back the case cost cap plus an allowance for requests in flight (the larger of 25% of the cap and the most an earlier case passed its cap by; it is not a bound, a case can pass its cap by more)"
+            else
+              HOLD_TEXT="with a 25% margin over the dearest case so far"
+            fi
+            echo "- The limit is enforced before each case $HOLD_TEXT, and after each case by a projection: what the job has spent plus its mean cost per case times the cases left. When that passes the job's share the job stops at once (it can not finish inside the limit) and the run has no verdict. $(if [ -n "$REQUESTED_CASE_CAP" ]; then echo "A case is stopped soon after its own cost reaches the cap above (its 300 second limit bounds it otherwise)."; else echo "A case cannot be stopped mid-run."; fi)"
             if [ -n "$BASELINE_RUN" ]; then
               echo "- The run without the knowledge base is reused from run $BASELINE_RUN, so only the run with it is paid for."
             fi

@@ -362,12 +362,18 @@ its share is refused before anything is paid for. Two rules stop a job early:
 - before each case, when what it has spent plus the room held back for that case
   would pass its share. Without a cost cap the room is 1.25 times the dearest case so
   far (at least $0.50, which the first case is assumed to cost). With a cost cap per case
-  a case is stopped at its cap, so the room is the cap plus 25% of it for the requests
-  in flight (never more than the rule without a cap would hold); the floor and a
-  dearer earlier case are not assumed. The message names the rule and the numbers. The
-  plan applies the same rule and refuses a cap whose room before the last case would pass
-  the job's share, so a run the plan accepts is not stopped by this rule while every case
-  stays inside its cap;
+  the room is the cap plus an allowance for the requests in flight when a case is stopped.
+  The allowance is not a bound: the relay refuses only the requests that start after the cap
+  is reached, and the ones already sent finish and are counted, so a case can pass its cap by
+  more. It is therefore the larger of 25% of the cap and the most any earlier case of the
+  job passed its cap by, so a job whose cases overshoot holds back more for the next one.
+  The floor and a dearer earlier case are not assumed. The message names the rule and the
+  numbers. The plan budgets every case at its cap with the same room and refuses a run whose
+  `(cases - 1)` caps plus the room for the last case would pass the job's share, so a run the
+  plan accepts is not stopped by this rule while every case stays inside its cap (a share of
+  $0.65 takes three cases capped at $0.20: 2 x 0.20 + 0.25). The plan also refuses a model whose
+  list rates could let the build's allowance (7,200 output tokens and three requests of about
+  4,000 input tokens) pass its $0.50 reserve;
 - after each case, when what it has spent plus its mean cost per case so far
   times the cases left would pass its share: it stops at once with "can't finish
   inside the limit".
@@ -501,8 +507,9 @@ machine it runs as you, so the model could read the cases file.
   at a time and nobody else should use the account meanwhile.
 - A job's spending limit can't stop a case that is already running; the 300
   second limit per case bounds it, and the 25% margin covers the usual spread. With
-  `max_usd_per_case` a case also stops soon after its own cost reaches the cap (by at
-  most the requests in flight).
+  `max_usd_per_case` a case also stops soon after its own cost reaches the cap; the requests
+  in flight finish, and nothing limits what they cost, so a case can pass the cap by more
+  than the allowance (the job then holds back more for the next case).
 - A case that times out now has its model calls reported, so the before and after
   reading shows them and it is priced from that usage. Only when it made no
   model call, or the report couldn't be sent, is it charged by the rule above,

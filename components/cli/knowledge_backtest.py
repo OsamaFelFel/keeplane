@@ -1860,26 +1860,50 @@ def dearest(records):
     return max(per_case.values(), default=Decimal(0))
 
 
-def case_hold(dearest_so_far, cap, conditions=1):
+CAP_RULE = (
+    "the case cost cap plus an allowance for requests in flight: the larger of 25% of the "
+    "cap and the most an earlier case passed its cap by"
+)
+OPEN_RULE = "25% over the dearest case so far"
+
+
+def case_hold(dearest_so_far, cap, conditions=1, overshoot=0):
     """``(held back, rule)`` before the next case: the money one more case may cost.
 
     Without a cost cap: 25% over the dearest case so far, at least the assumed cost of a
-    first case. With a cap, a case is stopped at its cap, so it costs at most the cap plus
-    25% of it for the requests in flight (for each condition the job runs): the floor and
-    a dearer earlier case are not assumed, and the hold is never more than the rule
-    without a cap would give.
+    first case. With a cap: the cap plus an allowance for the requests in flight when a
+    case is stopped (for each condition the job runs). The allowance is not a bound: the
+    relay refuses only the requests that start after the cap is reached, and nothing
+    limits what the ones already sent cost. So it is the larger of 25% of the cap and
+    ``overshoot``, the most any earlier case of this job passed its cap by. The floor and
+    a dearer earlier case are not assumed.
     """
-    open_rule = MARGIN * max(dearest_so_far, CASE_FLOOR)
     if cap is None:
-        return open_rule, "25% over the dearest case so far"
-    capped = MARGIN * Decimal(str(cap)) * conditions
-    if capped <= open_rule:
-        return capped, "the case cost cap plus 25% for requests in flight"
-    return open_rule, "25% over the dearest case so far"
+        return MARGIN * max(dearest_so_far, CASE_FLOOR), OPEN_RULE
+    cap = Decimal(str(cap))
+    allowance = max((MARGIN - 1) * cap, Decimal(str(overshoot)))
+    return (cap + allowance) * conditions, CAP_RULE
+
+
+def overshoot_of(runs, cap):
+    """The most a case of this job has cost above its cost cap (0 when none did).
+
+    A case charged by estimate (timed out, not metered) is not a measured overshoot."""
+    if cap is None:
+        return Decimal(0)
+    cap = Decimal(str(cap))
+    return max(
+        (
+            (limit_cost(r) or Decimal(0)) - cap
+            for r in runs
+            if not r.get("charged")
+        ),
+        default=Decimal(0),
+    )
 
 
 def room_for_next(runs, cap, conditions=1):
-    return case_hold(dearest(runs), cap, conditions)
+    return case_hold(dearest(runs), cap, conditions, max(overshoot_of(runs, cap), 0))
 
 
 def projection_stop(runs, case, case_count, done, limit):
@@ -2916,6 +2940,34 @@ def capped_cost(cost, cases, cap):
     return min(cost, Decimal(str(cap)) * cases)
 
 
+# What the build's overview may ask for (see knowledge_build.OVERVIEW_OUTPUT_BUDGET): at most
+# three requests of about 4,000 input tokens, and 7,200 output tokens in all.
+BUILD_REQUESTS = 3
+BUILD_INPUT_TOKENS = 4000
+BUILD_OUTPUT_TOKENS = 7200
+
+
+def build_allowance_cost(prices, model):
+    """The most the overview's requests can cost at the model's list rates."""
+    row = prices.rows[model]
+    dear_input = max(row["new"], row["write"])
+    return (
+        dear_input * BUILD_REQUESTS * BUILD_INPUT_TOKENS + row["output"] * BUILD_OUTPUT_TOKENS
+    ) / PER_MILLION
+
+
+def check_build_allowance(prices, model):
+    """Refuse before anything is paid for when the build's allowance could pass its reserve."""
+    cost = build_allowance_cost(prices, model)
+    if cost > BUILD_RESERVE:
+        raise BacktestError(
+            f"The knowledge base build may ask for up to {dollars(cost)} at {model}'s "
+            f"list rates ({BUILD_OUTPUT_TOKENS} output tokens and {BUILD_REQUESTS} requests of "
+            f"about {BUILD_INPUT_TOKENS} input tokens), which could pass its reserve of "
+            f"{dollars(BUILD_RESERVE)}. Choose a model with lower rates."
+        )
+
+
 def plan_budget(
     total, reuse_baseline, prices, model, cases=CASE_COUNT, condition="both", case_cap=None
 ):
@@ -2951,6 +3003,8 @@ def plan_budget(
             "kept for building the knowledge base."
         )
     prices.require_cache_rates(model)
+    if not without_only:
+        check_build_allowance(prices, model)
     case_cap = check_case_cap(case_cap, total)
     conditions = (
         ["without"]
@@ -2976,20 +3030,19 @@ def plan_budget(
             f"the limit ({dollars(share)}), so a case could never reach it."
         )
     if case_cap is not None and cases > 0:
-        # The job holds the cap plus 25% back before each case (room_for_next), so the
-        # plan must leave that room before the last case when every earlier case
-        # costs what it is expected to, at most its cap: the plan and the job agree.
-        for condition, cost in per_condition.items():
-            each = min(cost / cases, case_cap)
-            peak = each * (cases - 1) + case_hold(each, case_cap)[0]
-            if peak > share:
-                raise BacktestError(
-                    f"The {condition} job needs room for {dollars(peak)} before its last "
-                    f"case (the earlier cases at {dollars(each)} each, then the hold "
-                    f"for a case with the cost cap {dollars(case_cap)}), "
-                    f"but its share of the limit is {dollars(share)}; raise the limit or "
-                    "lower the cost cap."
-                )
+        # The job holds the cap plus an allowance back before each case (case_hold). The
+        # cases are budgeted at the cap, not at their expected cost: a run the plan
+        # accepts is then never stopped by that rule while every case stays inside its
+        # cap. (A case that passes its cap raises the allowance, and can stop the job.)
+        hold = case_hold(case_cap, case_cap)[0]
+        peak = case_cap * (cases - 1) + hold
+        if peak > share:
+            raise BacktestError(
+                f"A job needs room for {dollars(peak)} before its last case ({cases - 1} "
+                f"earlier cases at the cost cap of {dollars(case_cap)}, then {dollars(hold)} "
+                f"held back for the last one) but its share of the limit is "
+                f"{dollars(share)}; raise the limit or lower the cost cap."
+            )
     per_condition = {c: capped_cost(v, cases, case_cap) for c, v in per_condition.items()}
     for condition, cost in per_condition.items():
         if cost > share:
