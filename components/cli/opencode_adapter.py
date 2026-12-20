@@ -10,7 +10,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+import threading
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -76,6 +77,10 @@ SIGN_IN_WORDS = ("auth", "login", "apikey", "accesstoken", "refreshtoken", "bear
 TimedOut = subprocess.TimeoutExpired
 
 
+NOT_OFFERED_STOPPED = ("The knowledge tools were not offered to the model, so the turn was "
+                       "stopped before any request was sent on.")
+
+
 class KnowledgeToolsNotOffered(ValueError):
     """A turn that must offer the knowledge tools could not (or did not)."""
 
@@ -130,12 +135,23 @@ def _keep_partial(error, process):
     error.output, error.stderr = output, errors
 
 
-def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=()):
+def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(), stop=None):
     if cancelled is not None and cancelled.requested:
         raise Cancelled
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, env=env, cwd=cwd,
                                start_new_session=True, pass_fds=pass_fds)
+    if stop is not None:
+        # Ends the runtime at once when the relay says the required tools did not come.
+        finished = threading.Event()
+
+        def watch():
+            while not finished.is_set():
+                if stop.wait(0.05):
+                    with suppress(ProcessLookupError, PermissionError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    return
+        threading.Thread(target=watch, daemon=True).start()
     try:
         try:
             if cancelled is not None:
@@ -172,6 +188,8 @@ def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(
             raise
         return subprocess.CompletedProcess(command, process.returncode, output, errors)
     finally:
+        if stop is not None:
+            finished.set()  # the watcher is done with the process
         if cancelled is not None:
             cancelled.active = False
         for stream in (process.stdin, process.stdout, process.stderr):
@@ -547,6 +565,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 input=prompt, env=environment, cwd=directory,
                 timeout=timeout,
                 cancelled=cancelled,
+                **({"stop": relay.stop} if require_knowledge_tools else {}),
                 pass_fds=(state.lock,) if state else (),
             )
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as stopped:
@@ -554,6 +573,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             # were answered and cost tokens. Count them, and keep the partial
             # event stream, for the caller to report before it re-raises.
             relay.close(wait=1)
+            if require_knowledge_tools and relay.offered is None and relay.refusals:
+                # Cut off while still refused for missing tools: that is the cause.
+                raise KnowledgeToolsNotOffered(NOT_OFFERED_STOPPED) from None
             stopped.usage = relay.usage()
             if isinstance(stopped, subprocess.TimeoutExpired):
                 stopped.output = redacted(_text(stopped.output), grant, token)
@@ -564,10 +586,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
         relay.close()
         result.usage = relay.usage()
         result.offered_tools = relay.offered
-        if relay.not_offered:
-            raise KnowledgeToolsNotOffered(
-                "The knowledge tools were not offered to the model, so the turn was "
-                "stopped before any request was sent on.")
+        if relay.not_offered and require_knowledge_tools:
+            raise KnowledgeToolsNotOffered(NOT_OFFERED_STOPPED)
         result.gateway_unreachable = relay.unreachable
         for secret in (grant, token):
             result.stdout = result.stdout.replace(secret, "[redacted]")

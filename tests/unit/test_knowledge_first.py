@@ -86,17 +86,26 @@ def test_kf_02_note_leads_with_ask_first(tmp_path, monkeypatch, knowledge):
     assert len(source["content"]) <= 1200
 
 
-# KF-03 The relay records the names offered by the first tooled request only.
-def test_kf_03_relay_records_names_from_the_first_tooled_request(gateway):
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+# KF-03 The relay records the names offered by the first tooled request it forwards.
+def test_kf_03_relay_records_names_from_the_first_forwarded_tooled_request(gateway):
+    Gateway.seen.clear()
     with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX) as relay:
         assert relay.offered is None
         assert call(relay.url, body=chat())[0] == 200  # no tools (a title, say): says nothing
         assert relay.offered is None
         assert call(relay.url, body=chat("read", *reversed(KB), "other"))[0] == 200
         assert relay.offered == sorted(KB)
-        assert call(relay.url, body=chat("read"))[0] == 200  # a later request does not change it
+        assert call(relay.url, body=chat("read"))[0] == 200  # a later request is not held back
         assert relay.offered == sorted(KB)
-    assert not relay.not_offered
+    assert not relay.not_offered and len(Gateway.seen) == 3
 
 
 @pytest.mark.parametrize("shape", ["openai", "plain"])
@@ -112,25 +121,53 @@ def test_kf_03_a_relay_with_no_prefix_records_nothing(gateway):
     assert relay.offered is None
 
 
-# KF-04 When required and none are offered, the first request is refused and nothing is sent on.
-def test_kf_04_required_tools_missing_stops_at_once(gateway):
+# KF-04 A tooled request without the knowledge tools is held back, then the retry goes on.
+@pytest.mark.parametrize("required", [False, True])
+def test_kf_04_refused_then_accepted_with_nothing_counted(gateway, required, tmp_path):
+    from components.cli import usage_journal
+
     Gateway.seen.clear()
-    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX,
-                           require_tools=True) as relay:
+    journal = usage_journal.Journal.start(tmp_path, "https://k.example", "p", "a")
+    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX, require_tools=required,
+                           journal=journal, clock=Clock()) as relay:
         status, data = call(relay.url, body=chat("read", "edit"))
         assert status == 409 and b"were not offered" in data
-        assert call(relay.url, body=chat(*KB))[0] == 409  # a retry is refused too
-    assert Gateway.seen == [] and relay.not_offered and relay.offered == []
-    assert relay.usage() == {}
+        assert relay.offered is None and Gateway.seen == [] and relay.pending == {}
+        assert call(relay.url, body=chat("read", *KB))[0] == 200  # the retry has them
+        assert relay.offered == sorted(KB)
+    assert len(Gateway.seen) == 1 and not relay.not_offered and relay.refusals == 1
+    rows = relay.usage()
+    assert sum(r["requests"] for r in rows.values()) == 1  # the refused one is not counted
+    journal.close()
 
 
-def test_kf_04_required_tools_present_go_on(gateway):
+# KF-04 The grace window, with an injected clock.
+def test_kf_04_after_the_grace_a_normal_turn_goes_on_and_records_none(gateway):
     Gateway.seen.clear()
-    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX,
-                           require_tools=True) as relay:
-        assert call(relay.url, body=chat(*KB))[0] == 200
+    clock = Clock()
+    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX, grace=20,
+                           clock=clock) as relay:
+        assert call(relay.url, body=chat("read"))[0] == 409
+        clock.now += 19.9
+        assert call(relay.url, body=chat("read"))[0] == 409
+        clock.now += 0.2
+        assert call(relay.url, body=chat("read"))[0] == 200  # forwarded, never blocked
+        assert relay.offered == [] and relay.not_offered and not relay.stop.is_set()
         assert call(relay.url, body=chat("read"))[0] == 200
-    assert len(Gateway.seen) == 2 and not relay.not_offered
+    assert len(Gateway.seen) == 2
+
+
+def test_kf_04_after_the_grace_required_tools_stop_the_turn(gateway):
+    Gateway.seen.clear()
+    clock = Clock()
+    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX, require_tools=True,
+                           grace=20, clock=clock) as relay:
+        assert call(relay.url, body=chat("read"))[0] == 409
+        assert not relay.stop.is_set()
+        clock.now += 20
+        assert call(relay.url, body=chat("read"))[0] == 409
+        assert relay.stop.is_set() and relay.not_offered
+    assert Gateway.seen == []
 
 
 # KF-05 The adapter: nothing to serve and required stops before anything starts.
@@ -150,3 +187,29 @@ def test_kf_06_offered_line():
     assert coding.offered_line(None) == "Knowledge tools offered to the model: 0\n"
     assert coding.offered_line(KB) == (
         "Knowledge tools offered to the model: 2 (" + ", ".join(KB) + ")\n")
+
+
+# KF-07 A turn cut off by its time limit while its requests were refused for missing tools
+# is a not-offered stop under --require-knowledge-tools, and a timeout otherwise.
+@pytest.mark.parametrize("required", [True, False])
+def test_kf_07_time_limit_while_refused(tmp_path, monkeypatch, knowledge, required):
+    base, index = knowledge
+
+    def refused_then_cut(command, **kw):
+        config = json.loads(kw["env"]["OPENCODE_CONFIG_CONTENT"])
+        url = config["providers"]["keeplane"]["settings"]["baseURL"]
+        assert call(url, body=chat("read"), grant=kw["env"]["KEEPLANE_RUNTIME_GRANT"])[0] == 409
+        raise subprocess.TimeoutExpired(command, 1)
+
+    monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(
+        c, 0, "opencode v2.0.27\n", ""))
+    monkeypatch.setattr(opencode_adapter, "coding_turn", refused_then_cut)
+    binary = tmp_path / "runtime"
+    binary.touch()
+    directory = tmp_path / "repository"
+    directory.mkdir()
+    expected = opencode_adapter.KnowledgeToolsNotOffered if required else subprocess.TimeoutExpired
+    with pytest.raises(expected):
+        opencode_adapter.run(str(binary), str(directory), served.GATEWAY, "coder", "Fix it.",
+                             "synthetic-grant", knowledge=base, index=index,
+                             require_knowledge_tools=required)

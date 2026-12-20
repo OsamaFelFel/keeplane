@@ -104,9 +104,7 @@ def test_a_project_can_turn_knowledge_off_even_with_a_knowledge_base(  # noqa: F
     assert "knowledge" not in adapter[0]
 
 
-def test_required_knowledge_tools_are_refused_when_knowledge_is_off(  # noqa: F811
-    connected, runtime, adapter, monkeypatch, tmp_path, capsys
-):
+def test_required_knowledge_tools_are_refused_when_knowledge_is_off(connected, runtime, adapter, monkeypatch, tmp_path, capsys):  # noqa: F811
     monkeypatch.setattr(coding.knowledge_access, "index_folder", lambda *a: tmp_path / "idx")
     monkeypatch.setattr(coding.knowledge_access, "freshness", lambda *a: "")
     knowledge = tmp_path / "docs" / "knowledge"
@@ -120,6 +118,26 @@ def test_required_knowledge_tools_are_refused_when_knowledge_is_off(  # noqa: F8
     write_project(tmp_path, {"version": 1, "use_cases": {"coding": {"knowledge_layers": False}}})
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path, flag) != 0
     assert adapter == [] and "knowledge_layers" in capsys.readouterr().err
+
+
+def test_a_turn_with_no_tools_offered_prints_one_notice(connected, runtime, adapter, monkeypatch, tmp_path, capsys):  # noqa: F811
+    monkeypatch.setattr(coding.knowledge_access, "index_folder", lambda *a: tmp_path / "idx")
+    monkeypatch.setattr(coding.knowledge_access, "freshness", lambda *a: "")
+    knowledge = tmp_path / "docs" / "knowledge"
+    knowledge.mkdir(parents=True)
+    (knowledge / "README.md").write_text("# Overview\n")
+    (knowledge / "index.json").write_text("{}")
+
+    def run(*args, **kwargs):
+        result = subprocess.CompletedProcess(args, 0, "Done.\n", "")
+        result.offered_tools = []
+        return result
+
+    monkeypatch.setattr(opencode_adapter, "run", run)
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
+    err = capsys.readouterr().err
+    assert "Knowledge tools offered to the model: 0" in err
+    assert err.count("No knowledge tools reached the model") == 1
 
 
 def test_caching_show_prints_the_table_signed_out(monkeypatch, tmp_path, capsys):

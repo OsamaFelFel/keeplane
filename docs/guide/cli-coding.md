@@ -292,10 +292,17 @@ The note starts with the same ask-first sentence. The line holds nothing from yo
 repo or your task, and without the tools your task text is sent exactly as you
 wrote it. After the turn `keeplane code` prints one line, `Knowledge tools offered
 to the model: 7 (...)`, with the names of the knowledge tools the model's first
-request offered and no arguments or content. `--require-knowledge-tools` stops the
-turn before any request is sent on if the model is not offered them, or if the
+request offered and no arguments or content. `--require-knowledge-tools` stops the turn if the model is not offered them, or if the
 knowledge base is not served. When the project's `knowledge_layers` setting is off,
 `keeplane code` prints one line saying the knowledge base is switched off.
+
+A turn with a knowledge base may start a little later. The runtime sends its first
+request before it has listed the tool server's tools, so Keeplane holds back a request
+that carries tools but not the knowledge tools, and the runtime asks again about two
+seconds later with them. Nothing is counted or sent to the model for the held-back
+request. If the tools have not come after 20 seconds, the turn goes on without them,
+prints one line saying so, and `Knowledge tools offered to the model` shows 0; with
+`--require-knowledge-tools` the turn stops at once instead.
 
 | Tool | What it answers |
 | --- | --- |

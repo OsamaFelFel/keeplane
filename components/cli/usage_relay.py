@@ -416,6 +416,10 @@ _refused = set()
 _refused_lock = threading.Lock()
 
 
+# Seconds from the first refused request that the runtime is given to list the tool
+# server's tools (it lists them about 30 ms after the server starts, but its first
+# request does not wait for that). The runtime asks again about 2 s after a 409.
+TOOLS_GRACE = 20.0
 TOOLS_NOT_OFFERED = b'{"error":"The knowledge tools were not offered to the model."}'
 MAX_TOOL_NAMES = 512
 
@@ -666,6 +670,8 @@ class Relay:
         journal=None,
         tool_prefix=None,
         require_tools=False,
+        grace=None,
+        clock=time.monotonic,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
@@ -697,14 +703,18 @@ class Relay:
         # the relay then accepts only the pair's two models, and the turn gives each
         # request its advice.
         self.pair = pair
-        # The names of the tools the first tooled request offered that start with
-        # ``tool_prefix`` (a sorted list, names only), or None before one was seen. With
-        # ``require_tools`` that first request, offering none, is refused and so is every
-        # later one: at most nothing is sent on.
+        # The names of the tools, starting with ``tool_prefix``, that the first tooled
+        # request forwarded to the model offered (a sorted list, names only; empty when the
+        # grace ran out), or None before one was forwarded. See ``check_offer``.
         self.tool_prefix = tool_prefix if isinstance(tool_prefix, str) and tool_prefix else None
         self.require_tools = require_tools is True and self.tool_prefix is not None
         self.offered = None
         self.not_offered = False
+        self.grace = TOOLS_GRACE if grace is None else grace
+        self.clock = clock
+        self.first_refusal = None
+        self.refusals = 0  # requests refused until the tools came, for the report
+        self.stop = threading.Event()  # set when required tools did not come in time
         # An ``answer_store.Store`` for a CI turn with stored answers on, or None.
         self.answers = answers
         self.stored = {}  # model -> STORED_COUNTS
@@ -841,19 +851,36 @@ class Relay:
             return rows
 
     def check_offer(self, parsed):
-        """Note what the first tooled request offers; False when it must be refused."""
+        """Judge one request: True to forward it, False to refuse it (retryable).
+
+        While the tool server may still be starting, the runtime's first tooled request can
+        list only its own tools. Until a tooled request has been forwarded, one that lacks the
+        knowledge tools is refused so the runtime asks again with them, for ``grace`` seconds
+        from the first such refusal. After that it is forwarded (the turn is never blocked by
+        a broken tool server) and recorded as offering none, or, when the tools are required,
+        refused and the turn is stopped. Requests with no tools at all pass.
+        """
         with self.lock:
-            if self.not_offered:
-                return False
             if self.offered is not None:
                 return True
             names = tool_names(parsed)
             if not names:
                 return True  # a request with no tools (a title, say) says nothing
-            self.offered = sorted(n for n in names if n.startswith(self.tool_prefix))
-            if self.require_tools and not self.offered:
-                self.not_offered = True
+            found = sorted(n for n in names if n.startswith(self.tool_prefix))
+            if found:
+                self.offered = found
+                return True
+            now = self.clock()
+            if self.first_refusal is None:
+                self.first_refusal = now
+            if now - self.first_refusal < self.grace:
+                self.refusals += 1
                 return False
+            self.not_offered = True
+            if self.require_tools:
+                self.stop.set()
+                return False
+            self.offered = []
             return True
 
     def record_trim(self, model, characters, results):

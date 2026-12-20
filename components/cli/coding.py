@@ -724,6 +724,8 @@ KNOWLEDGE_OFF_NOTICE = ("The knowledge base is switched off for this project "
                         "(the knowledge_layers setting), so this task runs without it.")
 KNOWLEDGE_OFF = ("The knowledge base is switched off for this project (the knowledge_layers "
                  "setting), but this run needs it, so nothing was sent.")
+NO_TOOLS_NOTICE = ("No knowledge tools reached the model: the tool server did not list them "
+                   "in time, so this task ran without them.")
 OFFERED_PREFIX = "Knowledge tools offered to the model: "
 
 
@@ -1029,6 +1031,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             # Names only: which knowledge tools the model was offered (a backtest reads this).
             offered = getattr(result, "offered_tools", None)
             result.stderr += offered_line(offered)
+            if offered == []:
+                result.stderr += NO_TOOLS_NOTICE + "\n"
         if tools is not None:
             # Recalls and cache hits and misses of the turn's tool server; sent with
             # the usage report (ADR 034 section 10).
