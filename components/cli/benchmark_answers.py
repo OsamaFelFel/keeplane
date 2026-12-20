@@ -24,6 +24,9 @@ import stat
 ENV = "KEEPLANE_BENCHMARK_ANSWERS_FILE"
 MARK_ENV = "KEEPLANE_BENCHMARK_ANSWERS_MARK"
 CAUSES = ("sign_in", "not_allowed")
+# A provider refusing the request for a reason that is not the model's doing: the sign-in
+# or key, the account's spending, or a rate limit.
+REFUSED_STATUSES = (401, 402, 403, 429)
 MAX_BYTES = 2048
 MAX_COUNT = 10**9
 

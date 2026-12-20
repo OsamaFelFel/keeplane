@@ -158,6 +158,11 @@ def main(argv):
             "last": None if found[3] == "none" else int(found[3]),
             "last_model": found[5] or model, "cause": found[4] or None,
             "mark": os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_MARK")}))
+    refusal = os.environ.get("FAKE_KEEPLANE_REFUSAL_EVENT")  # a status: a made-up provider event
+    if refusal:
+        print(json.dumps({"type": "error", "timestamp": 1, "error": {
+            "type": "api_error", "message": "made-up refusal for acct-0000",
+            "status": int(refusal), "response": {"body": '{"user_id":"user_made_up_0000"}'}}}))
     if mode == "leave":
         subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(600)"],

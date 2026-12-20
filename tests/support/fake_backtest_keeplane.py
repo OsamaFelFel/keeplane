@@ -10,7 +10,11 @@ and answers with the JSON in ``FAKE_ANSWERS``: ``{"with": [...], "without":
 ``FAKE_MISSING_KINDS`` adds that many requests without kinds. ``FAKE_TIMEOUT_CALLS``
 ("1,3") makes those ``code`` calls (counted from 1) hit their time limit as the real
 command does: no answer, "Coding turn timed out", exit 124, and no usage recorded
-(a real one reports the calls it made) unless ``FAKE_TIMEOUT_RECORDS`` is "input,output". No network, no model.
+(a real one reports the calls it made) unless ``FAKE_TIMEOUT_RECORDS`` is "input,output". ``FAKE_REFUSE_CALLS`` ("2:402,3:429") makes
+those ``code`` calls end with the gateway's last answer being that status (recorded in the
+answers file the harness names), a made-up provider error event and exit 1, with usage
+recorded unless ``FAKE_REFUSE_NO_USAGE``; with ``FAKE_REFUSE_AFTER_ANSWER`` the call gives
+its answer first. No network, no model.
 """
 
 import json
@@ -187,6 +191,39 @@ def main(argv):
             os.environ["FAKE_SILENT"] = "1"
         os.environ["FAKE_EXIT"] = "124"
         os.environ["FAKE_TIMEOUT_NOTE"] = "1"
+    refused = dict(
+        pair.split(":") for pair in os.environ.get("FAKE_REFUSE_CALLS", "").split(",") if pair
+    ).get(str(call))
+    if refused:
+        # The gateway's last answer was a refusal; a made-up provider event is printed.
+        from components.cli import benchmark_answers
+
+        benchmark_answers.write(
+            {"2xx": 0, "4xx": 1, "5xx": 0}, int(refused), model
+        )
+        print(
+            json.dumps(
+                {
+                    "type": "error",
+                    "timestamp": 1,
+                    "error": {
+                        "type": "api_error",
+                        "message": "made-up refusal for account acct-0000",
+                        "status": int(refused),
+                        "response": {"body": '{"user_id":"user_made_up_0000"}'},
+                    },
+                }
+            )
+        )
+        if os.environ.get("FAKE_REFUSE_NO_USAGE"):
+            os.environ["FAKE_SILENT"] = "1"
+        if not os.environ.get("FAKE_REFUSE_AFTER_ANSWER"):
+            if not os.environ.get("FAKE_SILENT"):
+                tokens = (tokens + [0, 0])[:4]
+                old = state.get(model, [0, 0, 0, 0, 0])
+                state[model] = [old[i] + tokens[i] for i in range(4)] + [old[4]]
+                state_file.write_text(json.dumps(state))
+            return 1
     if os.environ.get("FAKE_TRIM"):
         # "results,tokens" trimmed by each `code` call, reported as savings.
         more = [int(v) for v in os.environ["FAKE_TRIM"].split(",")]

@@ -31,12 +31,13 @@ from decimal import Decimal
 from pathlib import Path
 
 if __package__:
-    from . import benchmark_answers, benchmark_extensions, benchmark_report, benchmark_suite, provider_charge
+    from . import benchmark_answers, benchmark_extensions, benchmark_report, benchmark_suite, log_scrub, provider_charge
 else:
     import benchmark_answers
     import benchmark_extensions
     import benchmark_report
     import benchmark_suite
+    import log_scrub
     import provider_charge
 
 CLI = Path(__file__).resolve().with_name("keeplane.py")
@@ -104,7 +105,7 @@ def clean_environment(environ=None):
 
 # A provider refusing the request for a reason that is not the model's doing: the
 # sign-in or key, the account's spending, or a rate limit.
-REFUSED_STATUSES = (401, 402, 403, 429)
+REFUSED_STATUSES = benchmark_answers.REFUSED_STATUSES
 STOP_CAUSES = {
     "sign_in": "the Keeplane sign-in expired",
     "not_allowed": "the project does not allow this model",
@@ -928,8 +929,9 @@ def run_task(options, suite, task, cli, drop, python):
             # A pair's logs carry the pair's own name, never its executor's.
             name = re.sub(r"[^A-Za-z0-9._-]+", "_", "%s--%s.log" % (
                 task["id"], "pair-" + options.pair if options.pair else options.model))
-            (Path(options.log_dir) / name).write_text(scrub(out, os.environ))
-        record["_message"] = last_message(out) if not record["tool_calls"] else ""
+            (Path(options.log_dir) / name).write_text(
+                scrub(log_scrub.scrub_log(out), os.environ))
+        record["_message"] = last_message(log_scrub.scrub_log(out)) if not record["tool_calls"] else ""
     return record
 
 

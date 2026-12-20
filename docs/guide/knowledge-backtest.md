@@ -106,6 +106,21 @@ figures, only when every counted request carried a charge. The spending limit co
 each case, the larger of Keeplane's figure and the provider's, a floor included. Every
 request counts, including a knowledge base build answer that was refused for its shape.
 
+## A case the provider refused
+
+When the last answer the gateway got for a case was a refusal (HTTP 401, 402, 403 or 429:
+the key or sign-in, the account's spending, or a rate limit), the case is not a failed
+answer but one that was not run. The report's per-case table shows it as "not run:
+provider refused the request (HTTP nnn)" with no score, and the case is left out of every
+mean, count and comparison, in both conditions. What it spent before the refusal still
+counts toward the totals of the "Cases not run" list and the spending limit. The run stops
+there with "Stopped after PR #n: the provider refused the request (HTTP nnn)" and gives no
+verdict, because the same connection would meet the same refusal. A case that gave a
+readable answer before a late refusal keeps its score, and a server error (5xx) or a
+timeout is still a scored failure. A run holding a case that was not run is never reused
+as a kept run. The saved case logs keep a refusal's status but none of the provider's
+message, headers or body.
+
 ## The pass mark
 
 Fixed before any result. The knowledge base **passes** when its total real cost
