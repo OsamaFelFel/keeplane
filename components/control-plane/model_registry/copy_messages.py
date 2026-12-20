@@ -7,6 +7,8 @@ BAD_LIST = (
     "Keeplane can't check every gateway copy because the gateway copy list in "
     "its settings isn't valid."
 )
+# Start of the reason when the provider answered 401 or 403; " (status NNN)." follows.
+REFUSED_KEY = "The provider refused the key"
 ASK_INSTALLER = "Ask whoever installed Keeplane to fix it."
 
 

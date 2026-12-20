@@ -25,7 +25,12 @@ from integrations.runners import active_context, local_runner
 
 from model_registry.connection_models import add_connection_model
 from model_registry.connections import DjangoConnections
-from model_registry.copy_messages import key_not_changed, not_added, not_changed
+from model_registry.copy_messages import (
+    REFUSED_KEY,
+    key_not_changed,
+    not_added,
+    not_changed,
+)
 from model_registry.fingerprints import fingerprint
 from model_registry.provider_probe import provider_answers
 
@@ -308,7 +313,7 @@ class ModelManagement:
                         if answer_status in (401, 403):
                             if retry_refused and delay != 3.2:
                                 continue
-                            return None, "The provider refused the key."
+                            return None, f"{REFUSED_KEY} (status {int(answer_status)})."
                         if (
                             answer_status == 404
                             and isinstance(answer.get("error"), dict)
@@ -555,8 +560,11 @@ class ModelManagement:
             if key_path and removed:
                 remove_provider_key(self.provider_key_dir, key_path)
             suffix = " " + ("Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY)
-            if reason == "The provider refused the key.":
-                reason = f"{'OpenAI' if source == 'openai' else 'Anthropic'} refused the key."
+            if reason.startswith(REFUSED_KEY):
+                reason = (
+                    f"{'OpenAI' if source == 'openai' else 'Anthropic'} refused the key"
+                    + reason[len(REFUSED_KEY):]
+                )
             elif reason == "The provider didn't answer.":
                 reason = (
                     f"{'OpenAI' if source == 'openai' else 'Anthropic'} didn't answer."

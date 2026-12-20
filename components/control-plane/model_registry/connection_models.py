@@ -14,7 +14,7 @@ from model_registry.connections import (
     parse_rates,
     plain_text,
 )
-from model_registry.copy_messages import not_added
+from model_registry.copy_messages import REFUSED_KEY, not_added
 
 
 def add_connection_model(mgmt, body, name, provider_model, classes, remain, not_saved):
@@ -100,8 +100,8 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
     if revision is None:
         removed = mgmt.undo_cloud_model(name, resource)
         suffix = " " + ("Nothing was saved." if removed else remain)
-        if reason == "The provider refused the key.":
-            reason = f"{connection['name']} refused the key."
+        if reason.startswith(REFUSED_KEY):
+            reason = f"{connection['name']} refused the key" + reason[len(REFUSED_KEY):]
         elif reason == "The provider didn't answer.":
             reason = f"{connection['name']} didn't answer."
         return 503, {"error": reason + suffix}

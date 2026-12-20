@@ -3207,8 +3207,12 @@ def baseline_key(options, models, timeout=None):
     }
 
 
-def complete_baseline(results, cases):
-    """The kept run must hold every case, all finished, none stopped."""
+def complete_baseline(results, cases, cap=None):
+    """The kept run must hold every case, all finished, none stopped.
+
+    Returns how many cases stopped at their cost cap. Such a case is a measured result
+    under that cap, so it is accepted only when its cap is the cap of this run (`cap`).
+    """
     runs = results.get("runs", [])
     if results.get("conditions") != ["without"] or results.get("stopped"):
         raise BacktestError(
@@ -3219,7 +3223,15 @@ def complete_baseline(results, cases):
         raise BacktestError("The kept run does not hold every case once.")
     if any(r.get("not_run") for r in runs):
         raise BacktestError("The kept run has a case that was not run.")
-    if any(r.get("exit_status") != 0 or r.get("input_tokens") is None for r in runs):
+    capped = [r for r in runs if capped_run(r)]
+    if any(cap is None or cap_text_of(r.get("cost_cap")) != cap for r in capped):
+        raise BacktestError(
+            "The kept run has a case stopped at a cost cap this run does not use."
+        )
+    if any(
+        r not in capped and (r.get("exit_status") != 0 or r.get("input_tokens") is None)
+        for r in runs
+    ):
         raise BacktestError("The kept run has a failed or timed-out case.")
     if any(r.get("new_tokens") is None or r.get("cost_usd") is None for r in runs):
         raise BacktestError(
@@ -3227,6 +3239,7 @@ def complete_baseline(results, cases):
         )
     if results.get("case_count") != len(wanted):
         raise BacktestError("The kept run is for a different number of cases.")
+    return len(capped)
 
 
 def write_key(options):
@@ -3525,7 +3538,9 @@ def check_baseline(options):
             + ", ".join(differing or ["resolved_models"])
             + "); run without baseline_run to pay for a new one."
         )
-    complete_baseline(results, wanted_cases)
+    capped = complete_baseline(
+        results, wanted_cases, cap_text_of(getattr(options, "max_case_usd", None))
+    )
     # The commit comes from the run API (--kept-commit); the key must agree.
     if kept.get("harness_commit") != options.kept_commit:
         raise BacktestError(
@@ -3539,7 +3554,10 @@ def check_baseline(options):
         folder,
         Rule.from_dict(document.get("rule")),
     )
-    return f"The kept run from workflow run {options.baseline_run or '?'} matches."
+    note = (
+        f" The kept run has {capped} case(s) stopped at the cost cap." if capped else ""
+    )
+    return f"The kept run from workflow run {options.baseline_run or '?'} matches.{note}"
 
 
 OVERVIEW_FROM_INDEX_NOTE = (
