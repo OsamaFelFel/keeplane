@@ -321,7 +321,12 @@ and project and account IDs, the request's number, time and model, the token cou
 kind, whether the answer had usage, the provider's charge, the class of the HTTP status
 (2xx, 4xx or 5xx), and report IDs. It never holds a token, a key, a prompt, an answer
 or a provider's error text. A turn removes its journal once the server has accepted
-its reports.
+its reports. A knowledge build that is interrupted while a request is in flight (an
+interrupt, or a reply that ends early) reports that request as one request with no usage,
+(priced at the dearest earlier request and counted as estimated when an earlier request
+was answered, with no tokens otherwise) in a report of its own, before it removes the journal and ends the way it would have. The journal is removed
+only when every request is in a report the server accepted; otherwise it stays and the next
+signed-in command sends what is left, once.
 
 If a process is killed, crashes or is cut off before it reports (for example a case
 that hits its time limit), its journal stays. The next signed-in command that talks to

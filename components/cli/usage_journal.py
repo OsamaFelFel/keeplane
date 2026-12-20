@@ -54,6 +54,10 @@ MAX_AGE = 30 * 24 * 3600
 # More than this is not a journal of ours (a request is about 150 bytes).
 MAX_BYTES = 16 * 1024 * 1024
 MAX_MODEL = 256
+# The longest text a stored payload may hold, per field: the model id as long as the
+# server takes, the project id a UUID, any other text (a charge, a mode) short.
+MAX_TEXT = 64
+TEXT_LIMITS = {"model": MAX_MODEL, "project_id": 36}
 CHARGE_FIELDS = ("provider_charge_usd", "provider_charge_requests")
 
 
@@ -140,6 +144,8 @@ class Journal:
         self.name = self.id + SUFFIX
         self.last = 0
         self.models = {}  # request number -> model
+        self.waiting = set()  # sent and not yet written as answered
+        self.counted = set()  # answered and counted: each is owed to a report
         # A request belongs to exactly one report for ever: once a ``reporting`` line
         # names a set of numbers, they are only ever sent again as that same set, with
         # that same ID and payload. ``batches`` is every report so far, in order.
@@ -223,6 +229,7 @@ class Journal:
             self.last += 1
             number = self.last
             self.models[number] = model
+            self.waiting.add(number)
         self.write(
             {"event": "sent", "n": number, "model": model[:MAX_MODEL], "at": now_text()}
         )
@@ -239,6 +246,10 @@ class Journal:
         ``charge`` is the provider's charge; ``status`` the class of the HTTP status
         (2, 4 or 5; 0 for none).
         """
+        with self.lock:
+            self.waiting.discard(number)
+            if counted:
+                self.counted.add(number)
         record = {
             "event": "answered",
             "n": number,
@@ -306,6 +317,13 @@ class Journal:
         """The reports written and not accepted, in order: ``[(ID, batch)]``."""
         with self.lock:
             return [(i, dict(b)) for i, b in self.batches.items() if not b["done"]]
+
+    def settled(self):
+        """True when every counted request is in a report the server accepted."""
+        with self.lock:
+            return not self.waiting and all(
+                number in self.batched for number in self.counted
+            ) and all(b["done"] for b in self.batches.values())
 
     def close(self, remove=False):
         """Let go of the file (and its lock); with ``remove`` delete it too."""
@@ -419,10 +437,12 @@ def checked_payload(value, model, project, ident):
         and value.get("model") == model
         and value.get("project_id") == project
         and value.get("report_id") == ident
-        and all(isinstance(k, str) and len(k) <= 64 for k in value)
+        and all(isinstance(k, str) and len(k) <= MAX_TEXT for k in value)
         and all(
-            v is None or isinstance(v, (str, bool, int)) and len(str(v)) <= 64
-            for v in value.values()
+            v is None
+            or isinstance(v, (str, bool, int))
+            and len(str(v)) <= TEXT_LIMITS.get(k, MAX_TEXT)
+            for k, v in value.items()
         )
     ):
         return None
