@@ -6,7 +6,7 @@ developer runs one real coding task on a real cloud model, end to end, against
 the Docker preview started with real providers.
 
 This costs money (a few cents per run). It is not part of pull request checks:
-the `real-model.yml` workflow runs it on a push to `main` and on request, and
+the `real-model.yml` workflow runs it only on request, and
 only when the repository has the Actions secret `LIVE_ANTHROPIC_API_KEY` or
 `LIVE_OPENAI_API_KEY`. To run it by hand, put your key in a private file (never
 on a command line), then:
