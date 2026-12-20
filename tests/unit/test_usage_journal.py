@@ -3,6 +3,7 @@
 Cases: tests/unit/usage-journal-cases.md. Stand-in gateway and server on loopback.
 """
 
+import http.client
 import json
 import os
 import threading
@@ -777,3 +778,110 @@ def test_uj_13_a_count_or_charge_that_cannot_be_used_is_dropped(server):
     [row] = server.added
     assert row["requests"] == 1 and "provider_charge_usd" not in row
     assert left(server) == []
+
+
+# UJ-14 A build cut off while a request is in flight still records that request.
+class Cut:
+    def __init__(self, error):
+        self.error = error
+
+    def open(self, *args, **kwargs):
+        raise self.error
+
+
+def interrupted_build(server, monkeypatch, error, model="m"):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda m: {})
+    monkeypatch.setattr(knowledge_model, "build_opener", lambda *a: Cut(error))
+    client = knowledge_model.Gateway("http://127.0.0.1:9/v1", server.project, TOKEN, model)
+    journal = start(server)
+    client.journal = journal
+    client.reporter = lambda rows, numbers: usage_journal.report(
+        journal, server.issuer, server.project, TOKEN, rows, numbers
+    )
+    client.retry = lambda: usage_journal.send_pending(journal, server.issuer, TOKEN)
+    try:
+        client.complete_once("s", "u")
+    finally:
+        # What keeplane's build command does when the build ends, however it ends.
+        client.finish()
+        journal.close(remove=not client.unsent)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [KeyboardInterrupt(), http.client.IncompleteRead(b"x"), RuntimeError("stop")],
+    ids=["interrupt", "incomplete-read", "other"],
+)
+def test_uj_14_an_interrupted_build_request_is_counted_once_as_estimated(
+    server, monkeypatch, error
+):
+    with pytest.raises(type(error)):
+        interrupted_build(server, monkeypatch, error)
+    [row] = server.added
+    assert row["requests"] == 1 and row["requests_without_usage"] == 1
+    assert len(server.posts) == 1 and left(server) == []
+    assert str(uuid.UUID(row["report_id"]))
+
+
+def test_uj_14_a_request_answered_before_the_cut_is_not_counted_twice(server, provider, monkeypatch):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda m: {})
+    client = knowledge_model.Gateway(provider.url, server.project, TOKEN, "m")
+    journal = start(server)
+    client.journal = journal
+    client.reporter = lambda rows, numbers: usage_journal.report(
+        journal, server.issuer, server.project, TOKEN, rows, numbers
+    )
+    client.retry = lambda: usage_journal.send_pending(journal, server.issuer, TOKEN)
+    client.complete_once("s", "u")
+    assert client.finish() == "" and client.finish() == ""
+    journal.close(remove=True)
+    assert len(server.posts) == 1
+
+
+# UJ-15 A recovered report keeps its figures for a long model id.
+def test_uj_15_a_long_model_id_keeps_its_stored_figures(server):
+    model = "x" * 200
+    journal = start(server)
+    journal.answered(journal.sent(model), True, (10, 0, 0, 5, True), True, None, 2)
+    rows = {
+        model: {
+            **dict.fromkeys(usage_relay.COUNTS, 0),
+            "requests": 1,
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "trimmed_chars": 40,
+            "trimmed_results": 2,
+            "trim_mode": "trim",
+        }
+    }
+    server.status = 503
+    usage_journal.report(
+        journal, server.issuer, server.project, TOKEN, rows, timed_out=True,
+        provider_kind="other", trimming=True,
+    )
+    journal.close()
+    first = list(server.posts)
+    server.status = 204
+    recover(server)
+    assert server.added == first
+    assert first[0]["model"] == model and first[0]["timed_out_turns"] == 1
+    assert first[0]["trimmed_chars"] == 40
+
+
+def test_uj_15_a_payload_for_another_project_or_with_a_wrong_type_is_refused():
+    project, ident = str(uuid.uuid4()), str(uuid.uuid4())
+    good = {"model": "m" * 256, "project_id": project, "report_id": ident, "requests": 1}
+    check = usage_journal.checked_payload
+    assert check(good, "m" * 256, project, ident) == good
+    assert check(good, "m" * 256, str(uuid.uuid4()), ident) is None
+    assert check({**good, "requests": [1]}, "m" * 256, project, ident) is None
+    assert check({**good, "provider_charge_usd": "9" * 65}, "m" * 256, project, ident) is None
+
+
+# UJ-16 finish() with a reporter and no retry does not fail.
+def test_uj_16_finish_with_no_retry_leaves_the_numbers_unsent():
+    client = knowledge_model.Gateway("http://127.0.0.1:9/v1", "p", TOKEN, "m")
+    client.reporter = lambda rows, numbers: ("", True)
+    client.unsent.add(1)
+    client.warning = "kept"
+    assert client.finish() == "kept"

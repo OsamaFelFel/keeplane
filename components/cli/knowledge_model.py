@@ -364,9 +364,22 @@ class Gateway:
                 self.unsent.add(number)
             self.warning = warning or self.warning
 
+    def settle(self):
+        """Count each request sent and never answered (the build was interrupted).
+
+        Each is one request with no usage, in a report of its own with its own ID.
+        """
+        if self.journal is None:
+            return
+        with self.journal.lock:
+            waiting = sorted(self.journal.waiting)
+        for number in waiting:
+            self.count(number, None)
+
     def finish(self):
         """Send again the reports the server hasn't accepted; a warning line or ""."""
-        if self.unsent:
+        self.settle()
+        if self.unsent and self.retry is not None:
             warning, accepted = self.retry()
             if accepted:
                 self.unsent.clear()
@@ -466,4 +479,5 @@ def connected(profile_path, project_id, name, model, gateway, directory, notify)
         try:
             yield client, report
         finally:
+            client.settle()
             journal.close()
