@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -76,6 +77,17 @@ SIGN_IN_WORDS = ("auth", "login", "apikey", "accesstoken", "refreshtoken", "bear
 TimedOut = subprocess.TimeoutExpired
 
 
+class CostCapped(subprocess.TimeoutExpired):
+    """A turn stopped because its recorded cost reached its cap (``--max-usd``).
+
+    Stopped and reported like a turn that reached its time limit: the model calls it
+    made were answered and cost tokens. ``cap`` is the cap in US dollars.
+    """
+
+    cap = None
+    reason = None
+
+
 class Cancelled(KeyboardInterrupt):
     """SIGTERM requested termination of the active coding turn."""
 
@@ -126,7 +138,7 @@ def _keep_partial(error, process):
     error.output, error.stderr = output, errors
 
 
-def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=()):
+def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(), stop=None):
     if cancelled is not None and cancelled.requested:
         raise Cancelled
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -139,7 +151,10 @@ def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(
                 cancelled.active = True
                 if cancelled.requested:
                     raise Cancelled
-            output, errors = process.communicate(input, timeout=timeout)
+            if stop is None:
+                output, errors = process.communicate(input, timeout=timeout)
+            else:
+                output, errors = _wait_or_stop(process, input, timeout, stop, command)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             if cancelled is not None:
                 cancelled.active = False
@@ -172,6 +187,27 @@ def coding_turn(command, *, input, env, cwd, timeout, cancelled=None, pass_fds=(
             cancelled.active = False
         for stream in (process.stdin, process.stdout, process.stderr):
             stream.close()
+
+
+def _wait_or_stop(process, input, timeout, stop, command, step=0.25):
+    """``process.communicate`` that also ends the wait when ``stop`` is set (a
+    ``threading.Event``): raises ``CostCapped``, as a time limit raises ``TimeoutExpired``."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        left = None if deadline is None else deadline - time.monotonic()
+        if stop.is_set():
+            raise CostCapped(command, timeout)
+        if left is not None and left <= 0:
+            raise subprocess.TimeoutExpired(command, timeout)
+        try:
+            done = process.communicate(input, timeout=step if left is None else min(step, left))
+            if stop.is_set():
+                # The runtime ended by itself (its request was refused) as the cap was
+                # reached: the turn is still a capped one.
+                raise CostCapped(command, timeout, output=done[0], stderr=done[1])
+            return done
+        except subprocess.TimeoutExpired:
+            input = None  # sent with the first call; later calls only read
 
 
 def redacted(text, *secrets):
@@ -336,7 +372,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None, pair=None, journal=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None, pair=None, journal=None, max_usd=None, rates=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -412,6 +448,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                               provider_kind=provider_kind, answers=answers,
                               context_window=context_window, pair=pair,
                               **({} if journal is None else {"journal": journal}),
+                              **({} if max_usd is None else {"max_usd": max_usd, "rates": rates}),
                               **({} if trimming is None else {"trimming": trimming}),
                               **({} if server is None else {"server": server,
                                                             "ext_routes": (tools is not None) if ext_routes is None else ext_routes}),
@@ -529,6 +566,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 timeout=timeout,
                 cancelled=cancelled,
                 pass_fds=(state.lock,) if state else (),
+                **({} if max_usd is None else {"stop": relay.capped}),
             )
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as stopped:
             # Task 013-22: the runtime is stopped, but the model calls it made
@@ -536,6 +574,9 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             # event stream, for the caller to report before it re-raises.
             relay.close(wait=1)
             stopped.usage = relay.usage()
+            if isinstance(stopped, CostCapped):
+                stopped.cap = max_usd
+                stopped.reason = relay.cap_reason
             if isinstance(stopped, subprocess.TimeoutExpired):
                 stopped.output = redacted(_text(stopped.output), grant, token)
                 stopped.stderr = redacted(_text(stopped.stderr), grant, token)

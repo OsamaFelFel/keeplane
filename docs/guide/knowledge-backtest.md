@@ -133,6 +133,53 @@ The saved case logs keep a refusal's status and none of the provider's words. Un
 are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event;
 otherwise each run of them is replaced by "[N lines of runtime text not kept]".
 
+## A cost cap for each case
+
+The spending limit looks only at the money between cases, so one case that gets stuck
+(an agent that keeps sending requests and never answers) can use a large part of a job's
+share before the 300 second limit stops it. `--max-case-usd` (the workflow input
+`max_usd_per_case`) sets a small cap on each case. Empty or left out, there is no cap and a
+run behaves as it did.
+
+The cap is enforced inside the relay that counts the case's requests. Each case is started
+with `keeplane code --max-usd <cap>` and the run's own price list by kind (new input, cache
+write, cache read, output), and the relay adds up the case's cost as each request returns:
+the larger of Keeplane's estimate and the provider's charge, a partial charge counting as a
+floor (the same figure the spending limit uses). Once that reaches the cap no further
+request of the case is sent to the model (the relay refuses it), and `keeplane code` stops
+the runtime the way it does at its time limit, with its own exit status, 125, and the words
+"stopped at its cost cap".
+
+**The cap is not exact.** The request in flight when the cap is reached is finished and
+counted, and a case that sends several requests at once finishes each one in flight, so a
+case can pass its cap by the cost of the requests that were in flight. Do not read the
+cap as a ceiling on what a case costs.
+
+A case stopped at its cap is reported as that, not as `not run` (that is for a case the
+provider refused). The per-case table says "no files (stopped at its cost cap of $X)", and a
+section "Cases stopped at their cost cap" lists it with its exit, seconds, cap, cost and how
+the cost was worked out. It is scored by the same rule as a case that timed out: an answer
+with no files (F1 0), priced from the usage it recorded, else charged like a timed-out case.
+Its cost counts in the totals and the spending limit, and the job goes on to the next case.
+A run with a capped case is not kept as the run without the knowledge base: reuse refuses
+it, like a timed-out case.
+
+The cap is part of the run's key, as trimming is. A kept run is reused only when it had the
+same cap (none counts as a value), so a capped run is never compared with an uncapped kept
+run without the comparison table saying the cap differs. Changing the relay changes the
+key's relay hash, so a kept run made before this option existed is not reused by a run with
+a different relay either.
+
+In the plan, a cap above the limit (or above a job's share of it) is refused, and the
+expected cost counts no case above its cap, so a run that would not fit the share with
+cases at the usual cost can fit with a cap. The expected cost is still an estimate: with a
+cap no case is expected to cost more than the cap plus the requests in flight.
+
+`keeplane code --max-usd` works on its own too: with no `--cost-rates` it takes the model's
+list rates from the server, which have no cache discount, so the estimate can only be too
+high and a turn that reads a lot from a provider cache may stop earlier than its real cost
+would; where the provider's answers carry a charge, that charge counts as well.
+
 ## The pass mark
 
 Fixed before any result. The knowledge base **passes** when its total real cost
@@ -174,6 +221,7 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `provider` | `anthropic` | `anthropic` uses the Anthropic key and the shipped price list; `openrouter` adds the model on a provider connection to `https://openrouter.ai/api/v1` (key: the `LIVE_OPENAI_COMPATIBLE_API_KEY` secret) and prices it from its own rates, read that day from the provider's `/models` list. The list must give a cache read rate, or no case is started; a missing cache write rate is priced at the input rate (exact for a provider that caches implicitly). The id is then lower-case letters, numbers, dots and dashes |
 | `provider_model` | empty | With `openrouter`, the provider's own model name (for example `qwen/qwen3-coder-next`); empty with `anthropic` |
 | `max_total_usd` | `25` | The spending limit for the whole run; more than 25 is refused |
+| `max_usd_per_case` | empty | An optional cost cap for each case in US dollars (more than 0 and not more than a job's share of the limit; empty means no cap, as before). See "A cost cap for each case" below |
 | `cutoff` | the commit above | The full 40-character SHA the cases are chosen at or before |
 | `baseline_run` | empty | The ID of an earlier run whose kept result without the knowledge base is reused (refused with `conditions` without; with `cases`, the kept run must have run exactly those cases) |
 | `trimming` | `off` | `on` passes `--trim` to every case (trimming is on by default in the CLI, by provider); `off` passes `--no-trim` to every case, so a run without the new inputs is as it was |
@@ -298,7 +346,7 @@ its share is refused before anything is paid for. Two rules stop a job early:
 
 Either way, and also when a case's cost cannot be estimated, the run stops
 and there is no verdict. A case cannot be stopped mid-run (its 300 second limit
-bounds it). The cost shown is always an estimate from the shipped list rates,
+bounds it; with a cost cap it also stops soon after its own cost reaches the cap). The cost shown is always an estimate from the shipped list rates,
 never a bill.
 
 **The kept baseline.** The without job uploads its results as an artifact with
@@ -369,7 +417,9 @@ python3 components/cli/knowledge_backtest.py --cases /tmp/backtest/cases.md \
 ```
 
 `--condition with|without|both` picks the condition (default `both`).
-`--max-cost` (required, at most 25) is this run's whole limit. `--out` must be
+`--max-cost` (required, at most 25) is this run's whole limit. `--max-case-usd` is an
+optional cap on each case (more than 0, not more than `--max-cost`; see "A cost cap for
+each case"). `--out` must be
 outside the repository. Run it in a disposable container as root with
 `--sandbox-users` so `keeplane code` runs as an unprivileged user; on your own
 machine it runs as you, so the model could read the cases file.
@@ -422,7 +472,9 @@ machine it runs as you, so the model could read the cases file.
 - Tokens come from `keeplane usage --json` before and after each case, so cases run one
   at a time and nobody else should use the account meanwhile.
 - A job's spending limit can't stop a case that is already running; the 300
-  second limit per case bounds it, and the 25% margin covers the usual spread.
+  second limit per case bounds it, and the 25% margin covers the usual spread. With
+  `max_usd_per_case` a case also stops soon after its own cost reaches the cap (by at
+  most the requests in flight).
 - A case that times out now has its model calls reported, so the before and after
   reading shows them and it is priced from that usage. Only when it made no
   model call, or the report couldn't be sent, is it charged by the rule above,

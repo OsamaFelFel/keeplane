@@ -133,6 +133,15 @@ NOT_IN_PAIR = (
 )
 
 
+COST_CAPPED = (
+    b'{"error":{"message":"This turn reached its cost cap; no further request is sent.",'
+    b'"type":"keeplane_relay"}}'
+)
+PER_MILLION = Decimal(1_000_000)
+RATE_KINDS = ("new", "write", "read", "output")
+CAP_BLIND = "its cost could not be read"
+
+
 class RelayError(ValueError):
     pass
 
@@ -646,9 +655,35 @@ class Relay:
         web_turn=None,
         pair=None,
         journal=None,
+        max_usd=None,
+        rates=None,
     ):
         if not isinstance(grant, str) or not grant:
             raise RelayError("The relay needs this turn's grant.")
+        # A cost cap for the turn (US dollars), or None for none. ``rates`` is
+        # ``{model: {"new", "write", "read", "output"}}`` in dollars per million tokens;
+        # a model with no rates counts only by the provider's own charges.
+        if max_usd is not None:
+            if isinstance(max_usd, bool) or not isinstance(max_usd, (int, str, Decimal)):
+                raise RelayError("The relay's cost cap must be a number of dollars.")
+            try:
+                max_usd = Decimal(str(max_usd))
+            except InvalidOperation:
+                raise RelayError("The relay's cost cap must be a number of dollars.") from None
+            if not max_usd.is_finite() or max_usd <= 0:
+                raise RelayError("The relay's cost cap must be more than zero.")
+        self.max_usd = max_usd
+        self.rates = {}
+        for model, row in (rates or {}).items():
+            try:
+                self.rates[model] = {k: Decimal(str(row[k])) for k in RATE_KINDS}
+            except (KeyError, TypeError, InvalidOperation):
+                raise RelayError("The relay's rates need four prices per model.") from None
+        # Set once the turn's recorded cost has reached the cap (see ``check_cap``).
+        self.capped = threading.Event()
+        # Why the turn was stopped: None for its cost reaching the cap, or a plain
+        # reason when the turn's cost could not be counted (a cap must not go blind).
+        self.cap_reason = None
         if token is not None and (not isinstance(token, str) or not token):
             raise RelayError("The relay's runtime token must be text.")
         # The runtime proves itself with `token` (the grant itself when none is
@@ -834,8 +869,50 @@ class Relay:
         """
         if number is None:
             number = self.begin(model)
+        blind = False
+        if getattr(self, "max_usd", None) is not None:
+            # With a cap, a request whose cost cannot be counted must not count as zero:
+            # no usage and none to price it by, or no rates for its model and no charge.
+            # A model whose rates are all zero is free: it can never reach a cap.
+            rate = self.rates.get(model)
+            free = rate is not None and not any(rate.values())
+            blind = not free and (
+                (found is None and (rate is None or self.tally.dearest.get(model) is None))
+                or (found is not None and rate is None and charge is None)
+            )
         self.tally.record(model, found, reported, charge)
         self.finish(number, True, found, reported, charge, 2)
+        if blind:
+            self.cap_reason = self.cap_reason or CAP_BLIND
+            self.capped.set()
+        self.check_cap()
+
+    def cost_so_far(self):
+        """What the turn has cost so far: the larger of the estimate (tokens by kind at
+        ``rates``) and the provider's charges, a partial charge counting as a floor
+        (the figure a spending limit uses, ADR 035 section 9)."""
+        with self.lock:
+            estimate = Decimal(0)
+            for model, row in self.counts.items():
+                rate = self.rates.get(model)
+                if rate is None:
+                    continue
+                written, read = row["cache_write_tokens"], row["cache_read_tokens"]
+                new = row["input_tokens"] - written - read
+                estimate += (rate["new"] * new + rate["write"] * written
+                             + rate["read"] * read
+                             + rate["output"] * row["output_tokens"]) / PER_MILLION
+            charged = sum((total for total, _ in self.tally.charges.values()), Decimal(0))
+        return max(estimate, charged)
+
+    def check_cap(self):
+        """Stop the turn once its recorded cost has reached the cap.
+
+        Called as each request is counted. The request that crosses the cap has
+        already been answered and counted; any later one is refused.
+        """
+        if getattr(self, "max_usd", None) is not None and self.cost_so_far() >= self.max_usd:
+            self.capped.set()
 
     def begin(self, model):
         """Write a request as sent; its number, or None with no journal or model."""
@@ -871,6 +948,9 @@ class Relay:
         the runtime's. The answer is read up to ``MAX_ANSWER``; any problem with the
         connection raises ``OSError``.
         """
+        if getattr(self, "capped", None) is not None and self.capped.is_set():
+            # The turn's cost cap was reached: not even the advisor is asked.
+            raise OSError("The turn reached its cost cap.")
         connection = self.connection()
         connection.timeout = min(self.timeout, timeout)
         with self.lock:
@@ -1105,6 +1185,10 @@ class Relay:
         except RelayError:
             client.send_error(413)
             client.close_connection = True
+            return
+        if client.command == "POST" and self.capped.is_set():
+            # The turn's cost cap was reached: nothing more goes to the model.
+            reply(client, 403, COST_CAPPED)
             return
         model = None
         if client.command == "POST" and body:
