@@ -97,8 +97,8 @@ def model_price(request):
     """A model's rates, so a benchmark can say what a run is expected to cost.
 
     The same rates usage is priced with (``usage.costs.pricing``): the model's own
-    rates when it was added with them, else the shipped list's, input and output in
-    US dollars per million tokens, and the provider's own model name. ``price`` is
+    rates when it was added with them, else the shipped list's, input, output and cache
+    rates in US dollars per million tokens, and the provider's own model name. ``price`` is
     null for a model with no rates (a local runner, or no row). Any signed-in
     developer may read them.
     """
@@ -125,6 +125,17 @@ def model_price(request):
         price = {
             "input_per_million": str(listed.input_per_million),
             "output_per_million": str(listed.output_per_million),
+            # What a cache kind is priced at: its own rate, else the input rate, as usage does.
+            "cache_write_per_million": str(
+                listed.input_per_million
+                if listed.cache_write_per_million is None
+                else listed.cache_write_per_million
+            ),
+            "cache_read_per_million": str(
+                listed.input_per_million
+                if listed.cache_read_per_million is None
+                else listed.cache_read_per_million
+            ),
         }
     return Response(
         {

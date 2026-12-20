@@ -806,6 +806,86 @@ class RunTests(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin", "PYTHONDONTWRITEBYTECODE": "1"})
 
 
+class TaskCapTests(unittest.TestCase):
+    def test_the_per_task_cap_is_optional_checked_and_at_most_the_models_limit(self):
+        plan = measure.build_plan(MODELS, "", "", "", LISTING, "2026-12-13")
+        self.assertIsNone(plan["max_usd_per_task"])
+        plan = measure.build_plan(
+            MODELS, "", "3", "6", LISTING, "2026-12-13", per_task_text="0.75"
+        )
+        self.assertEqual(plan["max_usd_per_task"], "0.75")
+        for bad in ("0", "-1", "3.01", "abc", "NaN", "{env:X}"):
+            with self.assertRaises(measure.Refused, msg=bad):
+                measure.build_plan(
+                    MODELS, "", "3", "6", LISTING, "2026-12-13", per_task_text=bad
+                )
+
+    def test_the_cap_reaches_the_benchmark_command_only_when_given(self):
+        base = dict(
+            benchmark=["bench"], keeplane=["keeplane"], out="/o", timeout=600,
+            score_timeout=180, python="py", tasks=None, developer_home=None,
+            sandbox_users=False, keep_privileges=False, max_usd="1.5", pair=None,
+        )
+        from tests.real_tasks import run as task_run
+
+        plain = task_run.benchmark_command(argparse.Namespace(**base), "ergo", Path("/o/x.json"))
+        self.assertNotIn("--max-task-usd", plain)
+        capped = task_run.benchmark_command(
+            argparse.Namespace(**base, max_task_usd="0.75"), "ergo", Path("/o/x.json")
+        )
+        self.assertEqual(capped[capped.index("--max-task-usd") + 1], "0.75")
+        with mock.patch.object(measure.subprocess, "run") as ran:
+            ran.return_value = mock.Mock(returncode=0, stderr="")
+            measure.execute(
+                argparse.Namespace(**base, max_task_usd="0.75"),
+                "ergo", None, Decimal("1.1"), Path("/o/x.json"),
+            )
+        command = ran.call_args[0][0]
+        self.assertEqual(command[command.index("--max-task-usd") + 1], "0.75")
+        self.assertEqual(command[command.index("--max-usd") + 1], "1.1")
+
+    def test_the_next_model_gets_what_is_left_of_the_run_as_its_limit(self):
+        # The run that spent $5.53 on limits of $1.95 and $3.90: after the first model's
+        # $2.80 only $1.10 is left, and that is the limit the second benchmark run gets
+        # (its tasks are then each capped at what is left of it).
+        plan = measure.build_plan(
+            MODELS, "", "1.95", "3.90", LISTING, "2026-12-13", per_task_text="1"
+        )
+        self.assertEqual(plan["max_total_usd"], "3.90")
+        self.assertEqual(
+            measure.usable_limit(Decimal("1.95"), Decimal("3.90"), Decimal("2.80")),
+            Decimal("1.10"),
+        )
+        self.assertEqual(
+            measure.usable_limit(Decimal("1.95"), Decimal("3.90"), Decimal("0")),
+            Decimal("1.95"),
+        )
+
+    def test_a_capped_row_and_the_report_line(self):
+        document = report(1, 5, "0.9")
+        document["totals"]["cost_capped"] = 2
+        row = measure.row_from_report("ergo", "amazon/ergo-1.0", document)
+        self.assertEqual(row["cost_capped"], 2)
+        text = measure.report_text([row], None, Decimal(2), Decimal(6), Decimal("0.9"))
+        self.assertIn("Tasks stopped at their cost cap", text)
+        self.assertIn("in flight", text)
+        quiet = measure.row_from_report("ergo", "amazon/ergo-1.0", report(1, 5, "0.9"))
+        self.assertNotIn(
+            "Tasks stopped at their cost cap",
+            measure.report_text([quiet], None, Decimal(2), Decimal(6), Decimal("0.9")),
+        )
+
+    def test_the_workflow_takes_the_cap_as_an_optional_input_through_the_environment(self):
+        code = WORKFLOW.split("jobs:")[0]
+        task = code.split("      max_usd_per_task:\n")[1].split("\npermissions:")[0]
+        self.assertRegex(task, r'required: false\n        default: ""\n        type: string')
+        plan = WORKFLOW.split("- name: Check the inputs and read the rates")[1].split("- name:")[0]
+        self.assertIn("PER_TASK: ${{ inputs.max_usd_per_task }}", plan)
+        self.assertIn('--max-usd-per-task "$PER_TASK"', plan)
+        self.assertNotIn("inputs.max_usd_per_task", WORKFLOW.split("jobs:")[1].replace(
+            "PER_TASK: ${{ inputs.max_usd_per_task }}", ""))
+
+
 class TaskListTests(unittest.TestCase):
     KNOWN = ["exclusion", "field-naming", "generic-types"]
 

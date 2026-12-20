@@ -27,7 +27,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 
 if __package__:
@@ -44,6 +44,8 @@ CLI = Path(__file__).resolve().with_name("keeplane.py")
 DEFAULT_LIMIT = Decimal("2")
 MAX_LIMIT = Decimal("20")
 UNPRICED_FACTOR = 2
+COST_CAPPED = 125  # `keeplane code` exits with this when it stopped a turn at its cost cap.
+MICRO = Decimal("0.000001")
 GRACE = 30  # Seconds a turn gets to stop on its own after its own time limit.
 LOG_LIMIT = 200_000
 REPORT_LIMIT = 1_000_000  # Bytes of JUnit XML read back from a scoring run.
@@ -300,6 +302,39 @@ def usage_delta(before, after):
     return delta
 
 
+PRICE_KEYS = ("input_per_million", "output_per_million")
+CACHE_PRICE_KEYS = ("cache_write_per_million", "cache_read_per_million")
+
+
+def read_price(raw):
+    """A model's rates as Decimals, or None; the cache rates only when the server gave them."""
+    if raw is None:
+        return None
+    price = {k: Decimal(raw[k]) for k in PRICE_KEYS}
+    price.update({k: Decimal(raw[k]) for k in CACHE_PRICE_KEYS if raw.get(k) is not None})
+    return price
+
+
+def cost_rates_argument(price):
+    """``new,write,read,output`` for ``keeplane code --cost-rates``: a cache kind the server
+    gave no rate for is priced at the input rate, as the usage estimate does."""
+    new = price["input_per_million"]
+    return ",".join(format(rate, "f") for rate in (
+        new, price.get("cache_write_per_million", new), price.get("cache_read_per_million", new),
+        price["output_per_million"]))
+
+
+def task_cap(figures, spent, options):
+    """The cost cap of the next task: the smallest of what is left of the model's limit
+    and the per-task cap; None when there is no limit in dollars (an unpriced run)."""
+    if figures["limit_usd"] is None:
+        return None
+    caps = [figures["limit_usd"] - spent]
+    if options.max_task_usd is not None:
+        caps.append(options.max_task_usd)
+    return max(min(caps).quantize(MICRO, rounding=ROUND_DOWN), MICRO)
+
+
 class Cli:
     """Runs `keeplane` commands as the turn's user, with a clean environment."""
 
@@ -338,11 +373,7 @@ class Cli:
                      "note": data["note"] if isinstance(data.get("note"), str) else None}
             for role in ("executor", "advisor"):
                 answer = data[role + "_price"]
-                price = answer["price"]
-                if price is not None:
-                    price = {k: Decimal(price[k]) for k in
-                             ("input_per_million", "output_per_million")}
-                found["prices"][found[role]] = price
+                found["prices"][found[role]] = read_price(answer["price"])
                 found["names"][found[role]] = answer.get("provider_model")
             if not all(isinstance(found[r], str) and found[r] for r in ("executor", "advisor")):
                 raise ValueError
@@ -360,10 +391,7 @@ class Cli:
                           + (" " + why if why else ""))
         try:
             data = json.loads(out.strip().splitlines()[-1])
-            price = data["price"]
-            if price is not None:
-                price = {k: Decimal(price[k]) for k in
-                         ("input_per_million", "output_per_million")}
+            price = read_price(data["price"])
             name = data.get("provider_model")
             return price, name if isinstance(name, str) and name else None
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError):
@@ -713,6 +741,7 @@ class Options:
         self.pair = None
         self.roles = {}
         self.max_usd = None
+        self.max_task_usd = None
         self.unpriced = False
         self.suite = benchmark_suite.READY_MADE
         self.tasks = []
@@ -757,7 +786,12 @@ def plan(options, suite, tasks, cli, neutral, pair=None):
         if lacking:
             price = None
     plan = {"provider_model": provider_model, "limit_usd": None, "token_limit": None,
-            "expected_usd": None}
+            "expected_usd": None, "price": price}
+    if options.max_task_usd is not None and not 0 < options.max_task_usd <= MAX_LIMIT:
+        raise Refused("--max-task-usd must be more than 0 and at most %s." % MAX_LIMIT)
+    if options.max_task_usd is not None and (price is None or options.unpriced):
+        raise Refused("--max-task-usd needs a model with a price; an unpriced run has a token "
+                      "limit and no cost cap.")
     expected = suite.expected
     if pair is None and price is None and not options.unpriced:
         raise Refused("%s has no price, so no cost can be worked out and nothing was run. "
@@ -793,7 +827,7 @@ def plan(options, suite, tasks, cli, neutral, pair=None):
     return plan
 
 
-def run_task(options, suite, task, cli, drop, python):
+def run_task(options, suite, task, cli, drop, python, cap=None, rates=None):
     record = {"task": task["id"], "title": task["title"], "kind": task["kind"],
               "finished": False, "score": None, "passed": None, "total": None,
               "seconds": None, "exit_status": None, "input_tokens": None,
@@ -803,8 +837,10 @@ def run_task(options, suite, task, cli, drop, python):
               "provider_charge_floor_usd": None, "provider_charge_requests": 0,
               "counted_requests": 0,
               "tool_calls": 0, "failed_tool_calls": 0, "not_run": None,
-              "provider_status": None}
+              "provider_status": None, "cost_capped_usd": None}
     limit = options.timeout or task["time_limit_s"]
+    cap_arguments = [] if cap is None else [
+        "--max-usd", format(cap, "f"), "--cost-rates", cost_rates_argument(rates)]
     with scratch_folder("keeplane-benchmark-") as scratch, \
             scratch_folder("keeplane-answers-") as answers_root:
         work = Path(scratch) / "repo"
@@ -830,11 +866,15 @@ def run_task(options, suite, task, cli, drop, python):
             before = None
         started = time.monotonic()
         code, out, timed_out = cli.run(
-            ["code", *model_arguments(options), "--timeout", str(limit),
+            ["code", *model_arguments(options), "--timeout", str(limit), *cap_arguments,
              *pair_arguments(options.pair), task["prompt"]], work, limit + GRACE,
             {benchmark_answers.ENV: str(answers_file), benchmark_answers.MARK_ENV: mark})
         record["seconds"] = round(time.monotonic() - started, 1)
         record["exit_status"] = "timeout" if timed_out else code
+        if cap is not None and not timed_out and code == COST_CAPPED:
+            # Stopped at its cap: not finished, its cost counted, its work scored as for a
+            # task that ran out of time.
+            record["cost_capped_usd"] = format(cap, "f")
         if drop:
             kill_user(UNPRIVILEGED)
         try:
@@ -994,7 +1034,8 @@ def run(options):
     spent, tokens, quiet_first = Decimal(0), 0, []
     for task in tasks:
         say("== %s on %s" % (task["id"], options.model))
-        record = run_task(options, suite, task, cli, drop, python)
+        cap = task_cap(figures, spent, options)
+        record = run_task(options, suite, task, cli, drop, python, cap, figures["price"])
         delta = record.pop("_delta")
         message = record.pop("_message")
         report["tasks"].append(record)
@@ -1006,7 +1047,10 @@ def run(options):
         tokens += sum(v["input"] + v["output"] for v in (delta or {}).values())
         say("   %s, %s s, exit %s" % (
             "not run (%s)" % record["not_run"] if record["not_run"]
-            else "finished" if record["finished"] else "not finished",
+            else "finished" if record["finished"]
+            else "not finished, stopped at its cost cap of %s" % benchmark_report.dollars(
+                record["cost_capped_usd"]) if record.get("cost_capped_usd")
+            else "not finished",
             record["seconds"], record["exit_status"]))
         if record["not_run"]:
             # Stop here: the rest of the unit would meet the same refusal.

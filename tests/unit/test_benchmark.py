@@ -939,3 +939,133 @@ def test_bm_68_a_refusal_with_no_tokens_cost_nothing(fake, answered, monkeypatch
 def test_bm_69_an_unreadable_or_missing_file_is_unknown_not_refused(fake):
     report, _ = drive(mode="nothing", tasks=["fix-chunk-bug"])
     assert report["tasks"][0]["not_run"] is None
+
+
+# BM-78 to 85: the spending limits hold inside a task (each turn gets a cost cap).
+def turns(path):
+    """The arguments of each `code` turn the stand-in saw, as dicts of the cap options."""
+    found = []
+    for line in Path(path).read_text().splitlines():
+        arguments = json.loads(line)
+        found.append({"cap": arguments[arguments.index("--max-usd") + 1]
+                      if "--max-usd" in arguments else None,
+                      "rates": arguments[arguments.index("--cost-rates") + 1]
+                      if "--cost-rates" in arguments else None})
+    return found
+
+
+@pytest.fixture
+def seen(fake, monkeypatch):
+    path = fake / "turns.jsonl"
+    monkeypatch.setenv("FAKE_KEEPLANE_ARGS", str(path))
+    monkeypatch.delenv("FAKE_KEEPLANE_SCALE", raising=False)
+    return path
+
+
+# BM-78
+def test_bm_78_each_task_gets_a_cap_equal_to_what_is_left_of_the_limit(seen):
+    # A task costs $0.004 (1,000 input at $2, 200 output at $10 per million).
+    report, status = drive(max_usd=Decimal("0.01"), tasks=["fix-chunk-bug", "roman-numerals",
+                                                           "leaderboard-top", "report-refactor"])
+    caps = [t["cap"] for t in turns(seen)]
+    assert caps == ["0.010000", "0.006000", "0.002000"]
+    assert all(t["rates"] == "2,2,2,10" for t in turns(seen))
+    # The third task would cost $0.004: it is stopped at $0.002, and the limit is reached.
+    last = report["tasks"][-1]
+    assert len(report["tasks"]) == 3 and status == 2
+    assert last["exit_status"] == 125 and last["cost_capped_usd"] == "0.002000"
+    assert last["finished"] is False and last["not_run"] is None
+    assert Decimal(last["cost_usd"]) == Decimal("0.002")
+    assert "limit of $0.0100 was reached (real cost $0.0100)" in report["stopped"]
+    assert [t["cost_capped_usd"] for t in report["tasks"][:2]] == [None, None]
+
+
+# BM-79
+def test_bm_79_a_per_task_cap_is_used_when_it_is_the_smallest(seen):
+    report, status = drive(max_task_usd=Decimal("0.003"),
+                           tasks=["fix-chunk-bug", "roman-numerals"])
+    assert [t["cap"] for t in turns(seen)] == ["0.003000", "0.003000"]
+    # Both tasks would cost $0.004: each is stopped at its cap and the run goes on.
+    assert status == 0 and len(report["tasks"]) == 2
+    assert [t["cost_capped_usd"] for t in report["tasks"]] == ["0.003000", "0.003000"]
+    assert not any(t["finished"] for t in report["tasks"])
+    assert report["totals"]["cost_capped"] == 2
+    text = benchmark_report.markdown(report)
+    assert "Task fix-chunk-bug was stopped at its cost cap of $0.0030." in text
+    assert "| no (cost cap) |" in text
+
+
+# BM-80
+def test_bm_80_what_is_left_of_the_limit_is_used_when_it_is_smaller_than_the_task_cap(seen):
+    drive(max_usd=Decimal("0.01"), max_task_usd=Decimal("0.006"),
+          tasks=["fix-chunk-bug", "roman-numerals"])
+    assert [t["cap"] for t in turns(seen)] == ["0.006000", "0.006000"]
+    drive(max_usd=Decimal("0.007"), max_task_usd=Decimal("0.006"),
+          tasks=["fix-chunk-bug", "roman-numerals"])
+    assert [t["cap"] for t in turns(seen)][2:] == ["0.006000", "0.003000"]
+
+
+# BM-81
+def test_bm_81_an_unpriced_run_has_no_cap_and_the_command_line_is_unchanged(seen, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_PRICE", "none")
+    drive(unpriced=True, tasks=["fix-chunk-bug"])
+    assert turns(seen) == [{"cap": None, "rates": None}]
+    with pytest.raises(benchmark_run.Refused, match="needs a model with a price"):
+        drive(unpriced=True, max_task_usd=Decimal("1"))
+
+
+# BM-82
+@pytest.mark.parametrize("value", ["0", "-1", "20.01"])
+def test_bm_82_the_task_cap_is_above_zero_and_at_most_the_most_a_limit_can_be(fake, value):
+    with pytest.raises(benchmark_run.Refused, match="--max-task-usd"):
+        drive(max_task_usd=Decimal(value))
+
+
+# BM-83
+def test_bm_83_a_pair_s_cap_counts_both_models(seen):
+    # The executor costs $0.004 a task and the advisor $0.0011: a cap of $0.005 is
+    # reached by the two together, and the executor alone would not reach it.
+    report, _ = pair_run(max_task_usd=Decimal("0.005"), tasks=["fix-chunk-bug"])
+    assert report["tasks"][0]["cost_capped_usd"] == "0.005000"
+    assert report["tasks"][0]["exit_status"] == 125
+    solo, _ = drive(max_task_usd=Decimal("0.005"), tasks=["fix-chunk-bug"])
+    assert solo["tasks"][0]["cost_capped_usd"] is None and solo["tasks"][0]["finished"]
+
+
+# BM-84
+def test_bm_84_cost_rates_give_each_cache_kind_its_own_rate_else_the_input_rate():
+    plain = {"input_per_million": Decimal("3"), "output_per_million": Decimal("15")}
+    assert benchmark_run.cost_rates_argument(plain) == "3,3,3,15"
+    cached = dict(plain, cache_write_per_million=Decimal("3.75"),
+                  cache_read_per_million=Decimal("0.3"))
+    assert benchmark_run.cost_rates_argument(cached) == "3,3.75,0.3,15"
+    assert benchmark_run.read_price({"input_per_million": "3", "output_per_million": "15",
+                                     "cache_read_per_million": "0.30"}) == dict(
+        plain, cache_read_per_million=Decimal("0.30"))
+    assert benchmark_run.read_price(None) is None
+
+
+# BM-85
+def test_bm_85_the_cap_is_never_zero_and_is_cut_down_to_a_millionth():
+    options = benchmark_run.Options(max_task_usd=None)
+    figures = {"limit_usd": Decimal("1")}
+    assert benchmark_run.task_cap(figures, Decimal("0.3333339"), options) == Decimal("0.666666")
+    assert benchmark_run.task_cap(figures, Decimal("1"), options) == Decimal("0.000001")
+    assert benchmark_run.task_cap({"limit_usd": None}, Decimal(0), options) is None
+
+
+# BM-86
+def test_bm_86_the_cli_reads_the_cache_rates_when_the_server_sends_them():
+    from components.cli import server_connection
+
+    answer = json.dumps({"model_id": "m", "price": {
+        "input_per_million": "3", "output_per_million": "15",
+        "cache_write_per_million": "3.75", "cache_read_per_million": "0.30"},
+        "provider_model": "p/m"})
+    with mock.patch.object(server_connection, "request", return_value=answer):
+        got = server_connection.model_price("https://k.example", "m", "token")
+    assert got["price"]["cache_read_per_million"] == "0.30"
+    bad = answer.replace('"0.30"', '"x"')
+    with mock.patch.object(server_connection, "request", return_value=bad):
+        with pytest.raises(server_connection.ConnectionError):
+            server_connection.model_price("https://k.example", "m", "token")

@@ -28,7 +28,10 @@ def test_mp_01_a_cloud_model_with_a_list_row_gives_its_rates(installed):  # noqa
     body = answer.json()
     assert body["model_id"] == "private"
     assert body["provider_model"] == "claude-sonnet-5-5"
-    assert set(body["price"]) == {"input_per_million", "output_per_million"}
+    assert set(body["price"]) == {
+        "input_per_million", "output_per_million",
+        "cache_write_per_million", "cache_read_per_million",
+    }
     assert float(body["price"]["input_per_million"]) > 0
 
 
@@ -52,7 +55,11 @@ def test_mp_05_a_model_on_a_connection_gives_its_own_rates(installed):  # noqa: 
     )
     body = ask(installed).json()
     assert body["provider_model"] == "amazon/ergo-1.0"
-    assert body["price"] == {"input_per_million": "1.0000", "output_per_million": "3.0000"}
+    # The cache read has its own rate; the cache write, with none, is priced at the input rate.
+    assert body["price"] == {
+        "input_per_million": "1.0000", "output_per_million": "3.0000",
+        "cache_write_per_million": "1.0000", "cache_read_per_million": "0.0300",
+    }
 
 
 @pytest.mark.parametrize("model", [None, "", "a" * 257])
@@ -110,7 +117,10 @@ def test_mp_06_the_benchmark_reads_the_price_of_a_listed_model(installed, monkey
         origin_recorded_at=timezone.now(),
     )
     price, name = read_through_the_cli(installed, monkeypatch)
-    assert price == {"input_per_million": Decimal("1"), "output_per_million": Decimal("5")}
+    assert price == {
+        "input_per_million": Decimal("1"), "output_per_million": Decimal("5"),
+        "cache_write_per_million": Decimal("1.25"), "cache_read_per_million": Decimal("0.10"),
+    }
     assert name == "claude-haiku-4-5"
 
 
@@ -127,5 +137,8 @@ def test_mp_07_the_benchmark_reads_the_price_of_a_connection_model(installed, mo
         rate_source="openrouter /models",
     )
     price, name = read_through_the_cli(installed, monkeypatch)
-    assert price == {"input_per_million": Decimal("1.0000"), "output_per_million": Decimal("3.0000")}
+    assert price == {
+        "input_per_million": Decimal("1.0000"), "output_per_million": Decimal("3.0000"),
+        "cache_write_per_million": Decimal("1.0000"), "cache_read_per_million": Decimal("1.0000"),
+    }
     assert name == "amazon/ergo-1.0"

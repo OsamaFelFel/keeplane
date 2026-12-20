@@ -289,6 +289,7 @@ def build_plan(
     tasks_text="",
     known_tasks=(),
     pair_only=False,
+    per_task_text="",
 ):
     """The checked plan: models with rates, the pair, the tasks and the two limits."""
     models = parse_models(models_text)
@@ -305,6 +306,9 @@ def build_plan(
         per_model_text, DEFAULT_PER_MODEL, MAX_PER_MODEL, "max_usd_per_model"
     )
     total = parse_limit(total_text, DEFAULT_TOTAL, MAX_TOTAL, "max_total_usd")
+    # Optional: empty means no cap of a task's own (each task is still held to what is left
+    # of the model's limit, which is itself held to what is left of the run's).
+    per_task = parse_limit(per_task_text, None, per_model, "max_usd_per_task")
     rows = []
     for name, provider, provider_model in models:
         rates = (
@@ -331,6 +335,7 @@ def build_plan(
         "partial": bool(tasks) and len(tasks) < len(known_tasks),
         "max_usd_per_model": format(per_model, "f"),
         "max_total_usd": format(total, "f"),
+        "max_usd_per_task": None if per_task is None else format(per_task, "f"),
     }
 
 
@@ -355,6 +360,7 @@ def plan_command(options):
         options.tasks,
         known,
         options.pair_only == "yes",
+        options.max_usd_per_task,
     )
     needs = {p for _, p, _ in models}
     for provider, path in (
@@ -403,7 +409,13 @@ def plan_command(options):
         "## Benchmark plan",
         "",
         f"- Models: {len(plan['models'])}; limit per model ${plan['max_usd_per_model']}, "
-        f"limit for the run ${plan['max_total_usd']}.",
+        f"limit for the run ${plan['max_total_usd']}"
+        + (
+            f"; no task may cost more than ${plan['max_usd_per_task']}."
+            if plan.get("max_usd_per_task")
+            else "."
+        )
+        + " Each task is also stopped at what is left of the model's limit and of the run's.",
     ]
     summary.append(
         "- Tasks: only " + ", ".join(plan["tasks"]) + "."
@@ -620,6 +632,7 @@ def row_from_report(label, provider_model, report):
         "tool_calls": totals.get("tool_calls"),
         "stopped": report.get("stopped"),
         "not_run": totals.get("not_run") or 0,
+        "cost_capped": totals.get("cost_capped") or 0,
         "ran": totals.get("ran"),
         "stop_kind": report.get("stop_kind"),
         "provider_refused": report.get("provider_refused"),
@@ -783,6 +796,15 @@ def report_text(
         "",
         TOO_FEW,
     ]
+    capped = [(r["label"], r["cost_capped"]) for r in rows if r.get("cost_capped")]
+    if capped:
+        lines += [
+            "",
+            "Tasks stopped at their cost cap (not finished, their cost counted): "
+            + "; ".join(f"{label} {count}" for label, count in capped)
+            + ". Requests in flight when a cap is reached are finished and counted, so a cap "
+            "can be passed by those.",
+        ]
     if tasks:
         lines += ["", "Tasks run: only " + ", ".join(tasks) + "."]
     if pair_only:
@@ -818,6 +840,7 @@ def benchmark_options(options, extra):
         "sandbox_users": options.sandbox_users,
         "keep_privileges": options.keep_privileges,
         "max_usd": None,
+        "max_task_usd": getattr(options, "max_task_usd", None),
         "pair": None,
     }
     values.update(extra)
@@ -990,6 +1013,7 @@ def run_command(options):
         else [sys.executable, str(task_run.CLI)]
     )
     options.benchmark = [sys.executable, str(task_run.CLI)]
+    options.max_task_usd = plan.get("max_usd_per_task")
     if not options.tasks and plan.get("tasks"):
         options.tasks = ",".join(plan["tasks"])
     pair_ok = (
@@ -1022,6 +1046,7 @@ def run_command(options):
                 "limits": {
                     "per_model": plan["max_usd_per_model"],
                     "total": plan["max_total_usd"],
+                    "per_task": plan.get("max_usd_per_task"),
                 },
             },
             indent=2,
@@ -1079,6 +1104,7 @@ def main(argv=None):
     plan.add_argument("--pair", default="")
     plan.add_argument("--max-usd-per-model", default="")
     plan.add_argument("--max-total-usd", default="")
+    plan.add_argument("--max-usd-per-task", default="")
     plan.add_argument("--base-url", default=OPENROUTER_BASE_URL)
     plan.add_argument("--pairs-supported", choices=("true", "false"), default="false")
     plan.add_argument("--suite", default="ready-made")

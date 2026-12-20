@@ -307,6 +307,8 @@ def prompt_caching_answer(server, project_id, model_id, credential):
 
 
 PRICE_FIELDS = ("input_per_million", "output_per_million")
+# Sent by newer servers only; a cache kind with no rate is priced at the input rate.
+CACHE_PRICE_FIELDS = ("cache_write_per_million", "cache_read_per_million")
 
 
 def model_price(server, model_id, credential):
@@ -329,7 +331,12 @@ def model_price(server, model_id, credential):
                     isinstance(price.get(k), str)
                     and re.fullmatch(r"\d{1,6}(\.\d{1,6})?", price[k]) for k in PRICE_FIELDS):
                 raise ValueError
-            price = {k: price[k] for k in PRICE_FIELDS}
+            if not all(price.get(k) is None or (
+                    isinstance(price[k], str) and re.fullmatch(r"\d{1,6}(\.\d{1,6})?", price[k]))
+                    for k in CACHE_PRICE_FIELDS):
+                raise ValueError
+            price = {k: price[k] for k in PRICE_FIELDS + CACHE_PRICE_FIELDS
+                     if price.get(k) is not None}
         name = data.get("provider_model")
         if data["model_id"] != model_id or not (name is None or (
                 isinstance(name, str) and 0 < len(name) <= 256)):

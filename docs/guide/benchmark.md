@@ -6,14 +6,15 @@ runtime, relay and gateway as `keeplane code`, so it measures the model as
 developers will meet it. It runs on any model you may use.
 
 **It spends real money** (the model's provider bills you). The command prints the
-expected cost and its limit before the first task, and stops when the real cost
-reaches the limit.
+expected cost and its limit before the first task, stops a task's turn when the
+cost reaches what is left of the limit, and stops the run when the real cost reaches
+the limit.
 
 ## The commands
 
 ```sh
 keeplane benchmark list
-keeplane benchmark run (--model <id> | --pair <name>) [--max-usd N] [--unpriced] \
+keeplane benchmark run (--model <id> | --pair <name>) [--max-usd N] [--max-task-usd N] [--unpriced] \
   [--suite <name>] [--tasks <id>,<id>] [--json FILE]
 ```
 
@@ -23,6 +24,8 @@ keeplane benchmark run (--model <id> | --pair <name>) [--max-usd N] [--unpriced]
 - `--model` is a model `keeplane models` lists. The command signs in as `keeplane
   code` does; run `keeplane login` first.
 - `--max-usd N` is the most the run may cost, above $0 and at most $20. The default is $2.
+- `--max-task-usd N` is the most one task may cost, above $0 and at most $20. It is
+  optional (see "The limit inside a task").
 - `--unpriced` is for a model that has no price (see "Cost").
 - `--tasks` runs only those tasks of the suite. `--json FILE` also writes the
   report as JSON.
@@ -46,11 +49,43 @@ no cache discount, and the limit. The rates are the ones `keeplane usage` prices
 with. It is a rough figure, not a promise.
 
 The **real cost** of a task is what `keeplane usage` shows for the tokens the task
-used. The limit is checked after each task, so the last task can end above it by
-up to one task's cost. The run then stops and the report says so. If a task used
+used. The limit is also checked after each task, and the run stops once it is reached;
+the report says so ("Stopped: the limit of $X was reached (real cost $Y)"). If a task used
 tokens but its cost can't be read (usage unreadable, a model with no price among
 the models used, or the month rolled over), the run stops with "the cost could not
 be read", exit 2, because the limit can't be kept.
+
+### The limit inside a task
+
+A single hard task can cost more than the whole limit, so each task's turn is given a
+**cost cap**: `keeplane code --max-usd` with the model's own rates, so the turn is
+stopped as soon as the cost it has recorded reaches the cap. The cap of a task is the
+smaller of
+
+- what is left of the model's limit (`--max-usd`, or the default) when the task starts, and
+- `--max-task-usd`, when it is given.
+
+(The measurement workflow gives each model a limit that is already no more than what is
+left of the whole run's limit, so a later model cannot spend more than what is left of
+the run.) A priced run always has a limit, so it always has a cap; an `--unpriced` run
+has a token limit and no cap, and `--max-task-usd` is refused with it.
+
+The cap counts cache reads and writes at the rates the server prices the model with (a
+kind with no rate of its own at the input rate), like the real cost. On a pair, both
+models' requests count toward the cap, the executor at its rates and the advisor at
+the server's list rates for it with no cache discount, which can only make the
+advisor's cost look higher, never lower.
+
+A task stopped at its cap is **not finished**: the report marks it "no (cost cap)" and
+says "Task X was stopped at its cost cap of $Y"; its cost counts, and its tests are
+scored as for a task that ran out of time (work that passes them still counts as
+finished, and the line says so). It is not "not run". The run then goes on with the
+next task, unless the cap was what was left of the limit, in which case the limit is
+reached and the run stops as above.
+
+**A cap is not a hard ceiling.** Requests that are in flight when the cap is reached
+are finished and counted, so a task, and with it a limit, can still be passed by the
+cost of those.
 
 **The provider's own charge.** Where the provider's answers carry a per-request charge
 (OpenRouter's `usage.cost`), the report shows it beside Keeplane's figure: a
