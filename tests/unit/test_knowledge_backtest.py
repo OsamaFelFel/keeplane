@@ -21,6 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from components.cli import knowledge_backtest as kb
+from components.cli import log_scrub
 from tests.support import select_backtest_cases as sel
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -259,6 +260,36 @@ CASES = {
     "KBT-33": [
         "BaselineTests.test_a_kept_case_with_no_readable_answer_is_reused_as_stored",
         "BaselineTests.test_a_kept_run_with_a_timed_out_case_is_still_refused",
+    ],
+    "KBT-48": [
+        "RefusedCaseTests.test_a_refused_case_is_not_run_and_the_condition_stops",
+        "RefusedCaseTests.test_the_refused_case_is_in_no_mean_and_its_cost_is_counted",
+        "RefusedCaseTests.test_every_refusal_status_gives_the_same",
+        "RefusedCaseTests.test_a_server_error_or_a_timeout_is_still_a_scored_failure",
+        "RefusedCaseTests.test_a_case_refused_in_one_condition_is_left_out_of_both_sides",
+        "RefusedCaseTests.test_a_late_refusal_after_a_readable_answer_keeps_the_score",
+        "RefusedCaseTests.test_a_refusal_with_no_usage_costs_nothing_and_is_not_an_unknown_cost",
+        "RefusedCaseTests.test_a_kept_run_with_a_case_not_run_is_never_reused",
+        "RefusedCaseTests.test_a_provider_refusal_has_the_exact_verdict_line_and_a_first_case_gives_n_a",
+        "RefusedCaseTests.test_a_sign_in_expiry_and_a_model_not_allowed_are_not_provider_refusals",
+        "RefusedCaseTests.test_a_refused_case_is_not_priced_as_a_timeout_or_an_unmetered_case",
+        "RefusedCaseTests.test_the_comparison_with_a_kept_run_leaves_out_a_case_not_run",
+    ],
+    "KBT-49": [
+        "RefusedCaseTests.test_the_case_log_keeps_the_status_and_none_of_the_body",
+        "LogScrubTests.test_a_recorded_refusal_event_keeps_only_its_status",
+        "LogScrubTests.test_any_error_key_at_any_depth_is_reduced",
+        "LogScrubTests.test_the_runtimes_own_error_shape_keeps_its_status_and_none_of_its_words",
+        "LogScrubTests.test_other_spellings_of_an_error_holder_are_reduced_the_same_way",
+        "LogScrubTests.test_a_kept_type_is_a_plain_word_or_event",
+        "LogScrubTests.test_a_multi_line_error_dump_is_not_kept",
+        "LogScrubTests.test_message_only_lines_and_a_body_before_the_status_are_not_kept",
+        "LogScrubTests.test_a_cut_event_and_trailing_junk_are_handled",
+        "LogScrubTests.test_an_event_behind_a_prefix_is_read_as_the_event",
+        "LogScrubTests.test_a_very_deep_line_does_not_crash_the_scrubber",
+        "LogScrubTests.test_loose_text_is_kept_only_when_there_was_no_trouble",
+        "LogScrubTests.test_the_answers_record_says_whether_the_turn_was_clean",
+        "LogScrubTests.test_the_words_about_a_stop_never_come_from_a_troubled_turn",
     ],
     "KBT-47": [
         "SnapshotReadingTests.test_a_row_with_a_value_that_is_not_a_count_is_refused",
@@ -4397,3 +4428,382 @@ class SwitchCombinationTests(unittest.TestCase):
         self.assertTrue(kb.valid_kept_record(record))
         self.assertTrue(kb.valid_kept_record({**record, "trimmed_results": 2, "trimmed_chars": 80}))
         self.assertFalse(kb.valid_kept_record({**record, "trimmed_results": "2"}))
+
+
+class RefusedCaseTests(unittest.TestCase):
+    """KBT-48 and KBT-49: a case the provider refused is not run, and its log keeps no words."""
+
+    def rehearse(self, calls, **kw):
+        r = Rehearsal(self, {"with": [], "without": []}, **kw)
+        r.env["FAKE_REFUSE_CALLS"] = calls
+        return r
+
+    def test_a_refused_case_is_not_run_and_the_condition_stops(self):
+        r = self.rehearse("3:402")
+        r.run()
+        runs = r.results["runs"]
+        self.assertEqual(len(runs), 3)  # no case is started after the refusal
+        refused = runs[2]
+        self.assertEqual(refused["not_run"], "provider refused the request (HTTP 402)")
+        self.assertEqual(refused["provider_status"], 402)
+        self.assertFalse(runs[0].get("not_run"))
+        stop = r.results["stopped"]
+        self.assertIn(
+            f"Stopped after PR #{refused['pr']}: the provider refused the request (HTTP 402)",
+            stop,
+        )
+        self.assertNotIn("could not be estimated", stop)
+        report = (r.out / "report.md").read_text()
+        self.assertIn("not run: provider refused the request (HTTP 402)", report)
+        self.assertIn(
+            "No verdict: the provider refused the request (HTTP 402), so the run "
+            "stopped before every case ran.",
+            report,
+        )
+
+    def test_the_refused_case_is_in_no_mean_and_its_cost_is_counted(self):
+        r = self.rehearse("3:402")
+        r.env["FAKE_ANSWERS"] = json.dumps({"with": [], "without": []})
+        r.run()
+        runs = r.results["runs"]
+        refused = runs[2]
+        self.assertGreater(Decimal(refused["cost_usd"]), 0)  # what it spent is kept
+        self.assertEqual(kb.spent(runs), sum(Decimal(x["cost_usd"]) for x in runs))
+        report = (r.out / "report.md").read_text()
+        totals = report.split("## Totals")[1].split("## ")[0]
+        # Only the first case ran in both conditions: one case in each row.
+        self.assertRegex(totals, r"\| With knowledge base \| 1 \|")
+        self.assertRegex(totals, r"\| Without \| 1 \|")
+        self.assertIn("n = 1,", report)
+        self.assertIn("## Cases not run", report)
+        self.assertIn(f"Spent on cases not run: {kb.dollars(refused['cost_usd'])}", report)
+        row = [ln for ln in report.splitlines() if ln.startswith(f"| #{refused['pr']} |")
+               and "not run:" in ln]
+        self.assertEqual(len(row), 1)
+        self.assertNotIn("0.00", row[0].split("|")[4])
+
+    def test_every_refusal_status_gives_the_same(self):
+        for status in (401, 402, 403, 429):
+            with self.subTest(status=status):
+                r = self.rehearse(f"2:{status}")
+                r.run()
+                runs = r.results["runs"]
+                self.assertEqual(len(runs), 2)
+                self.assertEqual(
+                    runs[1]["not_run"], f"provider refused the request (HTTP {status})"
+                )
+                self.assertIn(
+                    f"the provider refused the request (HTTP {status})", r.results["stopped"]
+                )
+
+    def test_a_server_error_or_a_timeout_is_still_a_scored_failure(self):
+        r = self.rehearse("2:500")
+        r.run()
+        runs = r.results["runs"]
+        self.assertEqual(len(runs), 6)
+        self.assertFalse(any(x.get("not_run") for x in runs))
+        self.assertEqual(runs[1]["f1"], 0.0)
+        self.assertFalse(r.results["stopped"])
+        t = Rehearsal(self, {"with": [], "without": []})
+        t.env["FAKE_TIMEOUT_CALLS"] = "2"
+        t.run()
+        self.assertEqual(len(t.results["runs"]), 6)
+        self.assertTrue(t.results["runs"][1]["timed_out"])
+        self.assertFalse(any(x.get("not_run") for x in t.results["runs"]))
+
+    def test_a_case_refused_in_one_condition_is_left_out_of_both_sides(self):
+        r = self.rehearse("2:429")  # the first case's without run
+        r.run()
+        runs = r.results["runs"]
+        self.assertEqual([x["condition"] for x in runs], ["with", "without"])
+        report = (r.out / "report.md").read_text()
+        totals = report.split("## Totals")[1].split("## ")[0]
+        self.assertRegex(totals, r"\| With knowledge base \| 0 \|")
+        self.assertRegex(totals, r"\| Without \| 0 \|")
+        self.assertIn("## Cases that did not run in both conditions", report)
+        # The two sides of the pass mark hold the same (no) cases.
+        built = kb.build_report([r.results])
+        self.assertIn("n = 0,", built)
+
+    def test_a_late_refusal_after_a_readable_answer_keeps_the_score(self):
+        r = self.rehearse("1:429")
+        r.env["FAKE_REFUSE_AFTER_ANSWER"] = "1"
+        first = r.cases[0]
+        truth = kb.scored_files(r.repo, first["parent_commit"], first["commit"])
+        r.env["FAKE_ANSWERS"] = json.dumps({"with": truth, "without": truth})
+        r.run()
+        runs = r.results["runs"]
+        self.assertEqual(len(runs), 6)  # the job went on
+        self.assertFalse(runs[0].get("not_run"))
+        self.assertEqual(runs[0]["f1"], 1.0)
+
+    def test_a_refusal_with_no_usage_costs_nothing_and_is_not_an_unknown_cost(self):
+        r = self.rehearse("1:402")
+        r.env["FAKE_REFUSE_NO_USAGE"] = "1"
+        r.run()
+        refused = r.results["runs"][0]
+        self.assertEqual(refused["not_run"], "provider refused the request (HTTP 402)")
+        self.assertEqual(refused["cost_usd"], "0")
+        self.assertNotIn("could not be estimated", r.results["stopped"])
+        self.assertEqual(len(r.results["runs"]), 1)
+
+    def test_the_case_log_keeps_the_status_and_none_of_the_body(self):
+        r = self.rehearse("1:402")
+        r.run()
+        pr = r.results["runs"][0]["pr"]
+        text = (r.out / "logs" / f"pr-{pr}--with.log").read_text()
+        self.assertIn('"status":402', text)
+        for word in ("made-up refusal", "acct-0000", "user_made_up_0000", "response"):
+            self.assertNotIn(word, text)
+        self.assertNotIn("made-up", json.dumps(r.results))
+
+    def test_a_kept_run_with_a_case_not_run_is_never_reused(self):
+        record = run_record(1, "without", 0.0, not_run="provider refused the request (HTTP 402)")
+        self.assertFalse(kb.valid_kept_record(record))
+        results = {
+            "conditions": ["without"],
+            "stopped": None,
+            "case_count": 1,
+            "runs": [record],
+        }
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.complete_baseline(results, [{"pr": 1}])
+        self.assertIn("not run", str(caught.exception))
+
+
+    def test_a_provider_refusal_has_the_exact_verdict_line_and_a_first_case_gives_n_a(self):
+        r = self.rehearse("1:402")  # the very first case, in the with condition
+        r.run()
+        report = (r.out / "report.md").read_text()
+        self.assertIn(
+            "No verdict: the provider refused the request (HTTP 402), so the run "
+            "stopped before every case ran.",
+            report,
+        )
+        self.assertNotIn("Only one condition was run", report)
+        totals = report.split("## Totals")[1].split("## ")[0]
+        self.assertIn("| With knowledge base | 0 | n/a | n/a | n/a |", totals)
+        self.assertNotIn("0.000", totals)
+
+    def test_a_sign_in_expiry_and_a_model_not_allowed_are_not_provider_refusals(self):
+        for cause, words in (
+            ("sign_in", "the Keeplane sign-in expired"),
+            ("not_allowed", "the project does not allow this model"),
+        ):
+            with self.subTest(cause=cause):
+                r = Rehearsal(self, {"with": [], "without": []})
+                r.env["FAKE_STOP_CALLS"] = f"3:{cause}"
+                r.run()
+                runs = r.results["runs"]
+                self.assertEqual(len(runs), 3)  # the whole run stops
+                self.assertEqual(runs[2]["not_run"], words)
+                self.assertEqual(runs[2]["refusal"], cause)
+                self.assertIsNone(runs[2]["provider_status"])
+                self.assertEqual(
+                    r.results["stopped"], f"Stopped after PR #{runs[2]['pr']}: {words}."
+                )
+                report = (r.out / "report.md").read_text()
+                self.assertNotIn("provider refused", report)
+                self.assertIn(f"No verdict: {words}, so the run stopped", report)
+                self.assertIn(f"not run: {words}", report)
+                # Not scored as a failure: no F1 0.00 counted in a mean.
+                totals = report.split("## Totals")[1].split("## ")[0]
+                self.assertRegex(totals, r"\| With knowledge base \| 1 \|")
+
+    def test_a_refused_case_is_not_priced_as_a_timeout_or_an_unmetered_case(self):
+        r = self.rehearse("3:402")
+        with (
+            unittest.mock.patch.object(kb.Runner, "price_timeout") as timeout,
+            unittest.mock.patch.object(kb.Runner, "price_unmetered") as unmetered,
+        ):
+            r.run()
+        self.assertEqual(timeout.call_count, 2)
+        self.assertEqual(unmetered.call_count, 2)
+
+    def test_the_comparison_with_a_kept_run_leaves_out_a_case_not_run(self):
+        shared = SharedCaseTests()
+        this = shared.results({1: "1", 2: "1"})
+        kept = shared.results({1: "1", 2: "1"})
+        this["runs"][0]["not_run"] = "provider refused the request (HTTP 402)"
+        text = shared.section(this, kept)
+        self.assertIn("Compared on 1 cases both runs have (this run 1, kept run 2)", text)
+
+
+class LogScrubTests(unittest.TestCase):
+    """KBT-49: a saved log keeps a refusal's status and none of the provider's words."""
+
+    EVENT = {
+        "type": "error",
+        "timestamp": 1700000000,
+        "error": {
+            "type": "api_error",
+            "message": "made-up message naming user_x",
+            "status": 402,
+            "headers": {"x-id": "acct-x"},
+            "response": {"body": '{"user_id":"user_x"}'},
+        },
+    }
+
+    def troubled(self, *lines):
+        return log_scrub.scrub_log("\n".join(lines) + "\n", clean=False)
+
+    def test_a_recorded_refusal_event_keeps_only_its_status(self):
+        text = self.troubled("before", json.dumps(self.EVENT), "after")
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "[1 lines of runtime text not kept]",
+                '{"type":"error","timestamp":1700000000,"error":{"type":"api_error","status":402}}',
+                "[1 lines of runtime text not kept]",
+            ],
+        )
+        self.assertNotIn("user_x", text)
+
+    def test_any_error_key_at_any_depth_is_reduced(self):
+        for event in (
+            {"type": "tool_use", "part": {"state": {"status": "error", "error": "words user_x"}}},
+            {"type": "x", "properties": {"error": {"name": "Boom", "statusCode": "429",
+             "data": {"responseBody": "user_x", "statusCode": 500}, "message": "user_x"}}},
+            {"type": "error", "message": "user_x", "statusCode": 429},
+            {"type": "error", "error": "plain user_x"},
+            {"type": "step", "list": [{"error": {"message": "user_x", "cause": {"a": "user_x"}}}]},
+        ):
+            out = self.troubled(json.dumps(event))
+            self.assertNotIn("user_x", out)
+            self.assertNotIn("words", out)
+        out = json.loads(
+            self.troubled(
+                json.dumps({"type": "x", "p": {"error": {"name": "Boom", "statusCode": "429",
+                 "message": "m", "type": "bad type!"}}})
+            )
+        )
+        self.assertEqual(out["p"]["error"], {"name": "Boom", "statusCode": 429})
+
+    def test_the_runtimes_own_error_shape_keeps_its_status_and_none_of_its_words(self):
+        event = {
+            "type": "error",
+            "error": {
+                "name": "APIError",
+                "data": {"message": "m user_x", "statusCode": 402, "responseBody": "user_x"},
+            },
+        }
+        out = json.loads(self.troubled(json.dumps(event)))
+        self.assertEqual(
+            out, {"type": "error", "error": {"name": "APIError", "statusCode": 402}}
+        )
+        shaped = {"type": "x", "error": {"response": {"status": "429", "body": "user_x"}}}
+        self.assertEqual(
+            json.loads(self.troubled(json.dumps(shaped)))["error"], {"status": 429}
+        )
+        # The trouble is seen with numbers that look clean, and the stop words are plain.
+        line = json.dumps(event)
+        self.assertTrue(log_scrub.troubled("loose user_x\n" + line, clean=True))
+        self.assertNotIn("user_x", log_scrub.scrub_log("loose user_x\n" + line, clean=True))
+        clean = {"ok": 1, "client": 0, "server": 0, "last": 200, "last_model": None, "cause": None}
+        self.assertEqual(
+            log_scrub.stop_text("Done user_x\n" + line, clean),
+            "the runtime stopped with an error",
+        )
+
+    def test_other_spellings_of_an_error_holder_are_reduced_the_same_way(self):
+        for key in ("Error", "ERR", "err", "errors", "Errors"):
+            event = {"type": "step", key: {"message": "user_x", "status": 500}}
+            out = json.loads(self.troubled(json.dumps(event)))
+            self.assertEqual(out[key], {"status": 500}, key)
+        listed = {"type": "step", "errors": [{"message": "user_x", "statusCode": 402}, "user_x"]}
+        out = self.troubled(json.dumps(listed))
+        self.assertNotIn("user_x", out)
+        self.assertEqual(json.loads(out)["errors"], [{"statusCode": 402}, {}])
+        for kind in ("ERROR", "Error"):
+            event = {"type": kind, "message": "user_x", "err": {"message": "user_x", "status": 402}}
+            out = json.loads(log_scrub.scrub_log(json.dumps(event), clean=True))
+            self.assertEqual(out, {"type": kind, "error": {"status": 402}})
+
+    def test_a_kept_type_is_a_plain_word_or_event(self):
+        for kind in ("x" * 65, "has space user_x", {"a": "user_x"}, ["user_x"], 5):
+            event = {"type": kind, "error": {"message": "user_x", "status": 402}}
+            out = log_scrub.scrub_log(json.dumps(event), clean=True)
+            self.assertNotIn("user_x", out)
+            self.assertEqual(json.loads(out)["type"], "event")
+
+    def test_a_multi_line_error_dump_is_not_kept(self):
+        out = self.troubled(
+            "APICallError: Insufficient balance",
+            "  statusCode: 402,",
+            "  responseBody: '{\"user\":\"user_x\"}',",
+        )
+        self.assertEqual(out, "[3 lines of runtime text not kept]\n")
+
+    def test_message_only_lines_and_a_body_before_the_status_are_not_kept(self):
+        out = self.troubled(
+            "AI_APICallError: Insufficient balance for user_x",
+            "Error 402 Payment required for user_x",
+            "user_x has no credit left (HTTP 402)",
+        )
+        self.assertNotIn("user_x", out)
+
+    def test_a_cut_event_and_trailing_junk_are_handled(self):
+        cut = '{"type":"error","error":{"type":"x","message":"user_x asked'
+        junk = '{"type":"error","error":{"message":"user_x","status":402}} trailing user_x'
+        out = log_scrub.scrub_log(cut + "\n" + junk, clean=True)
+        self.assertNotIn("user_x", out)
+        self.assertIn('"status":402', out)
+        # A cut event is never kept, and it makes the log one with trouble.
+        out = log_scrub.scrub_log("plain user_x\n" + cut, clean=True)
+        self.assertNotIn("user_x", out)
+
+    def test_an_event_behind_a_prefix_is_read_as_the_event(self):
+        event = json.dumps(self.EVENT)
+        for prefix in ("\ufeff", "\x1b[31m", "ERROR user_x: ", "\x1b[1;31mfailed\x1b[0m "):
+            out = log_scrub.scrub_log(prefix + event, clean=True)
+            self.assertNotIn("user_x", out)
+            self.assertIn('"status":402', out)
+            self.assertEqual(len(out.splitlines()), 1)
+
+    def test_a_very_deep_line_does_not_crash_the_scrubber(self):
+        deep = '{"a":' * 5000
+        out = log_scrub.scrub_log(deep + "\nuser_x\n", clean=True)
+        self.assertNotIn("user_x", out)
+        nested = '{"error":' * 3000 + "1" + "}" * 3000
+        self.assertNotIn("user_x", log_scrub.scrub_log(nested + " user_x", clean=True))
+
+    def test_loose_text_is_kept_only_when_there_was_no_trouble(self):
+        text = (
+            "I looked around.\n"
+            '{"type":"text","part":{"text":"Done {\\"files\\": [] }"}}\n'
+            '{"type":"tool_use","error":null,"part":{"tool":"read"}}\n'
+            "HTTP 429 Too Many Requests in a tool's output\n"
+            "not {json at all\n"
+            "\n"
+        )
+        self.assertEqual(log_scrub.scrub_log(text, clean=True), text)
+        self.assertNotIn("Too Many", log_scrub.scrub_log(text, clean=False))
+        # An error event anywhere makes the whole log one with trouble.
+        mixed = text + json.dumps(self.EVENT) + "\n"
+        out = log_scrub.scrub_log(mixed, clean=True)
+        self.assertNotIn("Too Many", out)
+        self.assertIn("lines of runtime text not kept", out)
+        self.assertIn('{"type":"text"', out)  # events without an error stay
+
+    def test_the_answers_record_says_whether_the_turn_was_clean(self):
+        ok = {"ok": 3, "client": 0, "server": 0, "last": 200, "last_model": None, "cause": None}
+        self.assertTrue(log_scrub.answers_clean(ok))
+        for bad in (None, {**ok, "client": 1}, {**ok, "server": 1}, {**ok, "cause": "sign_in"}):
+            self.assertFalse(log_scrub.answers_clean(bad))
+
+    def test_the_words_about_a_stop_never_come_from_a_troubled_turn(self):
+        line = "Error 402 Payment required for user_x"
+        refused = {"ok": 0, "client": 1, "server": 0, "last": 402, "last_model": None, "cause": None}
+        self.assertEqual(log_scrub.stop_text(line, refused), "the gateway answered HTTP 402")
+        self.assertEqual(
+            log_scrub.stop_text(line, None), "the runtime stopped with an error"
+        )
+        clean = {**refused, "client": 0, "last": 200}
+        self.assertEqual(log_scrub.stop_text("one\nThe end.\n", clean), "The end.")
+        # An error event in the log is trouble even when the numbers look clean.
+        self.assertEqual(
+            log_scrub.stop_text(json.dumps(self.EVENT) + "\nThe end.", clean),
+            "the runtime stopped with an error",
+        )
+        for text in (line, json.dumps(self.EVENT)):
+            self.assertNotIn("user_x", log_scrub.stop_text(text, refused))

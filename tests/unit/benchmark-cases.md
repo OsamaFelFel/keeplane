@@ -52,3 +52,4 @@ Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
 | PCH-24 | The relay's answers by class. | Numbers only, the last status kept, nothing added to what the server receives. |
 | BM-60 to 69 | A refusal as the last answer, a success after it, a 5xx, no record, a late 429 on a finished task, Keeplane's own refusals, a refusal with no tokens, a pair's log name. | Only an unfinished task is `not run`; Keeplane's refusals are named apart; the shape of the result is unchanged. |
 | BM-70 to 76 | `keeplane code` ends normally, refused, out of time, signed out, with a model not allowed, or with the advisor refused. | The numbers file exists on every exit, with no variable nothing is written, and nothing is printed. |
+| BM-77 | A task the provider refused, with the refusal's event in the task log. | The saved log keeps the event's type, time, error type and status, and none of the provider's message, response or ids. |

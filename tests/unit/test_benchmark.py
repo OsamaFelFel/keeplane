@@ -870,6 +870,19 @@ def test_bm_65_a_pair_s_logs_carry_the_pair_prefix(fake, tmp_path):
         "fix-chunk-bug--claude-sonnet-5-5.log", "fix-chunk-bug--pair-duo.log"]
 
 
+# BM-77
+def test_bm_77_a_task_log_keeps_a_refusal_s_status_and_none_of_its_words(
+        fake, answered, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_REFUSAL_EVENT", "402")
+    answers("0,2,0,402")
+    logs = tmp_path / "logs"
+    drive(mode="nothing", tasks=["fix-chunk-bug"], log_dir=str(logs))
+    text = next(logs.iterdir()).read_text()
+    assert '"status":402' in text
+    for word in ("made-up refusal", "acct-0000", "user_made_up_0000", "response"):
+        assert word not in text
+
+
 # BM-66
 def test_bm_66_the_file_is_read_as_numbers_only_and_a_bad_one_is_unknown(tmp_path):
     from components.cli import benchmark_answers as ba

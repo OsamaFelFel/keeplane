@@ -40,6 +40,7 @@ import html
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -55,8 +56,10 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 
 try:
-    from . import provider_charge, substitution
+    from . import benchmark_answers, log_scrub, provider_charge, substitution
 except ImportError:  # run as a script, or copied next to its neighbours
+    import benchmark_answers
+    import log_scrub
     import provider_charge
     import substitution
 
@@ -1479,7 +1482,8 @@ class Runner:
             "questions": {},
             "models": [],
         }
-        with scratch_folder("keeplane-backtest-") as scratch:
+        with scratch_folder("keeplane-backtest-") as scratch, \
+                scratch_folder("keeplane-answers-") as answers_root:
             scratch = Path(scratch)
             work = scratch / "repo"
             make_case_folder(options.repo, case["parent_commit"], work)
@@ -1501,6 +1505,16 @@ class Runner:
                 if self.drop:
                     os.chown(results, UNPRIVILEGED, UNPRIVILEGED)
                 case_env["KEEPLANE_RESULT_CACHE"] = str(results)
+            # Where `keeplane code` writes the numbers of how the gateway answered: a file
+            # in a folder of the harness's own, outside the case's reach.
+            answers_file = Path(answers_root) / "answers.json"
+            answers_file.touch(mode=0o600)
+            mark = secrets.token_hex(8)
+            if self.drop:
+                Path(answers_root).chmod(0o755)
+                os.chown(answers_file, UNPRIVILEGED, UNPRIVILEGED)
+            case_env[benchmark_answers.ENV] = str(answers_file)
+            case_env[benchmark_answers.MARK_ENV] = mark
             try:
                 before = self.read_usage(work)
             except UsageUnavailable:
@@ -1547,6 +1561,9 @@ class Runner:
                 record["trimmed"] = TRIM_UNAVAILABLE not in out
             if self.drop:
                 kill_user()
+            answers = benchmark_answers.read(
+                str(answers_file), [options.model], folder_owner=os.geteuid(),
+                file_owner=UNPRIVILEGED if self.drop else os.geteuid(), mark=mark)
             if options.trimming == "on":
                 record["tool_stats"] = tool_stats_of(results)
         delta = usage_delta(before, after)
@@ -1568,10 +1585,24 @@ class Runner:
         record["f1"], record["recall"], record["precision"] = score(
             files, case["scored_files"]
         )
+        # Score first: a case with a readable answer keeps its score, whatever a late
+        # answer said. Only one with none is "not run" because the provider refused.
+        refusal = None if record["parsed"] else benchmark_answers.refusal_of(answers)
+        if refusal is not None:
+            # The same reading as the benchmark's: Keeplane's own stops (the sign-in, a
+            # model not allowed) are named as such, a provider's refusal by its status only.
+            record["not_run"], record["refusal"], status, _ = refusal
+            record["provider_status"] = status
+            record.pop("timed_out", None)
+            if delta is not None and not delta:
+                # Nothing was sent or answered: it cost nothing (not "unknown").
+                record["cost_usd"], record["cost_note"] = "0", None
         logs = Path(options.out) / "logs"
         logs.mkdir(exist_ok=True)
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"pr-{case['pr']}--{condition}.log")
-        (logs / name).write_text(scrub(out, os.environ))
+        (logs / name).write_text(
+            scrub(log_scrub.scrub_log(out, log_scrub.answers_clean(answers)), os.environ)
+        )
         return record
 
     def price_timeout(self, record, runs):
@@ -1861,10 +1892,27 @@ def run_backtest(options):
             for condition in conditions:
                 print(f"== PR #{case['pr']} {condition} knowledge base", flush=True)
                 record = runner.run_case(case, condition)
-                runner.price_timeout(record, results["runs"])
-                runner.price_unmetered(record, results["runs"])
+                if not record.get("not_run"):
+                    runner.price_timeout(record, results["runs"])
+                    runner.price_unmetered(record, results["runs"])
                 results["runs"].append(record)
                 write_results(options.out, results)
+                if record.get("not_run"):
+                    # Scored as nothing; what it spent still counts. The same connection
+                    # would meet the same refusal, so no further case is started.
+                    print(
+                        f"   Not run: {record['not_run']}, {record['seconds']} s, "
+                        f"exit {record['exit_status']}",
+                        flush=True,
+                    )
+                    reason = (
+                        f"the provider refused the request (HTTP {record['provider_status']})"
+                        if record["refusal"] == "provider"
+                        else record["not_run"]
+                    )
+                    results["stopped"] = f"Stopped after PR #{case['pr']}: {reason}."
+                    print(results["stopped"], flush=True)
+                    break
                 print(
                     f"   F1 {record['f1']:.2f}, {record['seconds']} s, "
                     f"exit {record['exit_status']}",
@@ -1914,6 +1962,12 @@ def default_keeplane_command():
 def mean(values):
     values = list(values)
     return sum(values) / len(values) if values else 0.0
+
+
+def mean_text(values):
+    """A mean to three decimals, or "n/a" when there is no case to take it over."""
+    values = list(values)
+    return f"{mean(values):.3f}" if values else "n/a"
 
 
 def percent(part, other):
@@ -2217,8 +2271,12 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     """The Markdown report from one or more results documents."""
     document = merge_documents(documents)
     runs = document["runs"]
-    by_condition = {c: [r for r in runs if r["condition"] == c] for c in CONDITIONS}
-    present = [c for c in CONDITIONS if by_condition[c]]
+    # A case the provider refused is scored as nothing: it is in no mean, no count and no
+    # comparison, only in the list of cases not run (with what it spent).
+    not_run = [r for r in runs if r.get("not_run")]
+    ran = [r for r in runs if not r.get("not_run")]
+    by_condition = {c: [r for r in ran if r["condition"] == c] for c in CONDITIONS}
+    present = [c for c in CONDITIONS if any(r["condition"] == c for r in runs)]
     paired = None
     if len(present) == 2:
         paired = {r["pr"] for r in by_condition["with"]} & {
@@ -2228,7 +2286,7 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         c: [r for r in by_condition[c] if paired is None or r["pr"] in paired]
         for c in present
     }
-    unpaired = [r for r in runs if paired is not None and r["pr"] not in paired]
+    unpaired = [r for r in ran if paired is not None and r["pr"] not in paired]
     n = (
         len(paired)
         if paired is not None
@@ -2273,6 +2331,14 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             "The two conditions ran on different model IDs, so there is no verdict.",
             "",
         ]
+    elif not_run:
+        first = not_run[0]
+        why = (
+            f"the provider refused the request (HTTP {first['provider_status']})"
+            if first.get("refusal") == "provider"
+            else first["not_run"]
+        )
+        lines += [f"No verdict: {why}, so the run stopped before every case ran.", ""]
     elif len(present) == 2 and document.get("stopped"):
         lines += ["No verdict: the spending limit stopped the run.", ""]
     elif len(present) == 2:
@@ -2312,9 +2378,9 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         missing = len(rows) - len(costs)
         label = {"with": "With knowledge base", "without": "Without"}[condition]
         lines.append(
-            f"| {label} | {len(rows)} | {mean(r['f1'] for r in rows):.3f} "
-            f"| {mean(r['recall'] for r in rows):.3f} "
-            f"| {mean(r['precision'] for r in rows):.3f} "
+            f"| {label} | {len(rows)} | {mean_text(r['f1'] for r in rows)} "
+            f"| {mean_text(r['recall'] for r in rows)} "
+            f"| {mean_text(r['precision'] for r in rows)} "
             f"| {tokens_text(known_in)} "
             f"| {tokens_text(known_out)} "
             f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} "
@@ -2338,6 +2404,35 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
             "list price is never used when the kinds are missing."
         ),
     ]
+    if not_run:
+        lines += [
+            "",
+            "## Cases not run",
+            "",
+            (
+                "These cases were not run, so they are scored as nothing and are in no "
+                "mean, no count and no comparison above. What they spent before the stop "
+                "counts toward the spending limit."
+            ),
+            "",
+            "| PR | Condition | Why | Real cost | Provider charge |",
+            "| ---: | --- | --- | ---: | ---: |",
+        ]
+        for r in sorted(
+            not_run, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"]))
+        ):
+            cost = (
+                dollars(r["cost_usd"])
+                if r["cost_usd"] is not None
+                else (r.get("cost_note") or "n/a")
+            )
+            lines.append(
+                f"| #{r['pr']} | {r['condition']} | {r['not_run']} | {cost} "
+                f"| {charge_cell(r)} |"
+            )
+        counted = [limit_cost(r) for r in not_run if limit_cost(r) is not None]
+        if counted:
+            lines += ["", f"Spent on cases not run: {dollars(sum(counted, Decimal(0)))}."]
     if unpaired:
         lines += ["", "## Cases that did not run in both conditions", ""]
         lines += [
@@ -2417,9 +2512,16 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
         )
         if r.get("timed_out"):
             answer = "no files (timed out)"
+        scores = (
+            ("n/a", "n/a", "n/a")
+            if r.get("not_run")
+            else (f"{r['f1']:.2f}", f"{r['recall']:.2f}", f"{r['precision']:.2f}")
+        )
+        if r.get("not_run"):
+            answer = f"not run: {r['not_run']}"
         lines.append(
             f"| #{r['pr']} | {counts.get(r['pr'], '')} | {r['condition']} "
-            f"| {r['f1']:.2f} | {r['recall']:.2f} | {r['precision']:.2f} "
+            f"| {scores[0]} | {scores[1]} | {scores[2]} "
             f"| {tokens_text(r.get('new_tokens'))} "
             f"| {tokens_text(r.get('cache_write_tokens'))} "
             f"| {tokens_text(r.get('cache_read_tokens'))} "
@@ -2795,6 +2897,8 @@ def complete_baseline(results, cases):
     wanted = {c["pr"] for c in cases}
     if {r.get("pr") for r in runs} != wanted or len(runs) != len(wanted):
         raise BacktestError("The kept run does not hold every case once.")
+    if any(r.get("not_run") for r in runs):
+        raise BacktestError("The kept run has a case that was not run.")
     if any(r.get("exit_status") != 0 or r.get("input_tokens") is None for r in runs):
         raise BacktestError("The kept run has a failed or timed-out case.")
     if any(r.get("new_tokens") is None or r.get("cost_usd") is None for r in runs):
@@ -3161,7 +3265,10 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
     Report only: nothing here reuses a result or skips a paid job. A field a run did
     not record is shown as not recorded, never as matching.
     """
-    mine_all = [r for r in this.get("runs", []) if r.get("condition") == "without"]
+    mine_all = [
+        r for r in this.get("runs", [])
+        if r.get("condition") == "without" and not r.get("not_run")
+    ]
     theirs_all = [r for r in kept.get("runs", []) if r.get("condition") == "without"]
     # Only the pull requests both runs have are totalled, in the same order for both.
     # A case the limit stopped before it ran is not in its run.
@@ -3376,6 +3483,8 @@ def valid_kept_record(record):
         return False
     if record.get("condition") not in CONDITIONS or not number(record.get("f1")):
         return False
+    if record.get("not_run"):
+        return False  # a case that was not run is never a result to compare with
     if record.get("cost_usd") is not None and not (
         isinstance(record["cost_usd"], str) and decimal(record["cost_usd"])
     ):

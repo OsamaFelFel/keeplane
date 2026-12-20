@@ -106,6 +106,33 @@ figures, only when every counted request carried a charge. The spending limit co
 each case, the larger of Keeplane's figure and the provider's, a floor included. Every
 request counts, including a knowledge base build answer that was refused for its shape.
 
+## A case the provider refused
+
+When the last answer the gateway gave for a case was a refusal (HTTP 401, 402, 403 or
+429: the key or sign-in, the account's spending, or a rate limit), the case is not a
+failed answer but one that was **not run**. The report's per-case table shows it as
+"not run: provider refused the request (HTTP nnn)" with no score, and the case is left
+out of every mean, count and comparison, in both conditions. A condition with no scored
+case shows n/a in the totals. The refused request itself usually costs nothing; what the
+case spent before it still counts toward the "Cases not run" list and the spending limit.
+The run stops there with "Stopped after PR #n: the provider refused the request (HTTP
+nnn)" and gives no verdict, because the same connection would meet the same refusal.
+
+The reading is a report, never proof: the numbers come from a file the case's own code
+could rewrite, so scoring comes first. A case that gave a readable answer before a late
+refusal keeps its score. A case stopped on its time limit whose last answer was a refusal
+is reported as not run, not as a timeout. A server error (5xx) or a timeout with no
+refusal is still a scored failure. Keeplane's own stops are named as such and are never
+called a provider refusal: an expired Keeplane sign-in ("the Keeplane sign-in expired")
+and a model the project does not allow ("the project does not allow this model") also stop
+the run and leave the case unscored. A run holding a case that was not run is never reused
+as a kept run.
+
+The saved case logs keep a refusal's status and none of the provider's words. Under any
+`error` key only a plain type or name and the status stay. Lines of plain runtime text
+are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event;
+otherwise each run of them is replaced by "[N lines of runtime text not kept]".
+
 ## The pass mark
 
 Fixed before any result. The knowledge base **passes** when its total real cost

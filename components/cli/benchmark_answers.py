@@ -24,6 +24,9 @@ import stat
 ENV = "KEEPLANE_BENCHMARK_ANSWERS_FILE"
 MARK_ENV = "KEEPLANE_BENCHMARK_ANSWERS_MARK"
 CAUSES = ("sign_in", "not_allowed")
+# A provider refusing the request for a reason that is not the model's doing: the sign-in
+# or key, the account's spending, or a rate limit.
+REFUSED_STATUSES = (401, 402, 403, 429)
 MAX_BYTES = 2048
 MAX_COUNT = 10**9
 
@@ -79,6 +82,30 @@ def mark(cause):
         return
     _state["cause"] = cause
     _save()
+
+
+STOP_CAUSES = {
+    "sign_in": "the Keeplane sign-in expired",
+    "not_allowed": "the project does not allow this model",
+}
+
+
+def refusal_of(answers):
+    """``(reason text, kind, status, model)`` when the turn ended in a refusal, else None.
+
+    ``answers`` are the checked numbers of the turn (``read``). Keeplane's own refusals
+    (the sign-in, a model the project does not allow) are named as such; otherwise a last
+    answer of 401, 402, 403 or 429 is the provider's. The reason has the status number
+    only, never the provider's words.
+    """
+    if not answers:
+        return None
+    if answers["cause"] in STOP_CAUSES:
+        return STOP_CAUSES[answers["cause"]], answers["cause"], None, None
+    if answers["last"] in REFUSED_STATUSES:
+        return (f"provider refused the request (HTTP {answers['last']})", "provider",
+                answers["last"], answers["last_model"])
+    return None
 
 
 def read(path, models=(), *, folder_owner=None, file_owner=None, mark=None):
