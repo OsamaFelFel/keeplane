@@ -108,6 +108,15 @@ MAX_MODELS = 1000
 # The same zone names the server takes.
 ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,2}")
 COST = re.compile(r"\d{1,15}\.\d{1,6}")
+def rounded(charge):
+    """A charge as text to 8 decimal places, as the server keeps it; else as it came."""
+    try:
+        value = Decimal(str(charge)).quantize(Decimal("0.00000001"), ROUND_HALF_UP)
+    except (ArithmeticError, ValueError):
+        return charge
+    return format(value, "f")
+
+
 COST8 = re.compile(r"\d{1,15}(?:\.\d{1,8})?")
 MONTHS = (
     "January",
@@ -192,7 +201,7 @@ def payloads(project_id, counts, timed_out=False, provider_kind=None, tool_stats
         if row.get(ESTIMATED):
             payload[ESTIMATED] = row[ESTIMATED]
         if row.get(CHARGE) is not None and row.get(CHARGE_REQUESTS):
-            payload[CHARGE], payload[CHARGE_REQUESTS] = row[CHARGE], row[CHARGE_REQUESTS]
+            payload[CHARGE], payload[CHARGE_REQUESTS] = rounded(row[CHARGE]), row[CHARGE_REQUESTS]
         # One kind for the turn, or a kind for each model (a pair's two models).
         kind = provider_kind.get(model) if isinstance(provider_kind, dict) else provider_kind
         if kind is not None:

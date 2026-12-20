@@ -379,13 +379,21 @@ class Gateway:
     def finish(self):
         """Send again the reports the server hasn't accepted; a warning line or ""."""
         self.settle()
-        if self.unsent and self.retry is not None:
+        pending = self.journal.pending() if self.journal is not None else []
+        if (self.unsent or pending) and self.retry is not None:
             warning, accepted = self.retry()
             if accepted:
                 self.unsent.clear()
             else:
                 self.warning = warning
+                for _, batch in pending:
+                    self.unsent.update(batch["numbers"])
+                self.unsent.add(0)
         return self.warning if self.unsent else ""
+
+    def clean(self):
+        """True when nothing is left for a later recovery: the journal may be removed."""
+        return not self.unsent and (self.journal is None or self.journal.settled())
 
     def refusal(self, status, text):
         if status == 401:
@@ -473,7 +481,7 @@ def connected(profile_path, project_id, name, model, gateway, directory, notify)
 
         def report():
             warning = client.finish()
-            journal.close(remove=not client.unsent)
+            journal.close(remove=client.clean())
             return warning
 
         try:

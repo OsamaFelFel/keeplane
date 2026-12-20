@@ -804,7 +804,7 @@ def interrupted_build(server, monkeypatch, error, model="m"):
     finally:
         # What keeplane's build command does when the build ends, however it ends.
         client.finish()
-        journal.close(remove=not client.unsent)
+        journal.close(remove=client.clean())
 
 
 @pytest.mark.parametrize(
@@ -885,3 +885,96 @@ def test_uj_16_finish_with_no_retry_leaves_the_numbers_unsent():
     client.unsent.add(1)
     client.warning = "kept"
     assert client.finish() == "kept"
+
+
+# UJ-17 A cut during a request's own report, or a failed re-send, loses nothing.
+def finished_build(server, provider, monkeypatch, cut=None, down=False):
+    """A build of one request that is cut or fails while it reports; then its end."""
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda m: {})
+    client = knowledge_model.Gateway(provider.url, server.project, TOKEN, "m")
+    journal = start(server)
+    client.journal = journal
+    client.reporter = lambda rows, numbers: usage_journal.report(
+        journal, server.issuer, server.project, TOKEN, rows, numbers
+    )
+    client.retry = lambda: usage_journal.send_pending(journal, server.issuer, TOKEN)
+    real = usage.send_payload
+    calls = []
+
+    def post(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1 and cut is not None:
+            raise cut
+        if down:
+            return False
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(usage, "send_payload", post)
+    try:
+        client.complete_once("s", "u")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        client.finish()
+        journal.close(remove=client.clean())
+    return client
+
+
+def test_uj_17_a_cut_in_the_requests_own_report_is_sent_once_at_the_end(
+    server, provider, monkeypatch
+):
+    finished_build(server, provider, monkeypatch, cut=KeyboardInterrupt())
+    assert len(server.added) == 1 and left(server) == []
+    recover(server)
+    assert len(server.added) == 1
+
+
+def test_uj_17_a_failed_resend_keeps_the_journal_and_recovery_counts_once(
+    server, provider, monkeypatch
+):
+    finished_build(server, provider, monkeypatch, cut=KeyboardInterrupt(), down=True)
+    assert server.added == [] and len(left(server)) == 1
+    monkeypatch.undo()
+    recover(server)
+    assert len(server.added) == 1 and left(server) == []
+    recover(server)
+    assert len(server.added) == 1
+
+
+def test_uj_17_a_cut_before_the_report_is_written_is_left_for_recovery(
+    server, provider, monkeypatch
+):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda m: {})
+    client = knowledge_model.Gateway(provider.url, server.project, TOKEN, "m")
+    journal = start(server)
+    client.journal = journal
+
+    def cut(rows, numbers):
+        raise KeyboardInterrupt
+
+    client.reporter = cut
+    client.retry = lambda: usage_journal.send_pending(journal, server.issuer, TOKEN)
+    with pytest.raises(KeyboardInterrupt):
+        client.complete_once("s", "u")
+    assert client.finish() == "" and not client.clean()
+    journal.close(remove=client.clean())
+    assert len(left(server)) == 1
+    recover(server)
+    assert len(server.added) == 1 and left(server) == []
+
+
+def test_uj_17_a_long_charge_is_rounded_to_eight_places_in_the_payload(server):
+    journal = start(server)
+    journal.answered(journal.sent("m"), True, (10, 0, 0, 5, True), True, Decimal("0.123456789012345678901234567890"), 2)
+    server.status = 503
+    usage_journal.report(
+        journal, server.issuer, server.project, TOKEN,
+        {"m": {**dict.fromkeys(usage_relay.COUNTS, 0), "requests": 1,
+               "provider_charge_usd": "0.123456789012345678901234567890",
+               "provider_charge_requests": 1}},
+    )
+    journal.close()
+    assert server.posts[0]["provider_charge_usd"] == "0.12345679"
+    server.status = 204
+    recover(server)
+    assert server.added[-1]["provider_charge_usd"] == "0.12345679"
