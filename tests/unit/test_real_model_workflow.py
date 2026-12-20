@@ -17,14 +17,14 @@ STEPS = re.split(r"\n      - (?=\S)", "\n" + STEPS_TEXT)[1:]
 SECRET = re.compile(r"\$\{\{\s*secrets\.")
 
 
-def test_runs_only_on_push_to_main_and_on_request():
+def test_runs_only_on_request():
     triggers = HEAD.split("\npermissions:")[0].split("\non:\n")[1]
     names = re.findall(r"^  (\w+):", triggers, re.MULTILINE)
-    assert names == ["push", "workflow_dispatch"]
-    assert re.search(r"push:\n    branches: \[main\]\n", triggers)
+    assert names == ["workflow_dispatch"]
+    assert "push" not in triggers
     assert "pull_request" not in CODE  # also covers pull_request_target
     assert not re.search(
-        r"^\s*(schedule|workflow_run|issue_comment)\s*:", CODE, re.MULTILINE
+        r"^\s*(push|schedule|workflow_run|issue_comment)\s*:", CODE, re.MULTILINE
     )
     assert "\npermissions:\n  contents: read\n" in CODE
     assert not re.search(

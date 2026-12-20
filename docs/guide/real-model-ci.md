@@ -28,21 +28,20 @@ LIVE_ANTHROPIC_API_KEY or LIVE_OPENAI_API_KEY secret`.
 
 ## When it runs
 
-- Automatically on every push to `main`.
-- On request: **Actions**, **Real-model developer journey**, **Run workflow**.
+- Only on request: **Actions**, **Real-model developer journey**, **Run workflow**.
   The optional **model** box takes another model ID instead of the default
   (`claude-sonnet-5-5` for Anthropic, `gpt-5-mini` for OpenAI). Use an ID that has
   a row in the shipped price list; otherwise the run fails at once, before
   spending anything.
-- Never on a pull request, and never from a fork: it has no pull request
-  trigger, because it spends your money.
+- Never on a push, a pull request or a schedule, and never from a fork: it has
+  only the manual trigger, because it spends your money.
 
 ## What it costs
 
 One short coding task is a handful of model calls on a tiny repo: roughly 10,000
 to 60,000 input tokens and a few thousand output tokens. At today's list prices
 that is a few cents with `gpt-5-mini` and usually under 20 cents with
-`claude-sonnet-5-5`, per run. Each push to `main` is one run.
+`claude-sonnet-5-5`, per run. Each manual request is one run.
 
 ## Read the result
 
