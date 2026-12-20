@@ -336,7 +336,7 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     substitution.check_settings_text(config)
 
 
-def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None, pair=None):
+def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None, account_context=None, request_options=None, knowledge=None, index=None, prompt_cache=False, provider_kind=None, answers=None, trimming=None, tools=None, context_window=None, server=None, web_turn=None, ext_routes=None, pair=None, journal=None):
     """Use a disposable profile; the gateway remains responsible for authorization.
 
     ``trimming`` (a ``result_trim.Settings``) makes the relay trim old tool output,
@@ -411,6 +411,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                               prompt_cache=prompt_cache is True,
                               provider_kind=provider_kind, answers=answers,
                               context_window=context_window, pair=pair,
+                              **({} if journal is None else {"journal": journal}),
                               **({} if trimming is None else {"trimming": trimming}),
                               **({} if server is None else {"server": server,
                                                             "ext_routes": (tools is not None) if ext_routes is None else ext_routes}),

@@ -46,6 +46,15 @@ def record(request):
         counts = totals.capped(body)
     except totals.UsageError as error:
         return Response({"error": error.message}, status=400)
+    report_id = body.get("report_id")
+    if report_id is not None:
+        # An older CLI sends none. A new one sends a UUID, the same on every resend.
+        try:
+            if not isinstance(report_id, str):
+                raise ValueError
+            report_id = uuid.UUID(report_id)
+        except ValueError:
+            return Response({"error": "Send report_id as an ID"}, status=400)
     try:
         allowed = organization_project_access(str(request.user.pk), project_id)
     except STORAGE:
@@ -63,7 +72,8 @@ def record(request):
             {"error": "This model is not eligible for the project"}, status=403
         )
     try:
-        totals.add(request.user.pk, model_id, counts)
+        # A report whose ID was already added answers 204 and adds nothing.
+        totals.add(request.user.pk, model_id, counts, report_id=report_id)
     except STORAGE:
         return storage_unavailable()
     return Response(status=204)

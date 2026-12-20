@@ -785,7 +785,11 @@ def coding(server, gateway, tmp_path, monkeypatch):
 
 
 def reports(server):
-    return [row[2] for row in server.calls if row[1] == "/api/runtime/usage"]
+    """The reports a turn sent, each without its ``report_id`` (a UUID, checked here)."""
+    bodies = [dict(row[2]) for row in server.calls if row[1] == "/api/runtime/usage"]
+    for body in bodies:
+        assert str(uuid.UUID(body.pop("report_id"))) is not None
+    return bodies
 
 
 def test_use_11_keeplane_code_reports_and_keeps_the_turn(server, coding, capsys):

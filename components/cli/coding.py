@@ -26,6 +26,7 @@ if __package__:
         settings_file,
         substitution,
         usage,
+        usage_journal,
     )
     from .credential_profile import ProfileError, opened
     from .project_registration import register
@@ -63,6 +64,7 @@ else:
     import settings_file
     import substitution
     import usage
+    import usage_journal
     from credential_profile import ProfileError, opened
     from project_registration import register
     from server_connection import (
@@ -848,6 +850,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             if actor["id"] != credential.actor_id:
                 raise ProfileError("The server account changed; sign in again.")
             register(credential.issuer, project_id, project.name, credential.access_token)
+            # Usage an earlier turn sent and did not report (it was stopped).
+            usage_journal.recover(profile_path, credential)
             catalog = models(credential.issuer, project_id, credential.access_token)
             if not catalog["models"]:
                 raise ConnectionError(NO_MODELS)
@@ -942,6 +946,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         # The routes of an installed result store stay closed unless one is in use.
         store_routes = (tools is not None and not tools.get("no_cache")
                         and store_installed())
+        # Every request is written to this journal as it is sent and answered, so a
+        # turn that is killed is still reported by the next signed-in command.
+        journal = usage_journal.Journal.start(
+            profile_path, credential.issuer, project_id, credential.actor_id)
         try:
             result = opencode_adapter.run(
                 binary, directory, gateway, model, prompt, credential.access_token,
@@ -951,6 +959,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 **({} if pair_turn is None else {"pair": pair_turn}),
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},
+                journal=journal,
                 **({} if answers is None else {"answers": answers}),
                 **({} if base is None else {"knowledge": base, "index": index_path}),
                 **({} if tools is None else {"trimming": trimming, "tools": tools}),
@@ -959,16 +968,18 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                    if web_turn is not None or store_routes else {}),
             )
         except (FileNotFoundError, PermissionError):
+            journal.close()
             raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
         except (opencode_adapter.TimedOut, KeyboardInterrupt) as stopped:
             # Task 013-22: a turn that was stopped still used the model calls
             # the relay saw. Report them (a timeout is marked as one), keep the
             # partial event stream, and stop exactly as before.
-            warning = usage.report_turn(
-                credential.issuer, project_id, credential.access_token,
+            warning, accepted = usage_journal.report(
+                journal, credential.issuer, project_id, credential.access_token,
                 getattr(stopped, "usage", None),
                 timed_out=isinstance(stopped, opencode_adapter.TimedOut),
                 provider_kind=kinds)
+            journal.close(remove=accepted)
             if warning and notify:
                 notify(warning.rstrip("\n"))
             if pair_turn is not None and notify:
@@ -984,6 +995,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 stopped.keeplane_notes = notes
             raise
         except ValueError as error:
+            journal.close()
             # The adapter's exact-version check; other ValueErrors stay generic.
             if str(error).startswith("This prototype requires OpenCode V2"):
                 raise ConnectionError(WRONG_RUNTIME.format(path=binary)) from None
@@ -1010,6 +1022,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             for secret in secrets:
                 result.stdout = result.stdout.replace(secret, "[redacted]")
                 result.stderr = result.stderr.replace(secret, "[redacted]")
+            # Requests already answered in this turn stay in the journal; the next
+            # signed-in command reports them.
+            journal.close()
             raise SignInExpired(more=refused, result=result)
         stopped = (outage(result, credential.issuer, credential.access_token)
                    if result.returncode and not key_refused else None)
@@ -1033,13 +1048,14 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             result.stderr += model_pair.report(pair_turn.summary(),
                                                getattr(result, "usage", None))
         # ADR 029: one usage report per model, from the gateway's answers.
-        result.stderr += usage.report_turn(credential.issuer, project_id,
-                                           credential.access_token,
-                                           getattr(result, "usage", None),
-                                           provider_kind=kinds,
-                                           tool_stats=getattr(result, "tool_stats", None),
-                                           trimming=trimming is not None,
-                                           stored=answers is not None)
+        warning, accepted = usage_journal.report(
+            journal, credential.issuer, project_id, credential.access_token,
+            getattr(result, "usage", None), provider_kind=kinds,
+            tool_stats=getattr(result, "tool_stats", None),
+            trimming=trimming is not None, stored=answers is not None)
+        result.stderr += warning
+        # A report the server did not accept stays in the journal for the next command.
+        journal.close(remove=accepted)
         if answers is not None:
             hits = sum(row.get("stored_answer_hits", 0)
                        for row in (getattr(result, "usage", None) or {}).values())

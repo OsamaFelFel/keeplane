@@ -37,12 +37,20 @@ event of a stream, or the whole answer) as it passes it back. This counts
 every model call, including the turn's last answer and subagents' calls, which
 the runtime itself doesn't print. A call whose answer has no `usage` counts in
 `requests_without_usage`. After each turn the CLI sends one report per model
-it used (see [`keeplane usage`](../guide/cli-usage.md)). A report that is lost (crash, offline) is not counted:
-usage can undercount and is never billing evidence.
+it used (see [`keeplane usage`](../guide/cli-usage.md)); a build reports after each
+request. The CLI writes each request to a local journal when it is sent and when it is
+answered, and the next signed-in command reports what a stopped process left behind.
+Each report carries a `report_id` and the server adds a report with an ID it has
+already had only once. A report that can't be sent stays in the journal for the next
+command, so usage is rarely lost; it can still undercount, and is never billing
+evidence.
 
 ## Recording a report
 
-`POST /api/runtime/usage` takes:
+`POST /api/runtime/usage` takes the fields below and, optionally, `report_id` (a UUID).
+The server keeps the IDs it has seen for each developer (the `SeenReport` table: the ID
+and the time, nothing else, deleted with the totals' retention); a report whose ID was
+already seen answers 204 and adds nothing. A report with no ID is always added.
 
 ```json
 {"project_id": "…", "model": "coder", "input_tokens": 1200,

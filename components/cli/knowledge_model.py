@@ -24,8 +24,8 @@ if __package__:
         project_identity,
         request_settings,
         settings_file,
-        usage,
         server_connection,
+        usage_journal,
         usage_relay,
     )
     from .credential_profile import ProfileError, opened
@@ -44,8 +44,8 @@ else:
     import project_identity
     import request_settings
     import settings_file
-    import usage
     import server_connection
+    import usage_journal
     import usage_relay
     from credential_profile import ProfileError, opened
     from project_registration import register
@@ -201,6 +201,18 @@ class Gateway:
         self.tally = usage_relay.Tally()
         self.counts = self.tally.counts
         self.pause, self.sleep = ERROR_PAUSE, time.sleep
+        # A ``usage_journal.Journal`` and a ``reporter(rows, numbers)`` that sends
+        # them (``connected`` sets both): each request is written as sent and as
+        # answered, and its usage is reported as soon as it returns, so a build that
+        # stops later has already recorded what it spent. ``unsent`` holds the numbers
+        # whose report the server has not accepted yet, and ``retry()`` sends those
+        # reports again as they were.
+        self.journal = None
+        self.reporter = None
+        self.unsent = set()
+        self.retry = None
+        self.warning = ""
+        self.number = None
 
     def rows(self):
         """The build's counts per model, with the provider's own charge where known."""
@@ -276,12 +288,13 @@ class Gateway:
             body, asked = usage_relay.with_usage_request(payload, (self.url, self.model))
         raw = self.send(opener, body, asked)
         if len(raw) > ANSWER_LIMIT:
+            self.count(self.number, None, counted=False, status=2)
             raise ConnectionError(BAD_ANSWER + shape_facts("too_big"))
         # Every answer's usage counts, a refused or badly shaped one too (ADR 035
         # section 9): the provider charged for it whatever Keeplane did with the text.
         reader = usage_relay.Reader(False)
         reader.feed(raw)
-        self.tally.record(self.model, reader.finish(), reader.reported, reader.charge)
+        self.count(self.number, reader.finish(), reader.reported, reader.charge, 2)
         try:
             data = json.loads(raw)
         except (ValueError, RecursionError):
@@ -290,6 +303,7 @@ class Gateway:
 
     def send(self, opener, body, asked):
         """One POST to the gateway: the answer's bytes, once more without a refused field."""
+        self.number = self.journal.sent(self.model) if self.journal else None
         outgoing = Request(
             self.url,
             method="POST",
@@ -311,7 +325,9 @@ class Gateway:
                 error.close()
             if error.code >= 500:
                 # Sent and answered with a server error: the model may have run.
-                self.tally.record(self.model, None)
+                self.count(self.number, None, status=5)
+            else:
+                self.count(self.number, None, counted=False, status=error.code // 100)
             if asked and error.code == 400:
                 # Any 400 to a request with fields we added is tried once more without
                 # them; the server is remembered only if that succeeds.
@@ -324,8 +340,39 @@ class Gateway:
             if isinstance(reason, TimeoutError):
                 # Sent, and never answered: the model may have run, so it counts as a
                 # request with no usage (a refused connection does not).
-                self.tally.record(self.model, None)
+                self.count(self.number, None)
+            else:
+                self.count(self.number, None, counted=False)
             raise Unreachable(GATEWAY_DOWN) from None
+
+    def count(self, number, found, reported=True, charge=None, status=0, counted=True):
+        """Count one request, write it as answered and report it; never raises.
+
+        A request that was refused or never answered (``counted`` false) is only
+        written. A counted one is reported at once, on its own, as a report of its own:
+        a request is in one report for ever, so one the server did not accept is sent
+        again by ``finish`` as that same report, with the same ID.
+        """
+        added = None
+        if counted:
+            added = self.tally.record(self.model, found, reported, charge)
+        if self.journal is not None and number is not None:
+            self.journal.answered(number, counted, found, reported, charge, status)
+        if added is not None and self.reporter is not None and number is not None:
+            warning, accepted = self.reporter({self.model: added}, {self.model: [number]})
+            if not accepted:
+                self.unsent.add(number)
+            self.warning = warning or self.warning
+
+    def finish(self):
+        """Send again the reports the server hasn't accepted; a warning line or ""."""
+        if self.unsent:
+            warning, accepted = self.retry()
+            if accepted:
+                self.unsent.clear()
+            else:
+                self.warning = warning
+        return self.warning if self.unsent else ""
 
     def refusal(self, status, text):
         if status == 401:
@@ -364,6 +411,8 @@ def connected(profile_path, project_id, name, model, gateway, directory, notify)
         actor = account(credential.issuer, credential.access_token)
         if actor["id"] != credential.actor_id:
             raise ProfileError("The server account changed; sign in again.")
+        # Usage an earlier build or turn sent and did not report (it was stopped).
+        usage_journal.recover(profile_path, credential)
         register(credential.issuer, project.id, project.name, credential.access_token)
         catalog = models(credential.issuer, project.id, credential.access_token)
         if not catalog["models"]:
@@ -390,9 +439,31 @@ def connected(profile_path, project_id, name, model, gateway, directory, notify)
         client = Gateway(gateway, project.id, credential.access_token, model,
                          provider_kind=kind)
 
-        def report():
-            return usage.report_turn(
-                credential.issuer, project.id, credential.access_token, client.rows()
+        # Every request is written to a journal as it is sent and answered and reported
+        # as it returns (ADR 029); a build that stops part way has recorded its spend,
+        # and one that is killed is reported by the next signed-in command.
+        journal = usage_journal.Journal.start(
+            profile_path, credential.issuer, project.id, credential.actor_id
+        )
+        client.journal = journal
+
+        def send(rows, numbers):
+            return usage_journal.report(
+                journal, credential.issuer, project.id, credential.access_token,
+                rows, numbers,
             )
 
-        yield client, report
+        client.reporter = send
+        client.retry = lambda: usage_journal.send_pending(
+            journal, credential.issuer, credential.access_token
+        )
+
+        def report():
+            warning = client.finish()
+            journal.close(remove=not client.unsent)
+            return warning
+
+        try:
+            yield client, report
+        finally:
+            journal.close()

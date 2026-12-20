@@ -106,6 +106,9 @@ def connected(tmp_path, monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             state.calls.append((self.command, self.path, dict(self.headers), body))
+            if self.path == "/api/runtime/usage":
+                self.respond(204, b"")  # the server accepts a report with no body
+                return
             self.respond(
                 200, {"project_id": body["project_id"], "name": "Server original"}
             )
