@@ -2055,6 +2055,51 @@ class CaseCapTests(unittest.TestCase):
         self.assertIsNone(none.results["max_case_usd"])
         self.assertEqual(r.results["max_case_usd"], "1")
 
+    def test_a_share_of_65_cents_with_a_cap_of_20_cents_runs_all_cases_at_5_cents(self):
+        # Run 50680994402: the margin assumed a first case costs $0.50 and stopped the job
+        # after one cheap case. Held back is the cap plus 25% ($0.25), not the floor.
+        r = self.rehearse(cap="0.20", tokens="50000,0", max_cost="0.65")
+        r.options.condition = "without"
+        r.run()
+        self.assertEqual(len(r.results["runs"]), 3)
+        self.assertIsNone(r.results["stopped"])
+        self.assertEqual(Decimal(r.results["runs"][0]["cost_usd"]), Decimal("0.05"))
+        self.assertIsNone(
+            kb.projection_stop(r.results["runs"], {"pr": 3}, 3, 3, Decimal("0.65"))
+        )
+
+    def test_with_a_cap_the_hold_is_the_cap_and_the_message_names_that_rule(self):
+        r = self.rehearse(cap="0.20", tokens="150000,0", max_cost="0.45")
+        r.options.condition = "without"
+        r.run()
+        self.assertEqual(len(r.results["runs"]), 2)
+        self.assertIn("Stopped before PR #3", r.results["stopped"])
+        self.assertIn("$0.3000 plus $0.2500 held back", r.results["stopped"])
+        self.assertIn("the case cost cap plus 25% for requests in flight", r.results["stopped"])
+        self.assertIn("$0.4500", r.results["stopped"])
+
+    def test_the_hold_rules(self):
+        D = Decimal
+        self.assertEqual(kb.case_hold(D("0.0454"), D("0.20")), (D("0.25"), kb.case_hold(0, D("0.2"))[1]))
+        self.assertEqual(kb.case_hold(D("0.6"), D("0.20"))[0], D("0.25"))  # not a dearer case
+        self.assertEqual(kb.case_hold(D("0.6"), None)[0], D("0.75"))  # no cap: unchanged
+        self.assertEqual(kb.case_hold(D(0), None)[0], D("0.625"))
+        # A cap above what the open rule holds never holds more than that rule.
+        self.assertEqual(kb.case_hold(D(0), D("12"))[0], D("0.625"))
+
+    def test_the_plan_and_the_job_agree_on_the_room_before_the_last_case(self):
+        prices, model = kb.Prices(self.rehearse().prices), "claude-test"
+        D = Decimal
+        # Without a build, three cases cost $0.1685 each as expected: the plan accepts
+        # a cap of $0.20 (2 x 0.1685 + 0.25 held back = $0.5870 inside $0.65) ...
+        plan = kb.plan_budget(D("0.65"), False, prices, model, 3, "without", D("0.20"))
+        self.assertEqual(plan["job_share"], "0.65")
+        # ... and refuses a cap of $0.30, which the job would stop on before its
+        # third case (2 x 0.1685 + 0.375 = $0.7120), with the numbers.
+        with self.assertRaises(kb.BacktestError) as refused:
+            kb.plan_budget(D("0.65"), False, prices, model, 3, "without", D("0.30"))
+        self.assertIn("room for $0.7120 before its last case", str(refused.exception))
+
     def test_a_case_stopped_at_its_cap_is_scored_priced_and_the_job_goes_on(self):
         r = self.rehearse(tokens="1000,200")
         r.env["FAKE_CAP_CALLS"] = "2"

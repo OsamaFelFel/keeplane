@@ -96,17 +96,18 @@ TOOLS_NOT_OFFERED = "the knowledge tools were not offered to the model"
 OFFERED = re.compile(r"^Knowledge tools offered to the model: (\d+)", re.M)
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
 NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
-# The build's overview is at most three requests of at most 800 tokens asked for:
-# the first, one repeat of it (with up to four times the limit, 3,200), and one
-# more if the answer cannot be read as sections. At the dearest shipped rate
-# ($10 in, $50 out per million) and 6,000 input tokens a request: 18,000 in = $0.18
-# and 800 + 3,200 + 800 = 4,800 out = $0.24, in all $0.42 inside the $0.50 reserve.
+# The build's overview asks for at most 7,200 output tokens in all (the first request
+# of 800, and two repeats of 3,200 when a model that reasons has spent its whole
+# limit before writing), in at most three requests; one more is not sent. At the
+# dearest shipped rate ($10 in, $50 out per million) and 4,000 input tokens a request
+# (3,000 characters of the repository's README and the component lines): 12,000 in =
+# $0.12 and 7,200 out = $0.36, in all $0.48 inside the $0.50 reserve.
 BUILD_RESERVE = Decimal("0.50")
 SHARE_STEP = Decimal("0.01")  # a job's share is rounded down to this (a cent)
 TITLE_LIMIT = 300  # characters of a fetched pull request title that are kept
 BODY_LIMIT = 20000  # characters of a fetched pull request description that are kept
 MARGIN = Decimal("1.25")  # a case may cost this much more than the dearest so far
-CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost
+CASE_FLOOR = Decimal("0.50")  # what the first case is assumed to cost without a cost cap
 # `keeplane code` exits 124 when its own limit is reached; the harness records
 # "timeout" when it had to stop the command itself.
 TIMED_OUT = (124, "timeout")
@@ -1859,6 +1860,28 @@ def dearest(records):
     return max(per_case.values(), default=Decimal(0))
 
 
+def case_hold(dearest_so_far, cap, conditions=1):
+    """``(held back, rule)`` before the next case: the money one more case may cost.
+
+    Without a cost cap: 25% over the dearest case so far, at least the assumed cost of a
+    first case. With a cap, a case is stopped at its cap, so it costs at most the cap plus
+    25% of it for the requests in flight (for each condition the job runs): the floor and
+    a dearer earlier case are not assumed, and the hold is never more than the rule
+    without a cap would give.
+    """
+    open_rule = MARGIN * max(dearest_so_far, CASE_FLOOR)
+    if cap is None:
+        return open_rule, "25% over the dearest case so far"
+    capped = MARGIN * Decimal(str(cap)) * conditions
+    if capped <= open_rule:
+        return capped, "the case cost cap plus 25% for requests in flight"
+    return open_rule, "25% over the dearest case so far"
+
+
+def room_for_next(runs, cap, conditions=1):
+    return case_hold(dearest(runs), cap, conditions)
+
+
 def projection_stop(runs, case, case_count, done, limit):
     """The stop sentence when the run can't finish inside ``limit``, else None.
 
@@ -2035,13 +2058,12 @@ def run_backtest(options):
         limit = Decimal(str(options.max_cost))
         for case in document["cases"]:
             total = spent(results["runs"])
-            worst = max(dearest(results["runs"]), CASE_FLOOR)
-            if total + MARGIN * worst > limit:
+            held, rule = room_for_next(results["runs"], cap, len(conditions))
+            if total + held > limit:
                 results["stopped"] = (
                     f"Stopped before PR #{case['pr']}: the estimated cost "
-                    f"{dollars(total)} plus 25% over the dearest case so far "
-                    f"({dollars(MARGIN * worst)}) would pass the spending limit "
-                    f"{dollars(limit)}."
+                    f"{dollars(total)} plus {dollars(held)} held back for the next case "
+                    f"({rule}) would pass the spending limit {dollars(limit)}."
                 )
                 print(results["stopped"], flush=True)
                 break
@@ -2953,6 +2975,21 @@ def plan_budget(
             f"The cost cap of a case ({dollars(case_cap)}) is above a job's share of "
             f"the limit ({dollars(share)}), so a case could never reach it."
         )
+    if case_cap is not None and cases > 0:
+        # The job holds the cap plus 25% back before each case (room_for_next), so the
+        # plan must leave that room before the last case when every earlier case
+        # costs what it is expected to, at most its cap: the plan and the job agree.
+        for condition, cost in per_condition.items():
+            each = min(cost / cases, case_cap)
+            peak = each * (cases - 1) + case_hold(each, case_cap)[0]
+            if peak > share:
+                raise BacktestError(
+                    f"The {condition} job needs room for {dollars(peak)} before its last "
+                    f"case (the earlier cases at {dollars(each)} each, then the hold "
+                    f"for a case with the cost cap {dollars(case_cap)}), "
+                    f"but its share of the limit is {dollars(share)}; raise the limit or "
+                    "lower the cost cap."
+                )
     per_condition = {c: capped_cost(v, cases, case_cap) for c, v in per_condition.items()}
     for condition, cost in per_condition.items():
         if cost > share:

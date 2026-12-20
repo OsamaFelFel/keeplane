@@ -226,6 +226,7 @@ def knowledge_build_command(args):
     else:
         with knowledge_model.connected(args.profile, args.project, args.name, args.model,
                                        args.gateway, directory, notify) as (client, report):
+            client.output_budget = knowledge_build.OVERVIEW_OUTPUT_BUDGET
             try:
                 result = knowledge_build.build(directory, folder, client.complete,
                                                client.model, False, notify,

@@ -41,6 +41,12 @@ else:
 
 FORMAT = 1
 README_TOKENS = 800
+# All the output tokens the overview's requests may ask for together: the first
+# request, two repeats at four times the limit (a model that reasons can spend a
+# whole limit before it writes) and nothing more. A request that would pass it is
+# not sent (see knowledge_model.Gateway.output_budget), which keeps the build in its
+# reserve (see knowledge_backtest.BUILD_RESERVE).
+OVERVIEW_OUTPUT_BUDGET = README_TOKENS * 9
 README_BASE = 3000  # characters of the repo's own README given to the model
 LISTED = 5  # entry points, tests and documents listed for one component
 SECTION_LINES = 6  # lines in one section of conventions.md
