@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 from decimal import Decimal
+from decimal import InvalidOperation
 from pathlib import Path
 
 if __package__:
@@ -333,6 +334,28 @@ def repo_project(project_id, name=None, *, need_name=False):
     return project.id, project.name
 
 
+def money_amount(text):
+    """A number of US dollars above zero, for ``--max-usd``."""
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, ValueError):
+        raise argparse.ArgumentTypeError("must be a number of US dollars") from None
+    if not value.is_finite() or value <= 0:
+        raise argparse.ArgumentTypeError("must be more than zero")
+    return value
+
+
+def cost_rates(text):
+    """``new,write,read,output`` dollars per million tokens, for ``--cost-rates``."""
+    try:
+        values = [Decimal(part) for part in text.split(",")]
+    except (InvalidOperation, ValueError):
+        raise argparse.ArgumentTypeError("must be four numbers") from None
+    if len(values) != 4 or any(not v.is_finite() or v < 0 for v in values):
+        raise argparse.ArgumentTypeError("must be four numbers, none below zero")
+    return dict(zip(("new", "write", "read", "output"), values))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -390,6 +413,12 @@ def main():
     code.add_argument("--require-knowledge-tools", action="store_true", help=(
         "Stop before a request is sent on if the knowledge tools are not offered to "
         "the model (used by the knowledge backtest)"))
+    code.add_argument("--max-usd", type=money_amount, metavar="USD", help=(
+        "Stop the turn once what it has cost reaches this many US dollars (the larger "
+        "of the estimate and the provider's charges). Requests already in flight when "
+        "the cap is reached are finished and counted, so the turn can pass the cap"))
+    code.add_argument("--cost-rates", type=cost_rates, metavar="NEW,WRITE,READ,OUTPUT",
+                      help=argparse.SUPPRESS)
     code.add_argument("prompt")
     caching = commands.add_parser(
         "caching", help="Show the caching switches for this repo",
@@ -645,6 +674,8 @@ def main():
                         **({"tool_result_cache": False} if args.no_result_cache else {}),
                         **({"pair": args.pair} if args.pair else {}),
                         **({"require_knowledge_tools": True} if args.require_knowledge_tools else {}),
+                        **({"max_usd": args.max_usd, "cost_rates": args.cost_rates}
+                           if args.max_usd is not None else {}),
                         notify=lambda message: print(message, file=sys.stderr),
                         **coding_knowledge(args),
                         **({"trim": False} if args.no_trim else {"trim": True} if args.trim else {}),
@@ -679,6 +710,17 @@ def main():
             knowledge_build.BuildError) as error:
         print(str(error), file=sys.stderr)
         return 1
+    except opencode_adapter.CostCapped as capped:
+        # Stopped like a time limit, with its own exit status (125) and words.
+        print(getattr(capped, "output", None) or "", end="")
+        notes = getattr(capped, "keeplane_notes", "")
+        if notes:
+            print(notes)
+        print("Coding turn stopped at its cost cap of $%s%s; review any edits before retrying."
+              % (format(capped.cap, "f"),
+                 " (%s)" % capped.reason if getattr(capped, "reason", None) else ""),
+              file=sys.stderr)
+        return 125
     except subprocess.TimeoutExpired as expired:
         # Task 013-22: what the runtime wrote before it was stopped is kept, then
         # the closing notes of installed packages, then the message.

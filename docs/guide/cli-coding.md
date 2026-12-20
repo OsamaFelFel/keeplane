@@ -835,6 +835,27 @@ timed-out turn's partial output is printed before the message. Cleanup covers th
 safe resume of an unfinished turn are not guaranteed. Review file edits before
 retrying: cancellation does not undo them. Finish or cancel the active command
 before using its account profile elsewhere.
+
+**A cost cap for one turn.** `keeplane code --max-usd 0.50` stops the turn once what it has
+cost reaches that many US dollars: the larger of the estimate and the provider's own charges,
+worked out in the turn's relay as each request returns. Once the cap is reached no further
+request is sent to the model, the runtime is stopped the way it is at its time limit, the
+partial output is printed with "stopped at its cost cap of $0.50", and the command exits 125.
+The calls the turn made are counted in [`keeplane usage`](cli-usage.md#a-turn-that-times-out-or-is-cancelled)
+as for any stopped turn. The cap is not exact: requests already in flight when it is reached are
+finished and counted, so a turn can pass the cap. In a pair turn the advisor is not asked
+after the cap is reached.
+
+A cap never goes blind. With a cap set, `keeplane code` refuses to start when the model has no
+price on the server and no `--cost-rates` was given ("A cost cap needs rates or a provider that
+reports its charge"). A request whose usage cannot be read and that carries no charge is priced
+at the dearest request of the turn so far; when there is none yet (or the request's model has
+no rates and no charge), the turn is stopped at once, with the reason "its cost could not be
+read". Rates that are all zero mean a free model: it can never reach a cap by estimate, so a
+notice says that only the provider's own charges count, and they do. The estimate uses the
+model's list rates from the server, with no cache discount, so it can only be too high; the
+provider's charge, where its answers carry one, counts as well. With no option there is no
+cap.
 Sign out with `keeplane logout`; the gateway must reject
 that credential on subsequent requests, and the CLI then [sends
 nothing](#when-youre-signed-out) until you sign in again. Already authorized work is not recalled.

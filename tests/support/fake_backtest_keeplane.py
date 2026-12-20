@@ -10,7 +10,7 @@ and answers with the JSON in ``FAKE_ANSWERS``: ``{"with": [...], "without":
 ``FAKE_MISSING_KINDS`` adds that many requests without kinds. ``FAKE_TIMEOUT_CALLS``
 ("1,3") makes those ``code`` calls (counted from 1) hit their time limit as the real
 command does: no answer, "Coding turn timed out", exit 124, and no usage recorded
-(a real one reports the calls it made) unless ``FAKE_TIMEOUT_RECORDS`` is "input,output". ``FAKE_REFUSE_CALLS`` ("2:402,3:429") makes
+(a real one reports the calls it made) unless ``FAKE_TIMEOUT_RECORDS`` is "input,output". ``FAKE_CAP_CALLS`` ("2") stops those calls at their cost cap (exit 125, usage from ``FAKE_CAP_RECORDS``). ``FAKE_REFUSE_CALLS`` ("2:402,3:429") makes
 those ``code`` calls end with the gateway's last answer being that status (recorded in the
 answers file the harness names), a made-up provider error event and exit 1, with usage
 recorded unless ``FAKE_REFUSE_NO_USAGE``; with ``FAKE_REFUSE_AFTER_ANSWER`` the call gives
@@ -200,6 +200,16 @@ def main(argv):
             os.environ["FAKE_SILENT"] = "1"
         os.environ["FAKE_EXIT"] = "124"
         os.environ["FAKE_TIMEOUT_NOTE"] = "1"
+    if str(call) in os.environ.get("FAKE_CAP_CALLS", "").split(","):
+        # Stopped at its cost cap, as `keeplane code --max-usd` does: exit 125, the usage
+        # it recorded stays (``FAKE_CAP_RECORDS`` "input,output"), no answer.
+        recorded = os.environ.get("FAKE_CAP_RECORDS")
+        if recorded:
+            tokens = [int(v) for v in recorded.split(",")]
+        else:
+            os.environ["FAKE_SILENT"] = "1"
+        os.environ["FAKE_EXIT"] = "125"
+        os.environ["FAKE_CAP_NOTE"] = "1"
     # As the real command does on every exit: the numbers of how the gateway answered.
     if os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_FILE"):
         from components.cli import benchmark_answers
@@ -269,6 +279,9 @@ def main(argv):
         print(
             "Coding turn timed out; review any edits before retrying.", file=sys.stderr
         )
+    if os.environ.get("FAKE_CAP_NOTE"):
+        print("Coding turn stopped at its cost cap; review any edits before retrying.",
+              file=sys.stderr)
     if os.environ.get("FAKE_EXIT"):
         return int(os.environ["FAKE_EXIT"])
     if knowledge and os.environ.get("FAKE_NOT_OFFERED"):
