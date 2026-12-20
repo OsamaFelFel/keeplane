@@ -1,6 +1,6 @@
 """`keeplane benchmark`: the ready-made suite, format 1, scoring, cost, early stops.
 
-Cases: tests/unit/benchmark-cases.md (BM-01 to BM-30). The turn is the fake `keeplane`
+Cases: tests/unit/benchmark-cases.md (BM-01 to BM-69, BM-78 to BM-92). The turn is the fake `keeplane`
 (tests/real_tasks/fake_keeplane.py); no model, key or network is used. The test-only
 extension is tests/support/sample_benchmark_ext/.
 """
@@ -941,7 +941,7 @@ def test_bm_69_an_unreadable_or_missing_file_is_unknown_not_refused(fake):
     assert report["tasks"][0]["not_run"] is None
 
 
-# BM-78 to 85: the spending limits hold inside a task (each turn gets a cost cap).
+# BM-78 to 92: the spending limits hold inside a task (each turn gets a cost cap).
 def turns(path):
     """The arguments of each `code` turn the stand-in saw, as dicts of the cap options."""
     found = []
@@ -1046,11 +1046,11 @@ def test_bm_84_cost_rates_give_each_cache_kind_its_own_rate_else_the_input_rate(
 
 
 # BM-85
-def test_bm_85_the_cap_is_never_zero_and_is_cut_down_to_a_millionth():
+def test_bm_85_the_cap_is_cut_down_to_a_millionth_and_is_zero_when_nothing_is_left():
     options = benchmark_run.Options(max_task_usd=None)
     figures = {"limit_usd": Decimal("1")}
     assert benchmark_run.task_cap(figures, Decimal("0.3333339"), options) == Decimal("0.666666")
-    assert benchmark_run.task_cap(figures, Decimal("1"), options) == Decimal("0.000001")
+    assert benchmark_run.task_cap(figures, Decimal("1"), options) == Decimal(0)
     assert benchmark_run.task_cap({"limit_usd": None}, Decimal(0), options) is None
 
 
@@ -1069,3 +1069,73 @@ def test_bm_86_the_cli_reads_the_cache_rates_when_the_server_sends_them():
     with mock.patch.object(server_connection, "request", return_value=bad):
         with pytest.raises(server_connection.ConnectionError):
             server_connection.model_price("https://k.example", "m", "token")
+
+
+# BM-87 to 92: notes after the first review of the cap.
+def test_bm_87_two_capped_tasks_with_no_tool_call_do_not_stop_the_run_as_tools_failing(
+        seen, monkeypatch):
+    # Each task would cost $0.004 and is stopped at $0.003, before any tool call.
+    report, status = drive(mode="no-tools", max_task_usd=Decimal("0.003"),
+                           tasks=["fix-chunk-bug", "roman-numerals", "leaderboard-top"])
+    assert status == 0 and len(report["tasks"]) == 3
+    assert report["stopped"] is None
+    assert all(t["cost_capped_usd"] for t in report["tasks"])
+
+
+# BM-88
+@pytest.mark.parametrize("flag", ["max_task_usd", "max_usd"])
+def test_bm_88_a_nan_limit_is_refused_with_the_normal_message(fake, capsys, flag):
+    with pytest.raises(benchmark_run.Refused, match="must be more than 0"):
+        drive(**{flag: Decimal("NaN")})
+    option = "--" + flag.replace("_", "-")
+    status, out = main_with(["benchmark", "run", "--turn-command", "%s %s" % (sys.executable, FAKE),
+                             "--keep-privileges", "--model", "m", option, "NaN"], capsys)
+    assert status == 2 and "Traceback" not in out.err and "must be more than 0" in out.err
+
+
+# BM-89
+def test_bm_89_the_provider_charge_floor_counts_in_what_is_left_for_the_cap(seen):
+    real = benchmark_run.run_task
+
+    def with_charge(*arguments, **keywords):
+        record = real(*arguments, **keywords)
+        record["provider_charge_floor_usd"] = "0.007"  # More than the $0.004 estimate.
+        return record
+
+    with mock.patch.object(benchmark_run, "run_task", with_charge):
+        drive(max_usd=Decimal("0.01"), tasks=["fix-chunk-bug", "roman-numerals"])
+    assert [t["cap"] for t in turns(seen)] == ["0.010000", "0.003000"]
+
+
+# BM-90
+def test_bm_90_the_capped_report_says_when_the_work_passed(fake):
+    report, _ = drive(max_task_usd=Decimal("0.003"), tasks=["fix-chunk-bug"])
+    task = report["tasks"][0]
+    task.update(finished=True, kind="tests")
+    text = benchmark_report.markdown(report)
+    assert "stopped at its cost cap of $0.0030, and its work passed." in text
+    task.update(kind="change")
+    assert "and its work scored as finished." in benchmark_report.markdown(report)
+
+
+# BM-91
+def test_bm_91_less_than_a_millionth_left_starts_no_task_and_the_cap_is_never_raised():
+    options = benchmark_run.Options()
+    figures = {"limit_usd": Decimal("1")}
+    assert benchmark_run.task_cap(figures, Decimal("0.9999995"), options) == Decimal(0)
+    assert benchmark_run.task_cap(figures, Decimal("0.9999990"), options) == Decimal("0.000001")
+
+
+# BM-92
+def test_bm_92_a_run_with_less_than_a_millionth_left_stops_before_the_next_task(fake, seen):
+    real = benchmark_run.run_task
+
+    def spend(*arguments, **keywords):
+        record = real(*arguments, **keywords)
+        record["cost_usd"] = "0.0099999"
+        return record
+
+    with mock.patch.object(benchmark_run, "run_task", spend):
+        report, status = drive(max_usd=Decimal("0.01"), tasks=["fix-chunk-bug", "roman-numerals"])
+    assert status == 2 and len(report["tasks"]) == 1 and len(turns(seen)) == 1
+    assert "limit of $0.0100 was reached" in report["stopped"]

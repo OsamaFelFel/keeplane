@@ -326,13 +326,14 @@ def cost_rates_argument(price):
 
 def task_cap(figures, spent, options):
     """The cost cap of the next task: the smallest of what is left of the model's limit
-    and the per-task cap; None when there is no limit in dollars (an unpriced run)."""
+    and the per-task cap; None when there is no limit in dollars (an unpriced run). It is
+    zero when less than a millionth is left: the cap is never raised above what is left."""
     if figures["limit_usd"] is None:
         return None
     caps = [figures["limit_usd"] - spent]
     if options.max_task_usd is not None:
         caps.append(options.max_task_usd)
-    return max(min(caps).quantize(MICRO, rounding=ROUND_DOWN), MICRO)
+    return max(min(caps).quantize(MICRO, rounding=ROUND_DOWN), Decimal(0))
 
 
 class Cli:
@@ -787,7 +788,8 @@ def plan(options, suite, tasks, cli, neutral, pair=None):
             price = None
     plan = {"provider_model": provider_model, "limit_usd": None, "token_limit": None,
             "expected_usd": None, "price": price}
-    if options.max_task_usd is not None and not 0 < options.max_task_usd <= MAX_LIMIT:
+    if options.max_task_usd is not None and not (
+            options.max_task_usd.is_finite() and 0 < options.max_task_usd <= MAX_LIMIT):
         raise Refused("--max-task-usd must be more than 0 and at most %s." % MAX_LIMIT)
     if options.max_task_usd is not None and (price is None or options.unpriced):
         raise Refused("--max-task-usd needs a model with a price; an unpriced run has a token "
@@ -809,7 +811,7 @@ def plan(options, suite, tasks, cli, neutral, pair=None):
             % (format(plan["token_limit"], ","), len(tasks)))
         return plan
     limit = DEFAULT_LIMIT if options.max_usd is None else options.max_usd
-    if not 0 < limit <= MAX_LIMIT:
+    if not limit.is_finite() or not 0 < limit <= MAX_LIMIT:
         raise Refused("--max-usd must be more than 0 and at most %s." % MAX_LIMIT)
     plan["limit_usd"] = limit
     if expected is not None:
@@ -1035,6 +1037,10 @@ def run(options):
     for task in tasks:
         say("== %s on %s" % (task["id"], options.model))
         cap = task_cap(figures, spent, options)
+        if cap is not None and cap <= 0:
+            stop = "Stopped: the limit of %s was reached (real cost %s)." % (
+                benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
+            break
         record = run_task(options, suite, task, cli, drop, python, cap, figures["price"])
         delta = record.pop("_delta")
         message = record.pop("_message")
@@ -1070,11 +1076,14 @@ def run(options):
         if options.json:
             benchmark_report.write_json(options.json, report)
         successes = record["tool_calls"] - record["failed_tool_calls"]
-        quiet_first.append((successes, message, delta))
-        if (record["tool_calls"] >= STOP_CALLS
+        # A task stopped at its cost cap was cut short, so it says nothing about the tools.
+        capped = bool(record.get("cost_capped_usd"))
+        if not capped:
+            quiet_first.append((successes, message, delta))
+        if (not capped and record["tool_calls"] >= STOP_CALLS
                 and record["failed_tool_calls"] >= STOP_SHARE * record["tool_calls"]):
             stop = "Stopped early: %s." % TOOLS_FAIL
-        elif len(report["tasks"]) == 2 and all(s == 0 for s, _, _ in quiet_first):
+        elif not capped and len(quiet_first) == 2 and all(s == 0 for s, _, _ in quiet_first):
             if any(d for _, _, d in quiet_first):
                 stop = "Stopped early: %s." % TOOLS_FAIL
             else:

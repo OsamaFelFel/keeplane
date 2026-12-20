@@ -73,8 +73,11 @@ has a token limit and no cap, and `--max-task-usd` is refused with it.
 The cap counts cache reads and writes at the rates the server prices the model with (a
 kind with no rate of its own at the input rate), like the real cost. On a pair, both
 models' requests count toward the cap, the executor at its rates and the advisor at
-the server's list rates for it with no cache discount, which can only make the
-advisor's cost look higher, never lower.
+the server's list rates for it, with every cache kind priced at the input rate, so
+its estimate can differ from its real cost either way (a model's cache write rate can
+be higher than its input rate). Where the provider reports its own charge for a
+request, the relay counts the larger of its estimate and that charge, a partial charge
+counting as a floor.
 
 A task stopped at its cap is **not finished**: the report marks it "no (cost cap)" and
 says "Task X was stopped at its cost cap of $Y"; its cost counts, and its tests are

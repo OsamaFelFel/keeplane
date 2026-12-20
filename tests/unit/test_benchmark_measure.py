@@ -1284,6 +1284,26 @@ class ReportTests(unittest.TestCase):
                 json.loads((out / "summary.json").read_text())["spent_usd"], "0.2"
             )
 
+    def test_the_run_command_passes_the_plans_task_cap_into_the_options(self):
+        plan = measure.build_plan(
+            "ergo=openrouter:amazon/ergo-1.0", "", "", "", LISTING, "2026-12-13",
+            per_task_text="0.5",
+        )
+        seen = []
+        with tempfile.TemporaryDirectory() as scratch:
+            plan_file = Path(scratch) / "plan.json"
+            plan_file.write_text(json.dumps(plan))
+
+            def fake(options, model, pair, limit, report_file):
+                seen.append(options.max_task_usd)
+                report_file.write_text(json.dumps(report(1, 5, "0.2")))
+                return 0, ""
+
+            with mock.patch.object(measure, "execute", fake), mock.patch("builtins.print"):
+                measure.main(["run", "--plan", str(plan_file), "--out", scratch,
+                              "--developer-home", scratch])
+        self.assertEqual(seen, ["0.5"])
+
     def test_the_results_must_be_outside_the_repository(self):
         self.assertEqual(
             measure.main(["run", "--plan", "x", "--out", str(ROOT / "test-results/x")]),
