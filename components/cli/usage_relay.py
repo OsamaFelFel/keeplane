@@ -483,6 +483,12 @@ def with_usage_request(body, key, fields=("include_usage", "usage")):
     return dump_json(data), tuple(added)
 
 
+def was_refused(key, name):
+    """True when this server (address and model) refused the field ``name`` before."""
+    with _refused_lock:
+        return (key, name) in _refused
+
+
 def remember(key, added):
     """Leave the added fields out of every later request to this server (address and model)."""
     with _refused_lock:
@@ -498,6 +504,8 @@ def without_fields(body, added):
         data = json.loads(body)
         if "usage" in added:
             data.pop("usage", None)
+        if "reasoning_effort" in added:
+            data.pop("reasoning_effort", None)
         if "include_usage" in added:
             options = data.get("stream_options")
             if isinstance(options, dict):

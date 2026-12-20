@@ -200,3 +200,211 @@ def test_kb_20_complete_once_never_asks_a_second_time(ask, monkeypatch):
         finally:
             server.shutdown()
             server.server_close()
+
+
+# KB-20 A model that reasons first: the repeats, the allowance and the cause.
+class Journal:
+    """Stands in for the build's journal: every request is written once as sent and once as answered."""
+
+    def __init__(self):
+        self.events, self.waiting = [], set()
+        import threading
+
+        self.lock = threading.Lock()
+
+    def sent(self, model):
+        number = len([e for e in self.events if e[0] == "sent"]) + 1
+        self.events.append(("sent", number))
+        return number
+
+    def answered(self, number, counted, found, reported, charge, status):
+        self.events.append(("answered", number, counted))
+
+
+@pytest.fixture
+def budgeted(monkeypatch):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    servers = []
+
+    def run(answers, budget=7200, max_tokens=800, once=False):
+        server, seen = serve(answers)
+        servers.append(server)
+        client = knowledge_model.Gateway(
+            "http://127.0.0.1:%d/v1" % server.server_port, "p", "t", "m"
+        )
+        client.journal, client.reports = Journal(), []
+        client.reporter = lambda rows, numbers: (
+            client.reports.append(numbers) or ("", True)
+        )
+        client.output_budget = budget
+        client.sleep = lambda seconds: None
+        try:
+            call = client.complete_once if once else client.complete
+            return client, seen, call("s", "u", max_tokens)
+        except ConnectionError as error:
+            return client, seen, error
+
+    yield run
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_kb_20_all_reasoning_at_the_first_limit_and_text_at_the_larger_one(budgeted):
+    client, seen, text = budgeted(
+        [reply(None, finish="length", reasoning="t"), reply("ok")]
+    )
+    assert text == "ok" and [s["max_tokens"] for s in seen] == [800, 3200]
+    assert "reasoning_effort" not in seen[0] and seen[1]["reasoning_effort"] == "low"
+    assert client.output_asked == 4000
+
+
+def test_kb_20_a_second_repeat_is_made_when_the_allowance_has_room(budgeted):
+    client, seen, text = budgeted(
+        [reply(None, finish="length", reasoning="t")] * 2 + [reply("ok")]
+    )
+    assert text == "ok" and [s["max_tokens"] for s in seen] == [800, 3200, 3200]
+    assert client.output_asked == 7200
+
+
+def test_kb_20_never_text_names_the_limit_and_stops_at_three_requests(budgeted):
+    client, seen, error = budgeted([reply(None, finish="length", reasoning=CANARY)] * 5)
+    message = refused(error)
+    assert len(seen) == 3 and client.counts["m"]["requests"] == 3
+    assert "used its whole output limit of 3200 tokens on reasoning" in message
+    assert message.endswith("(reason: no_text_limit, finish=length, reasoning=yes)")
+
+
+def test_kb_20_the_allowance_stops_a_request_that_would_pass_it(budgeted):
+    client, seen, error = budgeted(
+        [reply(None, finish="length", reasoning="t")] * 3, budget=5000
+    )
+    message = refused(error)
+    assert len(seen) == 2 and "would pass the 5000" in message
+    assert "800 already" not in message and "4000 already asked" in message
+
+
+def test_kb_20_without_an_allowance_there_is_one_repeat_only(budgeted):
+    _, seen, error = budgeted([reply(None, finish="length", reasoning="t")] * 3, budget=None)
+    assert len(seen) == 2 and "output limit of 3200 tokens" in refused(error)
+
+
+def test_kb_20_every_request_is_journaled_and_reported_once(budgeted):
+    client, seen, _ = budgeted(
+        [reply(None, finish="length", reasoning="t")] * 2 + [reply("ok")]
+    )
+    sent = [e[1] for e in client.journal.events if e[0] == "sent"]
+    answered = [e[1] for e in client.journal.events if e[0] == "answered"]
+    assert sent == answered == [1, 2, 3] and len(seen) == 3
+    assert [list(n.values())[0] for n in client.reports] == [[1], [2], [3]]
+
+
+def test_kb_20_a_server_that_refuses_the_lower_effort_is_asked_again_without_it(monkeypatch):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            if "reasoning_effort" in body:
+                raw, code = b'{"error":"unknown field reasoning_effort"}', 400
+            else:
+                code = 200
+                raw = json.dumps(
+                    reply(None, finish="length", reasoning="t") if len(seen) == 1 else reply("ok")
+                ).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        client = knowledge_model.Gateway(
+            "http://127.0.0.1:%d/v1" % server.server_port, "p", "t", "refuses-effort"
+        )
+        assert client.complete("s", "u", 800) == "ok"
+        assert ["reasoning_effort" in s for s in seen] == [False, True, False]
+        # Remembered: a later repeat does not ask for it again.
+        assert knowledge_model.usage_relay.was_refused(
+            (client.url, client.model), "reasoning_effort"
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_kb_20_the_developers_own_reasoning_effort_is_kept(monkeypatch, budgeted):
+    monkeypatch.setattr(
+        knowledge_model.request_settings, "for_model", lambda model: {"reasoning_effort": "high"}
+    )
+    _, seen, _ = budgeted([reply(None, finish="length", reasoning="t"), reply("ok")])
+    assert [s["reasoning_effort"] for s in seen] == ["high", "high"]
+
+
+def _refusing_server(code_for, text):
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            if code_for(body):
+                raw, code = json.dumps({"error": text}).encode(), 400
+            else:
+                raw, code = json.dumps(reply("ok")).encode(), 200
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    return server, seen
+
+
+def test_kb_20_a_400_for_another_cause_is_not_the_reasoning_field_and_is_not_sent_twice(
+    monkeypatch,
+):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    server, seen = _refusing_server(lambda body: True, "bad request: nothing to do with it")
+    try:
+        client = knowledge_model.Gateway(
+            "http://127.0.0.1:%d/v1" % server.server_port, "p", "t", "other-cause"
+        )
+        with pytest.raises(ConnectionError):
+            client.ask("s", "u", 800, lessen=True)
+        assert len(seen) == 1 and "reasoning_effort" in seen[0]
+        assert not knowledge_model.usage_relay.was_refused(
+            (client.url, client.model), "reasoning_effort"
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_kb_20_a_usage_refusal_does_not_mark_the_reasoning_field_refused(monkeypatch):
+    monkeypatch.setattr(knowledge_model.request_settings, "for_model", lambda model: {})
+    server, seen = _refusing_server(lambda body: "usage" in body, "unknown field usage")
+    try:
+        client = knowledge_model.Gateway(
+            "http://127.0.0.1:%d/v1" % server.server_port, "p", "t", "usage-only",
+            provider_kind="openai_compatible",
+        )
+        assert client.ask("s", "u", 800, lessen=True).text == "ok"
+        assert ["usage" in s for s in seen] == [True, False]
+        assert "reasoning_effort" in seen[1]
+        key = (client.url, client.model)
+        assert knowledge_model.usage_relay.was_refused(key, "usage")
+        assert not knowledge_model.usage_relay.was_refused(key, "reasoning_effort")
+    finally:
+        server.shutdown()
+        server.server_close()

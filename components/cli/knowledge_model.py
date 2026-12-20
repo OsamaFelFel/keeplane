@@ -66,6 +66,12 @@ ANSWER_LIMIT = 8 * 1024 * 1024
 # limit) and repeats the format in a short reminder.
 RETRY_FACTOR = 4
 RETRY_CEILING = 32000
+# The most requests one answer may take when it keeps running out of tokens with no
+# text, and the setting asked for on those repeats: a lower reasoning effort, a name
+# every request settings file already knows (it is dropped, and remembered, for a
+# server that refuses it).
+LENGTH_RETRIES = 2
+LESS_REASONING = ("reasoning_effort", "low")
 # A 200 answer that carries an error is the model being unavailable for that
 # request: it is asked once more after this many seconds.
 ERROR_PAUSE = 2.0
@@ -93,6 +99,15 @@ REFUSED = (
 BAD_ANSWER = (
     "The model's answer wasn't in the expected shape, so nothing was written for it."
 )
+USED_LIMIT = (
+    " The model used its whole output limit of {limit} tokens on reasoning and "
+    "gave no text."
+)
+OVER_ALLOWANCE = (
+    "Another request of up to {limit} output tokens would pass the {allowance} the "
+    "build may ask for ({asked} already asked), so it stopped here to stay inside "
+    "its reserve. What was already written is kept."
+)
 
 
 def retry_limit(first, ceiling):
@@ -106,6 +121,14 @@ def retry_limit(first, ceiling):
     if ceiling is not None:
         bigger = min(bigger, ceiling)
     return max(bigger, sent) if sent else bigger
+
+
+def refusal_text(answer):
+    """Why an answer without text is refused: plain words and a code, never its text."""
+    text = BAD_ANSWER
+    if answer.finish == "length" and answer.limit is not None and answer.reasoning:
+        text += USED_LIMIT.format(limit=answer.limit)
+    return text + shape_facts(answer.reason(), answer.finish, answer.reasoning)
 
 
 def answer_text(message):
@@ -130,7 +153,8 @@ def answer_text(message):
 class Answer:
     """One request's answer, read without keeping any of its text but the content."""
 
-    def __init__(self, text, finish, reasoning, error, shaped, ceiling):
+    def __init__(self, text, finish, reasoning, error, shaped, ceiling, limit=None):
+        self.limit = limit  # the output limit this request was sent with
         self.text = text
         self.finish = finish
         self.reasoning = reasoning
@@ -201,6 +225,11 @@ class Gateway:
         self.tally = usage_relay.Tally()
         self.counts = self.tally.counts
         self.pause, self.sleep = ERROR_PAUSE, time.sleep
+        # The most output tokens all the requests of this Gateway may ask for together
+        # (None: no allowance), and what has been asked for so far. It keeps a build
+        # that retries inside its reserve: a request that would pass it is not sent.
+        self.output_budget = None
+        self.output_asked = 0
         # A ``usage_journal.Journal`` and a ``reporter(rows, numbers)`` that sends
         # them (``connected`` sets both): each request is written as sent and as
         # answered, and its usage is reported as soon as it returns, so a build that
@@ -241,28 +270,38 @@ class Gateway:
         if not retry:
             if first.error:
                 raise ConnectionError(MODEL_DOWN.format(model=self.model))
-            raise ConnectionError(
-                BAD_ANSWER + shape_facts(first.reason(), first.finish, first.reasoning)
-            )
+            raise ConnectionError(refusal_text(first))
         if first.error:
             self.sleep(self.pause)
             second = self.ask(system, user, max_tokens)
         else:
-            limit = max_tokens
+            limit, lessen = max_tokens, False
             if first.finish == "length":
-                limit = retry_limit(max_tokens, first.ceiling)
-            second = self.ask(system, user + FORMAT_REMINDER, limit)
+                limit, lessen = retry_limit(max_tokens, first.ceiling), True
+            second = self.ask(system, user + FORMAT_REMINDER, limit, lessen)
+            # Still no text at the limit, and an allowance for the build to ask again:
+            # one more request at the same larger limit (it counts like any other).
+            extra = LENGTH_RETRIES - 1 if self.output_budget is not None else 0
+            while (
+                extra > 0
+                and second.text is None
+                and not second.error
+                and second.finish == "length"
+            ):
+                extra -= 1
+                second = self.ask(system, user + FORMAT_REMINDER, limit, True)
         if second.text is not None:
             return second.text
         if second.error:
             raise ConnectionError(MODEL_DOWN.format(model=self.model))
-        raise ConnectionError(
-            BAD_ANSWER
-            + shape_facts(second.reason(), second.finish, second.reasoning)
-        )
+        raise ConnectionError(refusal_text(second))
 
-    def ask(self, system, user, max_tokens):
-        """An ``Answer``: one request; its text is None when it has none."""
+    def ask(self, system, user, max_tokens, lessen=False):
+        """An ``Answer``: one request; its text is None when it has none.
+
+        ``lessen`` asks for less reasoning (``LESS_REASONING``) unless the developer's
+        own settings name a reasoning effort or this server refused it before.
+        """
         body = {
             "model": self.model,
             "stream": False,
@@ -280,12 +319,30 @@ class Gateway:
         if max_tokens is not None:
             # Explicit, so the cost of one answer is bounded; never above the developer's own.
             body["max_tokens"] = min(max_tokens, body.get("max_tokens", max_tokens))
+        sent_limit = body.get("max_tokens")
+        if self.output_budget is not None and sent_limit is not None:
+            if self.output_asked + sent_limit > self.output_budget:
+                raise ConnectionError(
+                    OVER_ALLOWANCE.format(
+                        limit=sent_limit,
+                        allowance=self.output_budget,
+                        asked=self.output_asked,
+                    )
+                )
+            self.output_asked += sent_limit
+        less = ()
+        if lessen and LESS_REASONING[0] not in body and not usage_relay.was_refused(
+            (self.url, self.model), LESS_REASONING[0]
+        ):
+            body[LESS_REASONING[0]] = LESS_REASONING[1]
+            less = (LESS_REASONING[0],)
         payload = json.dumps(body).encode("utf-8")
         # No ambient proxy or redirect can carry the credential elsewhere.
         opener = build_opener(ProxyHandler({}), NoRedirects())
         body, asked = payload, ()
         if self.provider_kind == "openai_compatible":
             body, asked = usage_relay.with_usage_request(payload, (self.url, self.model))
+        asked = tuple(asked) + less
         raw = self.send(opener, body, asked)
         if len(raw) > ANSWER_LIMIT:
             self.count(self.number, None, counted=False, status=2)
@@ -299,7 +356,9 @@ class Gateway:
             data = json.loads(raw)
         except (ValueError, RecursionError):
             data = None
-        return read_answer(data, ceiling)
+        answer = read_answer(data, ceiling)
+        answer.limit = sent_limit
+        return answer
 
     def send(self, opener, body, asked):
         """One POST to the gateway: the answer's bytes, once more without a refused field."""
@@ -330,10 +389,18 @@ class Gateway:
                 self.count(self.number, None, counted=False, status=error.code // 100)
             if asked and error.code == 400:
                 # Any 400 to a request with fields we added is tried once more without
-                # them; the server is remembered only if that succeeds.
-                again = self.send(opener, usage_relay.without_fields(body, asked), ())
-                usage_relay.remember((self.url, self.model), asked)
-                return again
+                # them; the server is remembered only if that succeeds. A request with
+                # the lower reasoning effort loses that field first, alone.
+                mentions = LESS_REASONING[0] in raw.lower()
+                if LESS_REASONING[0] in asked and mentions:
+                    gone = (LESS_REASONING[0],)
+                else:
+                    gone = tuple(n for n in asked if n != LESS_REASONING[0])
+                if gone:
+                    left = tuple(name for name in asked if name not in gone)
+                    again = self.send(opener, usage_relay.without_fields(body, gone), left)
+                    usage_relay.remember((self.url, self.model), gone)
+                    return again
             raise self.refusal(error.code, raw.lower()) from None
         except (URLError, OSError) as error:
             reason = getattr(error, "reason", error)

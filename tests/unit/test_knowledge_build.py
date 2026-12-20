@@ -1181,3 +1181,42 @@ def test_kb_10_an_unusable_answer_keeps_a_good_readme(repo, tmp_path):
     result = build(repo, folder, lambda s, u, n=None: "nonsense")
     assert result.readme == "not usable" and (folder / "README.md").read_text() == good
     assert build(repo, folder, FakeModel()).readme == "written"  # tried again
+
+
+# KB-09 The overview's requests together may ask for a fixed number of output tokens.
+def test_kb_09_the_command_gives_the_client_its_output_allowance(repo, tmp_path, monkeypatch):
+    import argparse
+    import contextlib
+
+    from components.cli import keeplane, knowledge_model
+
+    class Client:
+        model = "coder"
+        output_budget = None
+        counts = {}
+
+        def complete(self, *args):
+            raise AssertionError("not used")
+
+        complete_once = complete
+
+    client, seen = Client(), {}
+
+    @contextlib.contextmanager
+    def connected(*args):
+        yield client, lambda: ""
+
+    def fake_build(directory, folder, complete, *args, **kwargs):
+        seen["budget"] = client.output_budget
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(knowledge_model, "connected", connected)
+    monkeypatch.setattr(knowledge_build, "build", fake_build)
+    args = argparse.Namespace(
+        directory=repo, knowledge=tmp_path / "kb", index=None, dry_run=False,
+        profile=None, project=None, name=None, model=None, gateway=None,
+        rules_pointer=False, commit="HEAD",
+    )
+    with pytest.raises(RuntimeError):
+        keeplane.knowledge_build_command(args)
+    assert seen["budget"] == knowledge_build.OVERVIEW_OUTPUT_BUDGET == 7200
