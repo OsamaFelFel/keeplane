@@ -32,7 +32,10 @@ name: Knowledge base backtest
 # so the provider's list must give a cache read rate, or no case is started; a missing
 # cache write rate is priced at the input rate (exact for a provider that caches
 # implicitly, which bills written tokens as input). The report
-# shows the trimmed results of each condition. The spending limit (max_total_usd, at
+# shows the trimmed results of each condition. For provider openrouter two small jobs read the
+# key's own usage and limit (numbers only): key-before before the first job that can send a model
+# request, key-after once the case jobs are done, with the difference in the run summary and the
+# numbers in a small artifact, so a gap between Keeplane's count and the key can be tied to this run. The spending limit (max_total_usd, at
 # most 25) is the same one rule for every provider.
 
 on:
@@ -387,11 +390,65 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  # Reads the OpenRouter key's usage before any job that can send a model request (provider
+  # openrouter only). It has its own first step for the key (read, masked, 0600 file), keeps
+  # numbers only and removes the file when done. A missing key, or a reading that fails,
+  # skips the reading with a notice and never fails the run.
+  key-before:
+    needs: plan
+    if: ${{ inputs.provider == 'openrouter' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      numbers: ${{ steps.before.outputs.numbers }}
+    env:
+      OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
+    steps:
+      - name: Keep the key in a private file
+        id: key
+        env:
+          LIVE_OPENAI_COMPATIBLE_API_KEY: ${{ secrets.LIVE_OPENAI_COMPATIBLE_API_KEY }}
+        run: |
+          set -eu
+          umask 077
+          echo "OPENROUTER_HEADER_FILE=$RUNNER_TEMP/openrouter.header" >> "$GITHUB_ENV"
+          if [ -z "$LIVE_OPENAI_COMPATIBLE_API_KEY" ]; then
+            echo "::notice title=Key usage skipped::No LIVE_OPENAI_COMPATIBLE_API_KEY secret is set."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$LIVE_OPENAI_COMPATIBLE_API_KEY"
+          printf 'Authorization: Bearer %s\n' "$LIVE_OPENAI_COMPATIBLE_API_KEY" > "$RUNNER_TEMP/openrouter.header"
+          chmod 600 "$RUNNER_TEMP/openrouter.header"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.key.outputs.run == 'true'
+        with:
+          persist-credentials: false
+      - name: Record the key's usage before the run
+        id: before
+        if: steps.key.outputs.run == 'true'
+        run: |
+          set -eu
+          if python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
+              --header-file "$OPENROUTER_HEADER_FILE" --out "$RUNNER_TEMP/usage-before.json"; then
+            echo "numbers=$(jq -c '{usage, limit}' "$RUNNER_TEMP/usage-before.json")" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Key usage skipped::The key's usage could not be read before the run."
+          fi
+      - name: Remove the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/openrouter.header"
+
   # One job per condition, in parallel, each on its own preview. Only the with
   # job builds the index and the knowledge base. When baseline_run is set there
   # is no without job: the kept result is checked and used instead.
   backtest:
-    needs: plan
+    needs: [plan, key-before]
+    # key-before is skipped for provider anthropic and never fails the run.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.key-before.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
@@ -880,6 +937,76 @@ jobs:
             docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
               --profile qwen --profile runtime down
           fi
+
+  # Reads the OpenRouter key's usage once more after every job that sends model requests,
+  # and shows before, after and the difference in the run summary. It has its own first
+  # step for the key (read, masked, 0600 file) and removes the file when done. The numbers
+  # (usage and limit) are kept in a small artifact of their own; never the key.
+  key-after:
+    needs: [plan, key-before, backtest]
+    if: ${{ always() && needs.key-before.outputs.numbers != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
+    steps:
+      - name: Keep the key in a private file
+        id: key
+        env:
+          LIVE_OPENAI_COMPATIBLE_API_KEY: ${{ secrets.LIVE_OPENAI_COMPATIBLE_API_KEY }}
+        run: |
+          set -eu
+          umask 077
+          echo "OPENROUTER_HEADER_FILE=$RUNNER_TEMP/openrouter.header" >> "$GITHUB_ENV"
+          if [ -z "$LIVE_OPENAI_COMPATIBLE_API_KEY" ]; then
+            echo "::notice title=Key usage skipped::No LIVE_OPENAI_COMPATIBLE_API_KEY secret is set."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$LIVE_OPENAI_COMPATIBLE_API_KEY"
+          printf 'Authorization: Bearer %s\n' "$LIVE_OPENAI_COMPATIBLE_API_KEY" > "$RUNNER_TEMP/openrouter.header"
+          chmod 600 "$RUNNER_TEMP/openrouter.header"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.key.outputs.run == 'true'
+        with:
+          persist-credentials: false
+      - name: Record the key's usage after and show the difference
+        if: steps.key.outputs.run == 'true'
+        env:
+          USAGE_BEFORE: ${{ needs.key-before.outputs.numbers }}
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/key-usage"
+          mkdir -p "$out"
+          printf '%s' "$USAGE_BEFORE" | jq -c '{usage, limit}' > "$RUNNER_TEMP/usage-before.json"
+          if ! python3 -m tests.real_tasks.measure usage --base-url "$OPENROUTER_BASE_URL" \
+              --header-file "$OPENROUTER_HEADER_FILE" --out "$RUNNER_TEMP/usage-after.json"; then
+            rm -f "$OPENROUTER_HEADER_FILE"
+            echo "::notice title=Key usage skipped::The key's usage could not be read after the run."
+            exit 0
+          fi
+          rm -f "$OPENROUTER_HEADER_FILE"
+          python3 -m tests.real_tasks.measure usage-lines \
+            --before "$RUNNER_TEMP/usage-before.json" --after "$RUNNER_TEMP/usage-after.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -n --slurpfile before "$RUNNER_TEMP/usage-before.json" --slurpfile after "$RUNNER_TEMP/usage-after.json" \
+            '{before: $before[0], after: $after[0],
+              difference: (if ($before[0].usage != null and $after[0].usage != null) then ($after[0].usage - $before[0].usage) else null end)}' \
+            > "$out/key-usage.json"
+      # Not named backtest-key-*: the report job reads those as earlier runs' keys.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.key.outputs.run == 'true'
+        with:
+          name: key-usage-${{ github.run_id }}
+          # The key's usage and limit before and after, and the difference: numbers only.
+          path: ${{ runner.temp }}/key-usage
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Remove the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/openrouter.header"
 
   # Combines both conditions into the report. It never sees a secret.
   report:

@@ -182,6 +182,17 @@ repository has no `LIVE_ANTHROPIC_API_KEY` secret.
 | `conditions` | `both` | `without` runs only the condition without the knowledge base: no build, no with job, and the whole limit goes to the one job |
 | `compare_run` | empty | The ID of a kept earlier run whose result without the knowledge base the report is compared with (report only) |
 
+**The key's usage around a run** (provider `openrouter` only). A small job, `key-before`, reads the
+OpenRouter key's own usage and limit before the first job that can send a model request (the build and
+both case jobs wait for it), and a last job, `key-after`, reads them again once those jobs are done. It
+shows before, after and the difference in the run summary (the same lines the Benchmark workflow shows), and
+keeps the numbers in a small `key-usage.json` (before, after and the difference; numbers only, never the key,
+an account or user id or a response body) in an artifact named `key-usage-<run ID>`, kept 30 days. Each of the
+two jobs reads the `LIVE_OPENAI_COMPATIBLE_API_KEY` secret only in its first step, masked, into a private file
+that is removed at the end and by an always-run step. A missing secret, or a reading that fails, skips the reading
+with a notice and never fails the run; the difference then is not shown. The difference includes any other use of
+the same key during the run, such as a run in another workflow.
+
 The report has a "Trimmed results by condition" table: the number of cases and of
 trimmed results for the condition with and the one without the knowledge base.
 
