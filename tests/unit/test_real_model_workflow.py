@@ -67,3 +67,29 @@ def test_every_later_step_skips_when_no_key_was_set():
     for step in STEPS[1:-1]:
         assert "steps.choose.outputs.provider" in step, step.splitlines()[0]
     assert "if: always()" in STEPS[-1]
+
+
+def test_every_workflow_that_reads_a_provider_key_runs_only_on_request():
+    workflows = WORKFLOW.parent
+    keyed = [
+        path
+        for path in sorted(workflows.glob("*.y*ml"))
+        if "secrets.LIVE_" in path.read_text()
+    ]
+    assert keyed, "no workflow reads a LIVE_ provider key"
+    for path in keyed:
+        lines = [
+            line
+            for line in path.read_text().splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        starts = [i for i, line in enumerate(lines) if re.match(r"on:", line)]
+        assert len(starts) == 1, path.name
+        assert lines[starts[0]].strip() == "on:", f"{path.name}: on: must be a block"
+        block = []
+        for line in lines[starts[0] + 1 :]:
+            if line.strip() and not line.startswith(" "):
+                break
+            block.append(line)
+        names = re.findall(r"^  ([\w-]+):", "\n".join(block), re.MULTILINE)
+        assert names == ["workflow_dispatch"], f"{path.name}: triggers {names}"
