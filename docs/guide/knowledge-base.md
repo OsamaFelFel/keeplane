@@ -72,12 +72,14 @@ sections may come as the exact markers, as headings (`## Overview`), in bold or 
 components may be an object or a list of names with a line). The limits stay.
 
 A model that thinks before it answers can use its whole 800 tokens on the thinking
-and send no text. A request is asked at most once more, whatever the cause, and both
-requests count in the reported tokens:
+and send no text. The request is repeated, at most twice when the limit ran out and
+once otherwise, and every request counts in the reported tokens:
 
 - No text because the token limit ran out: four times the limit (at most 32000
   tokens, at most the developer's own limit for the model, never lower than the first
-  limit) and a short reminder of the format.
+  limit), a short reminder of the format and a lower reasoning effort; if there is
+  still no text, once more at four times that limit (800, then 3,200, then 12,800 for
+  the overview), inside the build's allowance of 16,800 output tokens.
 - No text for any other reason: the same limit and the reminder.
 - A 200 answer that carries an error: asked again after two seconds; an error again
   says the model is unavailable, and what was written is kept.
@@ -86,9 +88,19 @@ requests count in the reported tokens:
 
 An answer still not usable is not written; the build says so, with a fixed reason and
 shape facts only, never any of the answer's text: for example `(reason: no_text_limit,
-finish=length, reasoning=yes)`, `no_text`, `no_message`, or, for an answer that was
-read, `no_sections` or `empty_overview` with `text_chars=<n>`. The next build tries
-again.
+finish=length, reasoning=yes, less_reasoning=sent)`, `no_text`, `no_message`, or, for an
+answer that was read, `no_sections` or `empty_overview` with `text_chars=<n>`.
+`less_reasoning` says whether the lower effort was `sent`, `dropped` (the server refuses
+it) or left as the developer's `own`. The next build tries again.
+
+A model that gives no text for the overview does not stop the build. The overview is
+then put together from the index, without the model: a plain listing of the
+top-level areas and the documents already written (the list of components below it is
+as always). The build says "The model gave no overview text (<code>), so the overview
+was put together from the index." with the code `no_text`, `no_text_limit` or
+`allowance`, exits 0, and marks `index.json` (`"overview_source": "index"`) so it can be
+seen later. The next build asks the model for the overview again. A gateway that is
+down, a refused model or a request that is too big still stop the build.
 
 The overview is written again only when the list of components, a component's
 folder or its languages changed. New files, entry points and tests change

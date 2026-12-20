@@ -2142,6 +2142,18 @@ class CaseCapTests(unittest.TestCase):
             # Without a build there is nothing to refuse.
             kb.plan_budget(Decimal(25), False, prices, model, condition="without")
 
+    def test_the_allowance_at_three_dollars_per_million_output_tokens_fits_the_reserve(self):
+        self.assertEqual(kb.BUILD_OUTPUT_TOKENS, 800 + 3200 + 12800)
+        prices = kb.Prices(self.rehearse().prices)
+        row = prices.rows["claude-test"]
+        with unittest.mock.patch.dict(row, {"output": Decimal(3), "new": Decimal(1), "write": Decimal(1)}):
+            cost = kb.build_allowance_cost(prices, "claude-test")
+            self.assertEqual(cost, Decimal("0.0624"))  # 12,000 in at $1 and 16,800 out at $3
+            kb.check_build_allowance(prices, "claude-test")
+        with unittest.mock.patch.dict(row, {"output": Decimal(50), "new": Decimal(10), "write": Decimal(10)}):
+            with self.assertRaises(kb.BacktestError):
+                kb.check_build_allowance(prices, "claude-test")
+
     def test_the_build_constants_match_the_build(self):
         from components.cli import knowledge_build as build
 
@@ -3524,6 +3536,28 @@ class ReportTests(unittest.TestCase):
         self.assertIn("## Knowledge base build", text)
         self.assertIn("5,000 input, 700 output, estimated cost $0.2500", text)
         self.assertIn("not part of the totals or the pass mark", text)
+
+    def test_the_report_says_when_the_overview_came_from_the_index(self):
+        document = self.document("with", [1.0])
+        document["build"] = {"input_tokens": 5000, "output_tokens": 700, "cost_usd": "0.25"}
+        self.assertNotIn("put together from the index", kb.build_report([document]))
+        document["build"]["overview_from_index"] = True
+        self.assertIn(
+            "The overview was put together from the index: the model gave no text for it.",
+            kb.build_report([document]),
+        )
+
+    def test_the_mark_is_read_from_the_knowledge_base_beside_the_usage_files(self):
+        with TemporaryDirectory() as tmp:
+            after = Path(tmp) / "build-usage-after.json"
+            self.assertFalse(kb.overview_from_index(after))
+            (Path(tmp) / "knowledge").mkdir()
+            index = Path(tmp) / "knowledge" / "index.json"
+            index.write_text('{"overview_source": "index"}')
+            self.assertTrue(kb.overview_from_index(after))
+            for text in ('{"overview_source": "model"}', "{}", "not json", "[]"):
+                index.write_text(text)
+                self.assertFalse(kb.overview_from_index(after))
 
     def test_the_build_usage_is_the_change_between_two_snapshots(self):
         with TemporaryDirectory() as tmp:

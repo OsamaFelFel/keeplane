@@ -341,12 +341,17 @@ is asked for at 800 output tokens. A model that reasons before it answers can sp
 of that on reasoning and send no text; the request is then repeated at four times the limit
 (3,200) asking for less reasoning (`reasoning_effort` "low", unless the developer's settings
 name one; a server that refuses the field is asked again without it and remembered), and once
-more at 3,200 if there is still no text. All the overview's requests together may ask for at
-most 7,200 output tokens (nine times the first limit); a request that would pass that is not
-sent and the build stops with a plain message, which keeps it inside the reserve at the
-dearest shipped rate. Every request is journaled and reported once. If there is still no
-text the message says the model used its whole output limit on reasoning, and names that
-limit. The job without the knowledge base does not depend on the build. The jobs that run
+more at four times that (12,800) if there is still no text, never above the developer's own
+limit. All the overview's requests together may ask for at most 16,800 output tokens
+(800 + 3,200 + 12,800, at $3 per million output tokens about $0.05); a request that would
+pass that is not sent, which keeps the build inside the reserve. Every request is journaled
+and reported once. If there is still no text, the build does not fail: the overview is put
+together from the index (a plain listing of the top-level areas and the documents already
+written), the build says on one line "The model gave no overview text (<code>), so the
+overview was put together from the index.", `index.json` is marked (`overview_source`), and
+the next build asks the model again. The report then says "The overview was put together
+from the index: the model gave no text for it." A gateway that is down, a refused model
+or a request that is too big still stop the build. The job without the knowledge base does not depend on the build. The jobs that run
 the cases split the rest equally, rounded down to the cent: with the default
 limit the with job and the without job each have $12.25; when the baseline is
 reused the with job has the whole remainder. The plan prices the expected cost from the
@@ -372,7 +377,7 @@ its share is refused before anything is paid for. Two rules stop a job early:
   `(cases - 1)` caps plus the room for the last case would pass the job's share, so a run the
   plan accepts is not stopped by this rule while every case stays inside its cap (a share of
   $0.65 takes three cases capped at $0.20: 2 x 0.20 + 0.25). The plan also refuses a model whose
-  list rates could let the build's allowance (7,200 output tokens and three requests of about
+  list rates could let the build's allowance (16,800 output tokens and three requests of about
   4,000 input tokens) pass its $0.50 reserve;
 - after each case, when what it has spent plus its mean cost per case so far
   times the cases left would pass its share: it stops at once with "can't finish

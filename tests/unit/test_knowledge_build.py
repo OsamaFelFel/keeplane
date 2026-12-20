@@ -679,6 +679,96 @@ def test_kb_21_the_parse_ask_is_not_repeated_inside_the_model_call(repo, tmp_pat
     assert calls == ["complete", "once"]
 
 
+# KB-26 A model that gives no overview text never dead-ends the build.
+@pytest.mark.parametrize("code", ["no_text", "no_text_limit", "allowance"])
+def test_kb_26_no_text_puts_the_overview_together_from_the_index(repo, tmp_path, code):
+    from components.cli import knowledge_model
+
+    def complete(system, user, tokens=None):
+        raise knowledge_model.NoText("The model's answer was not usable. SECRET-TEXT", code)
+
+    said = []
+    folder = tmp_path / "kb"
+    result = build(repo, folder, complete, notify=said.append)
+    readme = (folder / "README.md").read_text()
+    assert result.readme == "from index" and "SECRET-TEXT" not in readme
+    assert (
+        "The model gave no overview text (%s), so the overview was put together "
+        "from the index." % code
+    ) in said
+    assert "plain listing from the index" in readme and "components.md" in readme
+    for name in result.components:
+        assert "`%s`" % name in readme  # every component is still listed
+    marked = json.loads((folder / "index.json").read_text())
+    assert marked["overview_source"] == "index" and marked["overview_basis"]
+    assert any("put together from the index" in line for line in result.lines())
+    assert knowledge_access_valid(folder)
+
+
+def knowledge_access_valid(folder):
+    from components.cli import knowledge_access
+
+    return knowledge_access.is_knowledge_base(Path(folder)) if hasattr(
+        knowledge_access, "is_knowledge_base"
+    ) else (Path(folder) / "README.md").is_file() and (Path(folder) / "index.json").is_file()
+
+
+def test_kb_26_the_next_build_asks_the_model_again_and_clears_the_mark(repo, tmp_path):
+    from components.cli import knowledge_model
+
+    def down(system, user, tokens=None):
+        raise knowledge_model.NoText("x", "no_text_limit")
+
+    folder = tmp_path / "kb"
+    build(repo, folder, down)
+    result = build(repo, folder, FakeModel(overview="Written by the model."))
+    assert result.readme == "written"
+    assert "Written by the model." in (folder / "README.md").read_text()
+    assert "overview_source" not in json.loads((folder / "index.json").read_text())
+
+
+def test_kb_26_the_mark_stays_while_the_model_is_still_not_asked(repo, tmp_path):
+    from components.cli import knowledge_model
+
+    def down(system, user, tokens=None):
+        raise knowledge_model.NoText("x", "no_text")
+
+    folder = tmp_path / "kb"
+    build(repo, folder, down)
+    result = build(repo, folder, dry_run=True)
+    assert result.readme == "not refreshed"
+    assert json.loads((folder / "index.json").read_text())["overview_source"] == "index"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionError("gateway down"), RuntimeError("boom")],
+)
+def test_kb_26_other_failures_still_fail_the_build(repo, tmp_path, error):
+    def complete(system, user, tokens=None):
+        raise error
+
+    with pytest.raises(type(error)):
+        build(repo, tmp_path / "kb", complete)
+    assert "overview_source" not in (tmp_path / "kb/index.json").read_text()
+
+
+def test_kb_26_the_second_ask_giving_no_text_falls_back_too(repo, tmp_path):
+    from components.cli import knowledge_model
+
+    def once(system, user, tokens=None):
+        raise knowledge_model.NoText("x", "no_text_limit")
+
+    result = build(
+        repo, tmp_path / "kb", lambda *a: "no sections", complete_once=once
+    )
+    assert result.readme == "from index" and result.reason == "reason: no_text_limit"
+
+
+def test_kb_26_the_overview_budget_is_the_ladder():
+    assert knowledge_build.OVERVIEW_OUTPUT_BUDGET == 800 + 3200 + 12800
+
+
 def test_kb_19_json_with_no_overview_is_not_usable():
     assert knowledge_build.parse_readme('{"components": {}}', {}) == (None, {})
 
@@ -1219,4 +1309,4 @@ def test_kb_09_the_command_gives_the_client_its_output_allowance(repo, tmp_path,
     )
     with pytest.raises(RuntimeError):
         keeplane.knowledge_build_command(args)
-    assert seen["budget"] == knowledge_build.OVERVIEW_OUTPUT_BUDGET == 7200
+    assert seen["budget"] == knowledge_build.OVERVIEW_OUTPUT_BUDGET == 16800

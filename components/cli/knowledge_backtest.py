@@ -96,12 +96,14 @@ TOOLS_NOT_OFFERED = "the knowledge tools were not offered to the model"
 OFFERED = re.compile(r"^Knowledge tools offered to the model: (\d+)", re.M)
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
 NOT_PROOF = "A difference this small over {n} cases from one run is not proof."
-# The build's overview asks for at most 7,200 output tokens in all (the first request
-# of 800, and two repeats of 3,200 when a model that reasons has spent its whole
-# limit before writing), in at most three requests; one more is not sent. At the
-# dearest shipped rate ($10 in, $50 out per million) and 4,000 input tokens a request
+# The build's overview asks for at most 16,800 output tokens in all (the first request
+# of 800, then 3,200 and 12,800 when a model that reasons has spent its whole limit
+# before writing), in at most three requests; one more is not sent. At $3 per million
+# output tokens and $1 per million input tokens, and 4,000 input tokens a request
 # (3,000 characters of the repository's README and the component lines): 12,000 in =
-# $0.12 and 7,200 out = $0.36, in all $0.48 inside the $0.50 reserve.
+# $0.012 and 16,800 out = $0.0504, in all about $0.06 inside the $0.50 reserve. A model
+# with dearer rates (above about $27 per million output tokens) can pass the reserve,
+# and the plan refuses it before anything is paid for.
 BUILD_RESERVE = Decimal("0.50")
 SHARE_STEP = Decimal("0.01")  # a job's share is rounded down to this (a cent)
 TITLE_LIMIT = 300  # characters of a fetched pull request title that are kept
@@ -2700,6 +2702,8 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
                 + ". It is not part of the totals or the pass mark."
             ),
         ]
+        if build.get("overview_from_index") is True:
+            lines += ["", OVERVIEW_FROM_INDEX_NOTE]
     lines += ["", "## Trimmed results by condition", ""]
     lines += ["| Condition | Cases | Trimmed results |", "| --- | ---: | ---: |"]
     for condition in CONDITIONS:
@@ -2941,10 +2945,10 @@ def capped_cost(cost, cases, cap):
 
 
 # What the build's overview may ask for (see knowledge_build.OVERVIEW_OUTPUT_BUDGET): at most
-# three requests of about 4,000 input tokens, and 7,200 output tokens in all.
+# three requests of about 4,000 input tokens, and 16,800 output tokens in all.
 BUILD_REQUESTS = 3
 BUILD_INPUT_TOKENS = 4000
-BUILD_OUTPUT_TOKENS = 7200
+BUILD_OUTPUT_TOKENS = 16800
 
 
 def build_allowance_cost(prices, model):
@@ -3538,6 +3542,21 @@ def check_baseline(options):
     return f"The kept run from workflow run {options.baseline_run or '?'} matches."
 
 
+OVERVIEW_FROM_INDEX_NOTE = (
+    "The overview was put together from the index: the model gave no text for it."
+)
+
+
+def overview_from_index(after):
+    """True when the knowledge base next to the build's usage files says its overview
+    was put together from the index (a fixed word in its index.json, nothing else)."""
+    try:
+        text = (Path(after).parent / "knowledge" / "index.json").read_text()
+        return json.loads(text)["overview_source"] == "index"
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def check_build_cost(options):
     """The build's cost must be known and inside its reserve."""
     build = build_usage(*options.build_usage, Prices(options.price_list))
@@ -3928,6 +3947,8 @@ def run_report(options):
         documents[0]["build"] = build_usage(
             *options.build_usage, Prices(options.price_list)
         )
+        if overview_from_index(options.build_usage[1]):
+            documents[0]["build"]["overview_from_index"] = True
     merged = merge_documents(documents)
     earlier = earlier_runs(
         options.earlier_keys, merged.get("cases_sha256"), options.run_id
