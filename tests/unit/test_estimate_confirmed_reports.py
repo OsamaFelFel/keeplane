@@ -538,8 +538,6 @@ def test_benchmark_a_malformed_value_is_never_a_figure_and_never_a_crash(field, 
     report["tasks"][0][field] = bad
     cost = benchmark_report.task_cost(report["tasks"][0])
     assert set(cost) == set(cost_figures.KEYS)
-    if field != "provider_charge_floor_usd" or bad is None:
-        pass
     # A confirmed amount only ever comes with its counts; a bad one is no amount at all.
     if cost["confirmed_usd"] is not None:
         assert cost["confirmed_by"] == "provider_answer"
@@ -551,6 +549,31 @@ def test_benchmark_a_malformed_value_is_never_a_figure_and_never_a_crash(field, 
     assert benchmark_report.lines_under_table(report)[0].startswith("Estimate: ")
     benchmark_report.model_costs(report["tasks"], benchmark_report.charge_totals(
         report["tasks"])[1])
+
+
+# (where in a stored task row, the indexes of BAD_VALUES) the report before this change
+# printed without failing: it still must.
+STORED_SUMS_THE_REPORT_SURVIVED = [
+    (("cost_by_model", "m"), (5, 6, 7, 8, 9)),
+    (("charge_detail", "m", "charged"), (2, 5, 6, 7, 9)),
+    (("charge_detail", "m", "floor_usd"), (5, 7, 8, 9)),
+    (("charge_detail", "m", "requests"), (2, 5, 6, 7, 9)),
+    (("charge_detail",), (0, 1, 2, 3, 4, 7, 8, 9)),
+    (("cost_by_model",), (0, 1, 2, 3, 4, 8, 9)),
+]
+
+
+@pytest.mark.parametrize("path,indexes", STORED_SUMS_THE_REPORT_SURVIVED, ids=str)
+def test_benchmark_a_malformed_per_model_sum_never_stops_the_markdown(path, indexes):
+    for i in indexes:
+        report = bench_report([bench_task("a", "1.00", 2, 2, "0.30")])
+        target = report["tasks"][0]
+        for step in path[:-1]:
+            target = target[step]
+        target[path[-1]] = BAD_VALUES[i]
+        text = benchmark_report.markdown(report)
+        assert "Confirmed" in text
+        nothing_gone_is_shown(text)
 
 
 @pytest.mark.parametrize("bad", BAD_VALUES, ids=repr)
@@ -1088,3 +1111,42 @@ def test_the_figure_helpers_never_read_a_missing_value_as_zero():
     assert cost_figures.figures("1", "0.5", True, 4)["confirmed_usd"] is None
     assert cost_figures.figures("1", "0.5", 2, 4)["confirmed_usd"] == "0.5"
     assert cost_figures.combine([])["requests"] is None
+
+
+def test_a_kept_run_from_before_this_change_is_refused_as_for_any_change_to_the_cli():
+    # The check on files changed since a kept run is as it was: these files are not on its
+    # list, so a comparison with a run kept before this change is refused and says retry.
+    for path in ("components/cli/usage.py", "components/cli/benchmark_report.py",
+                 "components/cli/benchmark_run.py", "components/cli/cost_figures.py"):
+        assert kb.allowed_change(path, 0) is False
+    for path in ("components/cli/knowledge_backtest.py", "docs/guide/cli-usage.md",
+                 "tests/unit/test_estimate_confirmed_reports.py"):
+        assert kb.allowed_change(path, 0) is True
+
+
+def test_an_older_kept_results_file_with_or_without_the_new_object_is_a_readable_record():
+    record = ReportTests().document("without", [1.0])["runs"][0]
+    assert kb.valid_kept_record(record)
+    assert kb.valid_kept_record(dict(record, cost_of_record_usd="1", cost_basis="estimated"))
+    assert kb.valid_kept_record(dict(record, cost=cost_figures.figures("1", None, 0, 2)))
+
+
+def test_benchmark_a_priced_task_with_no_estimate_keeps_the_charges_it_has():
+    # 1 of 2 requests carried a charge; nothing is priced, so there is no estimate. The
+    # charge is still a confirmed figure for its one request.
+    report = bench_report([bench_task("a", None, 1, 2, "0.10")])
+    cost = report["totals"]["cost"]
+    assert cost["estimate_usd"] is None
+    assert (cost["confirmed_usd"], cost["confirmed_requests"], cost["requests"]) == (
+        "0.10", 1, 2)
+    text = benchmark_report.markdown(report)
+    assert "Confirmed: $0.1000 (1 of 2 requests)." in text
+    assert benchmark_report.record_of_tasks(report["tasks"]) is None  # the ledger, as before
+
+
+def test_benchmark_the_estimate_per_finished_task_divides_by_finished_tasks_only():
+    done = bench_task("a", "1.00", 2, 2, "0.30")
+    cut = dict(bench_task("b", "1.00", 2, 2, "0.30"), finished=False)
+    text = benchmark_report.markdown(bench_report([done, cut]))
+    assert "Estimate: $2.00 in all, $2.00 per finished task." in text
+    assert "Confirmed: $0.6000." in text

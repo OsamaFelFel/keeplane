@@ -105,7 +105,7 @@ requests." The report does not say which requests were charged at another price;
 sums, not each request. The limit counts the larger of the two figures for a task, a floor
 included, exactly as before. A request with no token counts is priced at the dearest request so
 far in the same task and counted as estimated (the run itself counts, in `keeplane usage`, the
-requests that did not report tokens). The report does not rank models by cost.
+requests that did not report tokens).
 
 In the JSON, every task row, the totals and each model's entry under `totals.by_model` hold one
 object `cost` with the two figures apart: `estimate_usd`, `price_list_date`, `confirmed_usd`

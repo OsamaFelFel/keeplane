@@ -3,7 +3,7 @@
 ADR 029: after each turn ``keeplane code`` sends one report per model, with
 the counts its relay read from the gateway's answers, with input split into
 new, cache write and cache read (ADR 031). ``keeplane usage`` shows
-the signed-in developer's own tokens and estimated cost per model, for today
+the signed-in developer's own tokens and estimate and confirmed cost per model, for today
 and this month in the machine's time zone. The server takes the developer from
 the sign-in, and there is no way to ask for anyone else (D191).
 """

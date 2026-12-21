@@ -556,7 +556,7 @@ def main():
         "forget": "Delete the sign-in saved on this machine, or, once signed out, the saved server address.",
         "register-project": "Record your use of this repo's project",
         "models": "List the models this repo's project may use, marking the current one",
-        "usage": "Show your own tokens and estimated cost per model, today and this month",
+        "usage": "Show your own tokens and the estimate and the confirmed cost per model, today and this month",
     }.items():
         command = commands.add_parser(action, help=help_text, description=help_text)
         command.add_argument("--profile", help="Default: ~/.config/keeplane/account")

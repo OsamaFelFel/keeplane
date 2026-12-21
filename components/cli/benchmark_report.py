@@ -298,6 +298,16 @@ def model_costs(rows, by_model, date=None):
     return out
 
 
+def models_costs(rows):
+    """``({model: Cost-less sums}, {model: cost object})`` over the tasks, or two empty
+    mappings when a stored value cannot be summed: a bad stored value never stops a report."""
+    try:
+        by_model = charge_totals(rows)[1]
+        return by_model, model_costs(rows, by_model)
+    except Exception:  # noqa: BLE001
+        return {}, {}
+
+
 def price_dates(rows, report=None):
     """The price list dates the tasks recorded (a report of the same run has them in its rows)."""
     found = {r.get("price_list_date") for r in rows}
@@ -387,14 +397,16 @@ def confirmed_lines(report):
     rows = report["tasks"]
     total = cost_figures.combine([task_cost(r) for r in rows])
     lines = ["Confirmed: %s." % cost_figures.confirmed_text(total, dollars)]
-    _, by_model = charge_totals(rows)
-    costs = model_costs(rows, by_model)
-    if len(costs) > 1:
-        for name in sorted(costs):
-            e = by_model[name]
-            ours = "n/a" if e.get("keeplane_usd") is None else dollars(e["keeplane_usd"])
-            lines.append("- %s: Estimate %s, Confirmed %s." % (
-                plain(name), ours, cost_figures.confirmed_text(costs[name], dollars)))
+    by_model, costs = models_costs(rows)
+    try:
+        if len(costs) > 1:
+            for name in sorted(costs):
+                e = by_model[name]
+                ours = "n/a" if e.get("keeplane_usd") is None else dollars(e["keeplane_usd"])
+                lines.append("- %s: Estimate %s, Confirmed %s." % (
+                    plain(name), ours, cost_figures.confirmed_text(costs[name], dollars)))
+    except Exception:  # noqa: BLE001 - a bad stored value leaves out the per-model lines
+        lines = lines[:1]
     return lines
 
 
@@ -406,12 +418,14 @@ def lines_under_table(report):
     if not dates and cost_figures.date_text(report.get("price_list_date")):
         dates = [report["price_list_date"]]
     lines = [cost_figures.price_line(dates)]
-    _, by_model = charge_totals(rows)
-    costs = model_costs(rows, by_model)
-    for name in sorted(costs):
-        line = cost_figures.difference_line(plain(name), costs[name], dollars)
-        if line:
-            lines.append(line)
+    _, costs = models_costs(rows)
+    try:
+        for name in sorted(costs):
+            line = cost_figures.difference_line(plain(name), costs[name], dollars)
+            if line:
+                lines.append(line)
+    except Exception:  # noqa: BLE001
+        lines = lines[:1]
     return lines
 
 
