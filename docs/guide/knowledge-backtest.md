@@ -106,6 +106,10 @@ figures, only when every counted request carried a charge. The spending limit co
 each case, the larger of Keeplane's figure and the provider's, a floor included. Every
 request counts, including a knowledge base build answer that was refused for its shape.
 
+## The cost of record
+
+Beside Keeplane's real cost the report shows the cost of record with its basis (charged by the provider, partly charged, or an estimate from the price list) for each condition and for the knowledge base build, and `results.json` has `cost_of_record_usd` and `cost_basis` for each case, each condition (`condition_costs`) and the build. The verdict is unchanged and still rests on Keeplane's figures. One line after it says "On the cost of record the knowledge base cost N.N% more" (or "less") when both halves have the same basis, and otherwise that the two halves have different cost bases, so their costs of record are not compared. A request that was sent and never answered counts as a request without a charge. Results written before this change have no such keys; the report works the figure out from their sums.
+
 ## A case the provider refused
 
 When the last answer the gateway gave for a case was a refusal (HTTP 401, 402, 403 or

@@ -56,9 +56,10 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 
 try:
-    from . import benchmark_answers, log_scrub, provider_charge, substitution
+    from . import benchmark_answers, cost_ledger, log_scrub, provider_charge, substitution
 except ImportError:  # run as a script, or copied next to its neighbours
     import benchmark_answers
+    import cost_ledger
     import log_scrub
     import provider_charge
     import substitution
@@ -859,6 +860,75 @@ def charge_fields(delta):
         "counted_requests": sum(v.requests for v in delta.values()),
         "provider_charge_usd": floor if whole else None,
     }
+
+
+def record_of(estimate, charged, charged_requests, requests):
+    """The ledger's cost of record from sums (dollar texts or numbers), or None.
+
+    None when the sums cannot be taken together (a count missing, a charge with no charged
+    request, an estimate with no request): nothing is invented to fill the gap.
+    """
+    try:
+        return cost_ledger.from_totals(
+            provider_charge.amount(estimate),
+            provider_charge.amount(charged),
+            int(charged_requests or 0),
+            int(requests or 0),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def runs_record(rows):
+    """The cost of record over case records, from the sums they hold.
+
+    The estimate is the sum of the cases' costs when every case has one, else none; the
+    charge is the floor the cases recorded, with how many requests carried it; the requests
+    are those counted, those sent and never answered included. No case, no figure.
+    """
+    if not rows:
+        return None
+    costs = [provider_charge.amount(r.get("cost_usd")) for r in rows]
+    floors = [provider_charge.amount(r.get("provider_charge_floor_usd")) for r in rows]
+    known = [f for f in floors if f is not None]
+    return record_of(
+        sum(costs, Decimal(0)) if rows and all(c is not None for c in costs) else None,
+        sum(known, Decimal(0)) if known else None,
+        sum(r.get("provider_charge_requests") or 0 for r in rows),
+        sum(r.get("counted_requests") or 0 for r in rows),
+    )
+
+
+def record_fields(found):
+    """The two keys a results file keeps for a cost of record; both None for no figure."""
+    if found is None or found.record_usd is None:
+        return {"cost_of_record_usd": None, "cost_basis": None}
+    return {"cost_of_record_usd": format(found.record_usd, "f"), "cost_basis": found.basis}
+
+
+def record_text(found):
+    """The figure and its basis as one short text, "not known" for none."""
+    if found is None or found.record_usd is None:
+        return "not known"
+    return f"{dollars(found.record_usd)} ({cost_ledger.basis_text(found)})"
+
+
+def with_cost_of_record(document):
+    """A copy of a results document with the cost of record added to each case, each
+    condition (``condition_costs``) and the build. Nothing that was there changes."""
+    document = json.loads(json.dumps(document))
+    runs = document.get("runs") or []
+    for r in runs:
+        r.update(record_fields(runs_record([r])))
+    document["condition_costs"] = {
+        c: record_fields(runs_record(
+            [r for r in runs if r.get("condition") == c and not r.get("not_run")]))
+        for c in CONDITIONS
+        if any(r.get("condition") == c for r in runs)
+    }
+    if isinstance(document.get("build"), dict):
+        document["build"].update(record_fields(runs_record([document["build"]])))
+    return document
 
 
 def snapshot_row(usage):
@@ -1963,7 +2033,9 @@ def projection_stop(runs, case, case_count, done, limit):
 
 def write_results(out, document):
     out = Path(out)
-    (out / "results.json").write_text(json.dumps(document, indent=2) + "\n")
+    (out / "results.json").write_text(
+        json.dumps(with_cost_of_record(document), indent=2) + "\n"
+    )
     (out / "report.md").write_text(build_report([document]))
 
 
@@ -2321,6 +2393,33 @@ def pass_mark(with_runs, without_runs, case_count):
     return False, f"Fail: {text}. {proof}"
 
 
+def cost_of_record_comparison(with_runs, without_runs):
+    """The one line after the verdict on the cost of record, or [] when a half has no cases.
+
+    The halves are compared only when they rest on the same basis; the verdict itself stays
+    on Keeplane's figures.
+    """
+    if not with_runs or not without_runs:
+        return []
+    mine, theirs = runs_record(with_runs), runs_record(without_runs)
+    if any(f is None or f.record_usd is None for f in (mine, theirs)):
+        return [
+            "The cost of record is not known for both halves, so their costs of record "
+            "are not compared."
+        ]
+    if mine.basis != theirs.basis:
+        return [
+            f"The two halves have different cost bases ({mine.basis}; {theirs.basis}), "
+            "so their costs of record are not compared."
+        ]
+    if mine.record_usd == theirs.record_usd:
+        return ["On the cost of record the knowledge base cost the same."]
+    word = "more" if mine.record_usd > theirs.record_usd else "less"
+    share = percent(mine.record_usd, theirs.record_usd)
+    amount = "" if share == "n/a" else f" {share}"
+    return [f"On the cost of record the knowledge base cost{amount} {word}."]
+
+
 def merge_documents(documents):
     if not documents:
         raise BacktestError("No results to combine.")
@@ -2614,6 +2713,8 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     elif len(present) == 2:
         _, sentence = pass_mark(scored["with"], scored["without"], case_count)
         lines += [sentence, ""]
+        # Added after the verdict, which stays on Keeplane's figures.
+        lines += [*cost_of_record_comparison(scored["with"], scored["without"]), ""]
     elif not unfinished:
         lines += ["Only one condition was run, so there is nothing to compare.", ""]
     if document.get("stopped"):
@@ -2663,6 +2764,11 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     flags = charge_flags(present, scored)
     if flags:
         lines += ["", *flags]
+    lines += [""] + [
+        f"Cost of record, {label}: {record_text(runs_record(scored[condition]))}."
+        for condition, label in (("with", "with the knowledge base"), ("without", "without"))
+        if condition in present
+    ]
     lines += ["", *kinds_table(present, scored, document.get("rates"))]
     lines += [
         "",
@@ -2748,6 +2854,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
                 + ". It is not part of the totals or the pass mark."
             ),
         ]
+        lines += ["", f"Cost of record of the build: {record_text(runs_record([build]))}."]
         if build.get("overview_from_index") is True:
             lines += ["", OVERVIEW_FROM_INDEX_NOTE]
     lines += ["", "## Trimmed results by condition", ""]
@@ -2955,13 +3062,15 @@ def build_usage(before, after, prices):
             total = None
     elif missing:
         total = None
-    return {
+    built = {
         "input_tokens": tokens_in,
         "output_tokens": tokens_out,
         "cost_usd": str(total) if total is not None else None,
         **charges,
         **({"estimated_requests": estimated} if estimated else {}),
     }
+    built.update(record_fields(runs_record([built])))
+    return built
 
 
 def expected_cost(prices, model, cases, condition):
@@ -4047,7 +4156,9 @@ def run_report(options):
     )
     out = Path(options.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "results.json").write_text(json.dumps(merged, indent=2) + "\n")
+    (out / "results.json").write_text(
+        json.dumps(with_cost_of_record(merged), indent=2) + "\n"
+    )
     text = build_report(
         documents, options.baseline_run, earlier, tuple(options.unfinished or ())
     )

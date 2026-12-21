@@ -9,8 +9,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 if __package__:
-    from . import provider_charge
+    from . import cost_ledger, provider_charge
 else:
+    import cost_ledger
     import provider_charge
 
 REPORT_FORMAT = 1
@@ -158,10 +159,53 @@ def charge_totals(rows):
             "charged_requests": e["charged"],
             "requests": e["requests"],
         }
+        by_model[name].update(record_fields(record_of_model(by_model[name])))
     found = [provider_charge.amount(r.get("provider_charge_usd")) for r in rows]
     total = (sum(found, Decimal(0))
              if rows and all(c is not None for c in found) else None)
     return total, by_model
+
+
+def record_of(estimate, charged, charged_requests, requests):
+    """The ledger's cost of record from sums (dollar texts or numbers), or None.
+
+    None when the sums cannot be taken together (a count missing, a charge with no charged
+    request): nothing is invented to fill the gap.
+    """
+    try:
+        return cost_ledger.from_totals(
+            provider_charge.amount(estimate), provider_charge.amount(charged),
+            int(charged_requests or 0), int(requests or 0))
+    except (TypeError, ValueError):
+        return None
+
+
+def record_fields(found):
+    """The two keys a report keeps for a cost of record; both None for no figure."""
+    if found is None:
+        return {"cost_of_record_usd": None, "cost_basis": None}
+    return {
+        "cost_of_record_usd": None if found.record_usd is None
+        else format(found.record_usd, "f"),
+        "cost_basis": found.basis,
+    }
+
+
+def record_text(found):
+    """The figure and its basis as one short text, "not known" for none."""
+    if found is None or found.record_usd is None:
+        return "not known"
+    return "%s (%s)" % (dollars(found.record_usd), cost_ledger.basis_text(found))
+
+
+def record_of_model(entry):
+    return record_of(entry.get("keeplane_usd"), entry.get("provider_floor_usd"),
+                     entry.get("charged_requests"), entry.get("requests"))
+
+
+def record_of_totals(totals):
+    return record_of(totals.get("cost_usd"), totals.get("provider_charge_floor_usd"),
+                     totals.get("provider_charge_requests"), totals.get("counted_requests"))
 
 
 def charge_flags(by_model):
@@ -235,6 +279,12 @@ def finish(report, stopped):
     }
     if report.get("executor_model"):
         report["totals"]["cost_by_role"] = cost_by_role(rows)
+    # The cost of record beside Keeplane's estimate, from the same sums.
+    found = record_of_totals(report["totals"])
+    report["totals"].update(record_fields(found))
+    report["totals"]["cost_of_record_per_finished_usd"] = (
+        format(found.record_usd / finished, "f")
+        if found is not None and found.record_usd is not None and finished else None)
 
 
 def write_json(path, report):
@@ -276,6 +326,20 @@ def charge_lines(totals):
         ours = "n/a" if e.get("keeplane_usd") is None else dollars(e["keeplane_usd"])
         lines.append("- %s: Keeplane's estimate %s, provider's charge %s (%d of %d requests charged)."
                      % (plain(name), ours, shown, e.get("charged_requests", 0), e.get("requests", 0)))
+    return lines
+
+
+def record_lines(totals):
+    """The cost of record: the total, then each model's, from the sums in ``totals``."""
+    found = record_of_totals(totals)
+    text = record_text(found)
+    if found is not None and found.record_usd is not None and totals.get("finished"):
+        text = "%s in all, %s per finished task (%s)" % (
+            dollars(found.record_usd), dollars(found.record_usd / totals["finished"]),
+            cost_ledger.basis_text(found))
+    lines = ["Cost of record: %s." % text]
+    for name, e in sorted((totals.get("by_model") or {}).items()):
+        lines.append("- %s: cost of record %s." % (plain(name), record_text(record_of_model(e))))
     return lines
 
 
@@ -344,6 +408,7 @@ def markdown(report):
                 if totals.get("cost_by_role") else []),
               *charge_lines(totals),
               *totals.get("charge_flags", []),
+              *record_lines(totals),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
     if report["stopped"]:

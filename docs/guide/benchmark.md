@@ -103,6 +103,8 @@ task, a floor included. A request with no token counts is priced at the dearest 
 and counted as estimated (the run itself counts, in `keeplane usage`, the requests that
 did not report tokens).
 
+**The cost of record.** After the provider-charge lines the report adds "Cost of record: $X in all, $Y per finished task (basis)" and one line per model. The basis says whether the figure is charged by the provider, partly charged (with how many requests carried a charge) or an estimate from the price list. "Real cost" and its per-finished-task figure stay as they were. The JSON totals and each model's entry gain `cost_of_record_usd` and `cost_basis` (null when nothing was priced), and the totals gain `cost_of_record_per_finished_usd`. Requests that were sent and never answered count as requests without a charge.
+
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures
 under a **token limit** instead: twice the suite's expected tokens for all its

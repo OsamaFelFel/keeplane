@@ -16,10 +16,11 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 if __package__:
-    from . import provider_charge
+    from . import cost_ledger, provider_charge
     from .credential_profile import opened
     from .server_connection import ConnectionError, request
 else:
+    import cost_ledger
     import provider_charge
     from credential_profile import opened
     from server_connection import ConnectionError, request
@@ -542,6 +543,83 @@ def cost(status, period):
     return dollars(period["estimated_cost"])
 
 
+RECORD_USD = "cost_of_record_usd"
+RECORD_BASIS = "cost_basis"
+PERIOD_NAMES = (("today", "today"), ("this_month", "this month"))
+
+
+def record_of(status, period):
+    """The cost of record of one model's period, from the sums the server gave; or None.
+
+    None when the sums cannot be taken together (a charge with no count of the requests
+    that carried it, and not every request charged): nothing is invented to fill the gap.
+    Requests that were sent and never answered are in ``requests``, so they count as
+    requests with no charge.
+    """
+    charge = provider_charge.amount(period.get(CHARGE))
+    requests = period["requests"]
+    paid = period.get(CHARGE_REQUESTS)
+    if paid is None:
+        paid = requests if charge is not None and period.get(CHARGE_COMPLETE) else None
+    if paid is None and charge is not None:
+        return None
+    estimate = provider_charge.amount(period["estimated_cost"]) if status == "estimate" else None
+    try:
+        return cost_ledger.from_totals(estimate, charge, paid, requests)
+    except (TypeError, ValueError):
+        return None
+
+
+def record_of_models(found):
+    """The cost of record over several models: their records added, or None if any is unknown.
+
+    Its basis is the models' basis when they share one, else partly charged.
+    """
+    if not found or any(f is None or f.record_usd is None for f in found):
+        return None
+    bases = {f.basis for f in found}
+    with cost_ledger.exact():
+        total = sum((f.record_usd for f in found), cost_ledger.ZERO)
+        charged = sum((f.charged_usd for f in found), cost_ledger.ZERO)
+    return cost_ledger.Cost(
+        record_usd=total,
+        basis=bases.pop() if len(bases) == 1 else cost_ledger.PARTLY,
+        estimate_usd=None,
+        charged_usd=charged,
+        charged_requests=sum(f.charged_requests for f in found),
+        requests=sum(f.requests for f in found),
+        unpriced_requests=sum(f.unpriced_requests for f in found),
+        unexplained_usd=None,
+    )
+
+
+def record_fields(found):
+    """The two keys of a cost of record in ``--json``; both null for no figure."""
+    if found is None or found.record_usd is None:
+        return {RECORD_USD: None, RECORD_BASIS: None}
+    return {RECORD_USD: format(found.record_usd, "f"), RECORD_BASIS: found.basis}
+
+
+def record_line(label, found):
+    """"label: Cost of record: $X (basis)", or "not known" for no figure."""
+    if found is None or found.record_usd is None:
+        return "%s: Cost of record: not known" % label
+    return "%s: Cost of record: %s (%s)" % (
+        label, dollars(found.record_usd), cost_ledger.basis_text(found))
+
+
+def record_lines(data):
+    """The cost of record per model and period, then over all models; [] with no models."""
+    lines = []
+    for key, name in PERIOD_NAMES:
+        for row in data["models"]:
+            lines.append(record_line(
+                "%s, %s" % (row["model"], name), record_of(row["cost_status"], row[key])))
+        lines.append(record_line("All models, %s" % name, record_of_models(
+            [record_of(row["cost_status"], row[key]) for row in data["models"]])))
+    return lines
+
+
 NOT_RECORDED_KIND = "not recorded"
 SAVING_WORDS = {
     "not_priced": "not priced",
@@ -712,6 +790,8 @@ def table(data, utc=False):
         text += "\n\n" + saved
     if notes:
         text += "\n\n" + "\n".join(notes)
+    # The cost of record is added last, after every line that was already there.
+    text += "\n\n" + "\n".join(record_lines(data))
     return text
 
 
@@ -743,6 +823,12 @@ def with_kinds(data):
             row[name].setdefault(CHARGE, None)
             row[name].setdefault(CHARGE_COMPLETE, False)
             row[name].setdefault(CHARGE_REQUESTS, None)
+            row[name].update(record_fields(record_of(row["cost_status"], row[name])))
+    data["totals"] = {
+        key: record_fields(record_of_models(
+            [record_of(row["cost_status"], row[key]) for row in data["models"]]))
+        for key, _ in PERIOD_NAMES
+    }
     return data
 
 
