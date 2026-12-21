@@ -14,6 +14,7 @@ const links = [
   { label: 'Workflows', href: null },
   { label: 'Agents', href: null },
   { label: 'Models and routing', href: '/app/models' },
+  { label: 'Cost', href: '/app/cost' },
   { label: 'Data classes', href: '/app/data-classes' },
   { label: 'Web access', href: '/app/web-access' },
   { label: 'Audit', href: '/app/audit' },

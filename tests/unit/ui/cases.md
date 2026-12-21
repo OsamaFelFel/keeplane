@@ -141,3 +141,31 @@ kind off; the 1280px and 320px looks are in the
 | CONN-UI-09 | Change the address of a keyed connection no model uses. | The dialog also asks for a model to test the key on and sends it as `test_model`. |
 | CONN-UI-10 | Open Models when the connections list fails to load. | The section says the connections could not load and does not say "No connections yet". |
 | CONN-UI-11 | Remove a connection and the server answers 503. | The reason is shown and the list is read again. |
+| COST-UI-01 | Open Cost. | The heading and intro are as `Cost.dc.html`; Show offers This month, Last month and Today, This month first. |
+| COST-UI-02 | Read a row in each state: answers, partly confirmed, differs, report, estimate only. | Estimate, Confirmed, Difference and the status words are those of the canvas, with the report's date in words. |
+| COST-UI-03 | Look at the status column. | Each status has its own mark (filled, half, triangle, outline); no row offers Why. |
+| COST-UI-04 | Read a model with no price, a partial estimate, a row with no Keeplane model and a negative difference. | "no list price"; the partial-cost note; the provider's model name; "less" instead of "more". |
+| COST-UI-05 | Read the footer. | It names the price list date and says totals only. |
+| COST-UI-06 | The answer carries a per-developer field. | Nothing of it appears. |
+| COST-UI-07 | Choose Last month, then Today. | `/api/cost` is asked for `last_month`, then `today`. |
+| COST-UI-08 | Read how each connection is confirmed. | Answers, uploaded reports (with the days they cover) and nothing yet, each as the canvas words; no report-key wording. |
+| COST-UI-09 | Open Cost while loading, with no rows, and when the answer fails. | "Loading…", "No records found." and "No connections yet", and "Cost could not load." with the reason. |
+| COST-UI-10 | Open the menu. | Cost follows Models and routing and links to `/app/cost`. |
+| COST-UI-11 | Upload a file for a connection. | The file's text is sent with the connection; the dialog closes and Cost is read again. |
+| COST-UI-12 | Upload a file the server refuses (400). | "The report wasn't read", the reason and "Nothing was saved. Check the details and try again." in the open dialog; Cost is not read again. |
+| COST-UI-13 | Choose a file over 60 KiB. | The same alert with "The file is too large; upload fewer days"; nothing is sent. |
+| COST-UI-14 | The server answers 413. | Its message is shown in the same alert. |
+| COST-UI-15 | Choose Cancel. | The dialog closes and nothing is sent. |
+| COST-UI-16 | Compare the screen's fake answers with the field list the server test also checks. | The names are the same, so the screen and the server cannot drift apart silently. |
+| COST-UI-17 | Read a report row that matches no model. | The provider's model name and "$0.00". |
+| COST-UI-18 | Show money from the decimal string. | Cents from $1 with thousands separators, otherwise to the millionth and at least two decimals; halves round up (0.00000050 is $0.000001, 0.12345650 is $0.123457); no float is used. |
+| COST-UI-19 | Read a differing row with only some requests confirmed. | "([k] of [n] requests)" follows Confirmed whatever the status. |
+| COST-UI-20 | A connection name holds markup. | It is shown as text. |
+| COST-UI-21 | Upload a file of 61 441 bytes, then one of 61 440. | The first is refused in the browser; the second is sent. |
+| COST-UI-22 | Upload a file that is not UTF-8. | Nothing is sent; "The report wasn't read" with "The file is not a CSV Keeplane can read". |
+| COST-UI-23 | Open the dialog for an OpenAI, an Anthropic and an OpenAI-compatible connection. | The hint names OpenAI, Anthropic and the connection's own name. |
+| COST-UI-24 | Compare the statuses and ways of being confirmed the page maps. | They are the ones the server sends. |
+| COST-UI-25 | The answer has no price list date. | The price-list sentence is left out; the rest of the footer stays. |
+| COST-UI-26 | Format a missing, null, numeric, empty, "abc", "1e-7" or signed amount. | It is not a figure; nothing is shown from it. |
+| COST-UI-27 | The answer has such a value in Estimate, Confirmed or Difference. | "no list price", "Not confirmed" or "Not known" is shown, never the raw value, and the page stays. |
+| COST-UI-28 | A negative difference. | "$2.50 less". An amount of $0.995 reads "$0.995", as in the command line. |
