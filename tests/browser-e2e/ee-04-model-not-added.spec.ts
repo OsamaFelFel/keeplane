@@ -97,9 +97,11 @@ test('EE-04: adding a model that is already added shows it on the Model field an
     const listed = (await listModels(admin)).map(model => model.id)
     await signInAtScreen(page)
 
+    await page.goto('/app/models')
+    await expect(modelRow(page, name)).toHaveCount(1)
+
     // When: an admin adds the same model from the same provider.
     const dialog = await openAddModel(page)
-    await expect(modelRow(page, name)).toHaveCount(1)
     await dialog.getByLabel('Provider', { exact: true }).selectOption('openai')
     await dialog.getByLabel('Model', { exact: true }).fill(name)
     await typeKey(dialog.getByLabel('Shared key', { exact: true }), key)
