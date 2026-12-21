@@ -551,22 +551,28 @@ PERIOD_NAMES = (("today", "today"), ("this_month", "this month"))
 def record_of(status, period):
     """The cost of record of one model's period, from the sums the server gave; or None.
 
-    None when the sums cannot be taken together (a charge with no count of the requests
-    that carried it, and not every request charged): nothing is invented to fill the gap.
-    Requests that were sent and never answered are in ``requests``, so they count as
-    requests with no charge.
+    None when the period has no request (nothing was used, so there is no figure to give),
+    and when the sums cannot be taken together or leave a request unpriced (a charge with
+    no count of the requests that carried it, and not every request charged): nothing is
+    invented to fill the gap. Requests that were sent and never answered are in
+    ``requests``, so they count as requests with no charge.
     """
-    charge = provider_charge.amount(period.get(CHARGE))
-    requests = period["requests"]
-    paid = period.get(CHARGE_REQUESTS)
-    if paid is None:
-        paid = requests if charge is not None and period.get(CHARGE_COMPLETE) else None
-    if paid is None and charge is not None:
-        return None
-    estimate = provider_charge.amount(period["estimated_cost"]) if status == "estimate" else None
     try:
+        requests = period["requests"]
+        if not requests:
+            return None
+        charge = provider_charge.amount(period.get(CHARGE))
+        paid = period.get(CHARGE_REQUESTS)
+        if paid is None:
+            paid = requests if charge is not None and period.get(CHARGE_COMPLETE) else None
+        if paid is None and charge is not None:
+            return None
+        estimate = (provider_charge.amount(period["estimated_cost"])
+                    if status == "estimate" else None)
+        if estimate is None and paid != requests:
+            return None
         return cost_ledger.from_totals(estimate, charge, paid, requests)
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - a value that does not fit gives no figure
         return None
 
 
@@ -612,11 +618,13 @@ def record_lines(data):
     """The cost of record per model and period, then over all models; [] with no models."""
     lines = []
     for key, name in PERIOD_NAMES:
-        for row in data["models"]:
+        used = [row for row in data["models"] if row[key]["requests"]]
+        for row in used:
             lines.append(record_line(
                 "%s, %s" % (row["model"], name), record_of(row["cost_status"], row[key])))
-        lines.append(record_line("All models, %s" % name, record_of_models(
-            [record_of(row["cost_status"], row[key]) for row in data["models"]])))
+        if used:
+            lines.append(record_line("All models, %s" % name, record_of_models(
+                [record_of(row["cost_status"], row[key]) for row in used])))
     return lines
 
 
@@ -791,7 +799,9 @@ def table(data, utc=False):
     if notes:
         text += "\n\n" + "\n".join(notes)
     # The cost of record is added last, after every line that was already there.
-    text += "\n\n" + "\n".join(record_lines(data))
+    recorded = record_lines(data)
+    if recorded:
+        text += "\n\n" + "\n".join(recorded)
     return text
 
 
@@ -826,7 +836,8 @@ def with_kinds(data):
             row[name].update(record_fields(record_of(row["cost_status"], row[name])))
     data["totals"] = {
         key: record_fields(record_of_models(
-            [record_of(row["cost_status"], row[key]) for row in data["models"]]))
+            [record_of(row["cost_status"], row[key])
+             for row in data["models"] if row[key]["requests"]]))
         for key, _ in PERIOD_NAMES
     }
     return data

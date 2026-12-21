@@ -1297,7 +1297,6 @@ def test_use_14_json_output(server, monkeypatch, capsys):
     record = {
         ("cloud", "today"): ("0.003500", "estimated"),
         ("cloud", "this_month"): ("4.567890", "estimated"),
-        ("unpriced", "today"): ("0", "estimated"),
     }
     for row in expected["models"]:
         for period in ("today", "this_month"):

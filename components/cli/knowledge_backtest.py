@@ -862,69 +862,96 @@ def charge_fields(delta):
     }
 
 
-def record_of(estimate, charged, charged_requests, requests):
-    """The ledger's cost of record from sums (dollar texts or numbers), or None.
+def whole_count(value):
+    return type(value) is int and value >= 0
 
-    None when the sums cannot be taken together (a count missing, a charge with no charged
-    request, an estimate with no request): nothing is invented to fill the gap.
+
+def case_sums(record):
+    """One case's (or the build's) sums when every figure is known, else None.
+
+    Known means: both counts are whole numbers (a missing count is never read as 0), the
+    case was not priced by a stand-in, the charges cover as many requests as are said to
+    carry one, and the requests are priced, either by an estimate or by a charge on each
+    of them.
     """
-    try:
-        return cost_ledger.from_totals(
-            provider_charge.amount(estimate),
-            provider_charge.amount(charged),
-            int(charged_requests or 0),
-            int(requests or 0),
-        )
-    except (TypeError, ValueError):
+    charged, requests = record.get("provider_charge_requests"), record.get("counted_requests")
+    if not (whole_count(charged) and whole_count(requests)) or charged > requests:
         return None
+    if record.get("priced_as") in (PRICED_DEAREST, PRICED_EXPECTED):
+        return None
+    ours = provider_charge.amount(record.get("cost_usd"))
+    theirs = provider_charge.amount(record.get("provider_charge_floor_usd"))
+    if charged and theirs is None:
+        return None
+    if ours is None and not (requests > 0 and charged == requests):
+        return None
+    return ours, theirs, charged, requests
 
 
 def runs_record(rows):
-    """The cost of record over case records, from the sums they hold.
+    """The cost of record over case records (or the build), from the sums they hold.
 
-    The estimate is the sum of the cases' costs when every case has one, else none; the
-    charge is the floor the cases recorded, with how many requests carried it; the requests
-    are those counted, those sent and never answered included. No case, no figure.
+    None ("not known") when there is no case, when any case is not fully known, and when
+    any error occurs: a malformed stored value never stops a report. Requests sent and
+    never answered are in the counted requests, so they count as not charged.
     """
-    if not rows:
+    try:
+        parts = [case_sums(r) for r in rows]
+        if not parts or any(p is None for p in parts):
+            return None
+        paid, requests = sum(p[2] for p in parts), sum(p[3] for p in parts)
+        estimate = (sum((p[0] for p in parts), Decimal(0))
+                    if all(p[0] is not None for p in parts) else None)
+        if estimate is None and paid != requests:
+            return None
+        floors = [p[1] for p in parts if p[1] is not None]
+        return cost_ledger.from_totals(
+            estimate, sum(floors, Decimal(0)) if paid else None, paid, requests)
+    except Exception:  # noqa: BLE001 - a bad stored value gives no figure, not a crash
         return None
-    costs = [provider_charge.amount(r.get("cost_usd")) for r in rows]
-    floors = [provider_charge.amount(r.get("provider_charge_floor_usd")) for r in rows]
-    known = [f for f in floors if f is not None]
-    return record_of(
-        sum(costs, Decimal(0)) if rows and all(c is not None for c in costs) else None,
-        sum(known, Decimal(0)) if known else None,
-        sum(r.get("provider_charge_requests") or 0 for r in rows),
-        sum(r.get("counted_requests") or 0 for r in rows),
-    )
 
 
 def record_fields(found):
     """The two keys a results file keeps for a cost of record; both None for no figure."""
-    if found is None or found.record_usd is None:
+    try:
+        if found is None or found.record_usd is None:
+            raise ValueError
+        return {"cost_of_record_usd": format(found.record_usd, "f"), "cost_basis": found.basis}
+    except Exception:  # noqa: BLE001
         return {"cost_of_record_usd": None, "cost_basis": None}
-    return {"cost_of_record_usd": format(found.record_usd, "f"), "cost_basis": found.basis}
 
 
 def record_text(found):
     """The figure and its basis as one short text, "not known" for none."""
-    if found is None or found.record_usd is None:
+    try:
+        if found is None or found.record_usd is None:
+            return "not known"
+        return f"{dollars(found.record_usd)} ({cost_ledger.basis_text(found)})"
+    except Exception:  # noqa: BLE001
         return "not known"
-    return f"{dollars(found.record_usd)} ({cost_ledger.basis_text(found)})"
 
 
 def with_cost_of_record(document):
     """A copy of a results document with the cost of record added to each case, each
-    condition (``condition_costs``) and the build. Nothing that was there changes."""
+    condition (``condition_costs``) and the build. Nothing that was there changes.
+
+    A condition covers the cases the report's cost lines use: those that ran, and, when
+    both conditions are present, only those that ran in both."""
     document = json.loads(json.dumps(document))
     runs = document.get("runs") or []
     for r in runs:
         r.update(record_fields(runs_record([r])))
+    present = [c for c in CONDITIONS if any(r.get("condition") == c for r in runs)]
+    ran = [r for r in runs if not r.get("not_run")]
+    paired = None
+    if len(present) == 2:
+        paired = {r["pr"] for r in ran if r["condition"] == "with"} & {
+            r["pr"] for r in ran if r["condition"] == "without"
+        }
     document["condition_costs"] = {
         c: record_fields(runs_record(
-            [r for r in runs if r.get("condition") == c and not r.get("not_run")]))
-        for c in CONDITIONS
-        if any(r.get("condition") == c for r in runs)
+            [r for r in ran if r["condition"] == c and (paired is None or r["pr"] in paired)]))
+        for c in present
     }
     if isinstance(document.get("build"), dict):
         document["build"].update(record_fields(runs_record([document["build"]])))
@@ -2394,7 +2421,7 @@ def pass_mark(with_runs, without_runs, case_count):
 
 
 def cost_of_record_comparison(with_runs, without_runs):
-    """The one line after the verdict on the cost of record, or [] when a half has no cases.
+    """The one line after a verdict on the cost of record, or [] when a half has no cases.
 
     The halves are compared only when they rest on the same basis; the verdict itself stays
     on Keeplane's figures.
@@ -2402,10 +2429,16 @@ def cost_of_record_comparison(with_runs, without_runs):
     if not with_runs or not without_runs:
         return []
     mine, theirs = runs_record(with_runs), runs_record(without_runs)
-    if any(f is None or f.record_usd is None for f in (mine, theirs)):
+    unknown = [f is None or f.record_usd is None for f in (mine, theirs)]
+    if all(unknown):
         return [
-            "The cost of record is not known for both halves, so their costs of record "
-            "are not compared."
+            "The cost of record is not known for both halves, so the costs of record are "
+            "not compared."
+        ]
+    if any(unknown):
+        return [
+            "The cost of record is not known for one half, so the costs of record are "
+            "not compared."
         ]
     if mine.basis != theirs.basis:
         return [
@@ -2711,10 +2744,12 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     elif len(present) == 2 and document.get("stopped"):
         lines += ["No verdict: the spending limit stopped the run.", ""]
     elif len(present) == 2:
-        _, sentence = pass_mark(scored["with"], scored["without"], case_count)
+        passed, sentence = pass_mark(scored["with"], scored["without"], case_count)
         lines += [sentence, ""]
-        # Added after the verdict, which stays on Keeplane's figures.
-        lines += [*cost_of_record_comparison(scored["with"], scored["without"]), ""]
+        # Added after a verdict, which stays on Keeplane's figures; none after "no verdict".
+        if passed is not None:
+            added = cost_of_record_comparison(scored["with"], scored["without"])
+            lines += [*added, *([""] if added else [])]
     elif not unfinished:
         lines += ["Only one condition was run, so there is nothing to compare.", ""]
     if document.get("stopped"):
