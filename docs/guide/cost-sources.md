@@ -92,8 +92,10 @@ has spent and its limit. Use it only for a key kept for measurement.
 The route checks the same things as the model list of a project (`GET /api/runtime/projects/{project_id}/models`):
 a runtime bearer, a project the account may open, and a model that project is offered. It answers
 `{"key_id", "usage_usd", "limit_usd", "taken_at"}` (money as text; `limit_usd` may be `null`).
-`key_id` is 16 hex characters made from the connection with a keyed hash of the server, so two
-models on one key can be told apart from two keys without naming the connection; the connection's
+`key_id` is 16 hex characters made from the connection and its key's fingerprint with a keyed hash of the
+server, so two models on one key can be told apart from two keys without naming the connection; it
+changes when the connection's key is replaced (a run must not subtract one key's total from another's)
+and stays the same when only the address changes; the connection's
 name, address and setting are never in the answer. In every other case (no such model, a model
 the account is not offered, no connection, no key, the reading off or shown to admins, an
 unknown or unopenable project) the answer is one and the same 404, and nothing is fetched and

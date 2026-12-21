@@ -65,11 +65,13 @@ def runs_connection(model_id):
 
 def key_id(record):
     """An opaque 16-hex-character name of the connection's key, for a run to tell two
-    models on one key apart from two keys. A keyed hash of the connection's id (with
-    the server's secret), so it can not be worked out from the id and says nothing
-    about the connection."""
+    models on one key apart from two keys. A keyed hash (with the server's secret) of
+    the connection's id and its key's fingerprint: it changes when the key is replaced,
+    can not be worked out from the id and says nothing about the connection."""
     return salted_hmac(
-        "keeplane.usage-reading.key-id", str(record.pk), algorithm="sha256"
+        "keeplane.usage-reading.key-id",
+        str(record.pk) + ":" + record.key_fingerprint,
+        algorithm="sha256",
     ).hexdigest()[:16]
 
 

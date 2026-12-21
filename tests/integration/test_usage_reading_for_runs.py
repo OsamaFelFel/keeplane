@@ -71,6 +71,7 @@ def run(installed, monkeypatch):
 
 
 def connect(name=NAME, setting=None, key_name="key-" + "a" * 32, **extra):
+    extra.setdefault("key_fingerprint", "f" * 16)
     return ProviderConnection.objects.create(
         name=name,
         kind="openai_compatible",
@@ -361,7 +362,8 @@ def test_rr_14_a_gateway_outage_does_not_tell_the_setting(run):
 
 
 def test_rr_11_key_id(run, settings):
-    one, two = connect(), connect(name="Second", key_name="key-" + "b" * 32)
+    one = connect()
+    two = connect(name="Second", key_name="key-" + "b" * 32, key_fingerprint="e" * 16)
     put("private", one)
     put("public", one)
     a = reading_views.key_id(one)
@@ -374,6 +376,15 @@ def test_rr_11_key_id(run, settings):
     for plain in (hashlib.sha256(str(one.pk).encode()), hashlib.sha256(one.pk.bytes),
                   hashlib.md5(str(one.pk).encode()), hashlib.sha1(str(one.pk).encode())):
         assert a != plain.hexdigest()[:16]
+    # The same key at another address: the same id; another key: another id.
+    ProviderConnection.objects.filter(pk=one.pk).update(base_url="https://other.example.test/v1")
+    one.refresh_from_db()
+    assert reading_views.key_id(one) == a
+    ProviderConnection.objects.filter(pk=one.pk).update(key_fingerprint="d" * 16)
+    one.refresh_from_db()
+    assert reading_views.key_id(one) != a
+    ProviderConnection.objects.filter(pk=one.pk).update(key_fingerprint="f" * 16)
+    one.refresh_from_db()
     settings.SECRET_KEY = "another-secret-" + "x" * 40
     assert reading_views.key_id(one) != a
 
@@ -403,6 +414,73 @@ def test_rr_12_nothing_names_the_connection_the_address_or_the_key(run, caplog):
     for secret in (NAME, ADDRESS, KEY, str(connection.pk), "/key", "data.usage", "key-a"):
         assert secret not in text
         assert secret not in caplog.text
+
+
+def test_rr_12_the_failure_log_holds_only_the_fixed_reason(run, caplog):
+    connection = connect()
+    put("private", connection)
+    run.spy.answer = "unreachable"
+    with caplog.at_level(logging.DEBUG):
+        answer = ask(run)
+    assert answer.status_code == 503
+    mine = [r.getMessage() for r in caplog.records if "usage reading" in r.getMessage()]
+    assert mine == ["usage reading failed: unreachable"]
+    for secret in (NAME, ADDRESS, KEY, str(connection.pk), "/key", "data.usage", "key-a"):
+        assert secret not in caplog.text + answer.content.decode()
+
+
+def test_rr_15_one_model_parameter_only(run):
+    put("private", connect())
+    answer = run.client.get(
+        ROUTE + "?model=private&model=public&project_id=" + run.project,
+        HTTP_AUTHORIZATION="Bearer " + run.token,
+    )
+    assert answer.status_code == 400 and untouched(run)
+    answer = run.client.get(
+        ROUTE + "?model=private&project_id=" + run.project + "&project_id=" + run.project,
+        HTTP_AUTHORIZATION="Bearer " + run.token,
+    )
+    assert answer.status_code == 400 and untouched(run)
+
+
+def test_rr_16_a_per_user_access_layer_is_asked_and_obeyed(run, monkeypatch):
+    from common import access_layers
+
+    seen = []
+
+    def restrict(context, kind, offered):
+        seen.append((dict(context), kind))
+        if context.get("user_id") == run.actor["id"]:
+            return [m for m in offered if m != "private"], {"private": ""}
+        return list(offered), {}
+
+    class Point:
+        name = "layer"
+
+        def load(self):
+            return restrict
+
+    access_layers.reset()
+    monkeypatch.setattr(access_layers, "entry_points", lambda: [Point()])
+    try:
+        put("private", connect())
+        other = run.stores.identity.create_user(
+            {"username": "other-dev", "role": "developer", "password": "other-dev-password-1"}
+        )
+        other_token = run.stores.identity.login("other-dev", "other-dev-password-1")
+        denied = ask(run)
+        assert denied.status_code == 404 and denied.json() == NOT_FOUND
+        assert untouched(run)
+        assert (
+            {"project_id": run.project, "user_id": run.actor["id"]},
+            "models",
+        ) in seen
+        allowed = ask(run, token=other_token)
+        assert allowed.status_code == 200
+        assert any(c["user_id"] == other["id"] for c, _ in seen)
+        assert len(run.spy.calls) == 1
+    finally:
+        access_layers.reset()
 
 
 def test_rr_13_a_change_of_the_setting_is_read_afresh(run):
