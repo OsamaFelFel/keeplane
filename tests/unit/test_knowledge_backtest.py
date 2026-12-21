@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -1941,19 +1942,20 @@ class RunTests(unittest.TestCase):
         r.options.condition = "without"
         self.assertIsInstance(r.run(), str)
 
-    def test_preflight_lists_the_tools_with_the_flags_a_turn_uses(self):
-        for trimming, shown in (("off", ["off"]), ("on", ["off", "on"])):
-            r = self.rehearse(trimming=trimming, result_cache="on" if trimming == "on" else "off")
+    def test_preflight_lists_the_tools_the_flags_of_this_run_give(self):
+        for trimming, cache, wanted in (
+            ("off", "off", ()),
+            ("on", "on", ("recall", "read", "search")),
+            ("on", "off", ("recall",)),
+        ):
+            r = self.rehearse(trimming=trimming, result_cache=cache)
             with contextlib.redirect_stdout(io.StringIO()) as printed:
                 r.run()
-            lines = [x for x in printed.getvalue().splitlines() if x.startswith("Knowledge server")]
-            self.assertEqual([x.split(",")[1].split(":")[0].strip() for x in lines],
-                             ["trimming " + name for name in shown])
-            self.assertIn("kb_locate", lines[0])
-            self.assertNotIn("recall", lines[0])
-            if trimming == "on":
-                for name in ("recall", "read", "search"):
-                    self.assertIn(name, lines[1])
+            [line] = [x for x in printed.getvalue().splitlines() if x.startswith("Knowledge server")]
+            self.assertIn(f"trimming {trimming}, result cache {cache}", line)
+            self.assertIn("kb_locate", line)
+            for name in ("recall", "read", "search"):
+                self.assertEqual(name in line.split(": ", 1)[1].split(", "), name in wanted, (line, name))
 
     def test_the_with_condition_is_refused_when_knowledge_layers_is_off(self):
         r = self.rehearse()
@@ -5437,3 +5439,124 @@ class LogScrubTests(unittest.TestCase):
         )
         for text in (line, json.dumps(self.EVENT)):
             self.assertNotIn("user_x", log_scrub.stop_text(text, refused))
+
+
+class RealServerPreflightTests(unittest.TestCase):
+    """`serve_check` against the real `keeplane knowledge serve`: no stand-in server."""
+
+    def check(self, trimming, result_cache):
+        import types
+
+        options = types.SimpleNamespace(trimming=trimming, result_cache=result_cache)
+        script = ROOT / "components/cli/keeplane.py"
+        with TemporaryDirectory() as folder:
+            folder = Path(folder)
+            shutil.copytree(ROOT / "tests/fixtures/knowledge/sample", folder / "knowledge")
+            shutil.copytree(ROOT / "tests/fixtures/knowledge/index-sample", folder / "index")
+            (folder / "results").mkdir(mode=0o700)
+            flags, extra = kb.tool_server_flags(options, folder, folder / "results")
+            names = kb.serve_check(
+                [sys.executable, str(script), "knowledge", "serve", "--knowledge",
+                 str(folder / "knowledge"), "--index", str(folder / "index"), *flags],
+                dict(os.environ), False, extra=extra)
+        return flags, names
+
+    def test_all_four_combinations_of_trimming_and_result_cache(self):
+        for trimming, cache, extra in (
+            ("off", "off", []),
+            ("off", "on", []),  # refused as a run (see check_switches); the turn gets no tools
+            ("on", "on", ["read", "recall", "search"]),
+            ("on", "off", ["recall"]),
+        ):
+            flags, names = self.check(trimming, cache)
+            self.assertEqual(sorted(names), sorted([*kb.KNOWLEDGE_TOOLS, *extra]), (trimming, cache))
+            self.assertEqual("--no-tool-cache" in flags, trimming == "on" and cache == "off")
+
+    def test_the_old_expectation_would_have_failed_for_trimming_on_cache_off(self):
+        # What the preflight wrongly expected before: read and search with no tool cache.
+        with TemporaryDirectory() as folder:
+            folder = Path(folder)
+            shutil.copytree(ROOT / "tests/fixtures/knowledge/sample", folder / "knowledge")
+            shutil.copytree(ROOT / "tests/fixtures/knowledge/index-sample", folder / "index")
+            (folder / "results").mkdir(mode=0o700)
+            flags = ["--repo", str(folder), "--results", str(folder / "results"), "--no-tool-cache"]
+            with self.assertRaises(kb.BacktestError):
+                kb.serve_check(
+                    [sys.executable, str(ROOT / "components/cli/keeplane.py"), "knowledge", "serve",
+                     "--knowledge", str(folder / "knowledge"), "--index", str(folder / "index"), *flags],
+                    dict(os.environ), False, extra=("recall", "read", "search"))
+
+
+class KnowledgeLayersRowTests(unittest.TestCase):
+    """The check reads the real `keeplane caching show` table, built by the code that prints it."""
+
+    def table(self, project):
+        from components.cli import caching_settings
+
+        with TemporaryDirectory() as folder:
+            if project is not None:
+                (Path(folder) / ".keeplane").mkdir()
+                (Path(folder) / ".keeplane/caching.json").write_text(json.dumps(project))
+            return caching_settings.load(folder, "coding").table()
+
+    def test_on_off_and_not_allowed(self):
+        on = self.table(None)
+        off = self.table({"version": 1, "use_cases": {"coding": {"knowledge_layers": False}}})
+        no = self.table({"version": 1, "allow": {"knowledge_layers": False}})
+        self.assertIn("knowledge layers", on)  # lower case, as printed
+        self.assertFalse(kb.knowledge_layers_off(on))
+        self.assertTrue(kb.knowledge_layers_off(off))
+        self.assertTrue(kb.knowledge_layers_off(no))
+        self.assertFalse(kb.knowledge_layers_off(""))
+
+
+class PreflightUnitTests(unittest.TestCase):
+    """The preflight's own steps, with stand-ins for the processes and the sandbox."""
+
+    def runner(self, drop=False):
+        import types
+
+        options = types.SimpleNamespace(
+            keeplane=["keeplane"], trimming="on", result_cache="off", repo=".")
+        runner = kb.Runner.__new__(kb.Runner)
+        runner.options, runner.knowledge, runner.index = options, "/k", "/i"
+        runner.env, runner.drop, runner.profile = {}, drop, []
+        return runner
+
+    def preflight(self, runner, caching, calls=None):
+        def process(command, *args, **kw):
+            if "caching" in command:
+                return caching
+            return 0, "--knowledge --index", False
+
+        def tools(refused, repo, results, cache_answers=True):
+            if calls is not None:
+                calls.append("tools")
+            return types_ns(names=("recall",))
+
+        types_ns = __import__("types").SimpleNamespace
+        with unittest.mock.patch.object(kb, "run_process", process), \
+                unittest.mock.patch.object(kb.result_tools, "Tools", tools), \
+                unittest.mock.patch.object(kb, "hand_over", lambda *a: calls is None or calls.append("hand_over")), \
+                unittest.mock.patch.object(kb, "serve_check", lambda *a, **k: ["kb_locate", "recall"]), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            runner.preflight()
+        return printed.getvalue()
+
+    def test_the_names_are_worked_out_before_the_folder_is_handed_over(self):
+        calls = []
+        self.preflight(self.runner(drop=True), (0, "knowledge layers   yes   on   default", False), calls)
+        self.assertEqual(calls, ["tools", "hand_over"])
+
+    def test_a_readable_off_setting_refuses(self):
+        row = "knowledge layers              yes           off    project file"
+        with self.assertRaises(kb.BacktestError) as raised:
+            self.preflight(self.runner(), (0, row, False))
+        self.assertIn("knowledge_layers", str(raised.exception))
+
+    def test_an_unreadable_setting_prints_one_line_and_goes_on(self):
+        for caching in ((1, "", False), (None, "", True)):
+            printed = self.preflight(self.runner(), caching)
+            self.assertEqual(printed.count(kb.LAYERS_UNREADABLE), 1)
+        printed = self.preflight(self.runner(), (0, "knowledge layers   yes   on   default", False))
+        self.assertNotIn(kb.LAYERS_UNREADABLE, printed)

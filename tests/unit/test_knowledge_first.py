@@ -315,3 +315,14 @@ def test_kf_11_distinct_exit_statuses_and_messages(monkeypatch, capsys):
     assert status == 125 and "stopped at its cost cap" in err
     status, err = attempt(Refused("The knowledge tools were not offered to the model, so ..."))
     assert status == 1 and "not offered" in err and "cost cap" not in err
+
+
+# KF-12 Only the knowledge names count as offered: recall alone (no tool cache) is not them,
+# and read and search are not needed for the knowledge tools to be offered.
+def test_kf_12_offered_names_are_the_knowledge_ones_only(gateway):
+    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX, require_tools=True) as relay:
+        assert call(relay.url, body=chat("keeplane_recall", "read", *KB))[0] == 200
+    assert relay.offered == sorted(KB)
+    with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX, require_tools=True,
+                           clock=Clock()) as relay:
+        assert call(relay.url, body=chat("keeplane_recall"))[0] == 409  # recall alone is not them

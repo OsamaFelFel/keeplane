@@ -64,9 +64,10 @@ except ImportError:  # run as a script, or copied next to its neighbours
     import substitution
 
 try:
-    from . import result_cache
+    from . import result_cache, result_tools
 except ImportError:  # run as a script, or copied next to its neighbours
     import result_cache
+    import result_tools
 
 ANSWER_LIMIT = 15
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
@@ -87,10 +88,13 @@ KNOWLEDGE_TOOLS = (
     "kb_touches",
     "kb_changes_with",
 )
-TRIM_TOOLS = ("recall", "read", "search")  # added by --repo and --results
 KNOWLEDGE_LAYERS_OFF = (
     "The knowledge base is switched off by the knowledge_layers setting, so the with "
     "condition would run without it. Nothing was sent."
+)
+LAYERS_UNREADABLE = (
+    "The knowledge layers setting could not be read before the run; each case checks it "
+    "before anything is sent."
 )
 TOOLS_NOT_OFFERED = "the knowledge tools were not offered to the model"
 OFFERED = re.compile(r"^Knowledge tools offered to the model: (\d+)", re.M)
@@ -792,6 +796,23 @@ def trim_delta(before, after):
     return max(after[0] - before[0], 0), max(after[1] - before[1], 0)
 
 
+def tool_server_flags(options, repo, results):
+    """``(flags, extra tool names)`` of the tool server a case's turn gets in this run.
+
+    The same decision as the turn's own flags: with trimming off (`--no-trim`) the turn has
+    no result tools; with trimming on it gets ``--repo`` and ``--results``, and
+    ``--no-tool-cache`` exactly when `keeplane code` is passed ``--no-result-cache``
+    (``result_cache_flags``). The names are what ``result_tools.Tools`` itself offers for
+    those flags (``repo`` and ``results`` must be folders), so the two cannot drift apart.
+    """
+    if options.trimming != "on":
+        return [], ()
+    no_cache = bool(result_cache_flags(options))
+    flags = ["--repo", str(repo), "--results", str(results)]
+    names = result_tools.Tools(RuntimeError, repo, results, not no_cache).names
+    return (flags + ["--no-tool-cache"] if no_cache else flags, tuple(names))
+
+
 def result_cache_flags(options):
     """The `keeplane code` flags that keep the tool-result cache off.
 
@@ -1353,6 +1374,19 @@ def prompt_for(requirement, rule=None):
 # ------------------------------------------------------------------ running
 
 
+LAYERS_ROW = re.compile(r"^knowledge layers\s+(yes|no)\s+(on|off)\b", re.I | re.M)
+
+
+def knowledge_layers_off(table):
+    """True when `keeplane caching show` says knowledge layers are off or not allowed.
+
+    The row is ``<label> <allowed yes|no> <on|off> <set by>`` (``caching_settings``'s
+    ``Resolved.table``, label "knowledge layers").
+    """
+    row = LAYERS_ROW.search(table)
+    return row is not None and (row.group(1).lower() == "no" or row.group(2).lower() == "off")
+
+
 def keeplane_lines(out):
     """The lines `keeplane code` printed itself (the runtime's events are JSON objects)."""
     return [line for line in out.splitlines() if not line.lstrip().startswith("{")]
@@ -1504,24 +1538,19 @@ class Runner:
             "--index",
             str(self.index),
         ]
-        # The flags a turn uses: trimming off serves the question tools alone; with
-        # trimming on the turn also gives --repo, --results and --no-tool-cache.
+        # The flags a case's turn uses in this run, and the tools they give.
         with scratch_folder("keeplane-preflight-") as folder:
-            listed = {"off": serve_check(command, self.env, self.drop)}
-            if self.options.trimming == "on":
-                results = Path(folder) / "results"
-                results.mkdir(mode=0o700)
-                if self.drop:
-                    hand_over(folder)
-                listed["on"] = serve_check(
-                    [*command, "--repo", str(folder), "--results", str(results),
-                     "--no-tool-cache"],
-                    self.env,
-                    self.drop,
-                    extra=TRIM_TOOLS,
-                )
-        for name, names in listed.items():
-            print(f"Knowledge server, trimming {name}: {', '.join(names)}", flush=True)
+            results = Path(folder) / "results"
+            results.mkdir(mode=0o700)
+            flags, extra = tool_server_flags(self.options, folder, results)
+            if self.drop:
+                hand_over(folder)  # after the names were worked out: the server reads these
+            names = serve_check([*command, *flags], self.env, self.drop, extra=extra)
+        print(
+            f"Knowledge server (trimming {self.options.trimming}, result cache "
+            f"{self.options.result_cache}): {', '.join(names)}",
+            flush=True,
+        )
         self.check_layers_on()
 
     def check_layers_on(self):
@@ -1532,14 +1561,12 @@ class Runner:
             Path.cwd(), self.env, 60, self.drop,
         )
         if timed_out or code != 0:
-            return  # each case's own --require-knowledge-tools still stops it
-        for line in out.splitlines():
-            # "Knowledge layers   <allowed yes|no>   <on|off>   <set by>"
-            words = line.split()
-            if words[:2] == ["Knowledge", "layers"] and len(words) >= 4 and (
-                words[2] == "no" or words[3] == "off"
-            ):
-                raise BacktestError(KNOWLEDGE_LAYERS_OFF)
+            # Best effort: the clone may belong to no registered project. The first case
+            # with the knowledge base refuses (--require-knowledge-tools) before a request.
+            print(LAYERS_UNREADABLE, flush=True)
+            return
+        if knowledge_layers_off(out):
+            raise BacktestError(KNOWLEDGE_LAYERS_OFF)
 
     def run_case(self, case, condition):
         options = self.options

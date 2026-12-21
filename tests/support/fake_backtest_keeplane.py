@@ -125,8 +125,10 @@ def main(argv):
                 )
             elif message.get("method") == "tools/list":
                 tools = TOOLS[:-1] if os.environ.get("FAKE_FOUR_TOOLS") else TOOLS
-                if "--results" in argv:  # trimming on: recall, read and search as well
-                    tools = [*tools, "recall", "read", "search"]
+                if "--results" in argv:  # trimming on: recall, and read and search with the cache
+                    tools = [*tools, "recall"]
+                    if "--no-tool-cache" not in argv:
+                        tools += ["read", "search"]
                 print(
                     json.dumps(
                         {
@@ -140,9 +142,11 @@ def main(argv):
         return 0
     if argv[:2] == ["caching", "show"]:
         off = os.environ.get("FAKE_LAYERS_OFF")
+        # The real table's format (caching_settings.Resolved.table).
         print("Use case: coding")
-        print("Switch                        Allowed       On     Set by")
-        print("Knowledge layers              yes           %s    project file" % ("off" if off else "on "))
+        print("{:<30}{:<14}{:<7}{}".format("Switch", "Allowed", "On", "Set by"))
+        print("{:<30}{:<14}{:<7}{}".format("knowledge layers", "yes", "off" if off else "on",
+                                           "project file"))
         return 0
     if argv[:2] == ["code", "--help"]:
         print(
