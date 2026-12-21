@@ -30,6 +30,7 @@ DAY = date(2026, 1, 1)
 LISTED = prices.shipped()
 LISTED_ROWS = sorted(LISTED.prices)
 SAMPLE = "sample-cost-ext"
+SHIPPED_CLI = ["standard-usage", "usage-cost-field"]
 
 
 @pytest.fixture(autouse=True)
@@ -168,7 +169,7 @@ def answered(tokens):
 
 # CSR-01 The shipped sources are found through the group, built-in first.
 def test_csr_01_the_shipped_sources_are_loaded_by_the_loader():
-    assert [s.id for s in cli_sources.installed()] == ["standard-usage"]
+    assert [s.id for s in cli_sources.installed()] == SHIPPED_CLI
     assert [s.id for s in server_sources.installed()] == ["price-list"]
     assert cli_sources.get("price-list") is None
     assert server_sources.get("price-list").answers == {server_interface.RATES}
@@ -191,6 +192,21 @@ def test_csr_03_standard_usage_passes_the_kit():
                 ({"usage": OPENAI},),
                 ({"response": {"usage": OPENAI}},),
                 ({"usage": {"input_tokens": 3}},),
+            ]
+        },
+    )
+
+
+def test_csr_03_usage_cost_field_passes_the_kit():
+    source = cli_sources.get("usage-cost-field")
+    kit.check(
+        source,
+        {
+            1: [
+                ({"cost": 0.0123}, {}),
+                ({"cost": 1, "prompt_tokens": 3}, {"x-request-id": "r"}),
+                ({"cost": True}, {}),
+                ({}, {}),
             ]
         },
     )
@@ -297,7 +313,8 @@ def test_csr_05_an_added_source_needs_no_change_to_components(
     register({"made": names["FlatRates"]}, module=module, folder=folder)
     found = sources.installed()
     ident = names["flat-rates"]
-    assert [s.id for s in found][1:] == [ident]
+    shipped = len(SHIPPED_CLI) if sources is cli_sources else 1
+    assert [s.id for s in found][shipped:] == [ident]
     flat = sources.get(ident)
     assert (EXT / "sample_costs.py").is_file() and not str(folder).startswith(
         str(ROOT / "components")
@@ -338,7 +355,7 @@ def test_csr_06_a_broken_source_is_left_out_and_named(register):
     )
     said, warn = sink()
     found = cli_sources.installed(warn)
-    assert [s.id for s in found] == ["standard-usage", "flat-rates"]
+    assert [s.id for s in found] == SHIPPED_CLI + ["flat-rates"]
     left = (
         "b-same c-bad-id d-no-method e-raises f-nothing g-missing h-exits "
         "i-strange j-bool k-long l-function"
@@ -361,13 +378,13 @@ def test_csr_06_a_broken_source_is_left_out_and_named(register):
 
 def test_csr_06_a_function_that_makes_the_source_is_called(register):
     register({"a-function": "FUNCTION"})
-    assert [s.id for s in cli_sources.installed()] == ["standard-usage", "flat-rates"]
+    assert [s.id for s in cli_sources.installed()] == SHIPPED_CLI + ["flat-rates"]
 
 
 def test_csr_06_a_source_is_not_one_of_the_shipped_ids(register):
     register({"a-price": "ReservedId", "b-usage": "ReservedCli"})
     said, warn = sink()
-    assert [s.id for s in cli_sources.installed(warn)] == ["standard-usage"]
+    assert [s.id for s in cli_sources.installed(warn)] == SHIPPED_CLI
     assert [s.id for s in server_sources.installed(warn)] == ["price-list"]
     assert len([m for m in said if "its id is reserved" in m]) == 4
 
@@ -376,7 +393,7 @@ def test_csr_06_the_entry_points_are_used_in_name_order(register):
     register({"z-last": "FlatRates", "a-first": "SameId"})
     said, warn = sink()
     found = cli_sources.installed(warn)
-    assert [s.id for s in found] == ["standard-usage", "flat-rates"]
+    assert [s.id for s in found] == SHIPPED_CLI + ["flat-rates"]
     assert "cost source z-last" in said[0]  # a-first took the id; z-last came second
 
 
@@ -429,7 +446,7 @@ def test_csr_06_unreadable_entry_points_leave_only_the_built_in(monkeypatch):
     monkeypatch.setattr(cli_interface, "entry_points", broken)
     monkeypatch.setattr(server_interface, "entry_points", broken)
     said, warn = sink()
-    assert [s.id for s in cli_sources.installed(warn)] == ["standard-usage"]
+    assert [s.id for s in cli_sources.installed(warn)] == SHIPPED_CLI
     assert [s.id for s in server_sources.installed(warn)] == ["price-list"]
     assert len(said) == 2 and not any("disk text" in m for m in said)
 
@@ -439,7 +456,7 @@ def test_csr_06_the_answer_is_kept_for_the_process_until_reset(register):
     register({"a-flat": "FlatRates"})
     assert [s.id for s in cli_sources.installed()] == [s.id for s in first]
     cli_sources.reset()
-    assert [s.id for s in cli_sources.installed()] == ["standard-usage", "flat-rates"]
+    assert [s.id for s in cli_sources.installed()] == SHIPPED_CLI + ["flat-rates"]
 
 
 def test_csr_06_the_built_in_goes_through_the_loader(monkeypatch):
@@ -452,7 +469,7 @@ def test_csr_06_the_built_in_goes_through_the_loader(monkeypatch):
 
     monkeypatch.setattr(cli_interface, "load", spy)
     cli_sources.installed()
-    assert seen == ["Builtin"]
+    assert seen == ["Builtin"] * len(SHIPPED_CLI)
 
 
 def test_csr_06_the_server_logs_a_left_out_source(register, caplog):

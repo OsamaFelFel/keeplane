@@ -382,6 +382,8 @@ class Gateway:
         # No ambient proxy or redirect can carry the credential elsewhere.
         opener = build_opener(ProxyHandler({}), NoRedirects())
         body, asked = payload, ()
+        # The choice of which connections ask for the provider's charge: step P1 moves it
+        # into the provider's description; until then it is every openai_compatible one.
         if self.provider_kind == "openai_compatible":
             body, asked = usage_relay.with_usage_request(payload, (self.url, self.model))
         asked = tuple(asked) + less

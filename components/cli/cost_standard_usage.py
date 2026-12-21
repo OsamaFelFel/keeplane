@@ -2,7 +2,7 @@
 
 A thin wrapper over the one reader of every known usage shape in ``usage_relay``
 (ADR 037 section 3.1). It adds no logic: the same ``usage_of``, ``kinds`` and
-``cache_reported`` functions answer, and the relay still calls them directly.
+``cache_reported`` functions answer, and the relay reads usage through it.
 """
 
 if __package__:

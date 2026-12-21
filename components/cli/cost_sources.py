@@ -6,15 +6,22 @@ answer is kept for the life of the process; ``reset`` forgets it.
 """
 
 import sys
+import threading
 
 if __package__:
-    from . import cost_source, cost_standard_usage
+    from . import cost_source, cost_standard_usage, cost_usage_cost_field
 else:
     import cost_source
     import cost_standard_usage
+    import cost_usage_cost_field
 
-BUILT_IN = (("standard-usage", cost_standard_usage.StandardUsage),)
+BUILT_IN = (
+    ("standard-usage", cost_standard_usage.StandardUsage),
+    ("usage-cost-field", cost_usage_cost_field.UsageCostField),
+)
 _kept = []
+_shipped = []
+_lock = threading.Lock()
 
 
 def warn(message):
@@ -23,6 +30,21 @@ def warn(message):
 
 def reset():
     del _kept[:]
+    del _shipped[:]
+
+
+def shipped():
+    """The built-in sources only, through the same loader as an installed one.
+
+    No entry point is read and nothing is printed, so a turn that asks for these
+    imports no installed package and writes nothing to its streams. The answer is kept
+    for the life of the process; the first call is safe from two threads.
+    """
+    with _lock:
+        if not _shipped:
+            built_in = [cost_source.Builtin(n, f) for n, f in BUILT_IN]
+            _shipped.append(cost_source.load(built_in, lambda message: None))
+        return list(_shipped[0])
 
 
 def installed(warn=warn):

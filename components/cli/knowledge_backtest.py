@@ -154,6 +154,10 @@ MISSING_FILE = b"\0missing"
 # The relay and the tool server that trimming and the result cache add to a turn.
 RELAY_FILES = (
     "usage_relay.py",
+    "cost_source.py",
+    "cost_sources.py",
+    "cost_standard_usage.py",
+    "cost_usage_cost_field.py",
     "result_trim.py",
     "result_tools.py",
     "result_cache.py",
