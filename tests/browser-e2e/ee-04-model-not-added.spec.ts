@@ -30,6 +30,8 @@ test("EE-04: a local runner that stops answering is shown as not added, with its
     await dialog.getByLabel('Model', { exact: true }).selectOption(name)
 
     // The runner stops answering before the admin adds the model.
+    await runner.stop()
+    stopped = true
     await addButton(dialog).click()
 
     // The dialog stays open with the entries, and says why.
@@ -62,7 +64,7 @@ test('EE-04: a cloud model whose key the provider refuses is shown as not added,
     await dialog.getByLabel('Provider', { exact: true }).selectOption('openai')
     await dialog.getByLabel('Model', { exact: true }).fill(name)
     // A key the preview's provider does not accept (not a real key of anyone).
-    await typeKey(dialog.getByLabel('Shared key', { exact: true }), cloudProviderKey())
+    await typeKey(dialog.getByLabel('Shared key', { exact: true }), `not-accepted-${suffix()}-${suffix()}`)
     await addButton(dialog).click()
 
     const failure = dialog.getByRole('alert').filter({ hasText: `${name} wasn't added` })
@@ -101,7 +103,7 @@ test('EE-04: adding a model that is already added shows it on the Model field an
     // When: an admin adds the same model from the same provider.
     const dialog = await openAddModel(page)
     await dialog.getByLabel('Provider', { exact: true }).selectOption('openai')
-    await dialog.getByLabel('Model', { exact: true }).fill(name + '-two')
+    await dialog.getByLabel('Model', { exact: true }).fill(name)
     await typeKey(dialog.getByLabel('Shared key', { exact: true }), key)
     await addButton(dialog).click()
 
@@ -113,7 +115,7 @@ test('EE-04: adding a model that is already added shows it on the Model field an
     expect((await listModels(admin)).map(model => model.id)).toEqual(listed)
     expect(await findModel(admin, name)).toEqual(before)
   } finally {
-    const failures = await restore(admin, [name, name + '-two'], null)
+    const failures = await restore(admin, [name], null)
     await admin.dispose()
     expect(failures, 'restore').toEqual([])
   }

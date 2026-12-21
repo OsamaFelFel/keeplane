@@ -22,7 +22,9 @@ test("EE-06: an admin sets a cloud model so that each developer adds their own k
     await expect(dialog.getByLabel('Shared key', { exact: true })).toBeVisible()
 
     // When: they choose that each developer adds their own key.
-    await dialog.getByLabel('Shared key', { exact: true }).fill('control-key-1234567')
+    await dialog.getByRole('radio', { name: 'Each developer adds their own key', exact: true }).check()
+    await expect(dialog.getByLabel('Shared key', { exact: true })).toHaveCount(0)
+    await expect(dialog.getByText('Developers add their own keys from the CLI.')).toBeVisible()
     await addButton(dialog).click()
 
     // Then: the model is added with no key given, and listed as each developer's own key.
