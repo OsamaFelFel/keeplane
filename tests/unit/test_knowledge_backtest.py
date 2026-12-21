@@ -323,6 +323,16 @@ CASES = {
         "BaselineTests.test_a_kept_run_of_a_connection_model_is_priced_only_by_the_list_it_is_given",
         "WorkflowTests.test_the_kept_run_is_priced_with_the_jobs_price_list",
     ],
+    "KBT-54": [
+        "CaseCapTests.test_a_capped_case_and_a_timed_out_one_are_counted_as_offered_the_tools",
+        "CaseCapTests.test_a_case_that_used_a_knowledge_tool_is_never_counted_as_not_offered",
+    ],
+    "KBT-55": [
+        "ReportTests.test_a_half_that_wrote_no_results_is_named_in_the_first_lines",
+        "ReportTests.test_the_build_usage_still_shows_when_the_with_half_did_not_finish",
+        "ReportTests.test_the_unfinished_option_reads_the_conditions",
+        "WorkflowTests.test_a_half_that_did_not_finish_still_uploads_its_marker_and_the_report_goes_red",
+    ],
     "KBT-47": [
         "SnapshotReadingTests.test_a_row_with_a_value_that_is_not_a_count_is_refused",
         "SnapshotReadingTests.test_the_kinds_and_an_older_snapshot_are_still_read",
@@ -2169,6 +2179,28 @@ class CaseCapTests(unittest.TestCase):
 
         self.assertEqual(kb.BUILD_OUTPUT_TOKENS, build.OVERVIEW_OUTPUT_BUDGET)
 
+    def test_a_capped_case_and_a_timed_out_one_are_counted_as_offered_the_tools(self):
+        r = self.rehearse(tokens="1000,200")
+        r.env["FAKE_CAP_CALLS"] = "2"
+        r.env["FAKE_CAP_RECORDS"] = "500000,1000"
+        r.env["FAKE_TIMEOUT_CALLS"] = "3"
+        r.env["FAKE_TIMEOUT_RECORDS"] = "500000,1000"
+        r.run()
+        runs = r.results["runs"]
+        self.assertEqual([x["exit_status"] for x in runs], [0, 125, 124])
+        self.assertEqual([x["knowledge_offered"] for x in runs], [7, 7, 7])
+        report = (r.out / "report.md").read_text()
+        self.assertIn("Knowledge tools offered in 3 of 3 cases.", report)
+
+    def test_a_case_that_used_a_knowledge_tool_is_never_counted_as_not_offered(self):
+        # A stopped case whose line was lost: the calls it made show the tools were there.
+        document = ReportTests.document(self, "with", [0.5, 0.5, 0.5])
+        for run in document["runs"]:
+            run["knowledge_offered"] = None
+        document["runs"][2]["knowledge_calls"] = 0
+        text = kb.build_report([document])
+        self.assertIn("Knowledge tools offered in 2 of 3 cases.", text)
+
     def test_a_case_stopped_at_its_cap_is_scored_priced_and_the_job_goes_on(self):
         r = self.rehearse(tokens="1000,200")
         r.env["FAKE_CAP_CALLS"] = "2"
@@ -3444,6 +3476,37 @@ class ReportTests(unittest.TestCase):
         text = kb.build_report([self.document("with", [1.0])])
         self.assertIn("Only one condition was run", text)
 
+    def test_a_half_that_wrote_no_results_is_named_in_the_first_lines(self):
+        for missing, ran in (("with", "without"), ("without", "with")):
+            text = kb.build_report([self.document(ran, [1.0])], unfinished=(missing,))
+            head = text.splitlines()[:5]
+            self.assertIn(
+                f"The {missing}-knowledge half did not finish: no results were "
+                "written. See its job log.",
+                head,
+            )
+            self.assertNotIn("Only one condition was run", text)
+        # Nothing asked for and missing: the old sentence stays.
+        self.assertIn(
+            "Only one condition was run", kb.build_report([self.document("with", [1.0])])
+        )
+
+    def test_the_build_usage_still_shows_when_the_with_half_did_not_finish(self):
+        document = self.document("without", [1.0])
+        document["build"] = {"input_tokens": 10, "output_tokens": 5, "cost_usd": "0.25"}
+        text = kb.build_report([document], unfinished=("with",))
+        self.assertIn("## Knowledge base build", text)
+        self.assertIn("$0.2500", text)
+        self.assertIn("The with-knowledge half did not finish", text)
+
+    def test_the_unfinished_option_reads_the_conditions(self):
+        parser = argparse.ArgumentParser()
+        kb.add_arguments(parser)
+        options = parser.parse_args(["--report", "a.json", "--unfinished", "with"])
+        self.assertEqual(options.unfinished, ["with"])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            parser.parse_args(["--report", "a.json", "--unfinished", "neither"])
+
     def test_two_model_ids_give_no_verdict(self):
         other = self.document("without", [0.4])
         other["runs"][0]["models"] = ["another-id"]
@@ -4304,6 +4367,27 @@ class WorkflowTests(unittest.TestCase):
         if name != "report":
             text = text.split(f"\n  {order[order.index(name) + 1]}:\n")[0]
         return text
+
+    def test_a_half_that_did_not_finish_still_uploads_its_marker_and_the_report_goes_red(self):
+        run = self.job("backtest")
+        show = run.split("- name: Show and collect the results")[1].split("- uses:")[0]
+        self.assertIn("not-finished.json", show)
+        self.assertIn("build-usage-before.json", show.split("exit 1")[0])
+        self.assertNotIn("secrets.", show)
+        # The upload runs after a failure and holds no secret (the key file is removed
+        # only in its own steps).
+        upload = run.split("- uses: actions/upload-artifact")[1]
+        self.assertIn("!cancelled()", upload.split("with:")[0])
+        report = self.job("report")
+        self.assertIn("--unfinished", report)
+        self.assertIn("needs.plan.outputs.conditions", report)
+        last = report.split("- name: Fail when a half did not finish")[1]
+        self.assertIn("exit 1", last)
+        self.assertLess(
+            report.index("knowledge-backtest-${{ github.run_id }}"),
+            report.index("Fail when a half did not finish"),
+        )
+        self.assertNotIn("secrets.", report)
 
     def test_it_starts_only_by_hand_with_the_inputs(self):
         trigger = self.code().split("\npermissions:")[0]

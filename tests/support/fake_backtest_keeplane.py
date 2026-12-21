@@ -286,16 +286,17 @@ def main(argv):
     if os.environ.get("FAKE_CAP_NOTE"):
         print("Coding turn stopped at its cost cap; review any edits before retrying.",
               file=sys.stderr)
-    if os.environ.get("FAKE_EXIT"):
-        return int(os.environ["FAKE_EXIT"])
-    if knowledge and os.environ.get("FAKE_NOT_OFFERED"):
+    if knowledge and os.environ.get("FAKE_NOT_OFFERED") and not os.environ.get("FAKE_EXIT"):
         print("The knowledge tools were not offered to the model, so the turn was "
               "stopped before any request was sent on.", file=sys.stderr)
         return 1
-    if knowledge:
+    if knowledge and not os.environ.get("FAKE_NO_OFFERED_LINE"):
+        # Printed at every kind of end (a normal one, the cost cap, the time limit).
         names = ", ".join("keeplane_" + n for n in TOOLS)
         print("Knowledge tools offered to the model: %d (%s)" % (len(TOOLS), names),
               file=sys.stderr)
+    if os.environ.get("FAKE_EXIT"):
+        return int(os.environ["FAKE_EXIT"])
     answers = json.loads(os.environ["FAKE_ANSWERS"])
     answer = answers["with" if knowledge else "without"]
     print("I looked around.")

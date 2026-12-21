@@ -6,6 +6,7 @@ Cases: tests/unit/caching-settings-cases.md.
 import json
 import subprocess
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -138,6 +139,36 @@ def test_a_turn_with_no_tools_offered_prints_one_notice(connected, runtime, adap
     err = capsys.readouterr().err
     assert "Knowledge tools offered to the model: 0" in err
     assert err.count("No knowledge tools reached the model") == 1
+
+
+@pytest.mark.parametrize("end", ["normal", "cap", "time"])
+def test_the_offered_line_is_printed_at_every_kind_of_end(end, connected, runtime, adapter, monkeypatch, tmp_path, capsys):  # noqa: F811
+    monkeypatch.setattr(coding.knowledge_access, "index_folder", lambda *a: tmp_path / "idx")
+    monkeypatch.setattr(coding.knowledge_access, "freshness", lambda *a: "")
+    knowledge = tmp_path / "docs" / "knowledge"
+    knowledge.mkdir(parents=True)
+    (knowledge / "README.md").write_text("# Overview\n")
+    (knowledge / "index.json").write_text("{}")
+    names = ["keeplane_kb_locate", "keeplane_kb_uses"]
+
+    def run(*args, **kwargs):
+        if end == "normal":
+            result = subprocess.CompletedProcess(args, 0, "Done.\n", "")
+            result.offered_tools = names
+            return result
+        stopped = (opencode_adapter.CostCapped if end == "cap" else subprocess.TimeoutExpired)(
+            args, 1, output="partial\n")
+        stopped.offered_tools = names
+        if end == "cap":
+            stopped.cap = Decimal("1")
+        raise stopped
+
+    monkeypatch.setattr(opencode_adapter, "run", run)
+    status = code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path)
+    assert status == {"normal": 0, "cap": 125, "time": 124}[end]
+    captured = capsys.readouterr()
+    line = "Knowledge tools offered to the model: 2 (keeplane_kb_locate, keeplane_kb_uses)"
+    assert (captured.out + captured.err).count(line) == 1
 
 
 def test_caching_show_prints_the_table_signed_out(monkeypatch, tmp_path, capsys):

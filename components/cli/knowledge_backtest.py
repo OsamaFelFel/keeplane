@@ -2513,8 +2513,20 @@ def charge_flags(present, scored):
     return lines
 
 
-def build_report(documents, baseline_run=None, earlier_runs=()):
-    """The Markdown report from one or more results documents."""
+def unfinished_lines(unfinished):
+    """The first lines of a report when a condition that was asked for wrote no results."""
+    return [
+        f"The {c}-knowledge half did not finish: no results were written. "
+        "See its job log."
+        for c in CONDITIONS
+        if c in unfinished
+    ]
+
+
+def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
+    """The Markdown report from one or more results documents.
+
+    ``unfinished`` names the conditions that were asked for and wrote no results."""
     document = merge_documents(documents)
     runs = document["runs"]
     # A case the provider refused is scored as nothing: it is in no mean, no count and no
@@ -2542,6 +2554,7 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     lines = [
         "# Knowledge base backtest",
         "",
+        *[x for line in unfinished_lines(unfinished) for x in (line, "")],
         (
             f"Model: {document.get('model')}. Base commit: `{document.get('base_commit')}`. "
             f"Cutoff commit: `{document.get('cutoff_commit')}`."
@@ -2597,13 +2610,15 @@ def build_report(documents, baseline_run=None, earlier_runs=()):
     elif len(present) == 2:
         _, sentence = pass_mark(scored["with"], scored["without"], case_count)
         lines += [sentence, ""]
-    else:
+    elif not unfinished:
         lines += ["Only one condition was run, so there is nothing to compare.", ""]
     if document.get("stopped"):
         lines += [document["stopped"], ""]
     if by_condition["with"]:
         used = sum(1 for r in scored["with"] if r.get("knowledge_calls"))
-        offered = sum(1 for r in scored["with"] if r.get("knowledge_offered"))
+        # A case that called a knowledge tool was offered them, whatever its record says.
+        offered = sum(1 for r in scored["with"]
+                      if r.get("knowledge_offered") or r.get("knowledge_calls"))
         lines += [
             f"Knowledge tools offered in {offered} of {len(scored['with'])} cases.",
             f"Knowledge tools used in {used} of {len(scored['with'])} cases.",
@@ -4029,7 +4044,9 @@ def run_report(options):
     out = Path(options.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(merged, indent=2) + "\n")
-    text = build_report(documents, options.baseline_run, earlier)
+    text = build_report(
+        documents, options.baseline_run, earlier, tuple(options.unfinished or ())
+    )
     if options.compare_dir:
         if not options.compare_run or not str(options.compare_run).isdigit():
             raise BacktestError("compare_run is a run ID: digits only.")
@@ -4149,6 +4166,13 @@ def add_arguments(parser):
         metavar="FILE",
         help="--report: this run's key of the condition without (for the comparison)",
     )
+    parser.add_argument(
+        "--unfinished",
+        nargs="+",
+        choices=CONDITIONS,
+        metavar="CONDITION",
+        help="--report: conditions that were asked for but wrote no results",
+    )
     parser.add_argument("--plan", action="store_true", help="Print the budget as JSON")
     parser.add_argument(
         "--max-total-usd", type=Decimal, help="--plan: the whole run's limit"
@@ -4225,6 +4249,7 @@ def add_arguments(parser):
 DEFAULTS = {
     "report": None,
     "build_usage": None,
+    "unfinished": None,
     "usage_snapshot": None,
     "cases": None,
     "model": None,

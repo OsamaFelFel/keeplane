@@ -326,3 +326,31 @@ def test_kf_12_offered_names_are_the_knowledge_ones_only(gateway):
     with usage_relay.Relay(gateway.url, grant=GRANT, tool_prefix=PREFIX, require_tools=True,
                            clock=Clock()) as relay:
         assert call(relay.url, body=chat("keeplane_recall"))[0] == 409  # recall alone is not them
+
+
+# KF-13 A turn stopped at its cost cap or its time limit still says which tools it was offered.
+@pytest.mark.parametrize("raised", ["cap", "time"])
+def test_kf_13_a_stopped_turn_carries_the_offered_names(tmp_path, monkeypatch, knowledge, gateway, raised):
+    base, index = knowledge
+
+    def stand_in(command, **kw):
+        config = json.loads(kw["env"]["OPENCODE_CONFIG_CONTENT"])
+        url = config["providers"]["keeplane"]["settings"]["baseURL"]
+        assert call(url, body=chat(*KB), grant=kw["env"]["KEEPLANE_RUNTIME_GRANT"])[0] == 200
+        if raised == "cap":
+            raise opencode_adapter.CostCapped(command, 1)
+        raise subprocess.TimeoutExpired(command, 1)
+
+    monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(
+        c, 0, "opencode v2.0.27\n", ""))
+    monkeypatch.setattr(opencode_adapter, "coding_turn", stand_in)
+    binary = tmp_path / "runtime"
+    binary.touch()
+    directory = tmp_path / "repository"
+    directory.mkdir()
+    expected = opencode_adapter.CostCapped if raised == "cap" else subprocess.TimeoutExpired
+    with pytest.raises(expected) as stopped:
+        opencode_adapter.run(str(binary), str(directory), gateway.url, "coder", "Fix it.", GRANT,
+                             knowledge=base, index=index, require_knowledge_tools=True,
+                             max_usd=__import__("decimal").Decimal("5"), rates=CAP_RATES)
+    assert stopped.value.offered_tools == sorted(KB)
