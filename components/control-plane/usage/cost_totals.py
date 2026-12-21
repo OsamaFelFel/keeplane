@@ -140,10 +140,6 @@ def gather(start, end):
     )
 
 
-def report_label(origin):
-    return origin["provider_model"] or origin["model_id"]
-
-
 def build(period, now=None):
     now = now or timezone.now()
     first, last = bounds(period, now)
@@ -152,11 +148,19 @@ def build(period, now=None):
     rows = gather(start, end)
     origins = {
         row["model_id"]: row
-        for row in ModelApproval.objects.filter(
-            pk__in={row["model_id"] for row in rows}, connection__isnull=False
-        ).values(*costs.ORIGIN_FIELDS, "connection_id")
+        for row in ModelApproval.objects.filter(connection__isnull=False).values(
+            *costs.ORIGIN_FIELDS, "connection_id"
+        )
     }
     groups = {}
+    members = defaultdict(set)
+
+    def group_for(key):
+        if key not in groups:
+            groups[key] = Group(*key)
+            groups[key].models = members[key]
+        return groups[key]
+
     prices = {}
     since = {}
     for model, origin in origins.items():
@@ -169,15 +173,15 @@ def build(period, now=None):
                 if recorded is None
                 else costs.first_priced_hour(recorded, origin["origin_hour_priced"])
             )
-        key = (origin["connection_id"], report_label(origin))
-        group = groups.setdefault(key, Group(*key))
-        group.models.add(model)
+        # A model with no recorded provider model is in a row of its own, never
+        # matched to a report line.
+        members[(origin["connection_id"], origin["provider_model"])].add(model)
     for row in rows:
         origin = origins.get(row["model_id"])
         if origin is None:
             continue  # a model with no connection: nothing is paid for it
         model = row["model_id"]
-        group = groups[(origin["connection_id"], report_label(origin))]
+        group = group_for((origin["connection_id"], origin["provider_model"]))
         day = row["hour"].astimezone(UTC).date()
         figures = group.days[day]
         figures["requests"] += row["n_requests"]
@@ -217,7 +221,7 @@ def build(period, now=None):
         .order_by("connection_id", "model", "day")
     ):
         key = (found["connection_id"], found["model"])
-        group = groups.setdefault(key, Group(*key))
+        group = group_for(key)
         group.reports[found["day"]] = found
     charged_connections = {
         group.connection_id
@@ -262,11 +266,12 @@ def connection_of(record, report, answered):
 
 
 def row_of(group, record, prices):
-    no_price = bool(group.models) and not group.priced and group.unpriced_with_usage
+    has_price = bool(group.models & prices.keys())
+    no_price = bool(group.models) and not has_price
     estimate = None
     if not no_price:
         estimate = estimate_of(group, prices, group.period_tokens)
-    partial = group.partial or (group.unpriced_with_usage and bool(group.priced))
+    partial = group.partial or (group.unpriced_with_usage and has_price)
     confirmed = ZERO
     confirmed_requests = 0
     sources = set()
@@ -283,7 +288,7 @@ def row_of(group, record, prices):
         figures = group.days.get(day)
         requests = figures["requests"] if figures else 0
         found = group.reports.get(day)
-        comparable = day not in group.not_comparable
+        comparable = day not in group.not_comparable and not no_price
         if found is not None and found["final"]:
             confirmed += found["usd"]
             confirmed_requests += requests

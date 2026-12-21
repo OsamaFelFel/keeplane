@@ -197,8 +197,9 @@ this order:
 
 The two are never made into one figure. A row holds `estimate_usd` (every request, priced as a
 developer's own usage is: own rates first, then the shipped list, hours before the model's
-origin was recorded left out and shown as `estimate_partial`; `no_price` when no model of the
-row has a price), `confirmed_usd` (the confirmed days and requests only, or `null`),
+origin was recorded left out and shown as `estimate_partial`; `no_price` only when no model of the
+row has a price at all; a row with a priced model whose usage all lies before its first priced
+hour has an estimate of 0 and `estimate_partial`), `confirmed_usd` (the confirmed days and requests only, or `null`),
 `confirmed_requests` of `requests`, `estimate_of_confirmed_usd` (the estimate of exactly what is
 confirmed), `difference_usd` (confirmed minus that estimate, or `null`) and `differs`: true when
 the difference is more than one cent and more than 5% of that estimate. An hourly usage row is
@@ -213,6 +214,13 @@ an estimate of 0; it is never dropped. Money is a decimal string with 8 places.
 `connections` lists every connection with `confirmed_by` (`answers` when requests in the period
 carried a charge, `uploaded_reports` when it has report days, else `none`), the days its reports
 `covers` and when the newest `received_at`. `price_list_date` is the date of the price list.
+
+All of a model's usage in the period is shown under the connection the model has now, so
+moving a model to another connection moves its past usage on this screen. The row's estimate
+and the estimate of the confirmed days are rounded at different grains (a period, and a model
+and day), so they can differ by less than a millionth of a dollar per model and day.
+A model with no recorded provider model is a row of its own with an empty `provider_model`;
+no report line is matched to it, so only answers can confirm it.
 
 A report confirms totals, not people: no developer's own usage, in `keeplane usage` or in the
 runtime route, changes because a report was uploaded.

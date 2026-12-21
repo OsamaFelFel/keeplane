@@ -24,7 +24,10 @@ def cost(request):
         return denied
     if set(request.query_params) - {"period"}:
         return failure(400, "Send only a period")
-    period = request.query_params.get("period", "today")
+    asked = request.query_params.getlist("period")
+    if len(asked) > 1:
+        return failure(400, "Send one period")
+    period = asked[0] if asked else "today"
     if period not in cost_totals.PERIODS:
         return failure(400, "Send period as today, this_month or last_month")
     try:

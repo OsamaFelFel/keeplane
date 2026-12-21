@@ -1,6 +1,6 @@
 """The estimate against the provider's report and answers, over HTTP on the test database.
 
-Spec 020 stories A1, A2 and A4, task 020-05 (the totals half). Cases CT-01 to CT-24 in
+Spec 020 stories A1, A2 and A4, task 020-05 (the totals half). Cases CT-01 to CT-30 in
 unit/cost-totals-cases.md. Usage rows, models and report days are written directly; the
 route is read as an admin. No provider is contacted.
 """
@@ -662,3 +662,98 @@ def test_ct_24_report_days_outside_the_period(site):
     reported(conn, date(2026, 11, 10), "vendor/m1", "9")
     row = only_row(site)
     assert row["status"] == "estimate_only" and row["confirmed_usd"] is None
+
+
+# CT-25 A known model with a report and no usage is listed in its row (not an unmatched row).
+def test_ct_25_a_model_with_a_report_and_no_usage(site):
+    conn = connection()
+    model(conn, "idle", "vendor/idle")
+    model(conn, "other", "vendor/other")
+    used(site, "ann", "other", D10, input_tokens=1)
+    reported(conn, D10, "vendor/idle", "2")
+    rows = {r["provider_model"]: r for r in read(site)["rows"]}
+    assert rows["vendor/idle"]["models"] == ["idle"]
+    assert rows["vendor/idle"]["requests"] == 0
+    assert rows["vendor/other"]["models"] == ["other"]
+    reported(conn, D10, "vendor/nobody", "1")
+    rows = {r["provider_model"]: r for r in read(site)["rows"]}
+    assert rows["vendor/nobody"]["models"] == []
+
+
+# CT-27 A priced model whose usage is all before its first priced hour, beside an unpriced one.
+def test_ct_27_priced_but_unpriced_hours_beside_an_unpriced_model(site):
+    conn = connection()
+    model(conn, "late", "vendor/m1", recorded=datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
+    model(conn, "none", "vendor/m1", rate_input=None)
+    used(site, "ann", "late", D10, input_tokens=1_000_000, requests=2)
+    used(site, "ann", "none", D10, input_tokens=1_000_000)
+    row = only_row(site)
+    assert row["no_price"] is False and row["estimate_partial"] is True
+    assert row["estimate_usd"] == "0.00000000"
+    own = {
+        "models": [
+            {
+                "model": "late",
+                "this_month": {
+                    "input_tokens": 0, "output_tokens": 0,
+                    "cache_read_tokens": 0, "cache_write_tokens": 0,
+                },
+                "today": {
+                    "input_tokens": 0, "output_tokens": 0,
+                    "cache_read_tokens": 0, "cache_write_tokens": 0,
+                },
+            }
+        ]
+    }
+    # What the developer's own answer prices for that model: nothing, and partial.
+    month_tokens = {"input_tokens": 1_000_000, "output_tokens": 0,
+                    "cache_read_tokens": 0, "cache_write_tokens": 0}
+    own["models"][0]["this_month"] = dict(month_tokens)
+    costs.add_estimates(
+        site.person("ann"), own, at(date(2026, 12, 21), 0), datetime(2026, 12, 1, tzinfo=UTC)
+    )
+    figures = own["models"][0]["this_month"]
+    assert figures["cost_partial"] is True
+    assert Decimal(figures["estimated_cost"]) == Decimal(row["estimate_usd"]) == 0
+
+
+# CT-28 The first priced hour: usage in it is priced, usage in the hour before is not.
+def test_ct_28_the_boundary_at_the_first_priced_hour(site):
+    conn = connection()
+    model(conn, "mine", "vendor/m1", recorded=datetime(2026, 12, 10, 10, 0, tzinfo=UTC))
+    used(site, "ann", "mine", D10, input_tokens=1_000_000, hour=9)
+    used(site, "bob", "mine", D10, input_tokens=2_000_000, hour=10)
+    row = only_row(site)
+    assert row["estimate_usd"] == "2.00000000" and row["estimate_partial"] is True
+    ProviderReportDay.objects.all().delete()
+    ModelApproval.objects.filter(pk="mine").update(
+        origin_recorded_at=datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+    )
+    row = only_row(site)
+    assert row["estimate_usd"] == "3.00000000" and row["estimate_partial"] is False
+
+
+# CT-29 Report days that are not final and hold no usage do not count in the status.
+def test_ct_29_not_final_days_without_usage_do_not_change_the_status(site):
+    conn = connection()
+    model(conn, "mine", "vendor/m1")
+    used(site, "ann", "mine", D10, input_tokens=1_000_000)
+    reported(conn, D10, "vendor/m1", "1")
+    reported(conn, D12, "vendor/m1", "5", final=False)
+    assert only_row(site)["status"] == "confirmed_by_report"
+
+
+# CT-30 One day fully confirmed by answers beside a day nothing confirms is partly confirmed.
+def test_ct_30_all_days_not_any(site):
+    conn = connection()
+    model(conn, "mine", "vendor/m1")
+    used(
+        site, "ann", "mine", D10, input_tokens=1_000_000, requests=2,
+        provider_charge_usd=Decimal("1"), provider_charge_requests=2,
+    )
+    used(site, "ann", "mine", D11, input_tokens=1_000_000, requests=2)
+    assert only_row(site)["status"] == "partly_confirmed"
+
+
+def test_ct_15_a_repeated_period_is_refused(site):
+    assert site.admin.get(ROUTE + "?period=today&period=this_month").status_code == 400
