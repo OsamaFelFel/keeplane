@@ -20,7 +20,7 @@ KUBECONFIG = os.environ.get(
     "KEEPLANE_NETPOL_KUBECONFIG", "/private/tmp/keeplane-netpol-kubeconfig"
 )
 HELM = require_helm()
-CHART = "deploy/helm/keeplane/charts/agentgateway-standalone-v1.6.0.tgz"
+CHART = "deploy/helm/keeplane/charts/agentgateway-standalone-v1.8.1.tgz"
 NAMESPACE = "keeplane-secret-" + uuid.uuid4().hex[:8]
 
 

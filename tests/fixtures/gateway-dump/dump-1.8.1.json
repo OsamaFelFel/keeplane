@@ -1,0 +1,1209 @@
+{
+ "backends": [
+  {
+   "backend": {
+    "host": {
+     "name": "gateway/default/default/keeplane-applied-state/backend0",
+     "namespace": "",
+     "target": "127.0.0.1:15000"
+    }
+   }
+  },
+  {
+   "backend": {
+    "ai": {
+     "name": "llm:model:an-haiku",
+     "namespace": "",
+     "target": {
+      "providers": [
+       {
+        "active": {
+         "an-haiku": {
+          "capacity": 1,
+          "endpoint": {
+           "hostOverride": "model:18080",
+           "name": "an-haiku",
+           "pathOverride": null,
+           "pathPrefix": "/v1",
+           "provider": {
+            "anthropic": {
+             "model": "claude-haiku-4-5"
+            }
+           },
+           "tokenize": false
+          },
+          "info": {
+           "consecutiveFailures": 0,
+           "evictedUntil": null,
+           "health": 1.0,
+           "pendingRequests": 0,
+           "requestLatency": 0.0,
+           "timesEjected": 0,
+           "totalRequests": 0
+          }
+         }
+        },
+        "rejected": {}
+       }
+      ]
+     }
+    }
+   },
+   "inlinePolicies": [
+    {
+     "backendAuth": {
+      "key": {
+       "value": "<redacted>"
+      }
+     }
+    },
+    {
+     "ai": {}
+    }
+   ]
+  },
+  {
+   "backend": {
+    "ai": {
+     "name": "llm:model:cu-mock",
+     "namespace": "",
+     "target": {
+      "providers": [
+       {
+        "active": {
+         "cu-mock": {
+          "capacity": 1,
+          "endpoint": {
+           "hostOverride": "model:18080",
+           "name": "cu-mock",
+           "pathOverride": null,
+           "pathPrefix": "/v1",
+           "provider": {
+            "custom": {
+             "formats": [
+              {
+               "path": null,
+               "type": "completions"
+              }
+             ],
+             "model": "mock-local"
+            }
+           },
+           "tokenize": false
+          },
+          "info": {
+           "consecutiveFailures": 0,
+           "evictedUntil": null,
+           "health": 1.0,
+           "pendingRequests": 0,
+           "requestLatency": 0.0,
+           "timesEjected": 0,
+           "totalRequests": 0
+          }
+         }
+        },
+        "rejected": {}
+       }
+      ]
+     }
+    }
+   },
+   "inlinePolicies": [
+    {
+     "backendAuth": {
+      "key": {
+       "value": "<redacted>"
+      }
+     }
+    },
+    {
+     "ai": {}
+    }
+   ]
+  },
+  {
+   "backend": {
+    "ai": {
+     "name": "llm:model:local-fixture:0",
+     "namespace": "",
+     "target": {
+      "providers": [
+       {
+        "active": {
+         "local-fixture": {
+          "capacity": 1,
+          "endpoint": {
+           "hostOverride": "model:18080",
+           "name": "local-fixture",
+           "pathOverride": null,
+           "pathPrefix": "/v1",
+           "provider": {
+            "custom": {
+             "formats": [
+              {
+               "path": null,
+               "type": "completions"
+              }
+             ],
+             "model": "mock-local"
+            }
+           },
+           "tokenize": false
+          },
+          "info": {
+           "consecutiveFailures": 0,
+           "evictedUntil": null,
+           "health": 1.0,
+           "pendingRequests": 0,
+           "requestLatency": 0.0,
+           "timesEjected": 0,
+           "totalRequests": 0
+          }
+         }
+        },
+        "rejected": {}
+       }
+      ]
+     }
+    }
+   },
+   "inlinePolicies": [
+    {
+     "ai": {}
+    }
+   ]
+  },
+  {
+   "backend": {
+    "ai": {
+     "name": "llm:model:oa-gpt4o",
+     "namespace": "",
+     "target": {
+      "providers": [
+       {
+        "active": {
+         "oa-gpt4o": {
+          "capacity": 1,
+          "endpoint": {
+           "hostOverride": "model:18080",
+           "name": "oa-gpt4o",
+           "pathOverride": null,
+           "pathPrefix": "/v1",
+           "provider": {
+            "openAI": {
+             "model": "gpt-4o"
+            }
+           },
+           "tokenize": false
+          },
+          "info": {
+           "consecutiveFailures": 0,
+           "evictedUntil": null,
+           "health": 1.0,
+           "pendingRequests": 0,
+           "requestLatency": 0.0,
+           "timesEjected": 0,
+           "totalRequests": 0
+          }
+         }
+        },
+        "rejected": {}
+       }
+      ]
+     }
+    }
+   },
+   "inlinePolicies": [
+    {
+     "backendAuth": {
+      "key": {
+       "value": "<redacted>"
+      }
+     }
+    },
+    {
+     "ai": {}
+    }
+   ]
+  },
+  {
+   "backend": {
+    "llmRouter": {
+     "name": "llm:router",
+     "namespace": "",
+     "target": {
+      "discovery": "catalog",
+      "models": [
+       {
+        "backend": {
+         "backend": "/llm:model:local-fixture:0",
+         "weight": 1
+        },
+        "backendPolicies": [],
+        "created": 1797840621,
+        "discovery": {
+         "model": "mock-local",
+         "provider": "custom",
+         "transformation": "identity"
+        },
+        "headerMatches": [],
+        "name": "local-fixture",
+        "policies": {
+         "authorization": null,
+         "llm": {}
+        },
+        "visibility": "public"
+       },
+       {
+        "backend": {
+         "backend": "/llm:model:an-haiku",
+         "weight": 1
+        },
+        "backendPolicies": [],
+        "created": 1797840621,
+        "discovery": {
+         "model": "claude-haiku-4-5",
+         "provider": "anthropic",
+         "transformation": "identity"
+        },
+        "headerMatches": [],
+        "id": "an-haiku",
+        "name": "an-haiku",
+        "policies": {
+         "authorization": null,
+         "llm": {}
+        },
+        "visibility": "public"
+       },
+       {
+        "backend": {
+         "backend": "/llm:model:oa-gpt4o",
+         "weight": 1
+        },
+        "backendPolicies": [],
+        "created": 1797840621,
+        "discovery": {
+         "model": "gpt-4o",
+         "provider": "openai",
+         "transformation": "identity"
+        },
+        "headerMatches": [],
+        "id": "oa-gpt4o",
+        "name": "oa-gpt4o",
+        "policies": {
+         "authorization": null,
+         "llm": {}
+        },
+        "visibility": "public"
+       },
+       {
+        "backend": {
+         "backend": "/llm:model:cu-mock",
+         "weight": 1
+        },
+        "backendPolicies": [],
+        "created": 1797840621,
+        "discovery": {
+         "model": "mock-local",
+         "provider": "custom",
+         "transformation": "identity"
+        },
+        "headerMatches": [],
+        "id": "cu-mock",
+        "name": "cu-mock",
+        "policies": {
+         "authorization": null,
+         "llm": {}
+        },
+        "visibility": "public"
+       }
+      ],
+      "virtualModels": []
+     }
+    }
+   }
+  },
+  {
+   "backend": {
+    "internal": {
+     "name": "ui",
+     "namespace": "",
+     "target": "forward"
+    }
+   }
+  }
+ ],
+ "binds": [
+  {
+   "address": "0.0.0.0:4000",
+   "key": "bind/4000",
+   "listeners": {
+    "gateway/default": {
+     "gatewayName": "default",
+     "gatewayNamespace": "default",
+     "hostname": "*",
+     "key": "gateway/default",
+     "listenerName": "default",
+     "protocol": "HTTP",
+     "routes": {
+      "gateway/default/default/keeplane-applied-state": {
+       "backends": [
+        {
+         "backend": "/gateway/default/default/keeplane-applied-state/backend0",
+         "weight": 1
+        }
+       ],
+       "inlinePolicies": [
+        {
+         "urlRewrite": {
+          "path": {
+           "full": "/config_dump"
+          }
+         }
+        },
+        {
+         "apiKey": {
+          "location": {
+           "header": {
+            "name": "authorization",
+            "prefix": "Bearer "
+           }
+          },
+          "mode": "strict",
+          "users": "<redacted>"
+         }
+        },
+        {
+         "budget": {}
+        }
+       ],
+       "key": "gateway/default/default/keeplane-applied-state",
+       "matches": [
+        {
+         "method": "GET",
+         "path": {
+          "exact": "/internal/keeplane/applied"
+         }
+        }
+       ],
+       "name": "keeplane-applied-state",
+       "namespace": "default"
+      },
+      "gateway/default/llm:request": {
+       "backends": [
+        {
+         "backend": "/llm:router",
+         "weight": 1
+        }
+       ],
+       "inlinePolicies": [
+        {
+         "apiKey": {
+          "location": {
+           "header": {
+            "name": "authorization",
+            "prefix": "Bearer "
+           }
+          },
+          "mode": "strict",
+          "users": "<redacted>"
+         }
+        },
+        {
+         "budget": {}
+        }
+       ],
+       "key": "gateway/default/llm:request",
+       "matches": [
+        {
+         "path": {
+          "pathPrefix": "/"
+         }
+        }
+       ],
+       "name": "llm:request",
+       "namespace": "internal"
+      },
+      "gateway/default/ui": {
+       "backends": [
+        {
+         "backend": "/ui",
+         "weight": 1
+        }
+       ],
+       "inlinePolicies": [
+        {
+         "apiKey": {
+          "location": {
+           "header": {
+            "name": "authorization",
+            "prefix": "Bearer "
+           }
+          },
+          "mode": "strict",
+          "users": "<redacted>"
+         }
+        },
+        {
+         "budget": {}
+        }
+       ],
+       "key": "gateway/default/ui",
+       "matches": [
+        {
+         "path": {
+          "exact": "/"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/api/auth"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/ui"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/api/runtime"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/api/config"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/api/cel"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/api/logs"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/api/costs"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/api/budgets"
+         }
+        }
+       ],
+       "name": "ui",
+       "namespace": "internal"
+      },
+      "gateway/default/ui:login": {
+       "backends": [
+        {
+         "backend": "/ui",
+         "weight": 1
+        }
+       ],
+       "key": "gateway/default/ui:login",
+       "matches": [
+        {
+         "path": {
+          "exact": "/ui/login"
+         }
+        },
+        {
+         "path": {
+          "pathPrefix": "/ui/assets"
+         }
+        },
+        {
+         "path": {
+          "exact": "/ui/favicon.svg"
+         }
+        }
+       ],
+       "name": "ui-login",
+       "namespace": "internal"
+      }
+     }
+    }
+   },
+   "mode": "standard",
+   "protocol": "http",
+   "tunnelProtocol": "direct"
+  },
+  {
+   "address": "0.0.0.0:5000",
+   "key": "bind/5000",
+   "listeners": {
+    "default/default/bind/5000/keeplane-runtime": {
+     "gatewayName": "default",
+     "gatewayNamespace": "default",
+     "hostname": "",
+     "key": "default/default/bind/5000/keeplane-runtime",
+     "listenerName": "keeplane-runtime",
+     "protocol": "HTTP",
+     "routes": {
+      "default/default/bind/5000/keeplane-runtime/default/keeplane-chat": {
+       "backends": [
+        {
+         "backend": "/llm:router",
+         "weight": 1
+        }
+       ],
+       "inlinePolicies": [
+        {
+         "extAuthz": {
+          "failureMode": "deny",
+          "includeRequestHeaders": [
+           "authorization",
+           "x-keeplane-installed-runtime"
+          ],
+          "inlineBackend": "app:3000",
+          "policies": [
+           {
+            "backendAuth": {
+             "key": {
+              "location": {
+               "header": {
+                "name": "x-keeplane-gateway-credential",
+                "prefix": ""
+               }
+              },
+              "value": "<redacted>"
+             }
+            }
+           }
+          ],
+          "protocol": {
+           "http": {
+            "addRequestHeaders": {
+             ":method": "\"POST\"",
+             "content-type": "\"application/json\""
+            },
+            "body": "{\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": json(request.body).model, \"prompt_cache\": string(request.body).contains(\"prompt_cache_breakpoint\") || string(request.body).contains(\"\\\\u004\") || string(request.body).contains(\"\\\\u005\") || string(request.body).contains(\"\\\\u006\") || string(request.body).contains(\"\\\\u007\")}",
+            "path": "\"/internal/runtime/installed/entry\"",
+            "redirect": null
+           }
+          }
+         }
+        },
+        {
+         "timeout": {
+          "backendRequestTimeout": "1m0s"
+         }
+        },
+        {
+         "retry": {
+          "attempts": 2,
+          "backoff": "500ms",
+          "codes": [
+           "429 Too Many Requests",
+           "500 Internal Server Error",
+           "501 Not Implemented",
+           "502 Bad Gateway",
+           "503 Service Unavailable",
+           "504 Gateway Timeout",
+           "505 HTTP Version Not Supported",
+           "506 Variant Also Negotiates",
+           "507 Insufficient Storage",
+           "508 Loop Detected",
+           "509 <unknown status code>",
+           "510 Not Extended",
+           "511 Network Authentication Required",
+           "512 <unknown status code>",
+           "513 <unknown status code>",
+           "514 <unknown status code>",
+           "515 <unknown status code>",
+           "516 <unknown status code>",
+           "517 <unknown status code>",
+           "518 <unknown status code>",
+           "519 <unknown status code>",
+           "520 <unknown status code>",
+           "521 <unknown status code>",
+           "522 <unknown status code>",
+           "523 <unknown status code>",
+           "524 <unknown status code>",
+           "525 <unknown status code>",
+           "526 <unknown status code>",
+           "527 <unknown status code>",
+           "528 <unknown status code>",
+           "529 <unknown status code>",
+           "530 <unknown status code>",
+           "531 <unknown status code>",
+           "532 <unknown status code>",
+           "533 <unknown status code>",
+           "534 <unknown status code>",
+           "535 <unknown status code>",
+           "536 <unknown status code>",
+           "537 <unknown status code>",
+           "538 <unknown status code>",
+           "539 <unknown status code>",
+           "540 <unknown status code>",
+           "541 <unknown status code>",
+           "542 <unknown status code>",
+           "543 <unknown status code>",
+           "544 <unknown status code>",
+           "545 <unknown status code>",
+           "546 <unknown status code>",
+           "547 <unknown status code>",
+           "548 <unknown status code>",
+           "549 <unknown status code>",
+           "550 <unknown status code>",
+           "551 <unknown status code>",
+           "552 <unknown status code>",
+           "553 <unknown status code>",
+           "554 <unknown status code>",
+           "555 <unknown status code>",
+           "556 <unknown status code>",
+           "557 <unknown status code>",
+           "558 <unknown status code>",
+           "559 <unknown status code>",
+           "560 <unknown status code>",
+           "561 <unknown status code>",
+           "562 <unknown status code>",
+           "563 <unknown status code>",
+           "564 <unknown status code>",
+           "565 <unknown status code>",
+           "566 <unknown status code>",
+           "567 <unknown status code>",
+           "568 <unknown status code>",
+           "569 <unknown status code>",
+           "570 <unknown status code>",
+           "571 <unknown status code>",
+           "572 <unknown status code>",
+           "573 <unknown status code>",
+           "574 <unknown status code>",
+           "575 <unknown status code>",
+           "576 <unknown status code>",
+           "577 <unknown status code>",
+           "578 <unknown status code>",
+           "579 <unknown status code>",
+           "580 <unknown status code>",
+           "581 <unknown status code>",
+           "582 <unknown status code>",
+           "583 <unknown status code>",
+           "584 <unknown status code>",
+           "585 <unknown status code>",
+           "586 <unknown status code>",
+           "587 <unknown status code>",
+           "588 <unknown status code>",
+           "589 <unknown status code>",
+           "590 <unknown status code>",
+           "591 <unknown status code>",
+           "592 <unknown status code>",
+           "593 <unknown status code>",
+           "594 <unknown status code>",
+           "595 <unknown status code>",
+           "596 <unknown status code>",
+           "597 <unknown status code>",
+           "598 <unknown status code>",
+           "599 <unknown status code>"
+          ]
+         }
+        }
+       ],
+       "key": "default/default/bind/5000/keeplane-runtime/default/keeplane-chat",
+       "matches": [
+        {
+         "method": "POST",
+         "path": {
+          "exact": "/v1/chat/completions"
+         }
+        }
+       ],
+       "name": "keeplane-chat",
+       "namespace": "default"
+      }
+     }
+    }
+   },
+   "mode": "standard",
+   "protocol": "http",
+   "tunnelProtocol": "direct"
+  }
+ ],
+ "config": {
+  "adminAddr": {
+   "SocketAddr": "0.0.0.0:15000"
+  },
+  "backend": {
+   "allowDynamicLoopback": false,
+   "connectTimeout": "11s",
+   "h2KeepaliveInterval": "0s",
+   "h2KeepaliveTimeout": "5s",
+   "keepalives": {
+    "enabled": true,
+    "interval": "3m0s",
+    "retries": 9,
+    "time": "3m0s"
+   },
+   "poolIdleTimeout": "1m30s",
+   "poolMaxSize": null
+  },
+  "ca": null,
+  "callouts": {},
+  "database": {
+   "maxConnections": null,
+   "url": "<redacted>"
+  },
+  "dns": {
+   "maxTtl": null,
+   "resolverCfg": {
+    "domain": null,
+    "name_servers": [
+     {
+      "connections": [
+       {
+        "bind_addr": null,
+        "port": 53,
+        "protocol": {
+         "type": "udp"
+        }
+       },
+       {
+        "bind_addr": null,
+        "port": 53,
+        "protocol": {
+         "type": "tcp"
+        }
+       }
+      ],
+      "ip": "127.0.0.11",
+      "trust_negative_responses": true
+     }
+    ],
+    "search": []
+   },
+   "resolverOpts": {
+    "allow_answers": [],
+    "attempts": 3,
+    "avoid_local_udp_ports": [],
+    "cache_size": 8192,
+    "case_randomization": false,
+    "deny_answers": [],
+    "edns0": false,
+    "edns_payload_len": 1232,
+    "ip_strategy": "Ipv4Only",
+    "max_active_requests": 32,
+    "ndots": 0,
+    "negative_max_ttl": null,
+    "negative_min_ttl": null,
+    "num_concurrent_reqs": 2,
+    "os_port_selection": false,
+    "positive_max_ttl": null,
+    "positive_min_ttl": null,
+    "preserve_intermediates": true,
+    "recursion_desired": true,
+    "server_ordering_strategy": "QueryStatistics",
+    "timeout": 2,
+    "trust_anchor": null,
+    "try_tcp_on_error": false,
+    "use_hosts_file": "Auto"
+   }
+  },
+  "dynamicCaCertCache": {
+   "capacity": 256,
+   "ttl": "5m0s"
+  },
+  "fileAccess": {
+   "allow": [],
+   "deny": []
+  },
+  "hbone": {
+   "connectionWindowSize": 16777216,
+   "frameSize": 1048576,
+   "poolMaxStreamsPerConn": 100,
+   "poolUnusedReleaseTimeout": {
+    "nanos": 0,
+    "secs": 300
+   },
+   "windowSize": 4194304
+  },
+  "histograms": "classic",
+  "ipv6Enabled": false,
+  "logging": {
+   "database": {
+    "maxConnections": null,
+    "url": "<redacted>"
+   },
+   "fields": {
+    "add": {},
+    "remove": []
+   },
+   "filter": null,
+   "format": "text",
+   "level": ""
+  },
+  "mcp": {
+   "sessionTtl": "30m0s"
+  },
+  "metrics": {
+   "excluded_metrics": [],
+   "label_value_limit": 1000,
+   "metric_fields": {
+    "add": {}
+   }
+  },
+  "modelCatalog": {
+   "sources": []
+  },
+  "network": "",
+  "numWorkerThreads": 4,
+  "oidcCookieEncoder": null,
+  "proxyMetadata": {
+   "instanceIp": null,
+   "nodeId": "agentgateway~1.1.1.1~.~.svc.cluster.local",
+   "nodeName": "",
+   "podName": "",
+   "podNamespace": "",
+   "role": "~"
+  },
+  "readinessAddr": {
+   "SocketAddr": "0.0.0.0:15021"
+  },
+  "selfAddr": {
+   "gateway": "default",
+   "namespace": "default"
+  },
+  "selfIdentity": null,
+  "sensitiveHeaders": [],
+  "sessionEncoder": "aes",
+  "spiffe": null,
+  "statsAddr": {
+   "SocketAddr": "0.0.0.0:15020"
+  },
+  "storage": {
+   "mode": "hybrid"
+  },
+  "terminationMaxDeadline": "5s",
+  "terminationMinDeadline": "0s",
+  "threadingMode": "multithreaded",
+  "tracing": null,
+  "xds": {
+   "address": null,
+   "auth": "none",
+   "caCert": "Default",
+   "gateway": "default",
+   "headers": [],
+   "localConfig": "/installed/gateway.json",
+   "namespace": "default"
+  }
+ },
+ "models": [],
+ "policies": [
+  {
+   "key": "/keeplane-auth-352f5d4cb786ab145978766a55e9e4f7",
+   "name": {
+    "kind": "Local",
+    "name": "keeplane-auth-352f5d4cb786ab145978766a55e9e4f7",
+    "namespace": ""
+   },
+   "policy": {
+    "backend": {
+     "extAuthz": {
+      "failureMode": "deny",
+      "includeRequestHeaders": [
+       "authorization",
+       "x-keeplane-installed-runtime"
+      ],
+      "inlineBackend": "app:3000",
+      "policies": [
+       {
+        "backendAuth": {
+         "key": {
+          "location": {
+           "header": {
+            "name": "x-keeplane-gateway-credential",
+            "prefix": ""
+           }
+          },
+          "value": "<redacted>"
+         }
+        }
+       }
+      ],
+      "protocol": {
+       "http": {
+        "addRequestHeaders": {
+         ":method": "\"POST\"",
+         "authorization": "request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"Bearer \" + apiKey.key.unredacted() : request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? request.headers[\"authorization\"] : \"\"",
+         "content-type": "\"application/json\""
+        },
+        "body": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? {\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": \"an-haiku\", \"definition_fingerprint\": \"fp-an-haiku\"} : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? {\"model_id\": \"an-haiku\", \"definition_fingerprint\": \"fp-an-haiku\"} : null",
+        "path": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? \"/internal/runtime/installed/selected\" : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"/internal/runtime/installed/operator-validation\" : \"/internal/runtime/installed/invalid\"",
+        "redirect": null
+       }
+      }
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:an-haiku",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "key": "/keeplane-auth-b62b53b99b989f0d2e44ca690655accf",
+   "name": {
+    "kind": "Local",
+    "name": "keeplane-auth-b62b53b99b989f0d2e44ca690655accf",
+    "namespace": ""
+   },
+   "policy": {
+    "backend": {
+     "extAuthz": {
+      "failureMode": "deny",
+      "includeRequestHeaders": [
+       "authorization",
+       "x-keeplane-installed-runtime"
+      ],
+      "inlineBackend": "app:3000",
+      "policies": [
+       {
+        "backendAuth": {
+         "key": {
+          "location": {
+           "header": {
+            "name": "x-keeplane-gateway-credential",
+            "prefix": ""
+           }
+          },
+          "value": "<redacted>"
+         }
+        }
+       }
+      ],
+      "protocol": {
+       "http": {
+        "addRequestHeaders": {
+         ":method": "\"POST\"",
+         "authorization": "request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"Bearer \" + apiKey.key.unredacted() : request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? request.headers[\"authorization\"] : \"\"",
+         "content-type": "\"application/json\""
+        },
+        "body": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? {\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": \"oa-gpt4o\", \"definition_fingerprint\": \"fp-oa-gpt4o\"} : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? {\"model_id\": \"oa-gpt4o\", \"definition_fingerprint\": \"fp-oa-gpt4o\"} : null",
+        "path": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? \"/internal/runtime/installed/selected\" : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"/internal/runtime/installed/operator-validation\" : \"/internal/runtime/installed/invalid\"",
+        "redirect": null
+       }
+      }
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:oa-gpt4o",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "key": "/keeplane-auth-c519746ef910bfbb3dd5cb5273420a90",
+   "name": {
+    "kind": "Local",
+    "name": "keeplane-auth-c519746ef910bfbb3dd5cb5273420a90",
+    "namespace": ""
+   },
+   "policy": {
+    "backend": {
+     "extAuthz": {
+      "failureMode": "deny",
+      "includeRequestHeaders": [
+       "authorization",
+       "x-keeplane-installed-runtime"
+      ],
+      "inlineBackend": "app:3000",
+      "policies": [
+       {
+        "backendAuth": {
+         "key": {
+          "location": {
+           "header": {
+            "name": "x-keeplane-gateway-credential",
+            "prefix": ""
+           }
+          },
+          "value": "<redacted>"
+         }
+        }
+       }
+      ],
+      "protocol": {
+       "http": {
+        "addRequestHeaders": {
+         ":method": "\"POST\"",
+         "authorization": "request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"Bearer \" + apiKey.key.unredacted() : request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? request.headers[\"authorization\"] : \"\"",
+         "content-type": "\"application/json\""
+        },
+        "body": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? {\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": \"cu-mock\", \"definition_fingerprint\": \"fp-cu-mock\"} : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? {\"model_id\": \"cu-mock\", \"definition_fingerprint\": \"fp-cu-mock\"} : null",
+        "path": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? \"/internal/runtime/installed/selected\" : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"/internal/runtime/installed/operator-validation\" : \"/internal/runtime/installed/invalid\"",
+        "redirect": null
+       }
+      }
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:cu-mock",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "key": "/keeplane-strip-352f5d4cb786ab145978766a55e9e4f7",
+   "name": {
+    "kind": "Local",
+    "name": "keeplane-strip-352f5d4cb786ab145978766a55e9e4f7",
+    "namespace": ""
+   },
+   "policy": {
+    "backend": {
+     "transformation": {
+      "request": {
+       "replace": "{\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"]}"
+      },
+      "response": null
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:an-haiku",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "key": "/keeplane-strip-b62b53b99b989f0d2e44ca690655accf",
+   "name": {
+    "kind": "Local",
+    "name": "keeplane-strip-b62b53b99b989f0d2e44ca690655accf",
+    "namespace": ""
+   },
+   "policy": {
+    "backend": {
+     "transformation": {
+      "request": {
+       "replace": "{\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"]}"
+      },
+      "response": null
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:oa-gpt4o",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "key": "/keeplane-strip-c519746ef910bfbb3dd5cb5273420a90",
+   "name": {
+    "kind": "Local",
+    "name": "keeplane-strip-c519746ef910bfbb3dd5cb5273420a90",
+    "namespace": ""
+   },
+   "policy": {
+    "backend": {
+     "transformation": {
+      "request": {
+       "replace": "\"x-keeplane-session\" in request.headers ? {\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"], \"x-keeplane-session\": request.headers[\"x-keeplane-session\"]} : {\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"]}"
+      },
+      "response": null
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:cu-mock",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "key": "gateway/default/0",
+   "name": null,
+   "policy": {
+    "traffic": {
+     "phase": "gateway",
+     "transformation": {
+      "request": {
+       "set": [
+        [
+         "x-keeplane-installed-runtime",
+         "\"operator\""
+        ]
+       ]
+      },
+      "response": null
+     }
+    }
+   },
+   "target": {
+    "gateway": {
+     "gatewayName": "default",
+     "gatewayNamespace": "default",
+     "listenerName": "default"
+    }
+   }
+  },
+  {
+   "key": "listener/default/default/bind/5000/keeplane-runtime/0",
+   "name": null,
+   "policy": {
+    "traffic": {
+     "phase": "gateway",
+     "transformation": {
+      "request": {
+       "set": [
+        [
+         "x-keeplane-installed-runtime",
+         "\"1\""
+        ]
+       ]
+      },
+      "response": null
+     }
+    }
+   },
+   "target": {
+    "gateway": {
+     "gatewayName": "default",
+     "gatewayNamespace": "default",
+     "listenerName": "keeplane-runtime"
+    }
+   }
+  }
+ ],
+ "routes": {
+  "httpMesh": {},
+  "routeGroups": {},
+  "tcpMesh": {}
+ },
+ "services": [],
+ "version": {
+  "build_profile": "release",
+  "build_target": "x86_64-unknown-linux-gnu",
+  "git_revision": "b22a72a024a29699b559ea8df2deb32c7bcb4ccf",
+  "rust_version": "1.100.0",
+  "version": "1.8.1"
+ },
+ "workloads": []
+}

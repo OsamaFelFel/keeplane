@@ -157,11 +157,12 @@ def test_cr_06_no_float_in_the_module():
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and type(n.value) is float]
 
 
-def test_cr_07_nothing_imports_it_yet():
+def test_cr_07_only_the_runs_own_helpers_import_it():
     pattern = re.compile(r"^\s*(?:from|import)\s+[^\n#]*\bcost_reading\b", re.M)
     found = [
         str(path.relative_to(ROOT))
         for path in (ROOT / "components").rglob("*.py")
         if path.name != "cost_reading.py" and pattern.search(path.read_text())
     ]
-    assert found == []
+    # The run's key watch and the command that asks; never the relay, which a turn runs.
+    assert sorted(found) == ["components/cli/keeplane.py", "components/cli/key_movement.py"]

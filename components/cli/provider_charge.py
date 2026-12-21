@@ -57,3 +57,13 @@ def partial_text(shown, charged, counted):
     """A partial figure: ``$0.5000+ (3 of 5 requests charged)``."""
     charged, counted = int(charged or 0), int(counted or 0)
     return "%s+ (%d of %d requests charged)" % (shown, charged, max(counted, charged))
+
+
+def counted_total(todays, movement):
+    """The figure a run's total limit counts: today's figure, or the key's own movement
+    when that is larger. ``todays`` is returned unchanged (same object, same type) when
+    there is no movement to count, so a run with no reading keeps every output."""
+    moved = amount(movement)
+    if moved is None or todays is None:
+        return todays
+    return moved if moved > todays else todays

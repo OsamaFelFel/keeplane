@@ -15,7 +15,9 @@ those ``code`` calls end with the gateway's last answer being that status (recor
 answers file the harness names), a made-up provider error event and exit 1, with usage
 recorded unless ``FAKE_REFUSE_NO_USAGE``; with ``FAKE_REFUSE_AFTER_ANSWER`` the call gives
 its answer first. ``FAKE_STOP_CALLS`` ("2:sign_in", "3:not_allowed") makes those calls end
-as Keeplane's own stop, with no answer from the gateway. No network, no model.
+as Keeplane's own stop, with no answer from the gateway. With ``FAKE_COUNT_REQUESTS`` each
+``code`` call adds one counted request to the usage answer (otherwise the answer says one
+request, whatever was run). No network, no model.
 """
 
 import json
@@ -38,14 +40,14 @@ TOOLS = [
 ]
 
 
-def period(counts):
+def period(counts, requests=1):
     """One period of the `keeplane usage --json` answer from a state row
     ``[input, output, write, read, without_kinds]`` (input is all kinds)."""
     tokens_in, tokens_out, write, read, missing = counts
     answer = {
         "input_tokens": tokens_in,
         "output_tokens": tokens_out,
-        "requests": 1,
+        "requests": requests,
         "requests_without_usage": 0,
         "estimated_cost": None,
         "cost_partial": False,
@@ -60,12 +62,13 @@ def period(counts):
 
 def show(state):
     trim = state.pop("__trim__", None)
+    requests = state.pop("__requests__", 1)
     models = [
         {
             "model": name,
             "cost_status": "local",
-            "today": period(counts),
-            "this_month": period(counts),
+            "today": period(counts, requests),
+            "this_month": period(counts, requests),
         }
         for name, counts in sorted(state.items())
     ]
@@ -107,6 +110,25 @@ def main(argv):
             print("The backtest reads `keeplane usage --json`.", file=sys.stderr)
             return 2
         show(state)
+        return 0
+    if argv[:2] == ["benchmark", "reading"]:
+        # The next of FAKE_READINGS ("key_id=usd,..."; "fail" fails), one per call.
+        parts = [p for p in os.environ.get("FAKE_READINGS", "").split(",") if p]
+        counter = Path(str(state_file) + ".readings")
+        taken = int(counter.read_text()) if counter.is_file() else 0
+        counter.write_text(str(taken + 1))
+        if os.environ.get("FAKE_READING_LOG"):
+            with open(os.environ["FAKE_READING_LOG"], "a") as seen:
+                seen.write(json.dumps(argv) + "\n")
+        if "--project" not in argv:
+            print("project_id=11111111-1111-4111-8111-111111111111")  # recorded once
+        if taken >= len(parts) or parts[taken] == "fail":
+            return 1
+        if parts[taken] == "off":
+            return 3
+        key_id, _, usd = parts[taken].partition("=")
+        print(json.dumps({"key_id": key_id, "usage_usd": usd, "limit_usd": None,
+                          "taken_at": "2026-12-21T01:%02d:00+00:00" % min(taken, 59)}))
         return 0
     if argv[:2] == ["knowledge", "serve"]:
         if os.environ.get("FAKE_NO_SERVER"):
@@ -267,6 +289,8 @@ def main(argv):
         old_trim = state.get("__trim__", [0, 0])
         state["__trim__"] = [old_trim[0] + more[0], old_trim[1] + more[1]]
         state_file.write_text(json.dumps(state))
+    if os.environ.get("FAKE_COUNT_REQUESTS"):
+        state["__requests__"] = state.get("__requests__", 0) + 1
     if not os.environ.get("FAKE_SILENT"):
         tokens = (tokens + [0, 0])[:4]
         old = state.get(model, [0, 0, 0, 0, 0])

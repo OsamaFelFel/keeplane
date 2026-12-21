@@ -24,6 +24,9 @@ keeplane benchmark run (--model <id> | --pair <name>) [--max-usd N] [--max-task-
 - `--model` is a model `keeplane models` lists. The command signs in as `keeplane
   code` does; run `keeplane login` first.
 - `--max-usd N` is the most the run may cost, above $0 and at most $20. The default is $2.
+- `--key-start KEY_ID=USD` (repeatable) hands in the key's usage reading at the start of a
+  larger run, so jobs of one run share one start (see "The key's own usage"). A bad value
+  stops the command with status 2.
 - `--max-task-usd N` is the most one task may cost, above $0 and at most $20. It is
   optional (see "The limit inside a task").
 - `--unpriced` is for a model that has no price (see "Cost").
@@ -117,10 +120,12 @@ unanswered has no token counts, so those requests are in `requests` and not in
 `confirmed_requests`. A missing or malformed count gives null, never 0, and no confirmed
 amount. The older keys stay (`cost_usd`, `provider_charge_usd`, `provider_charge_floor_usd`,
 `provider_charge_requests`, `counted_requests`, `sent_requests`, `by_model`): their numbers are
-the numbers under the new names. The two keys of the cost of record (`cost_of_record_usd`,
-`cost_basis`), the per-finished figure of it and the `charge_flags` lines of an earlier report
+the numbers under the new names. The keys `cost_of_record_usd` and
+`cost_basis`, the per-finished figure of it and the `charge_flags` lines of an earlier report
 are gone; a report written with them is read as before and written without them when its totals
 are built again.
+
+**The key's own usage.** Where the server can read what the provider says the model's key has spent (see [cost sources](cost-sources.md)), the run reads it before its first request, after each task and after the last, never during a turn and with no waiting. The first reading works out the first task's project and records it once; every later reading names that project and makes one request, the reading itself, and a model the server says has no reading (or whose reading was lost) is not asked again. With the reading setting off, a run process makes at most one project registration (the same one a turn makes) and one reading request more than before, at its start, and nothing after. The run's total limit (`--max-usd`) then counts the larger of the cost counted for the limit and the key's movement: the readings now less the start reading of each distinct key the run uses (two models on one key count once, two keys add), each never below zero. So a run may stop earlier than before and never later, and the stop line says "The key's own usage since the run began (...) reached the limit of ..., though the run's own requests came to ...". The per-task cap and what is left for the next task are worked out from the run's own figure exactly as before. Without a reading (the setting off, a refusal, an outage, a failed or changed key) every figure and output is what it was; a reading that fails is noted once in the report and never stops the run. `--key-start` replaces the run's own start reading; a key that does not match the handed one is not counted. The key's reading covers the whole key, so other runs on it move it too. The report adds "The key's own usage moved $X during the run." (a single reading on a key is no movement, and so no line). The comparison of that movement with the cost of the run's own requests is not in this change: the JSON stores `unexplained_usd` as null with `not_compared_reason` saying so, and the report says nothing about it. The JSON gains `key_usage` (`start` and `end` readings with `key_id`, `usd` and `taken_at`, each model's own `by_model` readings, `movement_usd`, `unexplained_usd`, `not_compared_reason`, `notes`). A kept report without `key_usage` loads as before. The workflow's own run total (`max_total_usd`) counts estimates only and is not changed.
 
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures

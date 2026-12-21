@@ -56,11 +56,12 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 
 try:
-    from . import benchmark_answers, cost_ledger, log_scrub, provider_charge, substitution
+    from . import benchmark_answers, cost_ledger, key_movement, log_scrub, provider_charge, substitution
     from . import cost_figures
 except ImportError:  # run as a script, or copied next to its neighbours
     import benchmark_answers
     import cost_ledger
+    import key_movement
     import log_scrub
     import provider_charge
     import substitution
@@ -1706,6 +1707,17 @@ class Runner:
         self.profile = ["--profile", options.profile] if options.profile else []
         self.requests_seen = None
         self.trim_seen = None
+        self.watch = None  # a key_movement.Watch while the run counts the key's usage
+        self.asker = key_movement.Asker(self.key_command)
+
+    def key_command(self, arguments, cwd):
+        """Runs ``keeplane benchmark reading ...`` as the case's user."""
+        command = [*self.options.keeplane, *arguments[:2], *self.profile, *arguments[2:]]
+        return run_process(command, cwd, self.env, 60, self.drop)
+
+    def check_key(self, cwd):
+        if self.watch is not None:
+            self.watch.take([self.options.model], self.asker, cwd)
 
     def read_usage(self, cwd):
         command = [*self.options.keeplane, "usage", "--json", *self.profile]
@@ -1831,6 +1843,8 @@ class Runner:
                 os.chown(answers_file, UNPRIVILEGED, UNPRIVILEGED)
             case_env[benchmark_answers.ENV] = str(answers_file)
             case_env[benchmark_answers.MARK_ENV] = mark
+            if self.watch is not None and not self.watch.started:
+                self.check_key(work)  # the start, before the first request
             try:
                 before = self.read_usage(work)
             except UsageUnavailable:
@@ -1876,6 +1890,7 @@ class Runner:
                 after = self.read_usage(work)
             except UsageUnavailable:
                 after = None
+            self.check_key(work)  # after the case's turn, never inside it
             requests_after = self.requests_seen if after is not None else None
             trim_after = self.trim_seen if after is not None else None
             if requests_before is not None and requests_after is not None:
@@ -2136,7 +2151,29 @@ def room_for_next(runs, cap, conditions=1):
     return case_hold(dearest(runs), cap, conditions, max(overshoot_of(runs, cap), 0))
 
 
-def projection_stop(runs, case, case_count, done, limit):
+def hold_stop(case, total, held, rule, limit, moved=None):
+    """The stop sentence before a case when its held-back money would pass ``limit``,
+    else None. The run's own figure is checked first, with the sentence it has always
+    had; the key's movement can only add a stop, with a sentence of its own, where the
+    run's own figure still fits: never later than before."""
+    if total + held > limit:
+        return (
+            f"Stopped before PR #{case['pr']}: the cost counted for the limit "
+            f"{dollars(total)} plus {dollars(held)} held back for the next case "
+            f"({rule}) would pass the spending limit {dollars(limit)}."
+        )
+    counted = provider_charge.counted_total(total, moved)
+    if counted + held > limit:
+        return (
+            f"Stopped before PR #{case['pr']}: the key's own usage since the run "
+            f"began ({dollars(counted)}) plus {dollars(held)} held back for the next "
+            f"case ({rule}) would pass the spending limit {dollars(limit)}, though "
+            f"this run's own requests came to {dollars(total)}."
+        )
+    return None
+
+
+def projection_stop(runs, case, case_count, done, limit, moved=None):
     """The stop sentence when the run can't finish inside ``limit``, else None.
 
     After each case: what has been spent plus the mean cost per case so far
@@ -2148,14 +2185,92 @@ def projection_stop(runs, case, case_count, done, limit):
     total = spent(runs)
     mean_cost = total / done
     projected = total + mean_cost * left
+    if projected > limit:
+        return (
+            f"Stopped after PR #{case['pr']}: can't finish inside the limit. "
+            f"{dollars(total)} spent over {done} cases is {dollars(mean_cost)} a case, "
+            f"so the {left} cases left would bring it to {dollars(projected)}, over "
+            f"the spending limit {dollars(limit)}."
+        )
+    # What is still to come stays on this run's own mean: the key's movement also holds
+    # what other runs on the key spent, which is no forecast of this run's cases.
+    counted = provider_charge.counted_total(total, moved)
+    projected = counted + mean_cost * left
     if projected <= limit:
         return None
     return (
         f"Stopped after PR #{case['pr']}: can't finish inside the limit. "
-        f"{dollars(total)} spent over {done} cases is {dollars(mean_cost)} a case, "
-        f"so the {left} cases left would bring it to {dollars(projected)}, over "
-        f"the spending limit {dollars(limit)}."
+        f"The key's own usage since the run began ({dollars(counted)}) plus the {left} "
+        f"cases left at this run's {dollars(mean_cost)} a case would bring it to "
+        f"{dollars(projected)}, over the spending limit {dollars(limit)}, though this "
+        f"run's own requests came to {dollars(total)}."
     )
+
+
+def counted_requests(rows):
+    """The requests the rows counted; None when any row does not say."""
+    counts = [r.get("counted_requests") for r in rows]
+    return sum(counts) if all(whole_count(c) for c in counts) else None
+
+
+def key_senders(documents, baseline_run=None):
+    """The senders of a backtest for ``key_movement.compare``: each half this run ran (its
+    cases, not_run ones too) and the knowledge base build, each with its cost of record from
+    the stored sums and its readings. A half kept from an earlier run (the one without, when
+    ``baseline_run`` is named) is not a sender. The build's start is the reading taken before
+    it, which only the half it ran in can hold (and only when the flag says so); its end is
+    that half's end. A build that was flagged but is not recorded is an unknown sender."""
+    try:
+        fresh = [d for d in documents
+                 if not (baseline_run and d.get("conditions") == ["without"])]
+        senders = []
+        for d in fresh:
+            rows = [r for r in d.get("runs") or []]
+            if rows:
+                found = runs_record(rows)
+                cost = None if found is None else found.record_usd
+                requests = counted_requests(rows)
+            else:
+                cost, requests = Decimal(0), 0
+            start, end = key_movement.block_readings(d.get("key_usage"))
+            name = "the %s half" % "+".join(d.get("conditions") or []) if d.get(
+                "conditions") else "a half"
+            senders.append(key_movement.Sender(name, cost, requests, start, end))
+        owner = next((d for d in fresh if "with" in (d.get("conditions") or [])), None)
+        usage = owner.get("key_usage") if owner is not None else None
+        start, end = key_movement.block_readings(usage)
+        if not (isinstance(usage, dict) and usage.get("before_build") is True):
+            start = {}  # no reading came before the build: it has no start
+        built = False
+        for d in documents:
+            if isinstance(d.get("build"), dict):
+                built = True
+                found = runs_record([d["build"]])
+                senders.append(key_movement.Sender(
+                    "the knowledge base build", None if found is None else found.record_usd,
+                    counted_requests([d["build"]]), start if owner is not None else {},
+                    end if owner is not None else {}))
+        if not built and isinstance(usage, dict) and usage.get("before_build") is True:
+            senders.append(key_movement.Sender(
+                "the knowledge base build, which is not recorded", None, None, start, end))
+        return senders
+    except Exception:  # noqa: BLE001 - nothing is compared from what cannot be read
+        return [key_movement.Sender("this run's requests", None, None, {}, {})]
+
+
+def key_comparison(documents, baseline_run=None):
+    """The key's movement against this run's requests: the one ``key_movement.compare``."""
+    return key_movement.compare(key_senders(documents, baseline_run))
+
+
+def keep_key_usage(results, watch):
+    """Put the key's readings in the results (nothing when none was ever taken)."""
+    if watch is None:
+        return
+    block = watch.summary()
+    if block is not None:
+        results["key_usage"] = block
+        key_movement.stamp(block, key_comparison([results]))
 
 
 def write_results(out, document):
@@ -2307,6 +2422,14 @@ def run_backtest(options):
             index = stage_index(options.index, Path(staging) / "index")
             os.chmod(staging, 0o755)
         runner = Runner(options, prices, knowledge, index, rule)
+        try:
+            handed = key_movement.parse_starts(getattr(options, "key_start", None))
+        except ValueError as error:
+            raise BacktestError(str(error)) from None
+        runner.watch = key_movement.Watch(handed)
+        runner.watch.before_build = bool(handed) and bool(
+            getattr(options, "start_before_build", False)
+        )
         if knowledge is not None:
             runner.preflight()
         if runner.drop and options.developer_home:
@@ -2315,12 +2438,11 @@ def run_backtest(options):
         for case in document["cases"]:
             total = spent(results["runs"])
             held, rule = room_for_next(results["runs"], cap, len(conditions))
-            if total + held > limit:
-                results["stopped"] = (
-                    f"Stopped before PR #{case['pr']}: the cost counted for the limit "
-                    f"{dollars(total)} plus {dollars(held)} held back for the next case "
-                    f"({rule}) would pass the spending limit {dollars(limit)}."
-                )
+            held_stop = hold_stop(
+                case, total, held, rule, limit, runner.watch.movement()
+            )
+            if held_stop:
+                results["stopped"] = held_stop
                 print(results["stopped"], flush=True)
                 break
             for condition in conditions:
@@ -2330,6 +2452,7 @@ def run_backtest(options):
                     runner.price_timeout(record, results["runs"])
                     runner.price_unmetered(record, results["runs"])
                 results["runs"].append(record)
+                keep_key_usage(results, runner.watch)
                 write_results(options.out, results)
                 if record.get("not_run"):
                     # Scored as nothing; what it spent still counts. The same connection
@@ -2383,6 +2506,7 @@ def run_backtest(options):
                 len(document["cases"]),
                 len({r["pr"] for r in results["runs"]}),
                 limit,
+                runner.watch.movement(),
             )
             if results["stopped"]:
                 print(results["stopped"], flush=True)
@@ -2482,6 +2606,7 @@ def pass_mark(with_runs, without_runs, case_count):
     scores = f"mean F1 {f1_with:.3f} with, {f1_without:.3f} without"
     # With a stand-in price in either half the amounts are not estimates: say what they are.
     what = "the cost counted for the limit" if any(stand_in(r) for r in runs) else "estimate"
+    same_word = "cost counted for the limit" if what != "estimate" else "estimate"
     costs = f"{what} {dollars(cost_with)} with, {dollars(cost_without)} without"
     proof = NOT_PROOF.format(n=case_count)
     for label, kept in (
@@ -2506,7 +2631,7 @@ def pass_mark(with_runs, without_runs, case_count):
         )
     elif cost_with == cost_without:
         text = (
-            f"it did not cost less (the same {"cost counted for the limit" if what != "estimate" else "estimate"}, {dollars(cost_with)}; "
+            f"it did not cost less (the same {same_word}, {dollars(cost_with)}; "
             f"{'the score was no worse' if no_worse else 'the score was worse'}: {scores})"
         )
     elif no_worse:
@@ -2582,6 +2707,9 @@ def merge_documents(documents):
             stops.append(document["stopped"])
     merged["stopped"] = " ".join(stops) or None
     merged["build"] = next((d["build"] for d in documents if d.get("build")), None)
+    found = key_movement.combine([d.get("key_usage") for d in documents])
+    if found is not None:
+        merged["key_usage"] = found
     return merged
 
 
@@ -2876,6 +3004,13 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     differs = charge_flags(present, scored)
     if differs:
         lines += differs
+    # The key's own reading is of the whole key, which the other half of the run shares.
+    key_lines = key_movement.lines(
+        document.get("key_usage"), key_comparison(documents, baseline_run), dollars,
+        whole_key=True,
+    )
+    if key_lines:
+        lines += ["", *key_lines]
     lines += ["", *kinds_table(present, scored, document.get("rates"))]
     lines += [
         "",
@@ -3116,6 +3251,32 @@ def run_snapshot(options):
     Path(options.usage_snapshot).write_text(
         json.dumps({m: snapshot_row(v) for m, v in totals.items()})
     )
+
+
+def run_key_reading(options):
+    """Write the key's usage reading now as ``<key id>=<usd>`` (the form of --key-start) to
+    FILE and stop: the start of a half that builds, taken before the build. With no reading
+    nothing is written and nothing fails."""
+    keeplane = (
+        shlex.split(options.keeplane)
+        if options.keeplane
+        else default_keeplane_command()
+    )
+    drop = os.geteuid() == 0 and options.sandbox_users and not options.keep_privileges
+    profile = ["--profile", options.profile] if options.profile else []
+    env = cli_environment(options.developer_home)
+
+    def run(arguments, cwd):
+        command = [*keeplane, *arguments[:2], *profile, *arguments[2:]]
+        return run_process(command, cwd, env, 60, drop)
+
+    if not options.model:
+        raise BacktestError("--key-reading needs --model.")
+    found = key_movement.Asker(run).ask(options.model, Path.cwd())
+    if found is not None:
+        Path(options.key_reading).write_text(
+            f"{found.key_id}={format(found.reading.usage_usd, 'f')}\n"
+        )
 
 
 def build_usage(before, after, prices):
@@ -4246,6 +4407,11 @@ def run_report(options):
             documents.append(json.loads(Path(path).read_text()))
         except (OSError, ValueError):
             raise BacktestError(f"Could not read {path}.") from None
+    if options.baseline_run:
+        # The kept result of an earlier run is not part of this run's key movement.
+        for document in documents:
+            if document.get("conditions") == ["without"]:
+                document.pop("key_usage", None)
     if options.build_usage:
         documents[0]["build"] = build_usage(
             *options.build_usage, Prices(options.price_list)
@@ -4253,6 +4419,12 @@ def run_report(options):
         if overview_from_index(options.build_usage[1]):
             documents[0]["build"]["overview_from_index"] = True
     merged = merge_documents(documents)
+    if isinstance(merged.get("key_usage"), dict):
+        # The whole run's figures: both halves' cases and the build, against the whole key.
+        merged["key_usage"] = dict(merged["key_usage"])
+        key_movement.stamp(
+            merged["key_usage"], key_comparison(documents, options.baseline_run)
+        )
     earlier = earlier_runs(
         options.earlier_keys, merged.get("cases_sha256"), options.run_id
     )
@@ -4313,6 +4485,18 @@ def add_arguments(parser):
         help="Write the current `keeplane usage` tokens to FILE and stop",
     )
     parser.add_argument(
+        "--key-reading",
+        type=Path,
+        metavar="FILE",
+        help="Write the key's usage reading now, as KEY_ID=USD, to FILE and stop (needs --model)",
+    )
+    parser.add_argument(
+        "--start-before-build",
+        action="store_true",
+        help="The --key-start readings were taken before the knowledge base build began, "
+        "so the report subtracts the build's cost from the key's movement",
+    )
+    parser.add_argument(
         "--cases", type=Path, help="The cases file (written by the selection script)"
     )
     parser.add_argument("--model", help="The model to run")
@@ -4339,6 +4523,16 @@ def add_arguments(parser):
         type=Decimal,
         help="This job's share of the spending limit in US dollars (at most 25); "
         "it stops before a case that could pass it",
+    )
+    parser.add_argument(
+        "--key-start",
+        action="append",
+        type=key_movement.start_argument,
+        metavar="KEY_ID=USD",
+        help="The key's usage reading at the start of the whole run (repeat for each "
+        "key). Without it this job reads the key before its first request. The "
+        "spending limit also counts the key's own usage since that start, so a job "
+        "may stop earlier than its own figures say, never later",
     )
     parser.add_argument(
         "--max-case-usd",
@@ -4468,6 +4662,8 @@ DEFAULTS = {
     "build_usage": None,
     "unfinished": None,
     "usage_snapshot": None,
+    "key_reading": None,
+    "start_before_build": False,
     "cases": None,
     "model": None,
     "out": None,
@@ -4498,6 +4694,7 @@ DEFAULTS = {
     "reserve": None,
     "condition": "both",
     "max_cost": None,
+    "key_start": None,
     "repo": None,
     "keeplane": None,
     "timeout": 300,
@@ -4542,6 +4739,8 @@ def run(args):
     try:
         if options.usage_snapshot:
             return run_snapshot(options)
+        if options.key_reading:
+            return run_key_reading(options)
         if options.plan:
             return run_plan(options)
         if options.write_key:

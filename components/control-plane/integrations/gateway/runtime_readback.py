@@ -277,8 +277,10 @@ def require_applied_overlay(dump, generated, models, targets):
             "The private applied-state route is unavailable"
         )
     private = private[0]
+    # The pinned gateway (1.8.1) names its key policy `apiKey`; 1.6.0 said
+    # `aPIKey`. Only the pinned name is accepted.
     native_key_policy = {
-        "aPIKey": {
+        "apiKey": {
             "users": "<redacted>",
             "mode": "strict",
             "location": {

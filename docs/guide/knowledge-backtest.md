@@ -128,8 +128,8 @@ unless a provider's answer confirmed at least one request), `confirmed_by`
 (`"provider_answer"` beside a confirmed amount), `confirmed_requests` and `requests`, the same
 object `keeplane usage --json` and the benchmark report have. `cost_usd`,
 `provider_charge_usd`, `provider_charge_floor_usd`, `provider_charge_requests` and
-`counted_requests` stay and give the numbers under the new names. The two keys of the cost of
-record (`cost_of_record_usd`, `cost_basis`) are gone: a results file that has them is read as
+`counted_requests` stay and give the numbers under the new names. The keys
+`cost_of_record_usd` and `cost_basis` are gone: a results file that has them is read as
 before and written without them. A condition covers the cases the report's cost lines use: those that ran, and, when
 both halves were run, only those that ran in both. A figure that is not known is null: a case with no
 request count has no confirmed amount, and a missing or malformed value is never read as 0.
@@ -582,3 +582,9 @@ machine it runs as you, so the model could read the cases file.
   `claude-haiku-4-5` is expected to cost about $4.42 with the knowledge base and
   $6.45 without, $11.37 with the $0.50 build reserve, so the plan accepts it. A
   limit too small for one condition's expected cost is still refused.
+
+## The key's own usage
+
+Where the server can read what the provider says the model's key has spent (see [cost sources](cost-sources.md)), each job reads it before its first request, after each case and after the last (never during a turn, no waiting). `--key-start KEY_ID=USD` (repeatable) hands in a start reading instead. The first reading works out the case's project and records it once; every later reading names that project and makes one request, the reading itself. A model the server says has no reading (the setting off) is asked once, at the start, and never again; a model whose reading was lost (its key changed, or the start failed) is not asked again either. With the reading setting off, a run process makes at most one project registration (the same one a turn makes) and one reading request more than before, at its start, and nothing after. The job's spending limit (`--max-cost`) counts the larger of the cost counted for the limit and the key's movement since its start, in the stop before a case and the projection after one, so a job may stop earlier than before and never later; the stop line says the key's own usage reached it, which differs from the other stop lines. The cost caps and holds of each case are as before. The two halves of a run share one key and run at the same time, so each half's movement also holds the other half's spending: a half can stop earlier than its own figures say.
+
+The report shows the movement of the whole key ("including other runs on it"): for each key, from the lowest start reading to the highest end reading among the halves (a key's usage never goes down, so time does not pick a reading). A single reading on a key is no movement, and so no line. The comparison of that movement with the cost of this run's requests is not in this change: the results store `unexplained_usd` as null with `not_compared_reason` saying so, and the report says nothing about it. The results gain `key_usage` (with `by_model` and `not_compared_reason`); an older results file without it loads as before. With no reading everything is as it was.

@@ -51,7 +51,7 @@ the two values at your copies. With `crane`:
 crane copy ghcr.io/osamafelfel/keeplane-server@sha256:<digest> \
   registry.internal.example/keeplane/app:0.1.2
 crane copy cr.agentgateway.dev/agentgateway@sha256:<digest> \
-  registry.internal.example/keeplane/gateway:1.6.0
+  registry.internal.example/keeplane/gateway:1.8.1
 ```
 
 `skopeo copy --all --preserve-digests docker://… docker://…` does the same.
@@ -80,7 +80,15 @@ helm history keeplane --namespace keeplane
 helm rollback keeplane <revision> --namespace keeplane --wait
 ```
 
-The chart's migration Job runs before each upgrade. A rollback restores the
+The chart's migration Job runs before each upgrade. An upgrade that changes the
+pinned gateway version (for example 1.6.0 to 1.8.1) also changes what the
+gateway reports about itself, so the guard recorded for each copy no longer
+matches: protected calls are refused ("Gateway authorization is unavailable")
+until each copy's model enroller has written the guard again and read it back.
+Check that the gateway copies are confirmed before you tell developers the
+upgrade is done. Nothing is served on the old record.
+
+A rollback restores the
 Kubernetes objects of the earlier revision (the earlier image and values); it
 does **not** undo database changes. Take a [backup](backup-and-restore.md)
 before an upgrade, and restore it if the release notes say the database
@@ -739,13 +747,13 @@ stays at zero replicas. Helm refuses an install that:
   copies that serve);
 - sets `gateway.copies` outside 1–32, or sets `gateway.copyUrls`;
 - sets `agentgateway-standalone.nameOverride`, `fullnameOverride`,
-  `namespaceOverride`, `extraContainers` or `oidc`;
+  `namespaceOverride`, `extraContainers`, `extraInitContainers` or `oidc`;
 - turns on `agentgateway-standalone.monitoring`. The copies declare no
   metrics port, so the gateway's metrics stay private.
 
 The copies take the image and pull policy exactly as the bundled chart writes
-them: a registry/repository map with a bare version tag such as `1.6.0` becomes
-`v1.6.0`, and a map without a tag uses the bundled chart's version. Like the
+them: a registry/repository map with a bare version tag such as `1.8.1` becomes
+`v1.8.1`, and a map without a tag uses the bundled chart's version. Like the
 bundled chart, the copies restart only when a setting agentgateway reads at
 startup changes (the nested `config` section other than `config.modelCatalog`,
 and the database address); model and route changes are reloaded without a
@@ -753,6 +761,12 @@ restart. With `agentgateway-standalone.podDisruptionBudget.enabled` and more
 than one copy, the chart adds the disruption budget `<release>-gateway` over
 the copies, using that setting's `minAvailable` or `maxUnavailable`. With one
 copy no budget renders, so a node drain is never blocked.
+
+The gateway makes a session key on first start and keeps it in its shared
+database, so every copy uses the same one and Keeplane supplies none. Keeplane
+does not use the sessions it protects. To set your own key, name a Secret with
+a `key` entry in `agentgateway-standalone.session.secretName`; the copies read
+it as `SESSION_KEY`, as the bundled chart does.
 
 The headless Service carries only port 4000, so the gateway's admin, stats and
 readiness ports stay private. The copies carry the bundled chart's pod labels,

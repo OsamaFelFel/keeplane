@@ -31,7 +31,7 @@ from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 
 if __package__:
-    from . import benchmark_answers, benchmark_extensions, benchmark_report, benchmark_suite, log_scrub, provider_charge
+    from . import benchmark_answers, benchmark_extensions, benchmark_report, benchmark_suite, key_movement, log_scrub, provider_charge
 else:
     import benchmark_answers
     import benchmark_extensions
@@ -39,6 +39,7 @@ else:
     import benchmark_suite
     import log_scrub
     import provider_charge
+    import key_movement
 
 CLI = Path(__file__).resolve().with_name("keeplane.py")
 DEFAULT_LIMIT = Decimal("2")
@@ -368,6 +369,10 @@ class Cli:
         found = parse_usage(out)
         self.price_list_date = price_list_date(out)
         return found
+
+    def asker(self):
+        """What asks for the usage reading of the key behind a model, from a task's folder."""
+        return key_movement.Asker(lambda arguments, cwd: self.run(arguments, cwd, 60))
 
     def pair(self, name, cwd):
         """``{"executor", "advisor", "prices": {model: price or None}, "names": {...}}``.
@@ -755,6 +760,7 @@ class Options:
         self.roles = {}
         self.max_usd = None
         self.max_task_usd = None
+        self.key_start = None  # {key_id: usd} from --key-start
         self.unpriced = False
         self.suite = benchmark_suite.READY_MADE
         self.tasks = []
@@ -841,7 +847,8 @@ def plan(options, suite, tasks, cli, neutral, pair=None):
     return plan
 
 
-def run_task(options, suite, task, cli, drop, python, cap=None, rates=None):
+def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watch=None,
+             asker=None):
     record = {"task": task["id"], "title": task["title"], "kind": task["kind"],
               "finished": False, "score": None, "passed": None, "total": None,
               "seconds": None, "exit_status": None, "input_tokens": None,
@@ -874,6 +881,9 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None):
             answers_dir.chmod(0o755)
             os.chown(answers_file, UNPRIVILEGED, UNPRIVILEGED)
         file_owner = UNPRIVILEGED if drop else os.geteuid()
+        if watch is not None and not watch.started:
+            # The run's start: before its first request, from this task's own project.
+            watch.take(watched_models(options), asker, work)
         try:
             before = cli.usage(work)
         except UsageUnavailable:
@@ -895,6 +905,9 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None):
             after = cli.usage(work)
         except UsageUnavailable:
             after = None
+        if watch is not None:
+            # After the turn has ended, never inside it.
+            watch.take(watched_models(options), asker, work)
         delta = usage_delta(before, after)
         record["_delta"] = delta
         # The date of the price list the estimate rests on (None when the reading gave none).
@@ -980,6 +993,39 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None):
     return record
 
 
+def watched_models(options):
+    """The models whose keys a run's total limit counts: the pair's two, or the one."""
+    return list(options.roles) if options.pair is not None and options.roles else [options.model]
+
+
+def limit_stop(spent, limit, watch):
+    """The stop line when the run's total limit is reached, else None.
+
+    The run's own figure is checked first, with the line it has always had. The key's
+    movement can only add a stop, with a line of its own, where the run's own figure is
+    still below the limit: the run stops at the same task or earlier, never later."""
+    if limit is None:
+        return None
+    if spent >= limit:
+        return "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
+            benchmark_report.dollars(limit), benchmark_report.dollars(spent))
+    moved = None if watch is None else watch.movement()
+    if provider_charge.counted_total(spent, moved) >= limit:
+        return "Stopped: " + key_movement.stop_text(
+            moved, limit, spent, benchmark_report.dollars)
+    return None
+
+
+def keep_key_usage(report, watch):
+    """Put the key's readings in the report (nothing when none was ever taken)."""
+    if watch is None:
+        return
+    block = watch.summary()
+    if block is not None:
+        report["key_usage"] = block
+        key_movement.stamp(block, benchmark_report.key_comparison(report))
+
+
 def last_message(output):
     """The last plain (not JSON) line of a turn's output, for a stop message."""
     for line in reversed(output.strip().splitlines()):
@@ -1054,6 +1100,9 @@ def run(options):
                       token_limit=figures["token_limit"],
                       expected_cost_usd=_text(figures["expected_usd"]))
     spent, tokens, quiet_first = Decimal(0), 0, []
+    # The key's own usage counts against the total limit of a run that has one in dollars.
+    watch = key_movement.Watch(options.key_start) if figures["limit_usd"] is not None else None
+    asker = cli.asker() if watch is not None else None
     for task in tasks:
         say("== %s on %s" % (task["id"], options.model))
         cap = task_cap(figures, spent, options)
@@ -1061,10 +1110,12 @@ def run(options):
             stop = "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
                 benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
             break
-        record = run_task(options, suite, task, cli, drop, python, cap, figures["price"])
+        record = run_task(options, suite, task, cli, drop, python, cap, figures["price"],
+                          watch, asker)
         delta = record.pop("_delta")
         message = record.pop("_message")
         report["tasks"].append(record)
+        keep_key_usage(report, watch)
         # A partial provider charge is a floor, and counts as well.
         counted = provider_charge.larger(
             record["cost_usd"], record.get("provider_charge_floor_usd"))
@@ -1114,9 +1165,8 @@ def run(options):
             stop = "Stopped: the cost could not be read, so the limit can't be kept."
         elif figures["token_limit"] is not None and delta is None:
             stop = "Stopped: the tokens could not be read, so the limit can't be kept."
-        elif figures["limit_usd"] is not None and spent >= figures["limit_usd"]:
-            stop = "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
-                benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
+        elif (reached := limit_stop(spent, figures["limit_usd"], watch)) is not None:
+            stop = reached
         elif figures["token_limit"] is not None and tokens >= figures["token_limit"]:
             stop = "Stopped: the token limit of %s tokens was reached (%s used)." % (
                 format(figures["token_limit"], ","), format(tokens, ","))

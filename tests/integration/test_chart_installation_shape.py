@@ -352,7 +352,7 @@ def bundled_setting_arguments(managed):
     return {
         "managed-local-bare-tag": (*LOCAL, "--set-json", MAPPED_IMAGE + json.dumps(
             {"registry": "cr.agentgateway.dev", "repository": "agentgateway",
-             "tag": "1.6.0", "pullPolicy": "Always"})),
+             "tag": "1.8.1", "pullPolicy": "Always"})),
         "managed-local-no-tag": (*LOCAL, "--set-json", MAPPED_IMAGE + json.dumps(
             {"registry": "cr.agentgateway.dev", "repository": "agentgateway"})),
         "managed-model-catalog": (*managed, "--set-json",
@@ -371,6 +371,11 @@ def bundled_setting_arguments(managed):
         "managed-budget-one": (*managed, *budget, "--set", "gateway.copies=1"),
         "managed-monitoring": (*managed, "--set",
                                "agentgateway-standalone.monitoring.enabled=true"),
+        "managed-session-secret": (*managed, "--set",
+                                   "agentgateway-standalone.session.secretName=gateway-session"),
+        "managed-init-container": (*managed, "--set-json",
+                                   "agentgateway-standalone.extraInitContainers="
+                                   + json.dumps([{"name": "extra", "image": "busybox"}])),
     }
 
 
@@ -413,9 +418,9 @@ def bundled_setting_cases(results):
         all(found["exit"] == 0 and found["copies"] == found["bundled"]
             for found in list(pulled.values()) + list(restart.values()))
         and pulled["managed-local-bare-tag"]["copies"]
-        == (["cr.agentgateway.dev/agentgateway:v1.6.0"], "Always")
+        == (["cr.agentgateway.dev/agentgateway:v1.8.1"], "Always")
         and pulled["managed-local-no-tag"]["copies"]
-        == (["cr.agentgateway.dev/agentgateway:v1.6.0"], "IfNotPresent")
+        == (["cr.agentgateway.dev/agentgateway:v1.8.1"], "IfNotPresent")
         and bool(default)
         and restart["managed-model-catalog"]["copies"] == default
         and restart["managed-model-list"]["copies"] == default
@@ -457,6 +462,35 @@ def bundled_setting_cases(results):
         and budgets["managed-budget-max"]["selects_copies"]
         and refused["exit"] != 0 and refused["names_setting"],
         {"budgets": budgets, "monitoring": refused},
+    ))
+
+    def session_key(label):
+        result = results[label]
+        copies, bundled = gateway_pair(result.stdout)
+        found = {}
+        for role, document in (("copies", copies), ("bundled", bundled)):
+            gateway = next((item for item in containers(document)
+                            if scalar(item, "name") == "agentgateway"), "")
+            found[role] = [(name, secret) for name, _, secret in env(gateway)
+                           if name == "SESSION_KEY"]
+        return {"exit": result.returncode, **found,
+                "secret": bool(re.search(
+                    r"SESSION_KEY\s+valueFrom:\s+secretKeyRef:\s+name: gateway-session\s+key: key\b",
+                    result.stdout))}
+
+    keyed, plain = session_key("managed-session-secret"), session_key("managed-default")
+    init = results["managed-init-container"]
+    rows.append(case(
+        "SHAPE-14",
+        keyed["exit"] == 0 and keyed["secret"]
+        and keyed["copies"] == [("SESSION_KEY", True)]
+        and keyed["bundled"] == keyed["copies"]
+        and plain["exit"] == 0 and plain["copies"] == [] and plain["bundled"] == []
+        and init.returncode != 0
+        and "agentgateway-standalone.extraContainers, extraInitContainers" in init.stderr,
+        {"with_secret": keyed, "default": plain,
+         "init_container": {"exit": init.returncode,
+                            "names_setting": "extraInitContainers" in init.stderr}},
     ))
     return rows
 
@@ -597,16 +631,16 @@ def run_cases():
         }
         tagged = run(
             "template", "pg", CHART, "-f", str(files["managed"]), "--set",
-            "agentgateway-standalone.image=cr.agentgateway.dev/agentgateway:v1.6.0",
+            "agentgateway-standalone.image=cr.agentgateway.dev/agentgateway:v1.8.1",
         )
         mapped = run(
             "template", "pg", CHART, "-f", str(files["managed"]), "--set-json",
             'agentgateway-standalone.image={"registry":"cr.agentgateway.dev",'
-            '"repository":"agentgateway","tag":"v1.6.0"}',
+            '"repository":"agentgateway","tag":"v1.8.1"}',
         )
         tagged_existing = run(
             "template", "pg", CHART, "-f", str(files["existing"]), "--set",
-            "agentgateway-standalone.image=cr.agentgateway.dev/agentgateway:v1.6.0",
+            "agentgateway-standalone.image=cr.agentgateway.dev/agentgateway:v1.8.1",
         )
         refusals = {
             label: run("template", "pg", CHART, *arguments)

@@ -61,7 +61,7 @@ def installations(chart, directory):
         "existing-keys-only": (
             "--set", "gateway.mode=existing", "--set", "gateway.install=false",
             "--set", "gateway.url=https://gateway.example.test",
-            "--set", "gateway.expectedVersion=1.6.0",
+            "--set", "gateway.expectedVersion=1.8.1",
             "--set", "gateway.keysSecret=keeplane-gateway-keys",
             "--set", "gateway.caSecret=customer-gateway-ca",
         ),

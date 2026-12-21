@@ -193,8 +193,12 @@ GATEWAY_REASON = "Keeplane's gateway can't be reached"
 
 # What the gateway's refusal says when Keeplane's check couldn't run, so the
 # request never reached a model (D177): agentgateway's own text, then
-# Keeplane's reasons when its storage or check is down.
+# Keeplane's reasons when its storage or check is down. Gateway 1.6 says
+# "external authorization failed", 1.8 says "authorization failed" (also for a
+# plain policy denial, which is why an outage also needs Keeplane not to
+# answer); a CLI may talk to a server on either, so both are recognised.
 CHECK_REFUSALS = ("external authorization failed",
+                  "authorization failed",
                   "keeplane storage is unavailable",
                   "gateway authorization is unavailable")
 
@@ -645,7 +649,8 @@ def check_refused(stdout):
     """Whether an error event is the gateway's refusal before any model was tried.
 
     The gateway answers so when Keeplane's route check can't run: its own
-    "external authorization failed" when the app doesn't answer, or Keeplane's
+    "external authorization failed" (1.6) or "authorization failed" (1.8) when
+    the app doesn't answer, or Keeplane's
     reason, passed on, when its storage is down. Only the error's message, or
     the answer's body the runtime keeps beside it, counts, and only when the
     reason starts with one of these: a model's error that merely mentions one

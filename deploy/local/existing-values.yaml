@@ -15,6 +15,6 @@ gateway:
   mode: existing
   install: false
   url: http://supplied-gateway.supplied-gateway.svc.cluster.local:4000
-  expectedVersion: "1.6.0"
+  expectedVersion: "1.8.1"
   preflightModel: customer-fixture
   keysSecret: keeplane-gateway-keys

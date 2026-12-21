@@ -292,11 +292,12 @@ def test_led_12_the_two_copies_are_the_same_file():
 
 REPORTS_THAT_MAY_IMPORT = [
     "components/cli/benchmark_report.py",
+    "components/cli/key_movement.py",  # the key's movement against the cost of record
     "components/cli/knowledge_backtest.py",
 ]
 
 
-def test_led_12_only_the_two_reports_import_the_ledger():
+def test_led_12_only_the_reports_and_the_key_watch_import_the_ledger():
     pattern = re.compile(r"^\s*(?:from|import)\s+[^\n#]*\bcost_ledger\b", re.M)
     found = [
         str(path.relative_to(ROOT))
