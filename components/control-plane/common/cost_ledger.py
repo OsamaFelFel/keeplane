@@ -7,18 +7,21 @@ reach.
 
 - ``"charged"``: every request has a charge. The record is their sum.
 - ``"partly charged"``: some have a charge and some do not. The record is the
-  charges plus, for each request without one (answered or not), the dearest charge
-  among the charged requests of the same task. A task with no charged request counts
-  each of its uncharged requests at its own estimate; one with no estimate either is
-  counted in ``unpriced_requests`` and adds nothing. No request is priced at zero
-  without being counted as unpriced.
+  charges plus, for each request without one (answered or not), the larger of the
+  dearest charge among the charged requests of the same task and its own estimate
+  (when it has one). A task with no charged request counts each of its uncharged
+  requests at its own estimate; one with no estimate either is counted in
+  ``unpriced_requests`` and adds nothing. No request is priced at zero without being
+  counted as unpriced.
 - ``"estimated"``: no request has a charge. The record is the sum of the estimates.
 
-Money is ``Decimal``, never rounded here. A value that is not a non-negative finite
-number, or is a bool or a float, is refused.
+Money is ``Decimal``, never rounded here. Every sum and difference is exact, in a
+context of its own, whatever context the caller runs in, so the order of requests
+never changes a figure. A value that is not a non-negative finite number, or is a
+bool, a float or a text, is refused (an int is turned into a Decimal).
 
-This module imports only its sibling ``cost_source`` (and only to keep the pair of
-files together), so that the command line program and the server can each carry it.
+This module imports only the standard library, so that the command line program and
+the server can each carry it.
 The two copies, ``components/cli/cost_ledger.py`` and
 ``components/control-plane/common/cost_ledger.py``, are the same file; a test fails
 when they differ.
@@ -26,14 +29,10 @@ when they differ.
 
 from __future__ import annotations
 
+import decimal
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Hashable, Iterable, Optional
-
-try:
-    from . import cost_source  # noqa: F401
-except ImportError:
-    import cost_source  # noqa: F401
 
 CHARGED = "charged"
 PARTLY = "partly charged"
@@ -43,8 +42,20 @@ BASES = (CHARGED, PARTLY, ESTIMATED)
 ZERO = Decimal(0)
 
 
+def exact():
+    """A decimal context in which sums and differences lose nothing."""
+    return decimal.localcontext(
+        decimal.Context(
+            prec=decimal.MAX_PREC,
+            Emax=decimal.MAX_EMAX,
+            Emin=decimal.MIN_EMIN,
+            traps=[decimal.InvalidOperation, decimal.DivisionByZero, decimal.Overflow],
+        )
+    )
+
+
 def money(value, name="amount"):
-    """``value`` as a Decimal, or None; refuses NaN, infinite, negative, bool and float."""
+    """``value`` as a Decimal, or None; refuses NaN, infinite, negative, bool, float and text."""
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (Decimal, int)):
@@ -56,8 +67,10 @@ def money(value, name="amount"):
 
 
 def whole_count(value, name):
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError("%s must be a whole number that is not negative" % name)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("%s must be an int" % name)
+    if value < 0:
+        raise ValueError("%s must not be negative" % name)
     return value
 
 
@@ -72,8 +85,8 @@ class Request:
 
     def __post_init__(self):
         hash(self.task)
-        money(self.estimate_usd, "estimate_usd")
-        money(self.charge_usd, "charge_usd")
+        object.__setattr__(self, "estimate_usd", money(self.estimate_usd, "estimate_usd"))
+        object.__setattr__(self, "charge_usd", money(self.charge_usd, "charge_usd"))
         if not isinstance(self.answered, bool):
             raise TypeError("answered must be a bool")
 
@@ -97,7 +110,8 @@ def difference(before, after):
         return None
     if after < before:
         raise ValueError("a reading does not go down")
-    return after - before
+    with exact():
+        return after - before
 
 
 def cost(requests: Iterable[Request], reading_before=None, reading_after=None) -> Cost:
@@ -107,6 +121,11 @@ def cost(requests: Iterable[Request], reading_before=None, reading_after=None) -
         if not isinstance(request, Request):
             raise TypeError("requests must be Request values")
     moved = difference(reading_before, reading_after)
+    with exact():
+        return _cost(given, moved)
+
+
+def _cost(given, moved):
     charged = [r for r in given if r.charge_usd is not None]
     estimates = [r.estimate_usd for r in given if r.estimate_usd is not None]
     charged_usd = sum((r.charge_usd for r in charged), ZERO)
@@ -129,10 +148,9 @@ def cost(requests: Iterable[Request], reading_before=None, reading_after=None) -
         for r in given:
             if r.charge_usd is not None:
                 continue
-            if r.task in dearest:
-                record += dearest[r.task]
-            elif r.estimate_usd is not None:
-                record += r.estimate_usd
+            known = [x for x in (dearest.get(r.task), r.estimate_usd) if x is not None]
+            if known:
+                record += max(known)
             else:
                 unpriced += 1
     unexplained = None if moved is None or record is None else moved - record
@@ -152,7 +170,10 @@ def from_totals(estimate_usd, charged_usd, charged_requests, requests) -> Cost:
     """The cost of record from sums only, where single requests are not kept.
 
     In the partly charged case the dearest-request rule cannot apply, so the record is
-    the larger of the charges and the estimate: never below what was charged.
+    the larger of the charges and the estimate: never below what was charged. With no
+    estimate it is the charges, and the requests without a charge are unpriced. With
+    no requests the result is that of ``cost([])``; an amount with no request is
+    refused, as is a charge with no charged request.
     """
     estimate = money(estimate_usd, "estimate_usd")
     charged = money(charged_usd, "charged_usd")
@@ -162,22 +183,35 @@ def from_totals(estimate_usd, charged_usd, charged_requests, requests) -> Cost:
         raise ValueError("charged_requests is more than requests")
     if paid and charged is None:
         raise ValueError("charged_usd is missing")
-    if paid == 0:
-        charged = ZERO
-        record, basis = estimate, ESTIMATED
-    elif paid == count:
-        record, basis = charged, CHARGED
-    else:
-        basis = PARTLY
-        record = charged if estimate is None else max(charged, estimate)
+    if not paid and charged:
+        raise ValueError("charged_usd is given with no charged request")
+    if count == 0:
+        if estimate:
+            raise ValueError("estimate_usd is given with no request")
+        return cost([])
+    unpriced = 0
+    with exact():
+        if paid == 0:
+            charged = ZERO
+            record, basis = estimate, ESTIMATED
+            if estimate is None:
+                unpriced = count
+        elif paid == count:
+            record, basis = charged, CHARGED
+        else:
+            basis = PARTLY
+            if estimate is None:
+                record, unpriced = charged, count - paid
+            else:
+                record = max(charged, estimate)
     return Cost(
         record_usd=record,
         basis=basis,
         estimate_usd=estimate,
-        charged_usd=charged if charged is not None else ZERO,
+        charged_usd=charged,
         charged_requests=paid,
         requests=count,
-        unpriced_requests=0,
+        unpriced_requests=unpriced,
         unexplained_usd=None,
     )
 

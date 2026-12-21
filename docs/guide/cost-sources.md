@@ -129,9 +129,11 @@ which is found only through the entry-point group.
 When a provider charges for a request, that charge is the cost of record. The price list only gives an estimate. The cost ledger (`cost_ledger.py`) turns a set of requests into one figure and says what it rests on. It has three bases:
 
 - **charged**: every request has a charge from the provider. The figure is their sum.
-- **partly charged**: some requests have a charge and some do not. A request without a charge counts at the dearest charge of the same task. If its task has no charge at all, it counts at its own estimate. If it has no estimate either, it is counted as unpriced and adds nothing. Nothing is priced at zero without being counted.
+- **partly charged**: some requests have a charge and some do not. A request without a charge counts at the larger of two figures: the dearest charge of the same task, and its own estimate if it has one. If its task has no charge at all, it counts at its own estimate. If it has no estimate either, it is counted as unpriced and adds nothing. Nothing is priced at zero without being counted.
 - **estimated**: no request has a charge. The figure is the sum of the estimates.
 
 A request that was sent and never answered is treated like any request without a charge. The ledger can also compare the figure with a before and an after reading of the account. The signed difference is the part the figure does not explain.
+
+Sums are exact: the order of the requests never changes a figure. Where only totals are kept, the figure is the larger of the charges and the estimate, and requests with no price are counted as unpriced.
 
 Reports do not show the cost of record yet. The ledger is not used by any report, limit or stored figure, so no number changes.
