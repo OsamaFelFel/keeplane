@@ -2145,8 +2145,34 @@ def window_record(documents, baseline_run=None):
     )
     if inside:
         rows += builds
-    found = runs_record(rows)
-    return (None if found is None else found.record_usd), bool(builds) and not inside
+    why = not_compared_reason(fresh)
+    found = None if why else runs_record(rows)
+    return (None if found is None else found.record_usd), bool(builds) and not inside, why
+
+
+def not_compared_reason(fresh):
+    """Why the key's movement cannot be set against this run's requests, or None when it
+    can: every fresh half that sent requests needs a start and an end reading of the same
+    key, so that its requests lie between readings that were used."""
+    for document in fresh:
+        if not [r for r in document.get("runs") or [] if r]:
+            continue
+        usage = document.get("key_usage")
+        if not isinstance(usage, dict):
+            return "a half that sent requests has no key readings"
+        try:
+            starts = {row["key_id"] for row in usage["start"]}
+            ends = {row["key_id"] for row in usage["end"]}
+        except (KeyError, TypeError):
+            return "a half's key readings could not be read"
+        if not starts:
+            return "a half has no reading at its start"
+        if starts != ends:
+            return (
+                "a half has no reading at its end for the key it started with "
+                "(the key changed or later readings failed)"
+            )
+    return None
 
 
 def keep_key_usage(results, watch):
@@ -2920,10 +2946,10 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     if of_record:
         lines += ["", *of_record]
     # The key's own reading is of the whole key, which the other half of the run shares.
-    record, build_outside = window_record(documents, baseline_run)
+    record, build_outside, why = window_record(documents, baseline_run)
     key_lines = key_movement.lines(
         document.get("key_usage"), record, dollars, whole_key=True,
-        build_outside=build_outside,
+        build_outside=build_outside, not_compared=why,
     )
     if key_lines:
         lines += ["", *key_lines]
@@ -4345,7 +4371,7 @@ def run_report(options):
         merged["key_usage"] = dict(merged["key_usage"])
         moved = provider_charge.amount(merged["key_usage"].get("movement_usd"))
         merged["key_usage"]["unexplained_usd"] = key_movement.unexplained(
-            moved, window_record(documents, options.baseline_run)[0]
+            moved, window_record(documents, options.baseline_run)[0]  # None: not compared
         )
     earlier = earlier_runs(
         options.earlier_keys, merged.get("cases_sha256"), options.run_id

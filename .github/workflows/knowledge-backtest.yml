@@ -887,11 +887,16 @@ jobs:
               chmod -R a+rX,go-w /opt/cli
               mkdir -p "$DEVELOPER_HOME/bin"
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
-              start=""
-              if [ -s /root/inputs/key-start.txt ] && grep -Eq "^[0-9a-f]{16}=[0-9]+(\.[0-9]+)?$" /root/inputs/key-start.txt; then
-                start="--key-start $(cat /root/inputs/key-start.txt) --start-before-build"
+              # Only the first line of the file, and only if the whole line is an id, an
+              # equals sign and a number; it is passed as one quoted word.
+              set --
+              if [ -s /root/inputs/key-start.txt ]; then
+                first="$(head -n 1 /root/inputs/key-start.txt)"
+                if printf "%s\n" "$first" | grep -Exq "[0-9a-f]{16}=[0-9]+(\.[0-9]+)?"; then
+                  set -- --key-start "$first" --start-before-build
+                fi
               fi
-              python /opt/cli/knowledge_backtest.py $start \
+              python /opt/cli/knowledge_backtest.py "$@" \
                 --cases /root/inputs/cases.md \
                 --knowledge /root/inputs/knowledge --index /root/inputs/index \
                 --repo /root/target --model "$MODEL" --condition "$CONDITION" \

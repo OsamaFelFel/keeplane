@@ -365,8 +365,15 @@ def test_km_10d_with_the_project_named_the_command_makes_one_request_the_reading
 def test_km_10e_the_exit_says_whether_the_server_has_no_reading_for_the_model(
         capsys, monkeypatch):
     args = SimpleNamespace(profile=None, model="m1", project=PROJECT)
-    reading_command(monkeypatch, None, off=True)
+    calls = reading_command(monkeypatch, None, off=True)
     assert keeplane.benchmark_reading(args) == 3
+    assert calls == [("GET reading", "m1", PROJECT)]
+    # A process's first ask with the setting off: one registration and one reading GET.
+    first = SimpleNamespace(profile=None, model="m1", project=None)
+    calls = reading_command(monkeypatch, None, off=True)
+    assert keeplane.benchmark_reading(first) == 3
+    assert calls == ["POST project", ("GET reading", "m1", PROJECT)]
+    capsys.readouterr()
     reading_command(monkeypatch, None, off=False)
     assert keeplane.benchmark_reading(args) == 1
     assert capsys.readouterr().out == ""
@@ -678,6 +685,11 @@ def test_km_18_the_workflows_hand_in_a_start_only_from_a_reading_taken_before_th
     assert "usage_reading" not in text  # the setting is sent by the setup, not by a step
     assert text.count("--key-start") == 1 and text.count("--key-reading") == 1
     assert text.index("--key-reading") < text.index("knowledge build --commit")
+    # The start file: its first line only, a whole-line match, passed as one quoted word.
+    assert 'first="$(head -n 1 /root/inputs/key-start.txt)"' in text
+    assert 'grep -Exq "[0-9a-f]{16}=[0-9]+(\\.[0-9]+)?"' in text
+    assert 'set -- --key-start "$first" --start-before-build' in text and '"$@"' in text
+    assert "$start" not in text
     assert text.index("knowledge build --commit") < text.index("--key-start")
     assert live_setup.reading_setting("https://openrouter.ai/api/v1/")["path"] == "/api/v1/key"
     assert live_setup.reading_setting("https://example.test")["path"] == "/key"
@@ -692,6 +704,7 @@ def reading_requests(log):
 
 @pytest.mark.parametrize("readings,asked", [
     # The setting off: one request per watched model, at the start, and no more.
+    # (the one call without the project is one registration and one reading GET)
     ("off", [False]),
     # Reading on: the start works out the project once; every later check is the one GET.
     (f"{A}=1.00,{A}=1.00,{A}=1.00,{A}=1.00", [False, True, True, True]),
@@ -732,3 +745,36 @@ def test_km_20_the_key_reading_mode_writes_a_start_in_the_form_of_the_option(tmp
     out.unlink()
     knowledge_backtest.run_key_reading(options)  # no more readings: nothing written, no failure
     assert not out.exists()
+
+
+def test_km_21_a_comparison_is_shown_only_when_every_half_that_sent_requests_was_read(tmp_path):
+    read = block(("1.00", T0), ("3.00", T1))
+    # A fresh pair where the half without has no readings at all: no figure, one plain line.
+    text, stored = report_of(tmp_path, [
+        half(["with"], WITH, read), half(["without"], KEPT)])
+    assert stored["unexplained_usd"] is None
+    assert ("The key's usage was not compared with this run's requests: a half that sent "
+            "requests has no key readings.") in text
+    assert "more than this run's requests explain" not in text
+    assert "The key's own usage moved $2.0000 during the run" in text
+    # A start handed in before the build, with every later reading lost: no end.
+    lost = block(("1.00", T0), ("1.00", T1))
+    lost["end"], lost["movement_usd"], lost["before_build"] = [], None, True
+    text, stored = report_of(tmp_path, [
+        half(["with"], WITH, lost, build=build_row()),
+        half(["without"], KEPT, block(("1.00", T0), ("4.00", T1)))])
+    assert stored["unexplained_usd"] is None
+    assert "no reading at its end for the key it started with" in text
+    assert "outside the compared window" not in text
+    # The key changed in one half: it started on one key and ended on none of it.
+    changed = block(("1.00", T0), ("2.00", T1))
+    changed["end"][0]["key_id"] = B
+    text, stored = report_of(tmp_path, [
+        half(["with"], WITH, changed), half(["without"], KEPT, block(("1.00", T0), ("4.00", T1)))])
+    assert stored["unexplained_usd"] is None and "was not compared" in text
+    # With every half read, the figure is back; with no reading anywhere nothing is added.
+    text, stored = report_of(tmp_path, [
+        half(["with"], WITH, read), half(["without"], KEPT, block(("1.00", T0), ("2.00", T1)))])
+    assert stored["unexplained_usd"] is not None and "was not compared" not in text
+    text, stored = report_of(tmp_path, [half(["with"], WITH), half(["without"], KEPT)])
+    assert stored is None and "not compared" not in text and "key's own usage" not in text

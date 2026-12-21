@@ -1869,6 +1869,39 @@ class RunTests(unittest.TestCase):
             "pass the spending limit $10.0000, though this run's own requests came to $4.0000.",
         )
 
+    def test_a_start_before_the_build_is_kept_only_when_the_flag_says_so(self):
+        import argparse
+
+        key = "a" * 16
+        parsed = kb.add_arguments(argparse.ArgumentParser()).parse_args(
+            ["--start-before-build", "--key-start", f"{key}=0.50"]
+        )
+        self.assertTrue(parsed.start_before_build)
+        self.assertEqual(parsed.key_start, [f"{key}=0.50"])
+        seen = []
+        original = kb.key_movement.Watch
+
+        def recording(handed=None):
+            watch = original(handed)
+            seen.append(watch)
+            return watch
+
+        for flag in (False, True):
+            r = self.rehearse(tokens="1000000,0", max_cost="15", key_start=f"{key}=0.50")
+            r.options.start_before_build = flag
+            r.env["FAKE_READINGS"] = ",".join(f"{key}=1.00" for _ in range(7))
+            with unittest.mock.patch.object(kb.key_movement, "Watch", recording):
+                r.run()
+            self.assertIs(seen[-1].before_build, flag)
+            usage = r.results["key_usage"]
+            self.assertEqual(usage.get("before_build"), True if flag else None)
+        # Without a handed-in start the flag means nothing: the start came after the build.
+        r = self.rehearse(tokens="1000000,0", max_cost="15")
+        r.options.start_before_build = True
+        r.env["FAKE_READINGS"] = ",".join(f"{key}=1.00" for _ in range(7))
+        r.run()
+        self.assertNotIn("before_build", r.results["key_usage"])
+
     def test_the_reading_requests_are_exactly_the_ones_needed(self):
         key = "a" * 16
 

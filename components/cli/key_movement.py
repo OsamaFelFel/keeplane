@@ -252,7 +252,8 @@ def unexplained_line(block, record_usd, dollars, whole_key=False):
         return None
 
 
-def lines(block, record_usd, dollars, whole_key=False, build_outside=False):
+def lines(block, record_usd, dollars, whole_key=False, build_outside=False,
+          not_compared=None):
     """The report lines for a kept ``key_usage`` block ([] for none or a malformed one)."""
     out = []
     try:
@@ -263,10 +264,14 @@ def lines(block, record_usd, dollars, whole_key=False, build_outside=False):
             out.append("The key's own usage moved %s during the run%s." % (
                 dollars(moved),
                 " (the whole key, including other runs on it)" if whole_key else ""))
-            extra = unexplained_line(block, record_usd, dollars, whole_key)
-            if extra:
-                out.append(extra)
-        if build_outside and moved is not None:
+            if not_compared:
+                out.append("The key's usage was not compared with this run's requests: %s."
+                           % not_compared)
+            else:
+                extra = unexplained_line(block, record_usd, dollars, whole_key)
+                if extra:
+                    out.append(extra)
+        if build_outside and moved is not None and not not_compared:
             out.append("The knowledge base build ran before the key was first read, so it is "
                        "outside the compared window and is not subtracted.")
         for note in block.get("notes") or []:
