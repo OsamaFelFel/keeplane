@@ -252,8 +252,8 @@ def test_mrs_04_find_models_lists_the_runner_and_its_model_is_added_with_no_key(
         ("runner", "runner", None, "The runner at {address} didn't answer."),
         ("provider down", "openai", (503, {}), "OpenAI didn't answer."),
         ("provider down", "anthropic", (502, {}), "Anthropic didn't answer."),
-        ("key refused", "openai", (401, {}), "OpenAI refused the key."),
-        ("key refused", "anthropic", (403, {}), "Anthropic refused the key."),
+        ("key refused", "openai", (401, {}), "OpenAI refused the key (status 401)."),
+        ("key refused", "anthropic", (403, {}), "Anthropic refused the key (status 403)."),
     ],
 )
 def test_mrs_05_a_model_that_does_not_answer_is_not_added_and_nothing_is_saved(
@@ -275,6 +275,21 @@ def test_mrs_05_a_model_that_does_not_answer_is_not_added_and_nothing_is_saved(
     assert gateway.records == {} and catalog.rows == {} and key_files(tmp_path) == []
     if source == "runner":
         assert gateway.writes == []
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_mrs_05_the_refusal_names_the_status_and_none_of_the_providers_text(
+    tmp_path, monkeypatch, status
+):
+    gateway, catalog = Gateway(), Catalog()
+    gateway.answer = (status, {"error": {"message": "provider-said-secret-text"}})
+    manager = management(gateway, catalog, tmp_path, monkeypatch, classes_on=True)
+    code, result = manager.add(cloud("openai"))
+    assert code == 503
+    assert result == {
+        "error": f"OpenAI refused the key (status {status}). Nothing was saved."
+    }
+    assert "provider-said" not in json.dumps(result)
 
 
 @pytest.mark.parametrize("body", [cloud(), {"name": "local", "model": "upstream", "source": "fixture"}])
@@ -469,7 +484,7 @@ def test_mrs_13_when_an_unregistered_model_cannot_be_removed_keeplane_says_to_ch
 @pytest.mark.parametrize(
     "source,answer,reason",
     [
-        ("openai", (401, {}), "OpenAI refused the key."),
+        ("openai", (401, {}), "OpenAI refused the key (status 401)."),
         ("anthropic", (503, {}), "Anthropic didn't answer."),
     ],
 )

@@ -314,6 +314,11 @@ CASES = {
     "KBT-52": [
         "WorkflowTests.test_the_cost_cap_input_is_optional_checked_in_the_plan_and_passed_on",
     ],
+    "KBT-53": [
+        "BaselineTests.test_a_kept_run_with_a_case_stopped_at_the_same_cap_is_reused",
+        "BaselineTests.test_a_kept_run_with_a_capped_case_is_refused_for_another_cap_or_none",
+        "BaselineTests.test_a_kept_run_with_a_failed_or_timed_out_case_is_refused_under_a_cap",
+    ],
     "KBT-47": [
         "SnapshotReadingTests.test_a_row_with_a_value_that_is_not_a_count_is_refused",
         "SnapshotReadingTests.test_the_kinds_and_an_older_snapshot_are_still_read",
@@ -2856,7 +2861,10 @@ class BaselineTests(unittest.TestCase):
         }
         (self.kept / "results.json").write_text(json.dumps(document))
         kb.write_key(
-            self.options(named_cases=" ".join(map(str, kept_named)) if kept_named else None)
+            self.options(
+                named_cases=" ".join(map(str, kept_named)) if kept_named else None,
+                max_case_usd=getattr(self, "kept_cap", None),
+            )
         )
 
     def test_a_kept_run_of_the_same_named_cases_is_reused(self):
@@ -3187,6 +3195,47 @@ class BaselineTests(unittest.TestCase):
             self.keep(runs, **extra)
             with self.assertRaises(kb.BacktestError):
                 kb.check_baseline(self.options())
+
+    def capped_runs(self, last, cap="0.2"):
+        runs = [
+            run_record(c["pr"], "without", 0.4, models=["claude-test-2026"])
+            for c in self.cases
+        ]
+        runs[-1] = run_record(
+            self.cases[-1]["pr"], "without", 0.0, exit_status=last,
+            models=["claude-test-2026"], cost_cap=cap, capped=last == 125,
+        )
+        return runs
+
+    def test_a_kept_run_with_a_case_stopped_at_the_same_cap_is_reused(self):
+        self.kept_cap = "0.2"
+        self.keep(self.capped_runs(125))
+        for spelling in ("0.2", "0.20"):
+            said = kb.check_baseline(self.options(max_case_usd=spelling))
+            self.assertIn("matches", said)
+            self.assertIn("The kept run has 1 case(s) stopped at the cost cap.", said)
+        self.kept_cap = None
+        self.keep()  # no capped case: nothing is said about the cap
+        self.assertNotIn("stopped at the cost cap", kb.check_baseline(self.options()))
+
+    def test_a_kept_run_with_a_capped_case_is_refused_for_another_cap_or_none(self):
+        self.kept_cap = "0.2"
+        self.keep(self.capped_runs(125))
+        for over in ({"max_case_usd": "0.3"}, {"max_case_usd": None}):
+            with self.assertRaises(kb.BacktestError, msg=str(over)):
+                kb.check_baseline(self.options(**over))
+        # Even a key that agrees cannot excuse a case capped at another cap.
+        self.keep(self.capped_runs(125, cap="0.1"))
+        with self.assertRaises(kb.BacktestError):
+            kb.check_baseline(self.options(max_case_usd="0.2"))
+
+    def test_a_kept_run_with_a_failed_or_timed_out_case_is_refused_under_a_cap(self):
+        self.kept_cap = "0.2"
+        for status in (1, "timeout", 124):
+            self.keep(self.capped_runs(status))
+            with self.assertRaises(kb.BacktestError, msg=str(status)) as caught:
+                kb.check_baseline(self.options(max_case_usd="0.2"))
+            self.assertIn("failed or timed-out", str(caught.exception))
 
     def test_the_kept_run_must_be_the_named_run_and_the_same_work(self):
         self.keep()

@@ -161,8 +161,12 @@ section "Cases stopped at their cost cap" lists it with its exit, seconds, cap, 
 the cost was worked out. It is scored by the same rule as a case that timed out: an answer
 with no files (F1 0), priced from the usage it recorded, else charged like a timed-out case.
 Its cost counts in the totals and the spending limit, and the job goes on to the next case.
-A run with a capped case is not kept as the run without the knowledge base: reuse refuses
-it, like a timed-out case.
+A kept run whose only non-zero exits are cases stopped at their cap is reused as the run
+without the knowledge base, because a stopped case is a measured result under that cap and
+the cap is part of the key. The new run must use the same cap; the check says how many
+cases were stopped ("The kept run has N case(s) stopped at the cost cap."). A kept run
+with a failed or timed-out case, or with a capped case under another cap or none, is
+refused.
 
 The cap is part of the run's key, as trimming is. A kept run is reused only when it had the
 same cap (none counts as a value), so a capped run is never compared with an uncapped kept
