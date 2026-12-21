@@ -36,6 +36,7 @@
 | Build a knowledge base for your repo: a short reviewed overview in Git and an index the model can ask | [Knowledge base](guide/knowledge-base.md) |
 | See your own tokens and estimated cost per model | [`keeplane usage`](guide/cli-usage.md) |
 | Choose the caching switches for a repo, a use case or CI, and keep answers for exact repeats in CI | [Caching switches and stored answers](guide/cli-caching.md) |
+| Add a source of cost figures (tokens, charges, price lists) with an installed package | [Writing a cost source](guide/cost-sources.md) |
 | Report and read a developer's own token usage per model | [Usage API](guide/runtime-catalog.md#report-and-read-your-own-usage), [how usage is kept](architecture/developer-usage.md) |
 | Test internal gateway policy decisions | [Runtime authorization](architecture/runtime-authorization.md) |
 | Understand the components | [Architecture](architecture/local-preview.md) |
