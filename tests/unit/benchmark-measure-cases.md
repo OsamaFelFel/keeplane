@@ -18,7 +18,7 @@ Run with `.venv/bin/python -m pytest tests/unit/test_benchmark_measure.py`.
 | BX-06 | Give a `:free` model, listed or not. | Its rates are 0. A model that is not listed, or has no prompt and completion price, or a negative one, is refused. |
 | BX-07 | Read the list from a non-https address, one with a user, a query or braces, or let the read fail. | It is refused; a failure names only its kind, never the text. |
 | BX-08 | Read the key's usage, or a document, from an address that redirects. | The key is read from a private header file and goes only into the first request; every redirect is refused, so the key never reaches the redirect target; the output holds numbers only. |
-| BX-09 | Run three models with a run limit. | They run in order, each with the lower of its own limit and what is left; none starts once the real costs reach the limit. |
+| BX-09 | Run three models with a run limit. | They run in order, each with the lower of its own limit and what is left; none starts once the costs counted for the limit reach it. |
 | BX-10 | A model's report has no cost, or it left no report. | Its whole limit counts, so the run's limit still holds; a refusal before any task counts nothing. |
 | BX-11 | Give a pair when the command has no `--pair`, when the server sets no pair, or when the command itself refuses pairs. | The pair row says "not run: pairs not available"; the models still run. |
 | BX-12 | Give a pair that can run. | It runs after the models with the executor as its model, and its report is kept as its own file. |

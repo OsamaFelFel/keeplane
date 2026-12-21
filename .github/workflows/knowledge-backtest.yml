@@ -314,9 +314,9 @@ jobs:
             echo "## Knowledge base backtest: spending plan"
             echo
             if [ "$CONDITIONS_INPUT" = without ]; then
-              echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json"), for the condition without the knowledge base only (an estimate: the real cost per case of the kept run 48822882056 without it, about \$0.1685, before any saving from trimming and the result cache). The projection stop after each case uses the real cost."
+              echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json"), for the condition without the knowledge base only (an estimate: the estimate per case of the kept run 48822882056 without it, about \$0.1685, before any saving from trimming and the result cache). The projection stop after each case uses the cost counted for the limit."
             else
-              echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")$(if [ -n "$BASELINE_RUN" ]; then echo ", for the condition with the knowledge base only"; fi) (an estimate: $(if [ -n "$BASELINE_RUN" ]; then echo "the real cost per case of the kept run with the knowledge base, about \$0.1729"; else echo "the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new, each at its own shipped list rate"; fi)). The projection stop after each case uses the real cost."
+              echo "- Expected cost about \$$(jq -r .expected_cost "$RUNNER_TEMP/plan.json")$(if [ -n "$BASELINE_RUN" ]; then echo ", for the condition with the knowledge base only"; fi) (an estimate: $(if [ -n "$BASELINE_RUN" ]; then echo "the estimate per case of the kept run with the knowledge base, about \$0.1729"; else echo "the last measured cost per case, about \$0.85 with the knowledge base and \$1.24 without, assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new, each at its own shipped list rate"; fi)). The projection stop after each case uses the cost counted for the limit."
             fi
             echo "- Spending limit for the whole run: \$$(jq -r .limit "$RUNNER_TEMP/plan.json")."
             if [ "$CONDITIONS_INPUT" = without ]; then

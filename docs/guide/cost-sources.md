@@ -251,9 +251,9 @@ sources run the kit in CI (`tests/unit/test_cost_sources.py`), and so does a
 test-only source that lives outside `components/` (`tests/support/sample_cost_ext/`),
 which is found only through the entry-point group.
 
-## The cost of record
+## The cost ledger
 
-When a provider charges for a request, that charge is the cost of record. The price list only gives an estimate. The cost ledger (`cost_ledger.py`) turns a set of requests into one figure and says what it rests on. It has three bases:
+When a provider charges for a request, that charge is what the provider says it cost. The price list only gives an estimate. The cost ledger (`cost_ledger.py`) turns a set of requests into one figure for a limit and says what it rests on. It has three bases:
 
 - **charged**: every request has a charge from the provider. The figure is their sum.
 - **partly charged**: some requests have a charge and some do not. A request without a charge counts at the larger of two figures: the dearest charge of the same task, and its own estimate if it has one. If its task has no charge at all, it counts at its own estimate. If it has no estimate either, it is counted as unpriced and adds nothing. Nothing is priced at zero without being counted.
@@ -263,6 +263,11 @@ A request that was sent and never answered is treated like any request without a
 
 Sums are exact: the order of the requests never changes a figure. Where only totals are kept, the figure is the larger of the charges and the estimate, and requests with no price are counted as unpriced.
 
-`keeplane usage`, the benchmark report and the knowledge base backtest report now show the cost of record and its basis beside the figures they showed before. Nothing that was shown changes: Keeplane's estimate, the provider's charge, the "N of M requests charged" texts and the difference flag stay as they were, and no limit or verdict reads the new figure. Each report takes the sums it already holds (the estimate, the provider's charge, how many requests carried one, and how many requests were sent) and passes them to the ledger, so a request that was sent and never answered counts as a request without a charge. A figure whose basis is "estimated" is labelled "an estimate from the price list", never as a charge. When anything behind a figure is not fully known the report says "not known" and the JSON has null. The figure is given only when every task, case, model or period behind it is fully known: its requests are counted, and each request is priced by an estimate or by a charge. A missing count is never read as zero. If any one of them is not known (usage could not be read, a count is missing, a case was priced by a stand-in, a stored value is malformed), the figure is "not known", the JSON has null for both `cost_of_record_usd` and `cost_basis`, and every sum that includes it is not known too. A period with no request in `keeplane usage` has no cost of record line.
+## Estimate and Confirmed
 
-Reports and kept results written before this change have no such keys; the report works the figure out from the sums they hold.
+No report shows the ledger's figure. `keeplane usage`, the benchmark report and the knowledge base backtest report show two figures, never one made from both:
+
+- **Estimate**: the tokens at the price list, whose date the report says. It covers every request, including one that was sent and never answered.
+- **Confirmed**: the sum of the charges the provider's answers stated, for the requests whose answer stated one, with "([k] of [n] requests)" when not every request did. "not confirmed" and no figure when none did. This is a request confirmed by its answer: the `usage-cost-field` source's reading of the charge. Reported cache use and public prices may help explain a difference; they do not confirm a figure.
+
+In data each is one object, `cost`: `estimate_usd`, `price_list_date`, `confirmed_usd`, `confirmed_by` (`"provider_answer"`), `confirmed_requests` and `requests`, the same in `keeplane usage --json`, the benchmark report and the backtest results. A missing or malformed count gives null, never 0 and never a confirmed amount. A backtest case priced at a stand-in price has `estimate_usd` null and the price the limit used in `limit_stand_in_usd`; a malformed or missing price list date is read as unknown. A cost source that confirms in another way than the provider's answer adds its own value of `confirmed_by`. The keys `cost_of_record_usd` and `cost_basis` of an earlier version are gone, and so are the basis words they carried; reports and results written with them are read as before. Limits still count the larger of the estimate and what the provider states, from the same sums, and no limit, cap, stop or verdict changed.

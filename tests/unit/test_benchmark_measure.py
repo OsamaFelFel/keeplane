@@ -1219,7 +1219,7 @@ class ReportTests(unittest.TestCase):
             self.rows(4), self.PAIR, Decimal(2), Decimal(6), Decimal("2.6")
         )
         self.assertIn(
-            "Limit per model $2.0000; limit for the run $6.0000; real cost counted toward it $2.6000",
+            "Limit per model $2.0000; limit for the run $6.0000; the cost counted for the limit $2.6000",
             text,
         )
         self.assertIn("## The pair", text)

@@ -1,7 +1,8 @@
 # See your own usage
 
 `keeplane usage` shows the tokens you used with each model, today and this
-month, and an estimated cost (Spec 009 ST31). It shows only your own usage:
+month, and what it cost: an **Estimate**, with the **Confirmed** figure beside it where
+the provider gave one (Spec 009 ST31, Spec 020). It shows only your own usage:
 there is no option for another developer, and admins have no way to read it
 either.
 
@@ -12,13 +13,14 @@ keeplane usage
 ```text
 Your usage for today, 9 November 2026, and this month, November 2026.
 
-Model  Period      Input tokens  Output tokens  New input  Cache write  Cache read  Estimated cost
-cloud  Today              2,000            500        500          300       1,200  $0.0035
-       This month     1,250,000        210,000    300,000       50,000     900,000  $4.57
-local  Today              1,200            300      1,200            0           0  —
-       This month         1,200            300      1,200            0           0  —
+Model  Period      Input tokens  Output tokens  New input  Cache write  Cache read  Estimate  Confirmed
+cloud  Today              2,000            500        500          300       1,200  $0.0035   not confirmed
+       This month     1,250,000        210,000    300,000       50,000     900,000  $4.57     not confirmed
+local  Today              1,200            300      1,200            0           0  —         —
+       This month         1,200            300      1,200            0           0  —         —
 
-Costs are estimates from each provider's list price (price list of 3 November 2026), in US dollars.
+Estimate: your tokens at the price list of 3 November 2026. Confirmed: the provider's own charge, where it gives one.
+
 cloud: 3 requests didn't report tokens, so its totals may be low.
 ```
 
@@ -28,6 +30,17 @@ provider (cache write) and input read again from the provider's cache (cache
 read). They add up to Input tokens. Output tokens include reasoning. Usage
 recorded by an older CLI has no split and shows as all new input, and so does
 a model call whose answer gave parts larger than the whole.
+
+**Estimate and Confirmed.** Every cost Keeplane shows is an **Estimate**: your tokens at the
+price list whose date the line under the table gives. It always covers every request,
+including one that was sent and never answered. **Confirmed** is the provider's own charge,
+where the provider's answer states one. It holds a figure only for the requests whose answer
+stated the charge: the sum of those charges, with "([k] of [n] requests)" when not every
+request carried one, and "not confirmed" with no figure when none did. The two figures are
+never made into one: the Confirmed amount covers only the confirmed requests, the Estimate
+all of them. A model with no price shows no Estimate ("—" for a local model, "no list price"
+otherwise). The sums the server keeps are the same as before; only their names and the layout
+changed.
 
 ## As JSON
 
@@ -168,27 +181,37 @@ cloud: some of its tokens couldn't be priced, so its cost may be low.
 Some providers put their own charge for each request in the answer. OpenRouter's
 OpenAI-style answers carry it as `usage.cost`, in US dollars (in a streamed answer, in the
 last chunk that has usage). When the answers carry it, Keeplane keeps it beside its own
-figure and shows a **Provider charge** column. It is the provider's own figure; Keeplane's
-cost is an estimate.
+figure and shows it in the **Confirmed** column. It is the provider's own figure; Keeplane's
+cost is an Estimate. A provider that states no charge, an Anthropic connection for example,
+leaves Confirmed at "not confirmed".
 
-- A dollar amount with a **+** is partial, a floor: some counted requests in the period
-  carried no charge (a request with no usage never does). A line under the table says how
-  many: "the provider's charge is a floor; 3 of 5 requests charged". **—** means none did.
-  Limits count a floor too.
-- Below the table a line names a model whose this-month totals differ by more than the
-  larger of $0.01 and 5% of the provider's total, with both figures and the difference.
-  It appears only when every counted request, those with no usage included, carried a
-  charge.
+- A figure followed by "(3 of 5 requests)" covers only the requests that carried a charge
+  (a request with no usage never does). Limits count what the provider stated too, as before.
+- The line under the table that names a model appears when every request of a model is
+  confirmed and its Confirmed total differs from its Estimate by more than the larger of
+  $0.01 and 5%: "cloud: confirmed is $0.50 more than the estimate of the same requests."
+  Keeplane keeps sums, not each request's own estimate and charge, so it cannot say which
+  requests were charged at another price; it does not guess.
+- A charge with no count of the requests that carried it (an answer of an older server)
+  is never shown as confirmed, and neither is a count that does not fit the period: the
+  Confirmed column says "not confirmed" and the data holds null.
 - For an `openai_compatible` connection `keeplane code` asks the provider for the figures:
   `usage: {"include": true}` on every chat request and `stream_options.include_usage` on a
   streamed one. A server that ignores them is fine. A server that answers 400 to
   such a request is sent it once more without the fields, and is not asked again until the
   process ends if that second request works.
-- `keeplane usage --json` has `provider_charge_usd` (a dollar text, or null when none was
-  recorded), `provider_charge_requests`, `provider_charge_complete` and `requests_estimated`
-  in each period.
-
-**The cost of record.** Below the notes the table lists, for each model and for all models, today and this month, one line: "Cost of record: $0.0123 (charged by the provider)". A period in which a model made no request has no line, and is not counted in the line for all models. The basis says how far the provider's own charges reach: "charged by the provider", "partly charged by the provider (3 of 5 requests)", or "an estimate from the price list" when no request carried a charge (an Anthropic connection, for example). A request that was sent and never answered counts as a request without a charge. With nothing priced the line says "not known". `keeplane usage --json` adds `cost_of_record_usd` (a dollar text, or null whenever any period behind it is not fully known) and `cost_basis` to each period and, under `totals`, to each period over all models. Nothing else in the output changes.
+- `keeplane usage --json` has, in each period, one object `cost` with the two figures apart:
+  `estimate_usd` (a dollar text, or null with no price), `price_list_date` (the date of the
+  price list the estimate rests on, or null), `confirmed_usd` (the sum of the confirmed
+  charges, or null unless a provider's answer confirmed at least one request),
+  `confirmed_by` (`"provider_answer"` beside a confirmed amount, else null),
+  `confirmed_requests` (how many requests the amount covers, 0 for none, null when not
+  known) and `requests` (how many requests the estimate covers, null when not known). The
+  period keeps `provider_charge_usd`, `provider_charge_requests`, `provider_charge_complete`
+  and `requests_estimated` as the server gave them. The benchmark report and the backtest
+  results use the same `cost` object. An older server needs no change: the CLI works the
+  object out from the sums the server already sends, and a server that sends no charge gives
+  "not confirmed" and `confirmed_requests` 0.
 
 Every request the relay or `keeplane knowledge build` sends counts, including an answer
 Keeplane then refused for its shape and a build request that timed out. A request with no

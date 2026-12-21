@@ -640,7 +640,7 @@ The runtime `code` starts can't sign in to a provider either:
 
 After each turn, `code` sends your Keeplane server one report per model the
 turn used, so [`keeplane usage`](cli-usage.md) can show your tokens and
-estimated cost. A report holds the project, the model, input tokens (cached
+Estimate (with Confirmed where the provider states it). A report holds the project, the model, input tokens (cached
 input included), output tokens (reasoning included), the number of model calls
 and how many came back without token counts; never a prompt, an answer, a file
 or a path.

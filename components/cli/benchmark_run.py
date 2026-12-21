@@ -274,6 +274,15 @@ def parse_usage(text):
         raise UsageUnavailable("no usage") from None
 
 
+def price_list_date(text):
+    """The date of the price list `usage --json` priced from, or None when it gives none."""
+    try:
+        date = json.loads(text)["price_list"]["date"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return date if isinstance(date, str) and 0 < len(date) <= 40 and date.isprintable() else None
+
+
 def usage_delta(before, after):
     """Per model what changed between two readings; None when unreadable."""
     if before is None or after is None:
@@ -345,6 +354,7 @@ class Cli:
         self.profile = ["--profile", str(profile)] if profile else []
         self.env = cli_environment(home)
         self.drop = drop
+        self.price_list_date = None
 
     def run(self, arguments, cwd, timeout, extra_env=None):
         at = 2 if arguments[0] == "benchmark" else 1  # after the subcommand's name
@@ -356,7 +366,9 @@ class Cli:
         code, out, timed_out = self.run(["usage", "--json"], cwd, 60)
         if timed_out or code != 0:
             raise UsageUnavailable("usage failed")
-        return parse_usage(out)
+        found = parse_usage(out)
+        self.price_list_date = price_list_date(out)
+        return found
 
     def asker(self):
         """What asks for the usage reading of the key behind a model, from a task's folder."""
@@ -898,6 +910,8 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watc
             watch.take(watched_models(options), asker, work)
         delta = usage_delta(before, after)
         record["_delta"] = delta
+        # The date of the price list the estimate rests on (None when the reading gave none).
+        record["price_list_date"] = getattr(cli, "price_list_date", None) if after is not None else None
         if before is not None and after is not None:
             # Every request the task sent, for every model, whether or not its tokens
             # changed (``usage_delta`` leaves out a model whose tokens did not).
@@ -993,7 +1007,7 @@ def limit_stop(spent, limit, watch):
     if limit is None:
         return None
     if spent >= limit:
-        return "Stopped: the limit of %s was reached (real cost %s)." % (
+        return "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
             benchmark_report.dollars(limit), benchmark_report.dollars(spent))
     moved = None if watch is None else watch.movement()
     if provider_charge.counted_total(spent, moved) >= limit:
@@ -1093,7 +1107,7 @@ def run(options):
         say("== %s on %s" % (task["id"], options.model))
         cap = task_cap(figures, spent, options)
         if cap is not None and cap <= 0:
-            stop = "Stopped: the limit of %s was reached (real cost %s)." % (
+            stop = "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
                 benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
             break
         record = run_task(options, suite, task, cli, drop, python, cap, figures["price"],

@@ -15,8 +15,8 @@ side is in `tests/unit/test_usage_totals.py` and `tests/integration/test_usage_c
 | PCH-08 Another 400 | A 400 that names none of the added fields is passed back unchanged and not retried. |
 | PCH-09 The flag | A model is flagged when Keeplane's and the provider's totals differ by more than max($0.01, 5% of the provider's total); exactly the limit is not flagged; an unknown figure never flags. |
 | PCH-10 Limits | A limit counts the larger of the two figures, or the one that is known. |
-| PCH-11 Benchmark report | A "Provider charge" column per task, a total (only when every task has one), and the flag line, in the JSON and the markdown. |
-| PCH-12 Backtest report | A "Provider charge" column per case and in the totals ("+" when partial), and the flag line. |
+| PCH-11 Benchmark report | An "Estimate" and a "Confirmed" column per task, a "Confirmed" line for the run (with "(k of n requests)" when partial), and the line for a model whose confirmed total differs from its estimate, in the markdown and the JSON. |
+| PCH-12 Backtest report | An "Estimate" and a "Confirmed" column per case and in the totals ("(k of n requests)" when partial), and the line for a model whose confirmed total differs from its estimate. |
 | PCH-13 No usage | A request with no usage is counted as one, priced at the dearest request so far of the turn and model, and counted as estimated; with none yet it adds no tokens. |
 | PCH-14 A refused build answer | An answer with no usable text still records its tokens and charge. |
 | PCH-15 A timed-out build request | It counts as a request with no usage; an HTTP refusal does not. |

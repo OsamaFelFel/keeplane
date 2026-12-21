@@ -57,6 +57,7 @@ from pathlib import Path
 
 try:
     from . import benchmark_answers, cost_ledger, key_movement, log_scrub, provider_charge, substitution
+    from . import cost_figures
 except ImportError:  # run as a script, or copied next to its neighbours
     import benchmark_answers
     import cost_ledger
@@ -64,6 +65,7 @@ except ImportError:  # run as a script, or copied next to its neighbours
     import log_scrub
     import provider_charge
     import substitution
+    import cost_figures
 
 try:
     from . import result_cache, result_tools
@@ -923,36 +925,111 @@ def runs_record(rows):
         return None
 
 
-def record_fields(found):
-    """The two keys a results file keeps for a cost of record; both None for no figure."""
+def stand_in(record):
+    """True for a case whose ``cost_usd`` is a stand-in price (no usage to price it from, or
+    requests with no counts), not an estimate of its tokens. The limit and the verdict count
+    that price; the report shows it apart and holds no Estimate for the case."""
     try:
-        if found is None or found.record_usd is None:
-            raise ValueError
-        return {"cost_of_record_usd": format(found.record_usd, "f"), "cost_basis": found.basis}
-    except Exception:  # noqa: BLE001
-        return {"cost_of_record_usd": None, "cost_basis": None}
+        return bool(record.get("charged")) and record.get("priced_as") not in PLAIN_PRICING
+    except AttributeError:
+        return False
 
 
-def record_text(found):
-    """The figure and its basis as one short text, "not known" for none."""
+def case_cost(record, date=None):
+    """The ``cost`` object of one case (or the build), from the sums it holds: the estimate,
+    the charges the provider's answers stated, and how many requests there were.
+
+    A case priced at a stand-in has no estimate: ``estimate_usd`` is null and
+    ``limit_stand_in_usd`` holds the price the limit and the verdict used. Requests sent and
+    not counted (``requests`` above ``counted_requests``) are requests that are not
+    confirmed."""
     try:
-        if found is None or found.record_usd is None:
-            return "not known"
-        return f"{dollars(found.record_usd)} ({cost_ledger.basis_text(found)})"
-    except Exception:  # noqa: BLE001
-        return "not known"
+        counted = record.get("counted_requests")
+        sent = record.get("requests")
+        total = sent if whole_count(sent) and whole_count(counted) and sent > counted else counted
+        held = stand_in(record)
+        found = cost_figures.figures(
+            None if held else record.get("cost_usd"),
+            record.get("provider_charge_floor_usd"),
+            record.get("provider_charge_requests"), counted, date)
+        if total != counted and found["requests"] is not None:
+            found["requests"] = total
+        if held:
+            amount = provider_charge.amount(record.get("cost_usd"))
+            found["limit_stand_in_usd"] = None if amount is None else str(amount)
+        return found
+    except Exception:  # noqa: BLE001 - a bad stored value is no figure, never a crash
+        return cost_figures.figures(None, None, None, None, date)
 
 
-def with_cost_of_record(document):
-    """A copy of a results document with the cost of record added to each case, each
-    condition (``condition_costs``) and the build. Nothing that was there changes.
+def runs_cost(rows, date=None):
+    """The ``cost`` object over cases: the estimate over the cases that have one, Confirmed
+    when every case's counts are known.
+
+    With cases priced at a stand-in the Estimate covers the others only, and the object also
+    holds ``cases``, ``estimate_cases``, ``stand_in_cases`` and ``limit_stand_in_usd``."""
+    costs = [case_cost(r, date) for r in rows]
+    held = [c for c in costs if "limit_stand_in_usd" in c]
+    if not held:
+        return cost_figures.combine(costs, date)
+    total = cost_figures.combine(costs, date)
+    plain = [c for c in costs if "limit_stand_in_usd" not in c]
+    covered = cost_figures.combine(plain, date) if plain else None
+    estimate = None if covered is None else covered["estimate_usd"]
+    total["estimate_usd"] = estimate
+    total["price_list_date"] = covered["price_list_date"] if estimate is not None else None
+    amounts = [provider_charge.amount(c["limit_stand_in_usd"]) for c in held]
+    total["cases"] = len(costs)
+    total["estimate_cases"] = len(plain) if estimate is not None else 0
+    total["stand_in_cases"] = len(held)
+    total["limit_stand_in_usd"] = (
+        str(sum(amounts, Decimal(0))) if all(v is not None for v in amounts) else None)
+    return total
+
+
+def estimate_cell(rows):
+    """The Estimate cell over cases: the estimates of the cases that have one (a case priced
+    at a stand-in has none), with "+" when some case holds no figure."""
+    rows = list(rows)
+    costs = [Decimal(r["cost_usd"]) for r in rows
+             if not stand_in(r) and r.get("cost_usd")]
+    return cost_text(sum(costs) if costs else None,
+                     partial=bool(costs) and len(costs) < len(rows))
+
+
+def stand_in_lines(label, rows):
+    """The sentence that says how many cases the Estimate covers and what the others were
+    counted at for the limit and the verdict; empty when no case was priced at a stand-in."""
+    rows = list(rows)
+    held = [r for r in rows if stand_in(r)]
+    if not held:
+        return []
+    amounts = [provider_charge.amount(r.get("cost_usd")) for r in held]
+    price = (dollars(sum(amounts, Decimal(0)))
+             if all(v is not None for v in amounts) else "n/a")
+    plural = "case" if len(held) == 1 else "cases"
+    return [f"{label}: the Estimate covers {len(rows) - len(held)} of {len(rows)} cases; "
+            f"{len(held)} {plural} with no usage {'is' if len(held) == 1 else 'are'} counted at a "
+            f"stand-in price of {price} for the limit and the verdict."]
+
+
+OLD_COST_KEYS = ("cost_of_record_usd", "cost_basis")
+
+
+def with_costs(document):
+    """A copy of a results document with the ``cost`` object added to each case, each
+    condition (``condition_costs``) and the build, and the two keys of an older file's cost of
+    record taken out. Nothing else that was there changes.
 
     A condition covers the cases the report's cost lines use: those that ran, and, when
     both conditions are present, only those that ran in both."""
     document = json.loads(json.dumps(document))
+    date = document.get("price_list_date")
     runs = document.get("runs") or []
     for r in runs:
-        r.update(record_fields(runs_record([r])))
+        for key in OLD_COST_KEYS:
+            r.pop(key, None)
+        r["cost"] = case_cost(r, date)
     present = [c for c in CONDITIONS if any(r.get("condition") == c for r in runs)]
     ran = [r for r in runs if not r.get("not_run")]
     paired = None
@@ -961,20 +1038,23 @@ def with_cost_of_record(document):
             r["pr"] for r in ran if r["condition"] == "without"
         }
     document["condition_costs"] = {
-        c: record_fields(runs_record(
-            [r for r in ran if r["condition"] == c and (paired is None or r["pr"] in paired)]))
+        c: runs_cost(
+            [r for r in ran if r["condition"] == c and (paired is None or r["pr"] in paired)],
+            date)
         for c in present
     }
     if isinstance(document.get("build"), dict):
-        document["build"].update(record_fields(runs_record([document["build"]])))
+        for key in OLD_COST_KEYS:
+            document["build"].pop(key, None)
+        document["build"]["cost"] = case_cost(document["build"], date)
     return document
 
 
 def kept_document(document):
-    """``with_cost_of_record(document)``, or the document itself when it cannot be read: a
-    results file is always written, with the new keys only where they could be worked out."""
+    """``with_costs(document)``, or the document itself when it cannot be read: a results
+    file is always written, with the new keys only where they could be worked out."""
     try:
-        return with_cost_of_record(document)
+        return with_costs(document)
     except Exception:  # noqa: BLE001
         return document
 
@@ -2078,7 +2158,7 @@ def hold_stop(case, total, held, rule, limit, moved=None):
     run's own figure still fits: never later than before."""
     if total + held > limit:
         return (
-            f"Stopped before PR #{case['pr']}: the estimated cost "
+            f"Stopped before PR #{case['pr']}: the cost counted for the limit "
             f"{dollars(total)} plus {dollars(held)} held back for the next case "
             f"({rule}) would pass the spending limit {dollars(limit)}."
         )
@@ -2469,7 +2549,7 @@ def pass_mark(with_runs, without_runs, case_count):
     """``(passed, sentence)`` for the fixed pass mark, or ``(None, reason)`` for none.
 
     ``with_runs`` and ``without_runs`` are the cases that ran in both
-    conditions. Passes when the total real cost (tokens by kind at each kind's
+    conditions. Passes when the total estimate (tokens by kind at each kind's
     own rate) with the knowledge base is lower than without it AND the mean F1
     with it is at least the mean without it (3 decimals). No verdict when a run
     failed or timed out, when a run lacks its token kinds or cost (list price is
@@ -2505,7 +2585,7 @@ def pass_mark(with_runs, without_runs, case_count):
     ):
         return None, (
             "Some runs have no token kinds (new input, cache write, cache read), "
-            "so their real cost is unknown and there is no verdict."
+            "so their estimate is unknown and there is no verdict."
         )
     if len(with_runs) != case_count or len(without_runs) != case_count:
         return None, (
@@ -2524,7 +2604,10 @@ def pass_mark(with_runs, without_runs, case_count):
     cheaper = cost_with < cost_without
     no_worse = f1_with >= f1_without
     scores = f"mean F1 {f1_with:.3f} with, {f1_without:.3f} without"
-    costs = f"real cost {dollars(cost_with)} with, {dollars(cost_without)} without"
+    # With a stand-in price in either half the amounts are not estimates: say what they are.
+    what = "the cost counted for the limit" if any(stand_in(r) for r in runs) else "estimate"
+    same_word = "cost counted for the limit" if what != "estimate" else "estimate"
+    costs = f"{what} {dollars(cost_with)} with, {dollars(cost_without)} without"
     proof = NOT_PROOF.format(n=case_count)
     for label, kept in (
         ("timed-out", [r for r in priced_timeouts if r.get("timed_out")]),
@@ -2548,7 +2631,7 @@ def pass_mark(with_runs, without_runs, case_count):
         )
     elif cost_with == cost_without:
         text = (
-            f"it did not cost less (the same real cost, {dollars(cost_with)}; "
+            f"it did not cost less (the same {same_word}, {dollars(cost_with)}; "
             f"{'the score was no worse' if no_worse else 'the score was worse'}: {scores})"
         )
     elif no_worse:
@@ -2564,37 +2647,37 @@ def pass_mark(with_runs, without_runs, case_count):
     return False, f"Fail: {text}. {proof}"
 
 
-def cost_of_record_comparison(with_runs, without_runs):
-    """The one line after a verdict on the cost of record, or [] when a half has no cases.
-
-    The halves are compared only when they rest on the same basis; the verdict itself stays
-    on Keeplane's figures.
-    """
+def cost_comparison(with_runs, without_runs):
+    """The one line after a verdict that ranks the two halves by cost, or [] when a half has
+    no cases. It ranks by Confirmed only when every request of both halves is confirmed, and
+    by Estimate otherwise, and says which. The verdict itself always rests on the Estimate."""
     if not with_runs or not without_runs:
         return []
-    mine, theirs = runs_record(with_runs), runs_record(without_runs)
-    unknown = [f is None or f.record_usd is None for f in (mine, theirs)]
-    if all(unknown):
+    mine, theirs = runs_cost(with_runs), runs_cost(without_runs)
+    held = sum(1 for r in [*with_runs, *without_runs] if stand_in(r))
+    if held:
         return [
-            "The cost of record is not known for both halves, so the costs of record are "
-            "not compared."
+            f"Not ranked by Estimate or Confirmed: {held} "
+            f"{'case' if held == 1 else 'cases'} with no usage "
+            f"{'is' if held == 1 else 'are'} counted at a stand-in price, so neither figure "
+            "covers every case."
         ]
-    if any(unknown):
-        return [
-            "The cost of record is not known for one half, so the costs of record are "
-            "not compared."
-        ]
-    if mine.basis != theirs.basis:
-        return [
-            f"The two halves have different cost bases ({mine.basis}; {theirs.basis}), "
-            "so their costs of record are not compared."
-        ]
-    if mine.record_usd == theirs.record_usd:
-        return ["On the cost of record the knowledge base cost the same."]
-    word = "more" if mine.record_usd > theirs.record_usd else "less"
-    share = percent(mine.record_usd, theirs.record_usd)
+    basis = cost_figures.ranking_basis([mine, theirs])
+    why = (
+        "every request of both halves is confirmed"
+        if basis == cost_figures.CONFIRMED
+        else "not every request of both halves is confirmed"
+    )
+    head = f"Ranked by {basis} ({why})"
+    a, b = (cost_figures.ranking_value(c, basis) for c in (mine, theirs))
+    if a is None or b is None:
+        return [f"{head}: the {basis} is not known for both halves, so they are not compared."]
+    if a == b:
+        return [f"{head}: the knowledge base cost the same."]
+    word = "more" if a > b else "less"
+    share = percent(a, b)
     amount = "" if share == "n/a" else f" {share}"
-    return [f"On the cost of record the knowledge base cost{amount} {word}."]
+    return [f"{head}: the knowledge base cost{amount} {word}."]
 
 
 def merge_documents(documents):
@@ -2733,44 +2816,16 @@ def kinds_table(present, scored, rates):
                 f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(scored[condition]))} |"
             )
         lines.append(line)
-    total = "| Real cost | |"
+    total = "| Estimate | |"
     for condition in present:
-        costs = [Decimal(r["cost_usd"]) for r in scored[condition] if r.get("cost_usd")]
-        total += f" | {cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(scored[condition]))} |"
+        total += f" | {estimate_cell(scored[condition])} |"
     lines.append(total)
     return lines
 
 
-def charge_cell(record):
-    """A case's provider charge: whole, a floor with how many requests carried it, or "—"."""
-    whole = provider_charge.amount(record.get("provider_charge_usd"))
-    if whole is not None:
-        return dollars(whole)
-    floor = provider_charge.amount(record.get("provider_charge_floor_usd"))
-    if floor is None:
-        return "—"
-    return provider_charge.partial_text(
-        dollars(floor), record.get("provider_charge_requests"), record.get("counted_requests")
-    )
-
-
-def charge_total_text(rows):
-    """The provider's charge over cases; a partial total says how many requests carried it."""
-    floors = [provider_charge.amount(r.get("provider_charge_floor_usd")) for r in rows]
-    known = [f for f in floors if f is not None]
-    if not known:
-        return "—"
-    charged = sum(r.get("provider_charge_requests") or 0 for r in rows)
-    counted = sum(r.get("counted_requests") or 0 for r in rows)
-    text = dollars(sum(known))
-    if charged >= counted > 0 and len(known) == len(rows):
-        return text
-    return provider_charge.partial_text(text, charged, counted)
-
-
 def charge_flags(present, scored):
-    """One line per condition and model whose Keeplane and provider totals differ (ADR 035
-    section 9); only for models whose every case has both figures."""
+    """One line per condition and model whose Confirmed figure differs from the estimate of the
+    same requests; only for models whose every case has both figures."""
     lines = []
     for condition in present:
         ours, theirs = {}, {}
@@ -2790,7 +2845,8 @@ def charge_flags(present, scored):
         for name in sorted(ours):
             if ours[name] is None:
                 continue
-            line = provider_charge.flag(f"{name} ({condition})", ours[name], theirs[name])
+            line = cost_figures.difference_text(
+                f"{name} ({condition})", ours[name], theirs[name], dollars)
             if line:
                 lines.append(line)
     return lines
@@ -2893,9 +2949,9 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     elif len(present) == 2:
         passed, sentence = pass_mark(scored["with"], scored["without"], case_count)
         lines += [sentence, ""]
-        # Added after a verdict, which stays on Keeplane's figures; none after "no verdict".
+        # Added after a verdict, which stays on the Estimate; none after "no verdict".
         if passed is not None:
-            added = cost_of_record_comparison(scored["with"], scored["without"])
+            added = cost_comparison(scored["with"], scored["without"])
             lines += [*added, *([""] if added else [])]
     elif not unfinished:
         lines += ["Only one condition was run, so there is nothing to compare.", ""]
@@ -2923,7 +2979,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
         "",
         (
             "| Condition | Cases | Mean F1 | Mean recall | Mean precision "
-            "| Input tokens (all kinds) | Output tokens | Real cost | Provider charge |"
+            "| Input tokens (all kinds) | Output tokens | Estimate | Confirmed |"
         ),
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
@@ -2931,8 +2987,6 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
         rows = scored[condition]
         known_in, _ = sum_known(rows, "input_tokens")
         known_out, _ = sum_known(rows, "output_tokens")
-        costs = [Decimal(r["cost_usd"]) for r in rows if r["cost_usd"] is not None]
-        missing = len(rows) - len(costs)
         label = {"with": "With knowledge base", "without": "Without"}[condition]
         lines.append(
             f"| {label} | {len(rows)} | {mean_text(r['f1'] for r in rows)} "
@@ -2940,19 +2994,16 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
             f"| {mean_text(r['precision'] for r in rows)} "
             f"| {tokens_text(known_in)} "
             f"| {tokens_text(known_out)} "
-            f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} "
-            f"| {charge_total_text(rows)} |"
+            f"| {estimate_cell(rows)} "
+            f"| {cost_figures.confirmed_text(runs_cost(rows), dollars)} |"
         )
-    flags = charge_flags(present, scored)
-    if flags:
-        lines += ["", *flags]
-    of_record = [
-        f"Cost of record, {label}: {record_text(runs_record(scored[condition]))}."
-        for condition, label in (("with", "with the knowledge base"), ("without", "without"))
-        if condition in present
-    ]
-    if of_record:
-        lines += ["", *of_record]
+    lines += ["", cost_figures.price_line([document.get("price_list_date")])]
+    for condition in present:
+        lines += stand_in_lines(
+            {"with": "With knowledge base", "without": "Without"}[condition], scored[condition])
+    differs = charge_flags(present, scored)
+    if differs:
+        lines += differs
     # The key's own reading is of the whole key, which the other half of the run shares.
     key_lines = key_movement.lines(
         document.get("key_usage"), key_comparison(documents, baseline_run), dollars,
@@ -2962,11 +3013,6 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
         lines += ["", *key_lines]
     lines += ["", *kinds_table(present, scored, document.get("rates"))]
     lines += [
-        "",
-        (
-            "Provider charge is the provider's own figure for the requests, where its "
-            "answers carry one; Real cost is Keeplane's estimate from the price list."
-        ),
         "",
         (
             "Tokens are counted by kind from `keeplane usage --json` for each case: "
@@ -2986,7 +3032,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
                 "counts toward the spending limit."
             ),
             "",
-            "| PR | Condition | Why | Real cost | Provider charge |",
+            "| PR | Condition | Why | Estimate | Confirmed |",
             "| ---: | --- | --- | ---: | ---: |",
         ]
         for r in sorted(
@@ -2999,7 +3045,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
             )
             lines.append(
                 f"| #{r['pr']} | {r['condition']} | {r['not_run']} | {cost} "
-                f"| {charge_cell(r)} |"
+                f"| {cost_figures.confirmed_text(case_cost(r), dollars)} |"
             )
         counted = [limit_cost(r) for r in not_run if limit_cost(r) is not None]
         if counted:
@@ -3011,7 +3057,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
                 "These are not added up in the totals and do not count for the pass mark."
             ),
             "",
-            "| PR | Condition | F1 | Real cost |",
+            "| PR | Condition | F1 | Estimate |",
             "| ---: | --- | ---: | ---: |",
         ]
         for r in sorted(
@@ -3034,9 +3080,9 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
             (
                 f"The model's tokens to write the overview once: "
                 f"{tokens_text(build.get('input_tokens'))} input, "
-                f"{tokens_text(build.get('output_tokens'))} output, estimated cost "
-                f"{cost_text(build.get('cost_usd'))}, the provider's own charge "
-                f"{charge_cell(build)}"
+                f"{tokens_text(build.get('output_tokens'))} output, Estimate "
+                f"{cost_text(build.get('cost_usd'))}, Confirmed "
+                f"{cost_figures.confirmed_text(case_cost(build), dollars)}"
                 + (
                     f", {build['estimated_requests']} request(s) with no count estimated"
                     if build.get("estimated_requests")
@@ -3045,7 +3091,6 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
                 + ". It is not part of the totals or the pass mark."
             ),
         ]
-        lines += ["", f"Cost of record of the build: {record_text(runs_record([build]))}."]
         if build.get("overview_from_index") is True:
             lines += ["", OVERVIEW_FROM_INDEX_NOTE]
     lines += ["", "## Trimmed results by condition", ""]
@@ -3066,7 +3111,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     lines += [
         (
             "| PR | Scored files | Condition | F1 | Recall | Precision | New input "
-            "| Cache write | Cache read | Output tokens | Real cost | Provider charge "
+            "| Cache write | Cache read | Output tokens | Estimate | Confirmed "
             "| Trimmed results | Exit | Knowledge calls | Answer |"
         ),
         "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
@@ -3075,8 +3120,9 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
     for r in ordered:
         if r.get("charged"):
-            how = "partly estimated" if r.get("priced_as") == PRICED_PARTLY else "charged"
-            cost = f"{dollars(r['cost_usd'])} ({how})"
+            how = "partly estimated, " if r.get("priced_as") == PRICED_PARTLY else ""
+            cost = (f"no estimate: {dollars(r['cost_usd'])} ({how}stand-in price)"
+                    if stand_in(r) else dollars(r["cost_usd"]))
         elif r["cost_usd"] is not None:
             cost = dollars(r["cost_usd"])
         else:
@@ -3102,7 +3148,8 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
             f"| {tokens_text(r.get('cache_write_tokens'))} "
             f"| {tokens_text(r.get('cache_read_tokens'))} "
             f"| {tokens_text(r['output_tokens'])} "
-            f"| {cost} | {charge_cell(r)} | {number_cell(r.get('trimmed_results'))} "
+            f"| {cost} | {cost_figures.confirmed_text(case_cost(r), dollars)} "
+            f"| {number_cell(r.get('trimmed_results'))} "
             f"| {r.get('exit_status')} | {r.get('knowledge_calls', '')} "
             f"| {answer} |"
         )
@@ -3171,7 +3218,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
         (
             "Scores compare the files the model named (at most 15) with the files the "
             "change modified or added that the rule scores. A case "
-            "with no readable answer scores 0. Costs are real costs by kind at the "
+            "with no readable answer scores 0. Costs are Estimates by kind at the "
             f"list rates of {document.get('price_list_date')} (tokens times list "
             "price, never a bill); a trailing + means some runs had no cost."
         ),
@@ -3286,7 +3333,7 @@ def build_usage(before, after, prices):
         **charges,
         **({"estimated_requests": estimated} if estimated else {}),
     }
-    built.update(record_fields(runs_record([built])))
+    built["cost"] = case_cost(built, prices.date)
     return built
 
 
@@ -3618,7 +3665,7 @@ def complete_baseline(results, cases, cap=None):
         raise BacktestError("The kept run has a failed or timed-out case.")
     if any(r.get("new_tokens") is None or r.get("cost_usd") is None for r in runs):
         raise BacktestError(
-            "The kept run has no token kinds for a case, so its real cost is unknown."
+            "The kept run has no token kinds for a case, so the cost counted for the limit is unknown."
         )
     if results.get("case_count") != len(wanted):
         raise BacktestError("The kept run is for a different number of cases.")
@@ -4140,10 +4187,9 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
                 f"{cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(runs))}"
             )
         lines.append("| " + " | ".join(row) + " |")
-    row = ["Real cost"]
+    row = ["Estimate"]
     for runs in (mine, theirs):
-        costs = [Decimal(r["cost_usd"]) for r in runs if r.get("cost_usd")]
-        row.append(cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(runs)))
+        row.append(estimate_cell(runs))
     lines.append("| " + " | ".join(row) + " |")
     lines.append(
         "| Mean F1 | "
@@ -4253,7 +4299,7 @@ def cost_verdict(mine, theirs, no_verdict=False):
     that was charged rather than counted, in either run, the total is not a real
     cost and the line says so, with no verdict. Report only.
     """
-    label = "Real cost on the shared cases"
+    label = "Estimate on the shared cases"
     totals = []
     for runs in (mine, theirs):
         try:
@@ -4262,7 +4308,7 @@ def cost_verdict(mine, theirs, no_verdict=False):
             return [f"{label}: not known for every case, so there is no verdict."]
         if any(r.get("charged") for r in runs):
             return [
-                f"{label}: a case was priced by a charge, not counted, so there is "
+                f"{label}: a case was priced at a stand-in price, not counted, so there is "
                 "no verdict."
             ]
         totals.append(sum(costs, Decimal(0)))

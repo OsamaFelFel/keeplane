@@ -5,7 +5,7 @@ hidden tests, in the CLI package as the suite `ready-made`. Its runner,
 `tests/real_tasks/run.py`, is a thin caller of
 [`keeplane benchmark run`](benchmark.md): it runs each task through `keeplane
 code` on a real model and records, for each model and task, how many hidden tests
-passed, the tokens used, the real cost and the time taken. Use it to see what a model really does through Keeplane, and what it
+passed, the tokens used, the Estimate and the time taken. Use it to see what a model really does through Keeplane, and what it
 costs. It is not part of the pull-request checks.
 
 **It spends real money.** Each task is small, but a run sends real requests to a
@@ -132,7 +132,7 @@ other than the ones its scored files name scores that extra file as missing.
 The run writes three things to the output folder, none of them committed:
 
 - `results.md`, a table with one row per task and model: tests passed out of
-  the total, input and output tokens, real cost, seconds and the exit
+  the total, input and output tokens, Estimate, seconds and the exit
   status of `keeplane code` (`timeout` when it ran past `--timeout`), and a line
   for a model whose run stopped early (the cost limit, or "the model's tool calls
   fail");

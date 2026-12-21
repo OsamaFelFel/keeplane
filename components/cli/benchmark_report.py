@@ -10,10 +10,12 @@ from pathlib import Path
 
 if __package__:
     from . import cost_ledger, key_movement, provider_charge
+    from . import cost_figures
 else:
     import cost_ledger
     import key_movement
     import provider_charge
+    import cost_figures
 
 REPORT_FORMAT = 1
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -296,35 +298,59 @@ def records_by_model(rows):
     return found
 
 
-def record_fields(found):
-    """The two keys a report keeps for a cost of record; both None for no figure."""
+def task_requests(r):
+    """Every request a task sent, or None when that is not known: the requests the usage
+    reading sent over all models, else the counted ones (an older row has no such key)."""
+    counted = r.get("counted_requests")
+    if not cost_figures.whole(counted):
+        return None
+    if "sent_requests" in r:
+        sent = r["sent_requests"]
+        return sent if cost_figures.whole(sent) and sent >= counted else None
+    return counted
+
+
+def task_cost(r, date=None):
+    """The ``cost`` object of one task, from the sums its row holds."""
     try:
-        if found is None or found.record_usd is None:
-            raise ValueError
-        return {"cost_of_record_usd": format(found.record_usd, "f"), "cost_basis": found.basis}
-    except Exception:  # noqa: BLE001
-        return {"cost_of_record_usd": None, "cost_basis": None}
+        return cost_figures.figures(
+            r.get("cost_usd"), r.get("provider_charge_floor_usd"),
+            r.get("provider_charge_requests"), task_requests(r), date)
+    except Exception:  # noqa: BLE001 - a bad stored value is no figure, never a crash
+        return cost_figures.figures(None, None, None, None, date)
 
 
-def record_text(found):
-    """The figure and its basis as one short text, "not known" for none."""
+def model_costs(rows, by_model, date=None):
+    """``{model: cost object}``: a model's estimate and confirmed charges over the tasks.
+    Not known for any model when a task's own request count is not known."""
+    if any(task_requests(r) is None for r in rows):
+        return {name: cost_figures.figures(None, None, None, None, date) for name in by_model}
+    out = {}
+    for name, e in by_model.items():
+        try:
+            out[name] = cost_figures.figures(
+                e.get("keeplane_usd"), e.get("provider_floor_usd"), e.get("charged_requests"),
+                e.get("requests"), date)
+        except Exception:  # noqa: BLE001
+            out[name] = cost_figures.figures(None, None, None, None, date)
+    return out
+
+
+def models_costs(rows):
+    """``({model: Cost-less sums}, {model: cost object})`` over the tasks, or two empty
+    mappings when a stored value cannot be summed: a bad stored value never stops a report."""
     try:
-        if found is None or found.record_usd is None:
-            return "not known"
-        return "%s (%s)" % (dollars(found.record_usd), cost_ledger.basis_text(found))
+        by_model = charge_totals(rows)[1]
+        return by_model, model_costs(rows, by_model)
     except Exception:  # noqa: BLE001
-        return "not known"
+        return {}, {}
 
 
-def charge_flags(by_model):
-    """The flag lines for the models whose two totals differ too much (whole figures only)."""
-    lines = []
-    for name in sorted(by_model):
-        line = provider_charge.flag(name, by_model[name]["keeplane_usd"],
-                                    by_model[name]["provider_usd"])
-        if line:
-            lines.append(line)
-    return lines
+def price_dates(rows, report=None):
+    """The price list dates the tasks recorded (a report of the same run has them in its rows)."""
+    found = {cost_figures.date_text(r.get("price_list_date")) for r in rows
+             if isinstance(r, dict)}
+    return sorted(d for d in found if d)
 
 
 def charge_summary(rows):
@@ -334,18 +360,6 @@ def charge_summary(rows):
     return (sum(known, Decimal(0)) if known else None,
             sum(r.get("provider_charge_requests") or 0 for r in rows),
             sum(r.get("counted_requests") or 0 for r in rows))
-
-
-def charge_cell(r):
-    """A task's provider charge: whole, a floor saying how many requests carried it, or n/a."""
-    whole = provider_charge.amount(r.get("provider_charge_usd"))
-    if whole is not None:
-        return dollars(whole)
-    floor = provider_charge.amount(r.get("provider_charge_floor_usd"))
-    if floor is None:
-        return "n/a"
-    return provider_charge.partial_text(
-        dollars(floor), r.get("provider_charge_requests"), r.get("counted_requests"))
 
 
 def finish(report, stopped):
@@ -370,7 +384,6 @@ def finish(report, stopped):
         "provider_charge_requests": charge_summary(rows)[1],
         "counted_requests": charge_summary(rows)[2],
         "by_model": by_model,
-        "charge_flags": charge_flags(by_model),
         "tasks": len(rows),
         # Tasks the provider (or Keeplane) refused, and those never started after that.
         "not_run": refused + len(report.get("not_started") or []),
@@ -387,13 +400,15 @@ def finish(report, stopped):
     }
     if report.get("executor_model"):
         report["totals"]["cost_by_role"] = cost_by_role(rows)
-    # The cost of record beside Keeplane's estimate, from the same sums.
-    found = record_of_tasks(rows)
-    report["totals"].update(record_fields(found))
-    report["totals"]["cost_of_record_per_finished_usd"] = per_finished(found, finished)
-    records = records_by_model(rows)
-    for name, entry in report["totals"]["by_model"].items():
-        entry.update(record_fields(records.get(name)))
+    # The two figures of a cost, apart: every task, every model and the whole run.
+    dates = price_dates(rows)
+    date = dates[0] if len(dates) == 1 else None
+    report["price_list_date"] = date
+    for r in rows:
+        r["cost"] = task_cost(r, r.get("price_list_date"))
+    report["totals"]["cost"] = cost_figures.combine([r["cost"] for r in rows], date)
+    for name, figures in model_costs(rows, by_model, date).items():
+        report["totals"]["by_model"][name]["cost"] = figures
 
 
 def write_json(path, report):
@@ -416,54 +431,40 @@ def count(value):
     return "n/a" if value is None else format(value, ",")
 
 
-def charge_lines(totals):
-    """The provider-charge lines of the markdown: the total, then each model's two figures."""
-    floor = provider_charge.amount(totals.get("provider_charge_floor_usd"))
-    if floor is None:
-        return []
-    charged, counted = totals.get("provider_charge_requests", 0), totals.get("counted_requests", 0)
-    whole = provider_charge.amount(totals.get("provider_charge_usd"))
-    note = "the provider's own figure; Keeplane's cost is an estimate"
-    if whole is not None:
-        lines = ["Provider charge: %s (%s)." % (dollars(whole), note)]
-    else:
-        lines = ["Provider charge: %s (%s)." % (
-            provider_charge.partial_text(dollars(floor), charged, counted), note)]
-    for name, e in sorted((totals.get("by_model") or {}).items()):
-        theirs = e.get("provider_usd") or e.get("provider_floor_usd")
-        shown = "n/a" if theirs is None else dollars(theirs) + ("" if e.get("provider_usd") else "+")
-        ours = "n/a" if e.get("keeplane_usd") is None else dollars(e["keeplane_usd"])
-        lines.append("- %s: Keeplane's estimate %s, provider's charge %s (%d of %d requests charged)."
-                     % (plain(name), ours, shown, e.get("charged_requests", 0), e.get("requests", 0)))
+def confirmed_lines(report):
+    """The Confirmed line of the run, then each model's two figures when there are several."""
+    rows = report["tasks"]
+    total = cost_figures.combine([task_cost(r) for r in rows])
+    lines = ["Confirmed: %s." % cost_figures.confirmed_text(total, dollars)]
+    by_model, costs = models_costs(rows)
+    try:
+        if len(costs) > 1:
+            for name in sorted(costs):
+                e = by_model[name]
+                ours = "n/a" if e.get("keeplane_usd") is None else dollars(e["keeplane_usd"])
+                lines.append("- %s: Estimate %s, Confirmed %s." % (
+                    plain(name), ours, cost_figures.confirmed_text(costs[name], dollars)))
+    except Exception:  # noqa: BLE001 - a bad stored value leaves out the per-model lines
+        lines = lines[:1]
     return lines
 
 
-def per_finished(found, finished):
-    """The cost of record over the finished tasks only, as a text; None when not known."""
+def lines_under_table(report):
+    """The two lines under the tables: what the Estimate rests on, and where a model's
+    Confirmed figure differs from the estimate of the same requests."""
+    rows = report["tasks"]
+    dates = price_dates(rows)
+    if not dates and cost_figures.date_text(report.get("price_list_date")):
+        dates = [report["price_list_date"]]
+    lines = [cost_figures.price_line(dates)]
+    _, costs = models_costs(rows)
     try:
-        if found is None or found.record_usd is None or not finished:
-            return None
-        return format(found.record_usd / finished, "f")
+        for name in sorted(costs):
+            line = cost_figures.difference_line(plain(name), costs[name], dollars)
+            if line:
+                lines.append(line)
     except Exception:  # noqa: BLE001
-        return None
-
-
-def record_lines(report):
-    """The cost of record: the total, then each model's, worked out from the tasks."""
-    totals, rows = report["totals"], report["tasks"]
-    found = record_of_tasks(rows)
-    text = record_text(found)
-    each = per_finished(found, totals.get("finished"))
-    try:
-        if each is not None:
-            text = "%s in all, %s per finished task (%s)" % (
-                dollars(found.record_usd), dollars(each), cost_ledger.basis_text(found))
-    except Exception:  # noqa: BLE001
-        text = "not known"
-    lines = ["Cost of record: %s." % text]
-    by_model = records_by_model(rows)
-    for name in sorted(set(totals.get("by_model") or {}) | set(by_model)):
-        lines.append("- %s: cost of record %s." % (plain(name), record_text(by_model.get(name))))
+        lines = lines[:1]
     return lines
 
 
@@ -483,7 +484,7 @@ def markdown(report):
                  % (plain(suite["id"]), plain(suite["version"]), suite["hash"][:12]))
     lines.append("- Keeplane version: %s" % plain(report["keeplane_version"]))
     lines += ["", "| Task | Finished | Score | Seconds | Input tokens | Output tokens "
-              "| Cost | Provider charge | Tool calls | Failed |",
+              "| Estimate | Confirmed | Tool calls | Failed |",
               "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in report["tasks"]:
         if r["kind"] == "change":
@@ -498,8 +499,9 @@ def markdown(report):
             else "no (cost cap)" if r.get("cost_capped_usd") else "no",
             score, r["seconds"],
             count(r["input_tokens"]), count(r["output_tokens"]), cost,
-            charge_cell(r),
+            cost_figures.confirmed_text(task_cost(r), dollars),
             r["tool_calls"], r["failed_tool_calls"]))
+    lines += ["", *lines_under_table(report)]
     if totals.get("tasks") is None:
         return "\n".join(lines) + "\n"
     if totals["cost_usd"] is None:
@@ -525,14 +527,12 @@ def markdown(report):
                   plain(r["task"]), dollars(r["cost_capped_usd"]),
                   "" if not r["finished"] else ", and its work passed" if r["kind"] == "tests"
                   else ", and its work scored as finished") for r in capped],
-              "Real cost: %s." % cost,
-              *(["Real cost by role: executor %s, advisor %s." % tuple(
+              "Estimate: %s." % cost,
+              *(["Estimate by role: executor %s, advisor %s." % tuple(
                   dollars(totals["cost_by_role"][r]) if totals["cost_by_role"][r] is not None
                   else "not known" for r in ("executor", "advisor"))]
                 if totals.get("cost_by_role") else []),
-              *charge_lines(totals),
-              *totals.get("charge_flags", []),
-              *record_lines(report),
+              *confirmed_lines(report),
               *key_movement.lines(report.get("key_usage"), key_comparison(report), dollars),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
