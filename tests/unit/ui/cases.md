@@ -68,6 +68,7 @@ colocated tests.
 | PR-UI-05 | Remove a model the Architect rule uses. | The in-use dialog lists “Persona rule: Architect” and no level; no removal request is sent. |
 | PR-UI-06 | A rule was added after the page loaded, then Remove model is confirmed. | The server's 409 opens the in-use dialog with “Persona rule: Frontend”. |
 | PR-UI-07 | No rules; a rule whose model isn't set up; no set-up model. | “No persona rules yet”; the row says the rule sends no work; Add rule is disabled. |
+| PR-UI-08 | Remove a model and the server accepts. | The request is DELETE with a JSON content type, the action header and `{}`; the page says it was removed. |
 
 ## Projects
 
@@ -134,13 +135,14 @@ kind off; the 1280px and 320px looks are in the
 | WEB-UI-01 | Open Web access with an empty list. | The table says web access is off and a note says an empty list means off. |
 | WEB-UI-02 | Type a `*.` host. | The internal mark is off, with the reason, and the entry is sent as not internal. |
 | WEB-UI-03 | Approve an exact host with a path prefix and the internal mark. | The host, prefix and mark are sent as typed. |
-| WEB-UI-04 | Remove a destination. | A dialog asks first (and says when it is the last one); then the entry is deleted. |
+| WEB-UI-04 | Remove a destination. | A dialog asks first (and says when it is the last one); then the entry is deleted, sent as JSON with the action header and `{}`. |
 | WEB-UI-05 | Open the log and filter by since, project and user. | Each row shows its time, user, project, address, allowed, reason, status and bytes; the filters go to the server as query values and the count and page show. |
 | WEB-UI-06 | Choose Next in the log. | The server is asked for page 2. |
 | WEB-UI-07 | Edit a data class. | Web access is on by default; turning it off sends `web_access: false` with the other settings. |
 | CONN-UI-09 | Change the address of a keyed connection no model uses. | The dialog also asks for a model to test the key on and sends it as `test_model`. |
 | CONN-UI-10 | Open Models when the connections list fails to load. | The section says the connections could not load and does not say "No connections yet". |
 | CONN-UI-11 | Remove a connection and the server answers 503. | The reason is shown and the list is read again. |
+| CONN-UI-12 | Remove a connection and the server accepts. | The request is DELETE with a JSON content type, the action header and `{}`; the page says it was removed. |
 | COST-UI-01 | Open Cost. | The heading and intro are as `Cost.dc.html`; Show offers This month, Last month and Today, This month first. |
 | COST-UI-02 | Read a row in each state: answers, partly confirmed, differs, report, estimate only. | Estimate, Confirmed, Difference and the status words are those of the canvas, with the report's date in words. |
 | COST-UI-03 | Look at the status column. | Each status has its own mark (filled, half, triangle, outline); no row offers Why. |

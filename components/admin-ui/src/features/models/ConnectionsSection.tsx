@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { api, action, ApiError } from '@/app/api'
+import { api, action, sendRemoval, ApiError } from '@/app/api'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -73,9 +73,7 @@ export function ConnectionsSection({ connections, loadError, disabled, onChanged
   function remove() {
     if (dialog?.kind !== 'remove') return
     const target = dialog.connection
-    void send(() => api(`/api/connections/${encodeURIComponent(target.id)}`, {
-      method: 'DELETE', headers: { 'X-Keeplane-Action': '1' },
-    }), `Removed ${target.name}.`, true)
+    void send(() => sendRemoval(`/api/connections/${encodeURIComponent(target.id)}`), `Removed ${target.name}.`, true)
   }
 
   const insecure = !!key && !!address.trim() && !address.trim().toLowerCase().startsWith('https://')

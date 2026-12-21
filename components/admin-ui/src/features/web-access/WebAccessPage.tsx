@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, action, ApiError } from '@/app/api'
+import { api, action, sendRemoval, ApiError } from '@/app/api'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -69,7 +69,7 @@ export function WebAccessPage() {
     if (!removing) return
     setAdding(true); setRemoveError('')
     try {
-      await api(`/api/web/destinations/${removing.id}`, { method: 'DELETE', headers: { 'X-Keeplane-Action': '1' } })
+      await sendRemoval(`/api/web/destinations/${removing.id}`)
       setNotice(`Removed ${removing.label}.`); setRemoving(null)
       await refresh()
     } catch (cause) { setRemoveError((cause as Error).message) }
