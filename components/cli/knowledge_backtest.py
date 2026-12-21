@@ -798,14 +798,15 @@ def tool_server_flags(options, repo, results):
     The same decision as the turn's own flags: with trimming off (`--no-trim`) the turn has
     no result tools; with trimming on it gets ``--repo`` and ``--results``, and
     ``--no-tool-cache`` exactly when `keeplane code` is passed ``--no-result-cache``
-    (``result_cache_flags``). The names are the ones ``result_tools`` gives those flags.
+    (``result_cache_flags``). The names are what ``result_tools.Tools`` itself offers for
+    those flags (``repo`` and ``results`` must be folders), so the two cannot drift apart.
     """
     if options.trimming != "on":
         return [], ()
     no_cache = bool(result_cache_flags(options))
     flags = ["--repo", str(repo), "--results", str(results)]
-    return (flags + ["--no-tool-cache"] if no_cache else flags,
-            result_tools.offered_names(True, True, not no_cache))
+    names = result_tools.Tools(RuntimeError, repo, results, not no_cache).names
+    return (flags + ["--no-tool-cache"] if no_cache else flags, tuple(names))
 
 
 def result_cache_flags(options):
@@ -1369,6 +1370,19 @@ def prompt_for(requirement, rule=None):
 # ------------------------------------------------------------------ running
 
 
+LAYERS_ROW = re.compile(r"^knowledge layers\s+(yes|no)\s+(on|off)\b", re.I | re.M)
+
+
+def knowledge_layers_off(table):
+    """True when `keeplane caching show` says knowledge layers are off or not allowed.
+
+    The row is ``<label> <allowed yes|no> <on|off> <set by>`` (``caching_settings``'s
+    ``Resolved.table``, label "knowledge layers").
+    """
+    row = LAYERS_ROW.search(table)
+    return row is not None and (row.group(1).lower() == "no" or row.group(2).lower() == "off")
+
+
 def keeplane_lines(out):
     """The lines `keeplane code` printed itself (the runtime's events are JSON objects)."""
     return [line for line in out.splitlines() if not line.lstrip().startswith("{")]
@@ -1524,9 +1538,9 @@ class Runner:
         with scratch_folder("keeplane-preflight-") as folder:
             results = Path(folder) / "results"
             results.mkdir(mode=0o700)
-            if self.drop:
-                hand_over(folder)
             flags, extra = tool_server_flags(self.options, folder, results)
+            if self.drop:
+                hand_over(folder)  # after the names were worked out: the server reads these
             names = serve_check([*command, *flags], self.env, self.drop, extra=extra)
         print(
             f"Knowledge server (trimming {self.options.trimming}, result cache "
@@ -1544,13 +1558,8 @@ class Runner:
         )
         if timed_out or code != 0:
             return  # each case's own --require-knowledge-tools still stops it
-        for line in out.splitlines():
-            # "Knowledge layers   <allowed yes|no>   <on|off>   <set by>"
-            words = line.split()
-            if words[:2] == ["Knowledge", "layers"] and len(words) >= 4 and (
-                words[2] == "no" or words[3] == "off"
-            ):
-                raise BacktestError(KNOWLEDGE_LAYERS_OFF)
+        if knowledge_layers_off(out):
+            raise BacktestError(KNOWLEDGE_LAYERS_OFF)
 
     def run_case(self, case, condition):
         options = self.options

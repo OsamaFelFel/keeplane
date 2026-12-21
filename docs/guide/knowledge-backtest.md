@@ -207,8 +207,8 @@ scores, tokens and cost alike. Cases that ran in one condition only are listed
 apart with no totals. The report shows new input, cache write and cache read
 apart, per case and in the totals, with the rate used for each.
 
-Before any case is spent, the job starts the tool server with the flags a turn uses
-(with and without trimming), lists the tool names it got, and refuses to start
+Before any case is spent, the job starts the tool server with the flags a case's
+turn uses in this run (they depend on trimming and the result cache), lists the tool names it got, and refuses to start
 when the `knowledge_layers` setting is off. Each case with the knowledge base runs
 with `--require-knowledge-tools`: the first request the model gets carries the
 tools, or, if they do not come within 20 seconds, the turn stops with "the knowledge

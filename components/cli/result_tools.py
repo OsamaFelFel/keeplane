@@ -33,17 +33,6 @@ else:
     import result_store
 
 NAMES = ("recall", "read", "search")
-
-
-def offered_names(has_repo, has_results, cache_answers=True):
-    """The tools a server started with these flags offers: the one rule, used by ``Tools``
-    and by whoever must expect them (the backtest's preflight)."""
-    return tuple(
-        name
-        for name in NAMES
-        if (name == "recall" and has_results)
-        or (name != "recall" and has_repo and cache_answers)
-    )
 MAX_RECALL = 7500  # characters of a recalled output in one answer
 MAX_READ = 7500  # characters of a file shown in one answer
 PREFER = (
@@ -112,7 +101,12 @@ class Tools:
         self.cache_answers = cache_answers
         if self.cache is not None:
             self.cache.evict_once()
-        self.names = offered_names(self.repo is not None, self.cache is not None, cache_answers)
+        self.names = tuple(
+            name
+            for name in NAMES
+            if (name == "recall" and self.cache is not None)
+            or (name != "recall" and self.repo is not None and cache_answers)
+        )
 
     def listing(self):
         rows = []

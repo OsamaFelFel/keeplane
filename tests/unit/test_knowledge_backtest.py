@@ -5440,3 +5440,26 @@ class RealServerPreflightTests(unittest.TestCase):
                     [sys.executable, str(ROOT / "components/cli/keeplane.py"), "knowledge", "serve",
                      "--knowledge", str(folder / "knowledge"), "--index", str(folder / "index"), *flags],
                     dict(os.environ), False, extra=("recall", "read", "search"))
+
+
+class KnowledgeLayersRowTests(unittest.TestCase):
+    """The check reads the real `keeplane caching show` table, built by the code that prints it."""
+
+    def table(self, project):
+        from components.cli import caching_settings
+
+        with TemporaryDirectory() as folder:
+            if project is not None:
+                (Path(folder) / ".keeplane").mkdir()
+                (Path(folder) / ".keeplane/caching.json").write_text(json.dumps(project))
+            return caching_settings.load(folder, "coding").table()
+
+    def test_on_off_and_not_allowed(self):
+        on = self.table(None)
+        off = self.table({"version": 1, "use_cases": {"coding": {"knowledge_layers": False}}})
+        no = self.table({"version": 1, "allow": {"knowledge_layers": False}})
+        self.assertIn("knowledge layers", on)  # lower case, as printed
+        self.assertFalse(kb.knowledge_layers_off(on))
+        self.assertTrue(kb.knowledge_layers_off(off))
+        self.assertTrue(kb.knowledge_layers_off(no))
+        self.assertFalse(kb.knowledge_layers_off(""))

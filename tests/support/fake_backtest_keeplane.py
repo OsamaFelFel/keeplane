@@ -142,9 +142,11 @@ def main(argv):
         return 0
     if argv[:2] == ["caching", "show"]:
         off = os.environ.get("FAKE_LAYERS_OFF")
+        # The real table's format (caching_settings.Resolved.table).
         print("Use case: coding")
-        print("Switch                        Allowed       On     Set by")
-        print("Knowledge layers              yes           %s    project file" % ("off" if off else "on "))
+        print("{:<30}{:<14}{:<7}{}".format("Switch", "Allowed", "On", "Set by"))
+        print("{:<30}{:<14}{:<7}{}".format("knowledge layers", "yes", "off" if off else "on",
+                                           "project file"))
         return 0
     if argv[:2] == ["code", "--help"]:
         print(
