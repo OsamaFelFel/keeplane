@@ -679,6 +679,7 @@ jobs:
             ${CASE_CAP:+--max-case-usd "$CASE_CAP"} \
             --runtime-version "$RUNTIME_VERSION" --runtime-sha256 "$RUNTIME_ARCHIVE_SHA256" \
             --harness-commit "$GITHUB_SHA" --baseline-run "$BASELINE_RUN" --harness-repo . \
+            --price-list "$PRICE_LIST_FILE" \
             --kept-commit "$(printf '%s' "$run_json" | jq -r .head_sha)"
           mkdir -p "$UPLOAD/baseline"
           cp "$KEPT_DIR/results.json" "$KEPT_DIR/baseline-key.json" "$UPLOAD/baseline/"

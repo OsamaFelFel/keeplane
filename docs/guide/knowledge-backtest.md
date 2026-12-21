@@ -163,10 +163,12 @@ with no files (F1 0), priced from the usage it recorded, else charged like a tim
 Its cost counts in the totals and the spending limit, and the job goes on to the next case.
 A kept run whose only non-zero exits are cases stopped at their cap is reused as the run
 without the knowledge base, because a stopped case is a measured result under that cap and
-the cap is part of the key. The new run must use the same cap; the check says how many
-cases were stopped ("The kept run has N case(s) stopped at the cost cap."). A kept run
-with a failed or timed-out case, or with a capped case under another cap or none, is
-refused.
+the cap is part of the key. A case counts as stopped only with its recorded capped mark,
+exit 125 and its cap, and is reused only under the same cap and with its recorded usage (a
+record with no usage, or with a cap that is not a number, is refused). The new run must use
+the same cap; the check says how many cases were stopped ("The kept run has N case(s)
+stopped at the cost cap."). A kept run with a failed or timed-out case, or with a capped
+case under another cap or none, is refused.
 
 The cap is part of the run's key, as trimming is. A kept run is reused only when it had the
 same cap (none counts as a value), so a capped run is never compared with an uncapped kept
