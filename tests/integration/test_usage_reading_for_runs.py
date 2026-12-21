@@ -65,7 +65,7 @@ def run(installed, monkeypatch):
 
     monkeypatch.setattr(reading_views, "read_private_key", read_key)
     monkeypatch.setattr(cost_key_usage, "fetch", fetch)
-    f.clock, f.state = clock, state
+    f.clock, f.spy = clock, state
     yield f
     reading_views.reset()
 
@@ -95,7 +95,7 @@ def ask(f, model="private", project=None, token=True, **extra):
 
 
 def untouched(f):
-    return f.state.calls == [] and f.state.key_reads == []
+    return f.spy.calls == [] and f.spy.key_reads == []
 
 
 def test_rr_01_an_allowed_developer_gets_the_reading(run):
@@ -108,13 +108,13 @@ def test_rr_01_an_allowed_developer_gets_the_reading(run):
     assert body["usage_usd"] == "1.5" and body["limit_usd"] == "9"
     assert body["taken_at"] == "2026-12-21T01:00:00+00:00"
     assert len(body["key_id"]) == 16 and int(body["key_id"], 16) >= 0
-    assert run.state.calls == [KEY]
+    assert run.spy.calls == [KEY]
     assert "no-store" in answer["Cache-Control"]
 
 
 def test_rr_01_no_limit_is_null(run):
     put("private", connect())
-    run.state.limit = None
+    run.spy.limit = None
     assert ask(run).json()["limit_usd"] is None
 
 
@@ -239,7 +239,7 @@ def test_rr_08_other_methods(run):
 @pytest.mark.parametrize("reason", ["unreachable", "not_ok", "too_large", "key_unavailable"])
 def test_rr_09_no_reading_is_a_plain_503(run, reason, caplog):
     put("private", connect())
-    run.state.answer = reason
+    run.spy.answer = reason
     with caplog.at_level(logging.DEBUG):
         answer = ask(run)
     assert answer.status_code == 503
@@ -247,57 +247,117 @@ def test_rr_09_no_reading_is_a_plain_503(run, reason, caplog):
     assert KEY not in answer.content.decode() + caplog.text
 
 
-def test_rr_10_the_window_is_shared_with_the_admin_route(run):
+def admin_client(f):
+    f.stores.identity.create_user(
+        {"username": "run-admin", "role": "admin", "password": "run-admin-password-1"}
+    )
+    client = Client()
+    client.cookies["keeplane_session"] = f.stores.identity.login(
+        "run-admin", "run-admin-password-1"
+    )
+    return client
+
+
+@pytest.fixture
+def admin(run, monkeypatch):
+    from common import api
+
+    monkeypatch.setattr(api, "IDENTITY", run.stores.identity)
+    return admin_client(run)
+
+
+def test_rr_10_the_window_is_shared_with_the_admin_route(run, admin):
     connection = connect()
     put("private", connection)
     first = ask(run).json()
-    assert len(run.state.calls) == 1
-    # What the admin route calls, with the same record, inside the window.
-    found, _ = reading_views.read(connection)
-    assert found.usage_usd == Decimal("1.5") and len(run.state.calls) == 1
-    run.state.usage = Decimal("2.5")
+    assert len(run.spy.calls) == 1
+    # The admin route, inside the window, answers the same figure with no new fetch.
+    again = admin.get("/api/usage/reading", {"connection": str(connection.pk)})
+    assert again.status_code == 200 and again.json()["usage_usd"] == first["usage_usd"]
+    assert len(run.spy.calls) == 1
+    run.spy.usage = Decimal("2.5")
     run.clock.now += 4.9
-    assert ask(run).json() == first and len(run.state.calls) == 1
+    assert ask(run).json() == first
+    assert admin.get("/api/usage/reading", {"connection": NAME}).json()["usage_usd"] == "1.5"
+    assert len(run.spy.calls) == 1
     run.clock.now += 0.2
-    assert ask(run).json()["usage_usd"] == "2.5" and len(run.state.calls) == 2
+    assert ask(run).json()["usage_usd"] == "2.5" and len(run.spy.calls) == 2
+    assert admin.get("/api/usage/reading", {"connection": NAME}).json()["usage_usd"] == "2.5"
+    assert len(run.spy.calls) == 2
+
+
+def test_rr_10_the_admin_asks_first_and_the_run_shares_the_answer(run, admin):
+    connection = connect()
+    put("private", connection)
+    assert admin.get("/api/usage/reading", {"connection": str(connection.pk)}).status_code == 200
+    assert ask(run).status_code == 200
+    assert len(run.spy.calls) == 1
 
 
 def test_rr_10_a_failed_fetch_counts_toward_the_window(run):
     put("private", connect())
-    run.state.answer = "unreachable"
+    run.spy.answer = "unreachable"
     assert ask(run).status_code == 503
-    run.state.answer = "ok"
+    run.spy.answer = "ok"
     run.clock.now += 2
     assert ask(run).status_code == 503
-    assert len(run.state.calls) == 1
+    assert len(run.spy.calls) == 1
 
 
-def test_rr_10_threads_on_both_routes_make_one_fetch(run):
+@pytest.mark.django_db(transaction=True)
+def test_rr_10_threads_on_both_routes_make_one_fetch(run, admin):
     connection = connect()
     put("private", connection)
-    run.state.delay = 0.3
-    results = []
+    run.spy.delay = 0.3
+    results, barrier = [], threading.Barrier(6)
 
     def runtime():
-        results.append(ask(Client_of(run)).status_code)
+        barrier.wait()
+        results.append(("runtime", ask(Client_of(run)).status_code))
 
-    def admin():
-        results.append(reading_views.read(connection)[0] is not None)
+    def administrator():
+        barrier.wait()
+        answer = admin.get("/api/usage/reading", {"connection": str(connection.pk)})
+        results.append(("admin", answer.status_code))
 
     threads = [threading.Thread(target=runtime) for _ in range(3)] + [
-        threading.Thread(target=admin) for _ in range(3)
+        threading.Thread(target=administrator) for _ in range(3)
     ]
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join()
-    assert len(results) == 6 and len(run.state.calls) == 1
+        thread.join(20)
+    assert sorted(results) == [("admin", 200)] * 3 + [("runtime", 200)] * 3
+    assert len(run.spy.calls) == 1
 
 
 def Client_of(f):
     clone = SimpleNamespace(**vars(f))
     clone.client = Client()
     return clone
+
+
+def test_rr_14_a_gateway_outage_does_not_tell_the_setting(run):
+    put("private", connect())
+    put("public", connect(name="Second", key_name="key-" + "c" * 32))
+    plain = ProviderConnection.objects.create(
+        name="Plain", kind="openai_compatible", base_url=ADDRESS, key_name="key-" + "d" * 32,
+        usage_reading=SETTING,
+    )
+    put("outside", plain)
+    run.state.status = 503  # the gateway cannot be reached
+    # A model the caller is not offered (any setting), or none at all: one answer.
+    shown = [
+        ask(run, model="public"),
+        ask(run, model="outside"),
+        ask(run, model="no-such-model"),
+        ask(run, model="private"),
+    ]
+    assert len({(a.status_code, a.content) for a in shown}) == 1
+    assert shown[0].status_code == 503
+    assert untouched(run)
+    run.state.status = 200
+    assert ask(run, model="private").status_code == 200
 
 
 def test_rr_11_key_id(run, settings):
@@ -353,4 +413,4 @@ def test_rr_13_a_change_of_the_setting_is_read_afresh(run):
         usage_reading={"path": "/other", "usage_field": "usage", "shown_to": "runs"}
     )
     ask(run)
-    assert len(run.state.calls) == 2
+    assert len(run.spy.calls) == 2

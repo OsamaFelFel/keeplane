@@ -182,14 +182,16 @@ def usage_reading(request):
     except (ValueError, TypeError, AttributeError):
         return unknown
     try:
-        record = reading_views.runs_connection(model_id)
-        if record is None or not organization_project_access(
-            str(request.user.pk), project_id
-        ):
+        # What the caller may use is decided first, so that an outage of the
+        # gateway or the policy says nothing about the connection's setting.
+        if not organization_project_access(str(request.user.pk), project_id):
             return unknown
         if model_id not in model_policy().eligible_model_ids(
             project_id, user_id=str(request.user.pk)
         ):
+            return unknown
+        record = reading_views.runs_connection(model_id)
+        if record is None:
             return unknown
     except GatewayUnavailable:
         return gateway_unreachable()

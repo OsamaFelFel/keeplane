@@ -35,10 +35,15 @@ def answering(monkeypatch, body=None, error=None, seen=None):
 
 
 def no_network(monkeypatch):
+    """Records a call to the opener (it would be the network) and fails it."""
+    reached = []
+
     def refuse(*args, **kwargs):
-        raise AssertionError("no network in this test")
+        reached.append(True)
+        raise OSError("no network in this test")
 
     monkeypatch.setattr(server_connection, "build_opener", refuse)
+    return reached
 
 
 def test_cr_01_a_good_answer(monkeypatch):
@@ -135,10 +140,14 @@ def test_cr_04_a_bad_session_is_none(session, monkeypatch):
 
 
 def test_cr_05_a_bad_model_or_project_is_none(monkeypatch):
-    no_network(monkeypatch)
+    reached = no_network(monkeypatch)
     # The real request refuses these before anything is sent.
-    for model, project in ((None, PROJECT), ("m", None), (1, 2), ("m" * 5000, PROJECT)):
+    for model, project in ((None, PROJECT), ("m", None), (1, 2)):
         assert cost_reading.read(SESSION, model, project) is None
+    assert reached == []
+    # A long one goes as far as the opener, which here fails: still None.
+    assert cost_reading.read(SESSION, "m" * 5000, PROJECT) is None
+    assert reached == [True]
 
 
 def test_cr_06_no_float_in_the_module():
