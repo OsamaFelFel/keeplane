@@ -1,6 +1,6 @@
 """The key's own usage reading: the setting's checks, the worker and the source.
 
-Cases KUR-01 to KUR-10 and KUR-23 to KUR-31 in key-usage-reading-cases.md. Every request goes to a local
+Cases KUR-01 to KUR-10 and KUR-23 to KUR-31, KUR-33 and KUR-32 in key-usage-reading-cases.md. Every request goes to a local
 HTTPS stub; nothing reaches a real provider. The stub's certificate is trusted only by
 the worker's own process, through SSL_CERT_FILE.
 """
@@ -8,8 +8,10 @@ the worker's own process, through SSL_CERT_FILE.
 import datetime
 import json
 import logging
+import os
 import ssl
 import subprocess
+import sys
 import threading
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -513,16 +515,55 @@ def test_kur_28_the_worker_runs_isolated(stub, tmp_path, monkeypatch):
     assert not marker.exists() and not log.exists()
     env = stub.options["env"]
     assert "SSLKEYLOGFILE" not in env and not [n for n in env if n.startswith("PYTHON")]
-    assert all(b"PYTHON" not in blob for blob in stub.environ)
+    for blob in stub.environ:
+        names = [item.split(b"=", 1)[0] for item in blob.split(b"\0") if item]
+        assert names and not [n for n in names if n.startswith(b"PYTHON")]
+        assert b"SSLKEYLOGFILE" not in names
 
 
 def test_kur_28_the_worker_alone_writes_no_key_log(stub, tmp_path, monkeypatch):
     log = tmp_path / "keylog"
-    monkeypatch.setenv("SSLKEYLOGFILE", str(log))
+    environment = dict(os.environ, SSLKEYLOGFILE=str(log))
+    config = {
+        "host": "localhost",
+        "port": stub.port,
+        "path": "/key",
+        "usage_field": "data.usage",
+        "key": KEY,
+    }
+    worker = Path(key_usage_http.__file__)
+    done = subprocess.run(
+        [sys.executable, "-I", "-B", str(worker)],
+        input=json.dumps(config).encode(),
+        capture_output=True,
+        env=environment,
+        timeout=20,
+    )
+    assert done.returncode == 0 and stub.seen and not log.exists()
+
+
+# KUR-33 The TLS context: verified, host name checked, TLS 1.2 or later.
+def test_kur_33_the_context_is_strict():
+    context = key_usage_http.make_context()
+    default = ssl.create_default_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    assert context.verify_flags == default.verify_flags
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+def test_kur_33_the_worker_uses_that_context(stub, monkeypatch):
+    seen = []
+    real = key_usage_http.make_context
+
+    def spy():
+        seen.append(real())
+        return seen[-1]
+
+    monkeypatch.setattr(key_usage_http, "make_context", spy)
     code, _, _ = key_usage_http.fetch(
         {"host": "localhost", "port": stub.port, "path": "/key", "usage_field": "data.usage", "key": KEY}
     )
-    assert code == 0 and not log.exists()
+    assert code == 0 and len(seen) == 1
 
 
 # KUR-29 The worker checks the key itself.

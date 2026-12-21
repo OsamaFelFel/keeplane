@@ -37,3 +37,4 @@ The guide is [`cost-sources.md`](../../docs/guide/cost-sources.md).
 | KUR-30 Quiet worker | A worker that writes to its error stream and fails is heard by no output or log. |
 | KUR-31 Ports | Port 0, above 65535 or not a number is refused (at setting time too); a missing port is 443. |
 | KUR-32 Zero and threads | A `-0.0` is read as plain zero; callers racing at once make one fetch. |
+| KUR-33 TLS context | The worker's context is verified, checks the host name, has the default verify flags and a minimum of TLS 1.2. |

@@ -102,6 +102,17 @@ def text(found):
     return format(found, "f")
 
 
+def make_context():
+    """The TLS context: certificate and host name checked, TLS 1.2 or later.
+
+    The worker runs with ``-I`` and the parent strips ``SSLKEYLOGFILE``, so no key log
+    is written.
+    """
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def fetch(config):
     """``(code, usage, limit)``: 0 and two texts, or a failure code."""
     host, port, path = config.get("host"), config.get("port"), config.get("path")
@@ -124,12 +135,7 @@ def fetch(config):
     ):
         return 2, None, None
     try:
-        # Certificate and host name are checked (both are the defaults of this context);
-        # it is built by hand so that SSLKEYLOGFILE is never read.
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.verify_mode = ssl.CERT_REQUIRED
-        context.check_hostname = True
-        context.load_default_certs()
+        context = make_context()
         connection = http.client.HTTPSConnection(
             host, port, timeout=timeout, context=context
         )
