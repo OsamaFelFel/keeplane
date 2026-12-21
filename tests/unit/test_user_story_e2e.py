@@ -1,0 +1,350 @@
+"""The user-story end-to-end harness: its guard, its must-run check and its list."""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.e2e import check_user_story_run as check
+
+TESTS = Path(__file__).resolve().parents[1]
+ROOT = TESTS.parent
+SCREEN = TESTS / "browser-e2e"
+CASES = TESTS / "e2e/user-story-cases.md"
+MUST_RUN = TESTS / "e2e/user-story-must-run.txt"
+CHECKS = ROOT / ".github/workflows/checks.yml"
+# A fulfilled route, a recorded HAR, or a response built in the page's own code.
+FORBIDDEN = re.compile(
+    r"fulfill|routeFromHAR|\w*[rR]oute\w*\.fetch\(|new Response\(|Response\.json\(|addInitScript"
+    r"|\.continue\(\s*[^)\s]|\[\s*['\"`]\w*ful"
+    r"|['\"`]ful['\"`]\s*\+"
+    r"|\btest\.(?:fail|fixme|skip|only|slow)\b|\.only\(|test\.describe\.(?:only|skip|fixme)"
+)
+# A host server may only be a stand-in provider or the holding proxy.
+SERVERS = {"support/holding-proxy.ts", "support/runner.ts"}
+SERVER = re.compile(r"createServer|\.listen\(")
+# Python tests of this family may not stub what Keeplane answers.
+STUBBING = re.compile(
+    r"monkeypatch|unittest\.mock|\bpatch\(|\bmock\b|responses|requests_mock", re.I
+)
+EXTENSIONS = ("*.ts", "*.js", "*.mjs", "*.cjs")
+TITLE = re.compile(r"""\btest(?:\.\w+)?\(\s*(['"`])(.+?)\1""")
+
+
+def screen_files(directory=SCREEN):
+    return sorted(
+        path
+        for pattern in EXTENSIONS
+        for path in directory.rglob(pattern)
+        if "node_modules" not in path.parts
+    )
+
+
+def violations(directory=SCREEN):
+    """What the text rules find in a screen-test folder, as readable lines."""
+    found = []
+    for path in screen_files(directory):
+        text = path.read_text()
+        relative = path.relative_to(directory).as_posix()
+        if FORBIDDEN.search(text):
+            found.append(f"{relative} makes up an answer")
+        if SERVER.search(text):
+            if relative not in SERVERS:
+                found.append(f"{relative} starts a server")
+            elif "/api/" in text:
+                found.append(f"{relative} builds a response for an API path")
+    return found
+
+
+def COMMAND_FILES():
+    return sorted((TESTS / "e2e").glob("test_user_story_*.py"))
+
+
+def test_use_01_no_screen_file_fakes_an_answer():
+    assert screen_files()
+    assert violations() == []
+    for path in COMMAND_FILES():
+        assert not STUBBING.search(path.read_text()), f"{path.name} stubs an answer"
+    assert COMMAND_FILES()
+
+
+def test_use_02_spec_titles_cite_no_id_that_ci_drops():
+    pattern = re.search(r"--grep-invert '([^']+)'", CHECKS.read_text())
+    assert pattern, "checks.yml no longer has a --grep-invert list"
+    dropped = re.compile(pattern.group(1))
+    titles = [
+        title for path in screen_files() for _, title in TITLE.findall(path.read_text())
+    ]
+    assert titles
+    for title in titles:
+        assert not dropped.search(title), title
+        assert re.match(r"EE-\d{2}: ", title), f"A title starts with EE-NN: {title}"
+
+
+def test_use_03_other_browser_runs_cannot_pick_up_these_specs():
+    config = (TESTS / "browser/playwright.config.ts").read_text()
+    assert "testDir: '.'" in config
+    assert not list((TESTS / "browser").rglob("ee-*.spec.ts"))
+    assert (SCREEN / "playwright.config.ts").is_file()
+    assert (SCREEN / "package-lock.json").is_file()
+    for other in (
+        ROOT / "tests/run_regression.py",
+        TESTS / "e2e/test_existing_gateway_browser.py",
+        CHECKS,
+    ):
+        assert "browser-e2e" not in other.read_text(), other.name
+
+
+def test_use_04_every_listed_case_has_a_test_a_row_and_no_other_does():
+    listed = check.listed(MUST_RUN)
+    cases = CASES.read_text()
+    screen = "\n".join(
+        title for path in screen_files() for _, title in TITLE.findall(path.read_text())
+    )
+    command = "\n".join(
+        path.read_text() for path in (TESTS / "e2e").glob("test_user_story_*.py")
+    )
+    for case in listed:
+        number = case.split("-")[1]
+        assert re.search(rf"^\| {case} \|", cases, re.MULTILINE), f"{case} has no row"
+        assert re.search(rf"^{case}\b", screen, re.MULTILINE) or re.search(
+            rf"^def test_ee_{number}_", command, re.MULTILINE
+        ), f"{case} has no test"
+    found = set(re.findall(r"^(EE-\d+)\b", screen, re.MULTILINE)) | {
+        f"EE-{n}" for n in re.findall(r"^def test_ee_(\d+)_", command, re.MULTILINE)
+    }
+    assert found == set(listed), "Every user-story test is in the must-run list"
+
+
+def junit(*cases):
+    body = "".join(
+        f'<testcase classname="tests.e2e.test_user_story_x" name="{name}">{inner}</testcase>'
+        for name, inner in cases
+    )
+    return f"<testsuites><testsuite>{body}</testsuite></testsuites>"
+
+
+def playwright(*cases):
+    specs = [
+        {
+            "title": title,
+            "tests": [
+                {
+                    "status": status,
+                    "expectedStatus": "passed",
+                    "results": [
+                        {"status": "passed" if status == "expected" else status}
+                    ],
+                }
+            ],
+        }
+        for title, status in cases
+    ]
+    return json.dumps({"suites": [{"specs": [], "suites": [{"specs": specs}]}]})
+
+
+@pytest.fixture
+def reports(tmp_path):
+    def write(listed, xml=None, screen=None):
+        (tmp_path / "list.txt").write_text("\n".join(listed) + "\n")
+        paths = {"list": tmp_path / "list.txt"}
+        if xml is not None:
+            (tmp_path / "j.xml").write_text(xml)
+            paths["junit"] = tmp_path / "j.xml"
+        if screen is not None:
+            (tmp_path / "p.json").write_text(screen)
+            paths["playwright"] = tmp_path / "p.json"
+        return paths
+
+    return write
+
+
+def run(paths):
+    arguments = [str(paths["list"])]
+    if "junit" in paths:
+        arguments += ["--junit", str(paths["junit"])]
+    if "playwright" in paths:
+        arguments += ["--playwright", str(paths["playwright"])]
+    return check.main(arguments)
+
+
+def test_use_05_the_check_passes_when_every_listed_case_passed(reports):
+    paths = reports(
+        ["EE-09", "EE-10"],
+        junit(("test_ee_09_no_models_yet", "")),
+        playwright(("EE-10: picks", "expected")),
+    )
+    assert run(paths) == 0
+
+
+@pytest.mark.parametrize(
+    "xml, screen",
+    [
+        (junit(("test_ee_09_x", "<skipped/>")), playwright(("EE-10: a", "expected"))),
+        (junit(("test_ee_09_x", "<failure/>")), playwright(("EE-10: a", "expected"))),
+        (junit(("test_ee_09_x", "")), playwright(("EE-10: a", "flaky"))),
+        (junit(("test_ee_09_x", "")), playwright(("EE-10: a", "skipped"))),
+        (
+            junit(("test_ee_09_x", "")),
+            playwright(("EE-10: a", "expected"), ("EE-10: b", "unexpected")),
+        ),
+        (junit(("test_ee_09_x", "")), playwright()),
+        (
+            junit(("test_ee_09_x", ""), ("test_ee_11_x", "")),
+            playwright(("EE-10: a", "expected")),
+        ),
+    ],
+)
+def test_use_06_the_check_fails_on_a_skipped_failed_missing_or_unlisted_case(
+    reports, xml, screen
+):
+    assert run(reports(["EE-09", "EE-10"], xml, screen)) == 1
+
+
+def test_use_07_the_check_fails_on_a_missing_report_or_an_empty_list(reports):
+    paths = reports(["EE-09"], junit(("test_ee_09_x", "")))
+    paths["playwright"] = paths["list"].with_name("absent.json")
+    assert run(paths) == 1
+    assert run(reports([], junit(("test_ee_09_x", "")))) == 1
+
+
+def test_use_08_every_command_test_is_named_for_its_case_and_marked():
+    import ast
+
+    for path in COMMAND_FILES():
+        tree = ast.parse(path.read_text())
+        names = [
+            n.name
+            for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name.startswith("test")
+        ]
+        assert names, path.name
+        for name in names:
+            assert re.match(r"test_ee_\d{2}_", name), f"{path.name}: {name}"
+        assert "pytest.mark.user_story" in path.read_text(), path.name
+
+
+def test_use_09_the_docker_group_does_not_collect_a_user_story_test():
+    import subprocess
+
+    source = (ROOT / "tests/run_regression.py").read_text()
+    group = re.search(
+        r'"docker": pytest_group\(.*?\),\n        "kind"', source, re.S
+    ).group(0)
+    expression = re.search(r'"(not kubernetes[^"]*)"', group).group(1)
+    assert "not user_story" in expression
+    kind = re.search(
+        r'"kind": pytest_group\(.*?\),\n        "deployments"', source, re.S
+    ).group(0)
+    assert "not user_story" in kind
+    listed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/e2e",
+            "-m",
+            expression,
+            "--collect-only",
+            "-q",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    assert "::" in listed and "test_user_story_" not in listed
+
+
+def test_use_10_the_job_selects_the_user_story_tests_by_their_marker():
+    text = (ROOT / ".github/workflows/live-preview.yml").read_text()
+    assert text.count('-m "live and user_story"') == 2
+
+
+def passing():
+    return {
+        "status": "expected",
+        "expectedStatus": "passed",
+        "results": [{"status": "passed"}],
+    }
+
+
+def screen_report(*tests):
+    specs = [{"title": title, "tests": [test]} for title, test in tests]
+    return json.dumps({"suites": [{"specs": specs}]})
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        # test.fail() that fails: expected, but expected to fail
+        {
+            "status": "expected",
+            "expectedStatus": "failed",
+            "results": [{"status": "failed"}],
+        },
+        # passed only on a retry
+        {
+            "status": "flaky",
+            "expectedStatus": "passed",
+            "results": [{"status": "failed"}, {"status": "passed"}],
+        },
+        # judged as expected but the last try did not pass
+        {
+            "status": "expected",
+            "expectedStatus": "passed",
+            "results": [{"status": "failed"}],
+        },
+        {"status": "expected", "expectedStatus": "passed", "results": []},
+    ],
+)
+def test_use_11_the_check_does_not_count_an_expected_failure_as_a_pass(reports, test):
+    paths = reports(["EE-10"], None, screen_report(("EE-10: a", test)))
+    assert run(paths) == 1
+    assert run(reports(["EE-10"], None, screen_report(("EE-10: a", passing())))) == 0
+
+
+def test_use_12_the_check_fails_a_test_with_no_case_id(reports):
+    paths = reports(
+        ["EE-10"],
+        junit(("test_other_thing", "")),
+        screen_report(("EE-10: a", passing()), ("BR-12: b", passing())),
+    )
+    assert run(paths) == 1
+    odd = reports(
+        ["EE-10"], junit(("test_ee_9_bad", "")), screen_report(("EE-10: a", passing()))
+    )
+    assert run(odd) == 1
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        (
+            "support/stub.mjs",
+            "import http from 'node:http'\nhttp.createServer(() => {})\n",
+        ),
+        ("support/stub.js", "require('http').createServer(() => {})\n"),
+        ("support/stub.cjs", "server.listen(3000)\n"),
+        ("support/stub.ts", "await page.route('**', r => r.fulfill({}))\n"),
+        ("support/other.mjs", "await route.fetch()\n"),
+        # a server is allowed only at its own relative path
+        ("holding-proxy.ts", "createServer(() => {})\n"),
+        ("support/runner.ts", "createServer(() => {})\nconst a = '/api/x'\n"),
+    ],
+)
+def test_use_13_the_guard_sees_every_script_kind_and_path(tmp_path, name, text):
+    (tmp_path / "package-lock.json").write_text("{}")
+    target = tmp_path / name
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(text)
+    assert violations(tmp_path)
+
+
+def test_use_14_the_guard_allows_the_two_stand_in_servers(tmp_path):
+    (tmp_path / "support").mkdir()
+    for name in ("holding-proxy.ts", "runner.ts"):
+        (tmp_path / "support" / name).write_text("createServer(() => {})\n")
+    assert violations(tmp_path) == []

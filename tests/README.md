@@ -6,6 +6,7 @@
 | `integration/` | Django storage, transactions, gateway contracts and chart configuration |
 | `e2e/` | Journeys through running applications and deployment environments |
 | `browser/` | Playwright interaction, accessibility and reviewed visual baselines |
+| `browser-e2e/` | Playwright tests that start at the real admin screen and run against a running Keeplane, with no made-up answers (see [user-story cases](e2e/user-story-cases.md)) |
 | `fixtures/` | Deterministic services, data, manifests and container probes |
 | `support/` | Shared clients, reporting and environment helpers |
 
@@ -40,6 +41,8 @@ The separate `real-model.yml` workflow runs the [real-model journey](e2e/real-mo
 on a push or a pull request, and only when the repository has the Actions secret
 `LIVE_ANTHROPIC_API_KEY` or `LIVE_OPENAI_API_KEY`; without one it ends green with
 a notice. [Its limits](unit/real-model-workflow-cases.md) are pinned by a unit test.
+The `live-e2e` job runs the [user-story tests](e2e/user-story-cases.md) from the screen and the command on a fresh preview,
+and fails unless every case in `tests/e2e/user-story-must-run.txt` ran and passed.
 Each spec's scenario map names the cases that prove every scenario, and a
 unit test fails when a scenario is missing or a named case has no test:
 Spec 002 [self-hosting](e2e/self-hosting-cases.md), 003
