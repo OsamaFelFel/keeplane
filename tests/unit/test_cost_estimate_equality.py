@@ -627,6 +627,7 @@ def test_csr_13_the_shipped_sources_are_reserved_on_both_sides():
             "usage-cost-field",
             "price-list",
             "key-usage-endpoint",
+            "report-file",
         }
 
     class Taker(cli_interface.Source):

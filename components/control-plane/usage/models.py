@@ -85,3 +85,36 @@ class SeenReport(models.Model):
             )
         ]
         indexes = [models.Index(fields=["seen_at"], name="usage_seen_report_at")]
+
+
+class ProviderReportDay(models.Model):
+    """One day's cost of one model, as a provider's own cost report gives it.
+
+    Numbers and the model's name as the report writes it, and nothing else from the
+    file: no file name, no file text, no account or id. A report is about a connection,
+    never about a developer. ``source`` is ``upload`` for a file an admin gave; ``key``
+    is kept for a later daily read.
+    """
+
+    SOURCES = (("upload", "upload"), ("key", "key"))
+
+    connection = models.ForeignKey(
+        "model_registry.ProviderConnection", on_delete=models.CASCADE
+    )
+    day = models.DateField()
+    model = models.CharField(max_length=256)
+    usd = models.DecimalField(max_digits=20, decimal_places=8)
+    requests = models.BigIntegerField(null=True, blank=True)
+    input_tokens = models.BigIntegerField(null=True, blank=True)
+    output_tokens = models.BigIntegerField(null=True, blank=True)
+    final = models.BooleanField(default=True)
+    source = models.CharField(max_length=8, choices=SOURCES, default="upload")
+    received_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["connection", "day", "model"],
+                name="usage_report_day_connection_day_model",
+            )
+        ]
