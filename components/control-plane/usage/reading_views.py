@@ -16,6 +16,7 @@ from common import cost_source
 from common.api import admin, failure
 from common.errors import StorageUnavailable
 from django.db import DatabaseError
+from django.utils.crypto import salted_hmac
 from django.views.decorators.cache import never_cache
 from model_registry import cost_key_usage
 from model_registry.models import ProviderConnection
@@ -47,6 +48,29 @@ def find(selector):
     except ValueError:
         return ProviderConnection.objects.filter(name=selector).first()
     return ProviderConnection.objects.filter(pk=identifier).first()
+
+
+def runs_connection(model_id):
+    """The model's connection when its usage reading is on and shown to runs, else None."""
+    record = ProviderConnection.objects.filter(models__pk=model_id).first()
+    if (
+        record is None
+        or not record.key_name
+        or not record.usage_reading
+        or cost_key_usage.shown_to(record.usage_reading) != "runs"
+    ):
+        return None
+    return record
+
+
+def key_id(record):
+    """An opaque 16-hex-character name of the connection's key, for a run to tell two
+    models on one key apart from two keys. A keyed hash of the connection's id (with
+    the server's secret), so it can not be worked out from the id and says nothing
+    about the connection."""
+    return salted_hmac(
+        "keeplane.usage-reading.key-id", str(record.pk), algorithm="sha256"
+    ).hexdigest()[:16]
 
 
 def connection_of(record):

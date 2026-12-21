@@ -62,6 +62,11 @@ no such route: `keeplane code` then decides provider caching as before (by the
 prompt-caching answer above) and does not allow stored answers. See
 [caching switches](cli-caching.md).
 
+`GET /api/runtime/usage/reading?model=ID&project_id=PROJECT` answers the usage reading of the
+key behind a model, only when an admin set that connection's reading to be shown to runs; it
+is a 404 (one and the same body) in every other case, and nothing is fetched. See
+[cost sources](cost-sources.md#shown-to-runs).
+
 Responses are not cached. The credential currently resolves through Django's
 database session support. No provider key is returned, and this endpoint sends
 no model traffic. Final gateway enforcement remains separate work.

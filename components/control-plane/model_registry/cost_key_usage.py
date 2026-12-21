@@ -25,10 +25,31 @@ LIMIT = 8192
 BEARER_KINDS = ("openai", "openai_compatible")
 
 
+SHOWN_TO = ("admins", "runs")
+
+
+def shown_to(setting):
+    """Who may see the reading: ``"admins"`` unless the setting says ``"runs"``."""
+    if isinstance(setting, dict) and setting.get("shown_to") == "runs":
+        return "runs"
+    return "admins"
+
+
+def fetch_setting(setting):
+    """The setting the worker is given: the stored one without ``shown_to``."""
+    if isinstance(setting, dict) and "shown_to" in setting:
+        return {name: value for name, value in setting.items() if name != "shown_to"}
+    return setting
+
+
 def setting_refusal(reading, keyed, address, kind):
     """A plain message when ``reading`` may not be set on this connection, else None."""
     if reading is None:
         return None
+    if isinstance(reading, dict) and "shown_to" in reading:
+        if reading["shown_to"] not in SHOWN_TO:
+            return "Give shown_to as admins or runs"
+        reading = fetch_setting(reading)
     if not valid_reading(reading):
         return (
             "Give the usage reading as a path starting with /, a usage field and "
@@ -78,7 +99,8 @@ def fetch(connection, timeout=TIMEOUT):
     """``(Reading or None, reason)``: the reason is a fixed code, never network text."""
     if not isinstance(connection, cost_source.Connection):
         return None, "invalid_request"
-    reading, where = connection.usage_reading, target(connection.base_url)
+    reading = fetch_setting(connection.usage_reading)
+    where = target(connection.base_url)
     if where is None or not valid_reading(reading) or connection.key is None:
         return None, "invalid_request"
     try:

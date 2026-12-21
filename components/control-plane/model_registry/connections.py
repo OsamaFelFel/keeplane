@@ -26,7 +26,7 @@ from integrations.gateway.keys import (
     save as save_provider_key,
 )
 from model_registry.copy_messages import key_not_changed
-from model_registry.cost_key_usage import setting_refusal
+from model_registry.cost_key_usage import setting_refusal, shown_to
 from model_registry.models import ConnectionKind, ModelApproval, ProviderConnection
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}")
@@ -202,6 +202,11 @@ def gateway_resource(connection, name, provider_model, key_path):
     return resource
 
 
+def shown_text(setting):
+    """The audit words for a reading shown to runs; nothing for the default."""
+    return ", shown to runs" if shown_to(setting) == "runs" else ""
+
+
 def key_path(directory, key_name):
     return str(Path(directory) / key_name) if key_name else None
 
@@ -293,7 +298,11 @@ class DjangoConnections:
                 actor,
                 f"Added connection {name}; kind: {kind}; "
                 f"key: {'yes' if key_name else 'no'}"
-                + ("; usage reading: on" if usage_reading else ""),
+                + (
+                    "; usage reading: on" + shown_text(usage_reading)
+                    if usage_reading
+                    else ""
+                ),
             )
         return _row(record)
 
@@ -314,7 +323,8 @@ class DjangoConnections:
             if "usage_reading" in options:
                 record.usage_reading = options["usage_reading"]
                 changes.append(
-                    "usage reading: " + ("on" if record.usage_reading else "off")
+                    "usage reading: "
+                    + ("on" + shown_text(record.usage_reading) if record.usage_reading else "off")
                 )
             record.save()
             if changes:

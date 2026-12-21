@@ -32,6 +32,7 @@ UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
 BEARER_ONLY = {
     "/api/runtime/usage",
     "/api/runtime/model-price",
+    "/api/runtime/usage/reading",
     "/api/runtime/web/open",
     "/api/runtime/web/status",
     "/api/runtime/web/turn",

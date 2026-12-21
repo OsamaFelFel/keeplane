@@ -1,0 +1,356 @@
+# ruff: noqa: F811
+"""``GET /api/runtime/usage/reading``: a run asks for the usage reading of a model's key.
+
+Real Django storage and sign-in; the gateway fakes are the installed runtime tests'. The
+provider is never contacted: the fetch is replaced by a function that reads the key the way
+the real one does and counts its calls.
+"""
+
+import logging
+import threading
+import time
+from datetime import datetime, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from common import cost_source
+from django.test import Client
+from model_registry import cost_key_usage, runtime_views
+from model_registry.policy import DjangoModelPolicy
+from model_registry.models import ModelApproval, ProviderConnection
+from model_registry.resolved_keys import ResolvedProviderKey
+from usage import reading_views
+
+from tests.integration.test_installed_runtime import installed  # noqa: F401
+
+pytest_plugins = ("tests.integration.test_installed_runtime",)
+
+KEY = "sk-or-v1-run-reading-key-0001"
+NAME = "Measurement Key Connection"
+ADDRESS = "https://measure.example.test/v1"
+SETTING = {"path": "/key", "usage_field": "data.usage", "limit_field": "data.limit"}
+ROUTE = "/api/runtime/usage/reading"
+NOT_FOUND = {"error": "No usage reading is available for this model"}
+
+
+@pytest.fixture
+def run(installed, monkeypatch):
+    f = installed
+    monkeypatch.setattr(runtime_views, "model_policy", lambda: DjangoModelPolicy(f.gateway))
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(reading_views.time, "monotonic", lambda: clock.now)
+    reading_views.reset()
+    state = SimpleNamespace(
+        calls=[], key_reads=[], delay=0, answer="ok", usage=Decimal("1.5"), limit=Decimal(9)
+    )
+
+    def read_key(directory, name):
+        state.key_reads.append(name)
+        return ResolvedProviderKey(KEY)
+
+    def fetch(found, timeout=8):
+        assert isinstance(found, cost_source.Connection)
+        state.calls.append(found.key().for_provider())
+        if state.delay:
+            time.sleep(state.delay)
+        if state.answer != "ok":
+            return None, state.answer
+        return (
+            cost_source.Reading(
+                state.usage, state.limit, datetime(2026, 12, 21, 1, tzinfo=timezone.utc)
+            ),
+            "ok",
+        )
+
+    monkeypatch.setattr(reading_views, "read_private_key", read_key)
+    monkeypatch.setattr(cost_key_usage, "fetch", fetch)
+    f.clock, f.state = clock, state
+    yield f
+    reading_views.reset()
+
+
+def connect(name=NAME, setting=None, key_name="key-" + "a" * 32, **extra):
+    return ProviderConnection.objects.create(
+        name=name,
+        kind="openai_compatible",
+        base_url=ADDRESS,
+        key_name=key_name,
+        usage_reading=setting if setting is not None else {**SETTING, "shown_to": "runs"},
+        **extra,
+    )
+
+
+def put(model, connection):
+    ModelApproval.objects.filter(pk=model).update(connection=connection)
+
+
+def ask(f, model="private", project=None, token=True, **extra):
+    query = {"model": model, "project_id": project or f.project, **extra}
+    query = {name: value for name, value in query.items() if value is not None}
+    headers = {"HTTP_AUTHORIZATION": "Bearer " + f.token} if token is True else (
+        {"HTTP_AUTHORIZATION": "Bearer " + token} if token else {}
+    )
+    return f.client.get(ROUTE, query, **headers)
+
+
+def untouched(f):
+    return f.state.calls == [] and f.state.key_reads == []
+
+
+def test_rr_01_an_allowed_developer_gets_the_reading(run):
+    connection = connect()
+    put("private", connection)
+    answer = ask(run)
+    assert answer.status_code == 200
+    body = answer.json()
+    assert set(body) == {"key_id", "usage_usd", "limit_usd", "taken_at"}
+    assert body["usage_usd"] == "1.5" and body["limit_usd"] == "9"
+    assert body["taken_at"] == "2026-12-21T01:00:00+00:00"
+    assert len(body["key_id"]) == 16 and int(body["key_id"], 16) >= 0
+    assert run.state.calls == [KEY]
+    assert "no-store" in answer["Cache-Control"]
+
+
+def test_rr_01_no_limit_is_null(run):
+    put("private", connect())
+    run.state.limit = None
+    assert ask(run).json()["limit_usd"] is None
+
+
+def test_rr_02_a_model_the_caller_may_not_use_is_404_and_nothing_is_read(run):
+    connection = connect()
+    put("public", connection)  # approved for another data class only
+    put("outside", connection)  # never approved
+    for model in ("public", "outside"):
+        answer = ask(run, model=model)
+        assert answer.status_code == 404 and answer.json() == NOT_FOUND
+    assert untouched(run)
+
+
+def test_rr_02_a_project_the_caller_cannot_open_is_the_same_404(run):
+    put("private", connect())
+    answer = ask(run, project="00000000-0000-4000-8000-000000000000")
+    assert answer.status_code == 404 and answer.json() == NOT_FOUND
+    assert ask(run, project="not-a-project").content == answer.content
+    assert untouched(run)
+
+
+def test_rr_03_signed_out_or_a_bad_bearer(run):
+    put("private", connect())
+    neighbour = run.client.get("/api/runtime/model-price", {"model_id": "private"})
+    signed_out = ask(run, token=False)
+    bad = ask(run, token="not-a-token")
+    assert signed_out.status_code == neighbour.status_code
+    bad_neighbour = run.client.get(
+        "/api/runtime/model-price", {"model_id": "private"},
+        HTTP_AUTHORIZATION="Bearer not-a-token",
+    )
+    assert bad.status_code == bad_neighbour.status_code
+    assert {signed_out.status_code, bad.status_code} <= {401, 403}
+    assert untouched(run)
+
+
+def test_rr_03_an_admin_session_cookie_is_not_a_bearer(run):
+    put("private", connect())
+    run.stores.identity.create_user(
+        {"username": "run-admin", "role": "admin", "password": "run-admin-password-1"}
+    )
+    admin = Client()
+    admin.cookies["keeplane_session"] = run.stores.identity.login(
+        "run-admin", "run-admin-password-1"
+    )
+    answer = admin.get(ROUTE, {"model": "private", "project_id": run.project})
+    assert answer.status_code in (401, 403)
+    assert untouched(run)
+
+
+def test_rr_04_shown_to_admins_off_and_unset_are_the_same_404(run):
+    connection = connect(setting={**SETTING, "shown_to": "admins"})
+    put("private", connection)
+    answers = [ask(run)]
+    ProviderConnection.objects.filter(pk=connection.pk).update(usage_reading=SETTING)
+    answers.append(ask(run))
+    ProviderConnection.objects.filter(pk=connection.pk).update(usage_reading=None)
+    answers.append(ask(run))
+    ProviderConnection.objects.filter(pk=connection.pk).update(
+        usage_reading={**SETTING, "shown_to": "runs"}, key_name=""
+    )
+    answers.append(ask(run))
+    assert {a.status_code for a in answers} == {404}
+    assert {a.content for a in answers} == {answers[0].content}
+    assert answers[0].json() == NOT_FOUND
+    assert untouched(run)
+
+
+def test_rr_05_unknown_model_and_a_model_with_no_connection(run):
+    answers = [ask(run, model="no-such-model"), ask(run, model="private")]
+    assert {a.status_code for a in answers} == {404}
+    assert answers[0].content == answers[1].content
+    assert untouched(run)
+
+
+def test_rr_06_every_404_body_is_the_same_bytes(run):
+    connection = connect()
+    put("public", connection)
+    shown = [
+        ask(run, model="public"),
+        ask(run, model="outside"),
+        ask(run, model="no-such-model"),
+        ask(run, model="private"),
+        ask(run, project="x"),
+    ]
+    assert {a.status_code for a in shown} == {404}
+    assert len({a.content for a in shown}) == 1
+    assert NAME not in shown[0].content.decode() and ADDRESS not in shown[0].content.decode()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"model": "private", "project_id": "P", "x": "1"},
+        {"model": "", "project_id": "P"},
+        {"model": "a" * 257, "project_id": "P"},
+        {"model": "bad\x01id", "project_id": "P"},
+        {"model": "private"},
+        {"project_id": "P"},
+        {},
+    ],
+)
+def test_rr_07_the_request_must_be_one_model_and_one_project(run, query):
+    put("private", connect())
+    query = {n: run.project if v == "P" else v for n, v in query.items()}
+    answer = run.client.get(ROUTE, query, HTTP_AUTHORIZATION="Bearer " + run.token)
+    assert answer.status_code == 400
+    assert untouched(run)
+
+
+def test_rr_08_other_methods(run):
+    put("private", connect())
+    for method in ("post", "put", "patch", "delete"):
+        answer = getattr(run.client, method)(
+            ROUTE + "?model=private&project_id=" + run.project,
+            HTTP_AUTHORIZATION="Bearer " + run.token,
+        )
+        assert answer.status_code == 405
+    assert untouched(run)
+
+
+@pytest.mark.parametrize("reason", ["unreachable", "not_ok", "too_large", "key_unavailable"])
+def test_rr_09_no_reading_is_a_plain_503(run, reason, caplog):
+    put("private", connect())
+    run.state.answer = reason
+    with caplog.at_level(logging.DEBUG):
+        answer = ask(run)
+    assert answer.status_code == 503
+    assert answer.json() == {"error": "The provider did not give a reading"}
+    assert KEY not in answer.content.decode() + caplog.text
+
+
+def test_rr_10_the_window_is_shared_with_the_admin_route(run):
+    connection = connect()
+    put("private", connection)
+    first = ask(run).json()
+    assert len(run.state.calls) == 1
+    # What the admin route calls, with the same record, inside the window.
+    found, _ = reading_views.read(connection)
+    assert found.usage_usd == Decimal("1.5") and len(run.state.calls) == 1
+    run.state.usage = Decimal("2.5")
+    run.clock.now += 4.9
+    assert ask(run).json() == first and len(run.state.calls) == 1
+    run.clock.now += 0.2
+    assert ask(run).json()["usage_usd"] == "2.5" and len(run.state.calls) == 2
+
+
+def test_rr_10_a_failed_fetch_counts_toward_the_window(run):
+    put("private", connect())
+    run.state.answer = "unreachable"
+    assert ask(run).status_code == 503
+    run.state.answer = "ok"
+    run.clock.now += 2
+    assert ask(run).status_code == 503
+    assert len(run.state.calls) == 1
+
+
+def test_rr_10_threads_on_both_routes_make_one_fetch(run):
+    connection = connect()
+    put("private", connection)
+    run.state.delay = 0.3
+    results = []
+
+    def runtime():
+        results.append(ask(Client_of(run)).status_code)
+
+    def admin():
+        results.append(reading_views.read(connection)[0] is not None)
+
+    threads = [threading.Thread(target=runtime) for _ in range(3)] + [
+        threading.Thread(target=admin) for _ in range(3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(results) == 6 and len(run.state.calls) == 1
+
+
+def Client_of(f):
+    clone = SimpleNamespace(**vars(f))
+    clone.client = Client()
+    return clone
+
+
+def test_rr_11_key_id(run, settings):
+    one, two = connect(), connect(name="Second", key_name="key-" + "b" * 32)
+    put("private", one)
+    put("public", one)
+    a = reading_views.key_id(one)
+    assert a == reading_views.key_id(one)
+    assert a != reading_views.key_id(two)
+    assert len(a) == 16 and all(c in "0123456789abcdef" for c in a)
+    assert a not in (str(one.pk), one.pk.hex[:16], NAME)
+    import hashlib
+
+    for plain in (hashlib.sha256(str(one.pk).encode()), hashlib.sha256(one.pk.bytes),
+                  hashlib.md5(str(one.pk).encode()), hashlib.sha1(str(one.pk).encode())):
+        assert a != plain.hexdigest()[:16]
+    settings.SECRET_KEY = "another-secret-" + "x" * 40
+    assert reading_views.key_id(one) != a
+
+
+def test_rr_11_two_models_on_one_connection_share_a_key_id(run):
+    one = connect()
+    put("private", one)
+    ModelApproval.objects.filter(pk="public").update(
+        approved_classes=["Confidential"], connection=one
+    )
+    from model_registry.fingerprints import fingerprint
+
+    ModelApproval.objects.filter(pk="public").update(
+        gateway_fingerprint=fingerprint("public", run.resources)
+    )
+    first, second = ask(run, model="private"), ask(run, model="public")
+    assert first.status_code == second.status_code == 200
+    assert first.json()["key_id"] == second.json()["key_id"]
+
+
+def test_rr_12_nothing_names_the_connection_the_address_or_the_key(run, caplog):
+    connection = connect()
+    put("private", connection)
+    with caplog.at_level(logging.DEBUG):
+        answer = ask(run)
+    text = answer.content.decode()
+    for secret in (NAME, ADDRESS, KEY, str(connection.pk), "/key", "data.usage", "key-a"):
+        assert secret not in text
+        assert secret not in caplog.text
+
+
+def test_rr_13_a_change_of_the_setting_is_read_afresh(run):
+    connection = connect()
+    put("private", connection)
+    ask(run)
+    ProviderConnection.objects.filter(pk=connection.pk).update(
+        usage_reading={"path": "/other", "usage_field": "usage", "shown_to": "runs"}
+    )
+    ask(run)
+    assert len(run.state.calls) == 2
