@@ -17,3 +17,4 @@ themselves are in [user-story-cases.md](../e2e/user-story-cases.md).
 | USE-10 | Read the workflow's command-side steps. | Both select `-m "live and user_story"`. |
 | USE-11 | Feed the check a Playwright test that is expected to fail and fails, a flaky one, or one whose last try failed. | It exits 1; a plain pass exits 0. |
 | USE-12 | Feed the check a test with no `EE-NN:` title or `test_ee_NN_` name. | It exits 1. |
+| USE-13 | Put a server or a stubbed answer in a `.mjs`, `.js`, `.cjs` or `.ts` file, a server in a file of the allowed name at the wrong path, or an `/api/` path in a stand-in. | The guard reports each. The two stand-in servers at their own paths pass (USE-14). |

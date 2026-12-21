@@ -17,13 +17,13 @@ MUST_RUN = TESTS / "e2e/user-story-must-run.txt"
 CHECKS = ROOT / ".github/workflows/checks.yml"
 # A fulfilled route, a recorded HAR, or a response built in the page's own code.
 FORBIDDEN = re.compile(
-    r"fulfill|routeFromHAR|route\.fetch\(|new Response\(|Response\.json\(|addInitScript"
+    r"fulfill|routeFromHAR|\w*[rR]oute\w*\.fetch\(|new Response\(|Response\.json\(|addInitScript"
     r"|\.continue\(\s*[^)\s]|\[\s*['\"`]\w*ful"
     r"|['\"`]ful['\"`]\s*\+"
     r"|\btest\.(?:fail|fixme|skip|only|slow)\b|\.only\(|test\.describe\.(?:only|skip|fixme)"
 )
 # A host server may only be a stand-in provider or the holding proxy.
-SERVERS = {"holding-proxy.ts", "runner.ts"}
+SERVERS = {"support/holding-proxy.ts", "support/runner.ts"}
 SERVER = re.compile(r"createServer|\.listen\(")
 # Python tests of this family may not stub what Keeplane answers.
 STUBBING = re.compile(
@@ -33,10 +33,29 @@ EXTENSIONS = ("*.ts", "*.js", "*.mjs", "*.cjs")
 TITLE = re.compile(r"""\btest(?:\.\w+)?\(\s*(['"`])(.+?)\1""")
 
 
-def screen_files():
+def screen_files(directory=SCREEN):
     return sorted(
-        path for path in SCREEN.rglob("*.ts") if "node_modules" not in path.parts
+        path
+        for pattern in EXTENSIONS
+        for path in directory.rglob(pattern)
+        if "node_modules" not in path.parts
     )
+
+
+def violations(directory=SCREEN):
+    """What the text rules find in a screen-test folder, as readable lines."""
+    found = []
+    for path in screen_files(directory):
+        text = path.read_text()
+        relative = path.relative_to(directory).as_posix()
+        if FORBIDDEN.search(text):
+            found.append(f"{relative} makes up an answer")
+        if SERVER.search(text):
+            if relative not in SERVERS:
+                found.append(f"{relative} starts a server")
+            elif "/api/" in text:
+                found.append(f"{relative} builds a response for an API path")
+    return found
 
 
 def COMMAND_FILES():
@@ -44,15 +63,8 @@ def COMMAND_FILES():
 
 
 def test_use_01_no_screen_file_fakes_an_answer():
-    files = screen_files()
-    assert files
-    for path in files:
-        text = path.read_text()
-        assert not FORBIDDEN.search(text), f"{path.name} makes up an answer"
-        if SERVER.search(text):
-            assert path.name in SERVERS, f"{path.name} starts a server"
-            # A host stand-in serves the runner's paths, never Keeplane's API.
-            assert "/api/" not in text, f"{path.name} builds a response for an API path"
+    assert screen_files()
+    assert violations() == []
     for path in COMMAND_FILES():
         assert not STUBBING.search(path.read_text()), f"{path.name} stubs an answer"
     assert COMMAND_FILES()
@@ -305,3 +317,34 @@ def test_use_12_the_check_fails_a_test_with_no_case_id(reports):
         ["EE-10"], junit(("test_ee_9_bad", "")), screen_report(("EE-10: a", passing()))
     )
     assert run(odd) == 1
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        (
+            "support/stub.mjs",
+            "import http from 'node:http'\nhttp.createServer(() => {})\n",
+        ),
+        ("support/stub.js", "require('http').createServer(() => {})\n"),
+        ("support/stub.cjs", "server.listen(3000)\n"),
+        ("support/stub.ts", "await page.route('**', r => r.fulfill({}))\n"),
+        ("support/other.mjs", "await route.fetch()\n"),
+        # a server is allowed only at its own relative path
+        ("holding-proxy.ts", "createServer(() => {})\n"),
+        ("support/runner.ts", "createServer(() => {})\nconst a = '/api/x'\n"),
+    ],
+)
+def test_use_13_the_guard_sees_every_script_kind_and_path(tmp_path, name, text):
+    (tmp_path / "package-lock.json").write_text("{}")
+    target = tmp_path / name
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(text)
+    assert violations(tmp_path)
+
+
+def test_use_14_the_guard_allows_the_two_stand_in_servers(tmp_path):
+    (tmp_path / "support").mkdir()
+    for name in ("holding-proxy.ts", "runner.ts"):
+        (tmp_path / "support" / name).write_text("createServer(() => {})\n")
+    assert violations(tmp_path) == []
