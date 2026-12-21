@@ -38,6 +38,7 @@ class CheckGateway(Gateway):
         super().__init__()
         self.keys_dir = Path(keys_dir)
         self.refuse = set()
+        self.refuse_status = 401
         self.answer = {"choices": [{"message": {"content": "OK"}}]}
 
     def models(self):
@@ -52,7 +53,7 @@ class CheckGateway(Gateway):
             value = self.records[body["model"]]["value"]
             name = value.get("auth", {}).get("key", {}).get("value", {}).get("file")
             if name and Path(name).name in self.refuse:
-                return 401, {"error": "refused"}
+                return self.refuse_status, {"error": "provider-said-secret-text"}
             return 200, self.answer
         return super().request(path, body, method, **options)
 
@@ -728,3 +729,20 @@ def test_pc_30_a_reasoning_model_that_spends_its_one_token_thinking_still_answer
         status, body = add_model(setup, connection["id"], f"bad{index}", f"a/b{index}")
         assert status == 503 and "didn't answer" in body["error"], (answer, body)
         assert f"bad{index}" not in setup.gateway.records
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_pc_31_a_refused_key_names_the_connection_and_the_status_and_saves_nothing(
+    setup, status
+):
+    _, connection = add_connection(setup, name="Proxy", key=KEY)
+    setup.gateway.refuse_status = status
+    setup.gateway.refuse = {Path(name).name for name in key_files(setup)}
+    before = (dict(setup.gateway.records), key_files(setup))
+    code, body = add_model(setup, connection["id"], "ergo", "vendor/ergo")
+    assert code == 503
+    assert body == {
+        "error": f"Proxy refused the key (status {status}). Nothing was saved."
+    }
+    assert "provider-said" not in str(body)
+    assert (dict(setup.gateway.records), key_files(setup)) == before

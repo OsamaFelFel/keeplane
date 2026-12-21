@@ -3207,6 +3207,16 @@ def baseline_key(options, models, timeout=None):
     }
 
 
+def kept_cap_text(value):
+    """A kept record's cap as text, or None when it is not a number."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        return cap_text_of(value) if Decimal(str(value)).is_finite() else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
 def complete_baseline(results, cases, cap=None):
     """The kept run must hold every case, all finished, none stopped.
 
@@ -3223,8 +3233,9 @@ def complete_baseline(results, cases, cap=None):
         raise BacktestError("The kept run does not hold every case once.")
     if any(r.get("not_run") for r in runs):
         raise BacktestError("The kept run has a case that was not run.")
-    capped = [r for r in runs if capped_run(r)]
-    if any(cap is None or cap_text_of(r.get("cost_cap")) != cap for r in capped):
+    # A capped case carries exit 125, the recorded capped mark and its cap.
+    capped = [r for r in runs if r.get("capped") is True and capped_run(r)]
+    if any(cap is None or kept_cap_text(r.get("cost_cap")) != cap for r in capped):
         raise BacktestError(
             "The kept run has a case stopped at a cost cap this run does not use."
         )

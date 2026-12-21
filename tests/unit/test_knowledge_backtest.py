@@ -318,6 +318,9 @@ CASES = {
         "BaselineTests.test_a_kept_run_with_a_case_stopped_at_the_same_cap_is_reused",
         "BaselineTests.test_a_kept_run_with_a_capped_case_is_refused_for_another_cap_or_none",
         "BaselineTests.test_a_kept_run_with_a_failed_or_timed_out_case_is_refused_under_a_cap",
+        "BaselineTests.test_a_capped_case_needs_the_recorded_mark_and_a_cap_that_is_a_number",
+        "BaselineTests.test_a_kept_run_of_a_connection_model_is_priced_only_by_the_list_it_is_given",
+        "WorkflowTests.test_the_kept_run_is_priced_with_the_jobs_price_list",
     ],
     "KBT-47": [
         "SnapshotReadingTests.test_a_row_with_a_value_that_is_not_a_count_is_refused",
@@ -3237,6 +3240,34 @@ class BaselineTests(unittest.TestCase):
                 kb.check_baseline(self.options(max_case_usd="0.2"))
             self.assertIn("failed or timed-out", str(caught.exception))
 
+    def test_a_kept_run_of_a_connection_model_is_priced_only_by_the_list_it_is_given(self):
+        # The connection's own rates are in a one-row list the job writes; the shipped
+        # list has no row for the model.
+        own = self.root / "connection-prices.json"
+        own.write_text(
+            (self.root / "prices.json").read_text().replace("claude-test-2026", "conn-model")
+        )
+        runs = [run_record(c["pr"], "without", 0.4, models=["conn-model"]) for c in self.cases]
+        self.keep(runs)
+        self.assertIn("matches", kb.check_baseline(self.options(price_list=str(own))))
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(self.options(price_list=str(kb.PRICE_LIST)))
+        self.assertIn("cannot be priced again", str(caught.exception))
+
+    def test_a_capped_case_needs_the_recorded_mark_and_a_cap_that_is_a_number(self):
+        self.kept_cap = "0.2"
+        for bad in ("abc", ["0.2"], {"a": 1}, True, "NaN", ""):
+            self.keep(self.capped_runs(125, cap=bad))
+            with self.assertRaises(kb.BacktestError, msg=repr(bad)):
+                kb.check_baseline(self.options(max_case_usd="0.2"))
+        # Exit 125 and a cap without the recorded capped mark is a failed case.
+        runs = self.capped_runs(125)
+        runs[-1].pop("capped")
+        self.keep(runs)
+        with self.assertRaises(kb.BacktestError) as caught:
+            kb.check_baseline(self.options(max_case_usd="0.2"))
+        self.assertIn("failed or timed-out", str(caught.exception))
+
     def test_the_kept_run_must_be_the_named_run_and_the_same_work(self):
         self.keep()
         with self.assertRaises(kb.BacktestError):  # another run's key
@@ -4340,6 +4371,20 @@ class WorkflowTests(unittest.TestCase):
             backtest.index("- name: Build the knowledge base"),
         )
         self.assertNotIn("inputs.cases", backtest)
+
+    def test_the_kept_run_is_priced_with_the_jobs_price_list(self):
+        backtest = self.job("backtest")
+        fetch = backtest.split("- name: Fetch the kept run")[1].split("- name:")[0]
+        self.assertIn('--price-list "$PRICE_LIST_FILE"', fetch)
+        # The file is written and chosen in earlier steps of the same job.
+        self.assertLess(
+            backtest.index("- name: Choose the price list"),
+            backtest.index("- name: Fetch the kept run"),
+        )
+        self.assertLess(
+            backtest.index('echo "PRICE_LIST_FILE='),
+            backtest.index("- name: Fetch the kept run"),
+        )
 
     def test_the_secret_is_named_once_in_the_first_step_and_masked(self):
         # One secret for each provider, each named once, in the first step only.
