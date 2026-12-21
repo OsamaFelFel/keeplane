@@ -9,9 +9,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 if __package__:
-    from . import cost_ledger, provider_charge
+    from . import cost_ledger, key_movement, provider_charge
 else:
     import cost_ledger
+    import key_movement
     import provider_charge
 
 REPORT_FORMAT = 1
@@ -495,6 +496,8 @@ def markdown(report):
               *charge_lines(totals),
               *totals.get("charge_flags", []),
               *record_lines(report),
+              *key_movement.lines(report.get("key_usage"), totals.get("cost_of_record_usd"),
+                                  dollars),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
     if report["stopped"]:

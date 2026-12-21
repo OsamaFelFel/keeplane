@@ -115,6 +115,22 @@ def tool_event(identifier, status):
     )
 
 
+def reading(state_file):
+    """``benchmark reading``: the next of ``FAKE_KEEPLANE_READINGS`` (``key_id=usd,...``, the
+    key id being 16 hex characters; ``fail`` for a reading that fails), one per call.
+    Nothing set, or the list used up, is no reading (exit 1)."""
+    parts = [p for p in os.environ.get("FAKE_KEEPLANE_READINGS", "").split(",") if p]
+    counter = Path(str(state_file) + ".readings")
+    taken = int(counter.read_text()) if counter.is_file() else 0
+    counter.write_text(str(taken + 1))
+    if taken >= len(parts) or parts[taken] == "fail":
+        return 1
+    key_id, _, usd = parts[taken].partition("=")
+    print(json.dumps({"key_id": key_id, "usage_usd": usd, "limit_usd": None,
+                      "taken_at": "2026-12-21T01:%02d:00+00:00" % min(taken, 59)}))
+    return 0
+
+
 def main(argv):
     if "--profile" in argv:  # The benchmark passes the profile on; the fake has none.
         at = argv.index("--profile")
@@ -145,6 +161,8 @@ def main(argv):
                                        "provider_model": "provider/" + model}
         print(json.dumps(answer))
         return 0
+    if argv[:2] == ["benchmark", "reading"]:
+        return reading(state_file)
     if argv[:1] != ["code"]:
         return 2
     pair = argv[argv.index("--pair") + 1] if "--pair" in argv else None

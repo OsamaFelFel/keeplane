@@ -108,6 +108,18 @@ def main(argv):
             return 2
         show(state)
         return 0
+    if argv[:2] == ["benchmark", "reading"]:
+        # The next of FAKE_READINGS ("key_id=usd,..."; "fail" fails), one per call.
+        parts = [p for p in os.environ.get("FAKE_READINGS", "").split(",") if p]
+        counter = Path(str(state_file) + ".readings")
+        taken = int(counter.read_text()) if counter.is_file() else 0
+        counter.write_text(str(taken + 1))
+        if taken >= len(parts) or parts[taken] == "fail":
+            return 1
+        key_id, _, usd = parts[taken].partition("=")
+        print(json.dumps({"key_id": key_id, "usage_usd": usd, "limit_usd": None,
+                          "taken_at": "2026-12-21T01:%02d:00+00:00" % min(taken, 59)}))
+        return 0
     if argv[:2] == ["knowledge", "serve"]:
         if os.environ.get("FAKE_NO_SERVER"):
             return 1

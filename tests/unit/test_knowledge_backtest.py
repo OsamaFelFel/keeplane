@@ -1814,6 +1814,43 @@ class RunTests(unittest.TestCase):
         self.assertIn("can't finish inside the limit", report)
         self.assertNotIn("Pass:", report)
 
+    def test_the_key_s_own_usage_counts_against_the_limit_and_only_ever_stops_earlier(self):
+        key = "a" * 16
+        plain = self.rehearse(tokens="1000000,0", max_cost="10")
+        plain.run()
+        self.assertEqual(len(plain.results["runs"]), 6)
+        self.assertNotIn("key_usage", plain.results)  # no reading: nothing is added
+        # Readings that do not move: the run is the plain run.
+        still = self.rehearse(tokens="1000000,0", max_cost="10")
+        still.env["FAKE_READINGS"] = ",".join(f"{key}=1.00" for _ in range(9))
+        still.run()
+        self.assertEqual(len(still.results["runs"]), 6)
+        self.assertIsNone(still.results["stopped"])
+        self.assertEqual(still.results["key_usage"]["movement_usd"], "0.00")
+        # The other half spends on the same key: it moves $9.50 while this half's own
+        # runs cost $2 a case. The case holds are the usual ones; the total stops it.
+        busy = self.rehearse(tokens="1000000,0", max_cost="10")
+        busy.env["FAKE_READINGS"] = f"{key}=1.00,{key}=1.00,{key}=10.50,{key}=10.50"
+        busy.run()
+        results = busy.results
+        self.assertEqual({x["pr"] for x in results["runs"]}, {7})
+        self.assertIn("The key's own usage since the run began ($9.5000)", results["stopped"])
+        self.assertIn("though this run's own requests came to $2.0000", results["stopped"])
+        self.assertEqual(results["key_usage"]["movement_usd"], "9.50")
+        report = (busy.out / "report.md").read_text()
+        self.assertIn("including other runs on it", report)
+        # A handed-in start lowers the bar, a failing reading is noted once.
+        handed = self.rehearse(tokens="1000000,0", max_cost="10", key_start=f"{key}=0.00")
+        handed.env["FAKE_READINGS"] = f"{key}=1.00,{key}=5.00,{key}=9.50"
+        handed.run()
+        self.assertEqual(handed.results["key_usage"]["start"][0]["usd"], "0.00")
+        self.assertIn("The key's own usage since the run began", handed.results["stopped"])
+        failing = self.rehearse(tokens="1000000,0", max_cost="10")
+        failing.env["FAKE_READINGS"] = f"{key}=1.00,fail,fail,fail,fail,fail,fail"
+        failing.run()
+        self.assertEqual(len(failing.results["runs"]), 6)
+        self.assertEqual(len(failing.results["key_usage"]["notes"]), 1)
+
     def test_a_run_that_can_finish_is_not_stopped_by_the_projection(self):
         r = self.rehearse(tokens="1000000,0", max_cost="10")
         r.run()

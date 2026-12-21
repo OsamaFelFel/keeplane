@@ -16,7 +16,9 @@ if __package__:
         browser_login,
         coding,
         credential_refresh,
+        cost_reading,
         device_login,
+        key_movement,
         knowledge_build,
         knowledge_index,
         knowledge_map,
@@ -39,7 +41,9 @@ else:
     import browser_login
     import coding
     import credential_refresh
+    import cost_reading
     import device_login
+    import key_movement
     import knowledge_build
     import knowledge_index
     import knowledge_map
@@ -63,7 +67,7 @@ SIGNED_IN_COMMANDS = {"code", "keys", "whoami", "refresh", "logout",
 # `benchmark price` uses the sign-in. `benchmark run` doesn't read it itself: its
 # child `keeplane` commands do (so the CI container can run them as another user),
 # and the first of them says when the developer is signed out.
-BENCHMARK_SIGNED_IN = {"price", "pair"}
+BENCHMARK_SIGNED_IN = {"price", "pair", "reading"}
 
 # Spec 004 ST17 (D150): the developer's switch for this repo's project.
 SWITCHED = ("This repo's next tasks use {model}. "
@@ -262,6 +266,21 @@ def benchmark_pair(args):
     return 0
 
 
+def benchmark_reading(args):
+    """Print the usage reading of the key behind a model, asked from this folder's project
+    (for `benchmark run` and the backtest). Nothing but the route's own fields is printed;
+    with no reading it prints nothing and exits 1."""
+    project_id, name = repo_project(None, None, need_name=True)
+    with opened(args.profile) as profile:
+        credential = profile.load()
+        register(credential.issuer, project_id, name, credential.access_token)
+        found = cost_reading.read(credential, args.model, project_id)
+    if found is None:
+        return 1
+    print(key_movement.reading_text(found))
+    return 0
+
+
 def failure_kind(error):
     """A word for what failed, from the exception's class alone."""
     if isinstance(error, PermissionError):
@@ -304,7 +323,15 @@ def benchmark_command(args):
         return 0
     if args.benchmark_action == "pair":
         return benchmark_pair(args)
+    if args.benchmark_action == "reading":
+        return benchmark_reading(args)
+    try:
+        key_start = key_movement.parse_starts(args.key_start)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
     options = benchmark_run.Options(
+        key_start=key_start,
         model=args.model, pair=args.pair, max_usd=args.max_usd, max_task_usd=args.max_task_usd, unpriced=args.unpriced,
         suite=args.suite, tasks=[t for t in (args.tasks or "").split(",") if t],
         json=args.json, profile=args.profile_given,
@@ -532,11 +559,18 @@ def main():
     bench_run.add_argument("--log-dir", type=Path, help=argparse.SUPPRESS)
     bench_run.add_argument("--sandbox-users", action="store_true", help=argparse.SUPPRESS)
     bench_run.add_argument("--keep-privileges", action="store_true", help=argparse.SUPPRESS)
+    bench_run.add_argument("--key-start", action="append", type=key_movement.start_argument,
+                           metavar="KEY_ID=USD", help=(
+                               "The key's usage reading at the start of the whole run, "
+                               "from the reading route (repeat for each key). Without it, "
+                               "this run reads the key before its first request"))
     bench_price = benchmark_commands.add_parser("price", help=argparse.SUPPRESS)
     bench_price.add_argument("--model", required=True)
     bench_pair = benchmark_commands.add_parser("pair", help=argparse.SUPPRESS)
     bench_pair.add_argument("--name", required=True)
-    for sub in (bench_run, bench_price, bench_pair):
+    bench_reading = benchmark_commands.add_parser("reading", help=argparse.SUPPRESS)
+    bench_reading.add_argument("--model", required=True)
+    for sub in (bench_run, bench_price, bench_pair, bench_reading):
         sub.add_argument("--profile", help="Default: ~/.config/keeplane/account")
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")
     key_commands = keys.add_subparsers(dest="key_action", required=True)

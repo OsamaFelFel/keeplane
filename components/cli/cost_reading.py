@@ -1,4 +1,4 @@
-"""Ask the server for the usage reading of the key behind a model (nothing uses it yet).
+"""Ask the server for the usage reading of the key behind a model (a run counts it).
 
 ``read`` asks ``GET /api/runtime/usage/reading`` the way the CLI asks its other runtime
 routes. It answers a ``RunReading`` or None, and never raises: a refusal, an outage, a

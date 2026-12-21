@@ -29,7 +29,8 @@ A ``claude*`` model uses the Anthropic key file, any other the OpenAI one.
 address, one key read from ``--connection-key-file``) and, for each entry of the
 ``--connection-models`` file (``[{"name", "model", "rates"}]``, see
 ``measure.py plan``), a model on it with its own rates, approved for the default
-class. ``--pair NAME=EXECUTOR:ADVISOR`` then sets a pair and writes ``ok`` or the
+class. The connection's key usage reading is then turned on, shown to runs, in a request of
+its own; if that fails the run goes on without a reading. ``--pair NAME=EXECUTOR:ADVISOR`` then sets a pair and writes ``ok`` or the
 reason to ``--pair-status``; a server with no pairs does not fail the setup.
 Teardown removes the pair, the models, the developer and the connection.
 """
@@ -264,6 +265,40 @@ def add_connection(admin, options, state, entries):
                 f"Adding {entry['name']} returned {status}: "
                 + reason.replace(key, "[redacted]")
             )
+    turn_reading_on(admin, options, made["id"])
+
+
+def reading_setting(connection_url):
+    """The key usage reading for a keyed https connection: the provider's ``/key`` under
+    the connection's own address, the usage and limit fields, shown to runs."""
+    base = urlparse(connection_url).path.rstrip("/")
+    return {
+        "path": base + "/key",
+        "usage_field": "data.usage",
+        "limit_field": "data.limit",
+        "shown_to": "runs",
+    }
+
+
+def turn_reading_on(admin, options, connection_id):
+    """Turn the key usage reading on, in a request of its own (the API refuses it
+    combined with other changes). A failure is noted and the run goes on without a
+    reading; it never fails the setup, and nothing the server said is printed."""
+    try:
+        status, _, _ = admin.fetch(
+            f"/api/connections/{connection_id}",
+            {"usage_reading": reading_setting(options.connection_url)},
+            method="PATCH",
+        )
+    except Exception:  # noqa: BLE001 - the run goes on without a reading
+        status = None
+    if status != 200:
+        print(
+            "The key usage reading was not turned on; the run goes on without it.",
+            file=sys.stderr,
+        )
+        return False
+    return True
 
 
 def set_pair(admin, options, state):
