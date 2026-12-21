@@ -7,6 +7,7 @@ key, so it also moves with other people's use of the same key.
 """
 
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -33,7 +34,12 @@ def setting_refusal(reading, keyed, address, kind):
             "Give the usage reading as a path starting with /, a usage field and "
             "optionally a limit field"
         )
-    if not keyed or not isinstance(address, str) or not address.startswith("https://"):
+    if (
+        not keyed
+        or not isinstance(address, str)
+        or not address.startswith("https://")
+        or target(address) is None
+    ):
         return "The usage reading needs a connection with a key and an https:// address"
     if kind not in BEARER_KINDS:
         return "The usage reading is not available for this kind of connection"
@@ -44,7 +50,7 @@ def target(address):
     """``(host, port)`` of an https address, or None."""
     try:
         parts = urlsplit(address)
-        port = parts.port or 443
+        port = 443 if parts.port is None else parts.port
     except (ValueError, AttributeError, TypeError):
         return None
     if (
@@ -52,6 +58,7 @@ def target(address):
         or not parts.hostname
         or parts.username is not None
         or parts.password is not None
+        or not 0 < port < 65536
     ):
         return None
     return parts.hostname, port
@@ -62,7 +69,9 @@ def decimal(text):
         found = Decimal(text)
     except (InvalidOperation, TypeError, ValueError):
         return None
-    return found if found.is_finite() and found >= 0 else None
+    if not found.is_finite() or found < 0:
+        return None
+    return Decimal(0) if found == 0 else found
 
 
 def fetch(connection, timeout=TIMEOUT):
@@ -86,6 +95,13 @@ def fetch(connection, timeout=TIMEOUT):
         "key": key,
     }
     worker = Path(__file__).with_name("key_usage_http.py")
+    # The worker gets the server's environment without Python's own switches and
+    # without a TLS key log; the certificate trust variables stay.
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("PYTHON") and name != "SSLKEYLOGFILE"
+    }
     try:
         process = subprocess.Popen(
             [sys.executable, "-I", "-B", str(worker)],
@@ -93,6 +109,7 @@ def fetch(connection, timeout=TIMEOUT):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             close_fds=True,
+            env=environment,
         )
     except OSError:
         return None, "unreachable"

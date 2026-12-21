@@ -1,6 +1,6 @@
 """The key's own usage reading: the setting's checks, the worker and the source.
 
-Cases KUR-01 to KUR-12 in key-usage-reading-cases.md. Every request goes to a local
+Cases KUR-01 to KUR-10 and KUR-23 to KUR-31 in key-usage-reading-cases.md. Every request goes to a local
 HTTPS stub; nothing reaches a real provider. The stub's certificate is trusted only by
 the worker's own process, through SSL_CERT_FILE.
 """
@@ -28,44 +28,21 @@ GOOD = {"path": "/key", "usage_field": "data.usage", "limit_field": "data.limit"
 ANSWER = {"data": {"usage": 1.25, "limit": 10}}
 
 
-def certificate(folder):
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import NameOID
-    import ipaddress
-
-    private = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    built = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(private.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=2))
-        .add_extension(
-            x509.SubjectAlternativeName(
-                [
-                    x509.DNSName("localhost"),
-                    x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
-                ]
-            ),
-            critical=False,
-        )
-        .sign(private, hashes.SHA256())
-    )
-    cert, key = folder / "cert.pem", folder / "key.pem"
-    cert.write_bytes(built.public_bytes(serialization.Encoding.PEM))
-    key.write_bytes(
-        private.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
+def certificate(folder, name="good", names="DNS:localhost,IP:127.0.0.1"):
+    """A self-signed certificate and key, made with the openssl command line."""
+    cert, key = folder / (name + ".pem"), folder / (name + "-key.pem")
+    command = [
+        "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+        "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=" + names,
+        "-keyout", str(key), "-out", str(cert),
+    ]  # fmt: skip
+    try:
+        done = subprocess.run(command, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pytest.fail("These tests need the openssl command line program to make a certificate")
+    if done.returncode != 0:
+        pytest.fail("openssl could not make the test certificate")
     return cert, key
 
 
@@ -73,25 +50,29 @@ class Stub(ThreadingHTTPServer):
     daemon_threads = True
 
 
-@pytest.fixture
-def stub(tmp_path, monkeypatch):
-    cert, key = certificate(tmp_path)
-    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
-    state = SimpleNamespace(
+def new_state():
+    return SimpleNamespace(
         seen=[],
         status=200,
         type="application/json",
         body=json.dumps(ANSWER).encode(),
         headers={},
         delay=0,
+        drip=False,
         workers=[],
         argv=[],
         environ=[],
+        raw=[],
     )
+
+
+def serve(state, cert, key):
+    """Start a TLS stub on a free port; ``state`` says what it answers and what it saw."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             state.seen.append((self.path, dict(self.headers)))
+            state.raw.append([(k, v) for k, v in self.headers.items()])
             for pid in list(state.workers):
                 for name, found in (("cmdline", state.argv), ("environ", state.environ)):
                     try:
@@ -101,11 +82,18 @@ def stub(tmp_path, monkeypatch):
             if state.delay:
                 threading.Event().wait(state.delay)
             try:
+                if state.drip:
+                    # One byte a second, headers first: no single read ever times out.
+                    for byte in b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n":
+                        self.wfile.write(bytes([byte]))
+                        self.wfile.flush()
+                        threading.Event().wait(0.7)
+                    return
                 self.send_response(state.status)
                 self.send_header("Content-Type", state.type)
                 self.send_header("Content-Length", str(len(state.body)))
                 for name, value in state.headers.items():
-                    self.send_header(name, value.replace("{port}", str(port)))
+                    self.send_header(name, value.replace("{port}", str(state.port)))
                 self.end_headers()
                 self.wfile.write(state.body)
             except OSError:
@@ -118,20 +106,32 @@ def stub(tmp_path, monkeypatch):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    port = server.server_address[1]
-    state.url = "https://localhost:%d/v1" % port
-    state.port = port
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-    thread.start()
+    state.port = server.server_address[1]
+    state.url = "https://localhost:%d/v1" % state.port
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    ).start()
+    return server
+
+
+@pytest.fixture
+def stub(tmp_path, monkeypatch):
+    cert, key = certificate(tmp_path)
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    state = new_state()
+    server = serve(state, cert, key)
     real = subprocess.Popen
 
     def watched(*args, **options):
         process = real(*args, **options)
         state.workers.append(process.pid)
         state.args = args
+        state.options = options
+        state.process = process
         return process
 
     monkeypatch.setattr(subprocess, "Popen", watched)
+    state.certs = tmp_path
     yield state
     server.shutdown()
     server.server_close()
@@ -407,3 +407,173 @@ def test_kur_10_old_callers_still_work():
     reading = cost_source.Reading(Decimal(1), None, datetime.datetime.now())
     assert reading.lag_seconds is None
     assert cost_source.Connection().key is None
+
+
+# KUR-23 Certificate and host name are checked: a bad one gives no reading, no key sent.
+def test_kur_23_an_untrusted_certificate_is_refused(stub):
+    cert, key = certificate(stub.certs, "other")  # valid for localhost, but not trusted
+    other = new_state()
+    server = serve(other, cert, key)
+    try:
+        found = cost_key_usage.fetch(
+            connection(stub, base_url=other.url), timeout=3
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert found == (None, "unreachable") and other.seen == []
+
+
+def test_kur_23_a_wrong_host_name_is_refused(stub, monkeypatch):
+    cert, key = certificate(stub.certs, "wrong", names="DNS:other.test,IP:127.0.0.1")
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))  # trusted, but for another name
+    other = new_state()
+    server = serve(other, cert, key)
+    try:
+        found = cost_key_usage.fetch(connection(stub, base_url=other.url), timeout=3)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert found == (None, "unreachable") and other.seen == []
+
+
+# KUR-24 The path alphabet, at setting time and at fetch time.
+@pytest.mark.parametrize(
+    "path", ["/k%2e%2e/x", "/k%40evil", "/a\\b", "/k\u00e9y", "/k\u2215y", "/\uff0fkey", "/k\n"]
+)
+def test_kur_24_the_path_alphabet_is_ascii_and_plain(stub, path):
+    reading = {"path": path, "usage_field": "a"}
+    assert cost_key_usage.setting_refusal(reading, True, "https://p.test", "openai")
+    assert fetch(stub, reading=reading) == (None, "invalid_request")
+    assert stub.seen == []
+    code, _, _ = key_usage_http.fetch(
+        {"host": "localhost", "port": stub.port, "path": path, "usage_field": "a", "key": KEY}
+    )
+    assert code == 2 and stub.seen == []
+
+
+# KUR-25 Exactly one header carries the key, and nothing else is sent.
+def test_kur_25_the_request_headers(stub):
+    assert fetch(stub)[0] is not None
+    (headers,) = stub.raw
+    names = sorted(name.lower() for name, _ in headers)
+    assert names == ["accept", "accept-encoding", "authorization", "host"]
+    assert [v for _, v in headers if KEY in v] == ["Bearer " + KEY]
+    assert dict(headers)["Accept"] == "application/json"
+    assert stub.seen[0][0] == "/key"
+
+
+# KUR-26 Proxy variables are ignored.
+def test_kur_26_a_proxy_is_not_used(stub, monkeypatch):
+    import socket
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    listener.settimeout(0.3)
+    address = "http://127.0.0.1:%d" % listener.getsockname()[1]
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, address)
+    monkeypatch.setenv("NO_PROXY", "")
+    try:
+        assert fetch(stub)[0] is not None
+        with pytest.raises(OSError):  # nothing connected to the recording listener
+            listener.accept()
+    finally:
+        listener.close()
+
+
+# KUR-27 The total deadline cuts off a drip, and the worker is gone.
+def test_kur_27_a_drip_is_cut_off_at_the_total_deadline(stub):
+    import os
+    import time
+
+    stub.drip = True
+    started = time.monotonic()
+    found = cost_key_usage.fetch(connection(stub), timeout=1)
+    assert found == (None, "timeout")
+    assert time.monotonic() - started < 6
+    with pytest.raises(OSError):
+        os.kill(stub.process.pid, 0)  # reaped: no process is left
+
+
+# KUR-28 The launcher is isolated; the server's environment does not reach the worker.
+def test_kur_28_the_worker_runs_isolated(stub, tmp_path, monkeypatch):
+    marker, log = tmp_path / "ran", tmp_path / "keylog"
+    evil = tmp_path / "evil"
+    evil.mkdir()
+    (evil / "json.py").write_text("open(%r, 'w').write('x')\nraise SystemExit(9)\n" % str(marker))
+    (evil / "sitecustomize.py").write_text("open(%r, 'w').write('x')\n" % str(marker))
+    monkeypatch.setenv("PYTHONPATH", str(evil))
+    monkeypatch.setenv("PYTHONSTARTUP", str(evil / "sitecustomize.py"))
+    monkeypatch.setenv("PYTHONINSPECT", "1")
+    monkeypatch.setenv("SSLKEYLOGFILE", str(log))
+    assert fetch(stub)[0] is not None
+    assert "-I" in stub.args[0] and "-B" in stub.args[0]
+    assert not marker.exists() and not log.exists()
+    env = stub.options["env"]
+    assert "SSLKEYLOGFILE" not in env and not [n for n in env if n.startswith("PYTHON")]
+    assert all(b"PYTHON" not in blob for blob in stub.environ)
+
+
+def test_kur_28_the_worker_alone_writes_no_key_log(stub, tmp_path, monkeypatch):
+    log = tmp_path / "keylog"
+    monkeypatch.setenv("SSLKEYLOGFILE", str(log))
+    code, _, _ = key_usage_http.fetch(
+        {"host": "localhost", "port": stub.port, "path": "/key", "usage_field": "data.usage", "key": KEY}
+    )
+    assert code == 0 and not log.exists()
+
+
+# KUR-29 The worker checks the key itself.
+@pytest.mark.parametrize("bad", ["short", "has space in it 123", "line\r\nX-A: b" + "c" * 12, "k" * 513, "caf\u00e9-key-123456", None, 5])
+def test_kur_29_the_worker_refuses_a_bad_key(stub, bad):
+    code, _, _ = key_usage_http.fetch(
+        {"host": "localhost", "port": stub.port, "path": "/key", "usage_field": "data.usage", "key": bad}
+    )
+    assert code == 2 and stub.seen == []
+
+
+# KUR-30 A worker that fails loudly is heard by nobody.
+def test_kur_30_the_workers_stderr_is_discarded(stub, tmp_path, monkeypatch, capfd, caplog):
+    caplog.set_level(logging.DEBUG)
+    script = tmp_path / "loud.py"
+    script.write_text(
+        "import sys\nsys.stderr.write('LOUD ' + sys.stdin.read())\nraise RuntimeError('LOUD')\n"
+    )
+
+    class Where:
+        def __init__(self, *_):
+            pass
+
+        def with_name(self, _):
+            return script
+
+    monkeypatch.setattr(cost_key_usage, "Path", Where)
+    found = cost_key_usage.fetch(connection(stub), timeout=3)
+    out = capfd.readouterr()
+    assert found[0] is None
+    assert "LOUD" not in out.out + out.err + caplog.text and KEY not in out.out + out.err
+
+
+# KUR-31 Port 0 is not port 443, and a missing port is.
+@pytest.mark.parametrize("address", ["https://localhost:0/v1", "https://localhost:65536/v1", "https://localhost:x/v1"])
+def test_kur_31_port_zero_is_refused(stub, address):
+    assert fetch(stub, base_url=address) == (None, "invalid_request")
+    assert cost_key_usage.setting_refusal(GOOD, True, address, "openai")
+    assert stub.seen == []
+
+
+def test_kur_31_a_missing_port_is_443():
+    assert cost_key_usage.target("https://p.test/v1") == ("p.test", 443)
+    assert cost_key_usage.target("https://p.test:8443/v1") == ("p.test", 8443)
+
+
+# KUR-32 A zero is never "-0.0".
+@pytest.mark.parametrize("raw", [b"-0.0", b"-0", b"0.0", b"-0e5"])
+def test_kur_32_negative_zero_is_plain_zero(stub, raw):
+    stub.body = b'{"data": {"usage": ' + raw + b', "limit": ' + raw + b"}}"
+    found, _ = fetch(stub)
+    assert found is not None
+    for value in (found.usage_usd, found.limit_usd):
+        assert not format(value, "f").startswith("-") and value == 0

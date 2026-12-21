@@ -50,7 +50,7 @@ flowchart LR
 | App | The managed gateway Service and each copy on TCP 4000 | Every model call, model change and copy read-back; `/health` and the admin status page | Allowed by the app egress policy in managed mode |
 | App | A customer-run gateway (`gateway.url` and every `gateway.copyUrls`) | The same calls, in existing mode | `egress.suppliedGateway` |
 | App | The provider address of a Personal model an admin set up | When an admin sets the model up (a probe without any key) and when a developer saves or rechecks their own key for it | `egress.modelEndpoints` |
-| App | The address of a connection that has the usage reading turned on | Only when a reading is asked for; the chart setting is the existing `egress.modelEndpoints` | `egress.modelEndpoints` |
+| App | The address of a connection that has the usage reading turned on | Only when a reading is asked for | `egress.modelEndpoints` |
 | App | Approved web destinations, from the server: a page a developer's coding turn asked to open on a host an admin approved | Only when an admin adds a destination in [web access](web-access.md); the list is empty, and nothing is contacted, on a new installation. Each request goes to one checked address, on port 443 only | Not in the chart: add a rule of your own for each approved host (TCP 443) |
 | App | A runner listed in `app.runnerUrls` | Only when an admin lists a runner's models or adds a runner model | `egress.runners` |
 | Migration Job | PostgreSQL | Before install and upgrade | `egress.postgres` |

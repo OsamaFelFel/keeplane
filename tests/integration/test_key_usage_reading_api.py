@@ -1,13 +1,15 @@
 # ruff: noqa: F811
 """A connection's usage reading: the setting, its migration and the read route.
 
-Cases KUR-13 to KUR-24 in unit/key-usage-reading-cases.md. The provider is not
+Cases KUR-13 to KUR-22 and KUR-32 in unit/key-usage-reading-cases.md. The provider is not
 contacted: the fetch is replaced by a function that reads the connection's key the way
 the real one does and counts its calls (the worker itself is tested in
 tests/unit/test_key_usage_reading.py).
 """
 
 import json
+import threading
+import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -185,11 +187,13 @@ def route(setup, monkeypatch):
     clock = SimpleNamespace(now=1000.0)
     monkeypatch.setattr(reading_views.time, "monotonic", lambda: clock.now)
     reading_views.reset()
-    state = SimpleNamespace(calls=[], answer="ok", usage=Decimal("1.5"), limit=Decimal(9))
+    state = SimpleNamespace(delay=0, calls=[], answer="ok", usage=Decimal("1.5"), limit=Decimal(9))
 
     def fetch(found, timeout=8):
         assert isinstance(found, cost_source.Connection)
         state.calls.append(found.key().for_provider())
+        if state.delay:
+            time.sleep(state.delay)
         if state.answer != "ok":
             return None, state.answer
         return (
@@ -325,3 +329,23 @@ def test_kur_22_nothing_is_stored(route):
     assert list(ProviderConnection.objects.values()) == before
     assert KEY not in answer.content.decode()
     assert "usage_reading" not in json.dumps(answer.json())
+
+
+# KUR-32 Callers racing at once make one fetch.
+def test_kur_32_threads_racing_make_one_fetch(route):
+    _, made = public(route.setup)
+    record = ProviderConnection.objects.get(pk=made["id"])
+    route.state.delay = 0.3
+    answers, barrier = [], threading.Barrier(8)
+
+    def go():
+        barrier.wait()
+        answers.append(reading_views.read(record))
+
+    threads = [threading.Thread(target=go) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert len(answers) == 8 and len(route.state.calls) == 1
+    assert len({id(found) for found, _ in answers}) == 1

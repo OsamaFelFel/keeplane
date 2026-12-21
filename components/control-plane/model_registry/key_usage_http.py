@@ -79,6 +79,8 @@ def number(value):
         return None
     if not found.is_finite() or found < 0:
         return None
+    if found == 0:
+        return Decimal(0)  # never "-0.0"
     if found.adjusted() > 15 or found.as_tuple().exponent < -20:
         return None
     return found
@@ -122,8 +124,14 @@ def fetch(config):
     ):
         return 2, None, None
     try:
+        # Certificate and host name are checked (both are the defaults of this context);
+        # it is built by hand so that SSLKEYLOGFILE is never read.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+        context.load_default_certs()
         connection = http.client.HTTPSConnection(
-            host, port, timeout=timeout, context=ssl.create_default_context()
+            host, port, timeout=timeout, context=context
         )
         try:
             connection.request(

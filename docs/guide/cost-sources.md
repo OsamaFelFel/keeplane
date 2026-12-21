@@ -62,14 +62,18 @@ only "usage reading: on" or "off".
 What is sent, and where. Only when a reading is asked for (`GET /api/usage/reading?connection=<id or name>`,
 for a signed-in admin, as the connections API), the server starts a small worker and gives it the
 key on its standard input only. The worker sends one `GET` to the connection's own scheme,
-host and port plus the configured path, with the header `Authorization: Bearer <key>` and
-nothing else of the key; it never follows a redirect, uses no proxy, waits 8 seconds and
-reads at most 64 KiB. Only an answer with status 200 and JSON counts. From it the worker takes
-the two numbers and nothing else: each must be a finite, non-negative JSON number (not a
-string, a boolean or `NaN`). Any failure gives no reading, with one fixed reason that
-holds no text from the provider, and the route answers 503. The server asks a connection's
-provider at most once every 5 seconds: a call inside that window gets the last answer (with
-its own `taken_at`). No reading is stored.
+host and port plus the configured path, over HTTPS with the certificate and the host
+name checked. The request holds only the headers `Host`, `Accept: application/json`,
+`Accept-Encoding: identity` and `Authorization: Bearer <key>`; the key is in that one
+header and nowhere else. It never follows a redirect, uses no proxy (proxy variables are
+ignored), reads at most 64 KiB, and waits at most 8 seconds for each network step; the
+server stops the worker after 10 seconds in all. Only an answer with status 200 and JSON
+counts. From it the worker takes the two numbers and nothing else: each must be a finite,
+non-negative JSON number (not a string, a boolean or `NaN`). Any failure gives no reading,
+with one fixed reason that holds no text from the provider, and the route answers 503.
+The server asks a connection's provider at most once every 5 seconds, counted in each
+server process, so with several replicas each one asks on its own: a call inside that
+window gets the last answer (with its own `taken_at`). No reading is stored.
 
 The figure covers the whole key, so it also moves with other people's use of the same key,
 not only this installation's.

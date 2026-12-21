@@ -27,3 +27,13 @@ The guide is [`cost-sources.md`](../../docs/guide/cost-sources.md).
 | KUR-20 503 | A failed reading gives 503 with one fixed message and no key. |
 | KUR-21 The window | A second call within five seconds gets the last answer (a failure too), each connection has its own window and a changed setting is read afresh. |
 | KUR-22 Nothing stored | A read changes no row. |
+| KUR-23 TLS | A certificate that is not trusted, and one trusted but for another host name, give no reading and receive no request. |
+| KUR-24 Path alphabet | `%`, `\`, a newline, a unicode letter or a look-alike slash in a path is refused at setting time, at fetch time and by the worker. |
+| KUR-25 Headers | The stub sees exactly `Host`, `Accept`, `Accept-Encoding` and `Authorization`, and the key is in the last alone. |
+| KUR-26 No proxy | With proxy variables set to a recording listener, the reading works and the listener gets no connection. |
+| KUR-27 Total deadline | A stub that drips bytes is cut off at the total deadline with the reason `timeout`, and the worker process is gone. |
+| KUR-28 Isolated worker | The worker is started with `-I -B`; `PYTHON*` variables (also a planted `json.py`) and `SSLKEYLOGFILE` in the server's environment have no effect and are not passed on. |
+| KUR-29 The worker's key check | A short, spaced, line-broken, oversized, non-ASCII or non-text key is refused by the worker with no contact. |
+| KUR-30 Quiet worker | A worker that writes to its error stream and fails is heard by no output or log. |
+| KUR-31 Ports | Port 0, above 65535 or not a number is refused (at setting time too); a missing port is 443. |
+| KUR-32 Zero and threads | A `-0.0` is read as plain zero; callers racing at once make one fetch. |
