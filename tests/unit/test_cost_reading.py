@@ -165,4 +165,4 @@ def test_cr_07_only_the_runs_own_helpers_import_it():
         if path.name != "cost_reading.py" and pattern.search(path.read_text())
     ]
     # The run's key watch and the command that asks; never the relay, which a turn runs.
-    assert sorted(found) == ["components/cli/key_movement.py", "components/cli/keeplane.py"]
+    assert sorted(found) == ["components/cli/keeplane.py", "components/cli/key_movement.py"]
