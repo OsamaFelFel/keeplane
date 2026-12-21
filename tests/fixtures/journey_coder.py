@@ -13,6 +13,7 @@ only; it sends no outbound requests.
 
 import json
 import threading
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ANSWER = "The addition function is fixed."
@@ -31,6 +32,24 @@ KEEPLANE_HEADERS = (
 )
 
 
+def user_text(body):
+    """How many characters of user text a request carries."""
+    total = 0
+    for row in body.get("messages") or []:
+        if not isinstance(row, dict) or row.get("role") != "user":
+            continue
+        content = row.get("content")
+        if isinstance(content, str):
+            total += len(content)
+        elif isinstance(content, list):
+            total += sum(
+                len(part.get("text") or "")
+                for part in content
+                if isinstance(part, dict)
+            )
+    return total
+
+
 class JourneyCoder:
     def __init__(self, models, host="0.0.0.0", port=14424):
         self.models = list(models)
@@ -40,6 +59,13 @@ class JourneyCoder:
         self.received = []  # Each request's SETTINGS, in order.
         self.forwarded = []  # Each request's KEEPLANE_HEADERS, by name only.
         self.lock = threading.Lock()
+        # What the user-story tests ask of a provider that misbehaves; all
+        # empty unless a test sets them, so the journey is unchanged.
+        self.calls = Counter()  # Requests received, by model, answered or not.
+        self.down = set()  # Models that answer 503, as a provider that is down.
+        self.flaky = {}  # Model -> how many of its next requests answer 503.
+        self.limit = {}  # Model -> the most user text (characters) it takes.
+        self.log = []  # Every request received, as (method, path).
         coder = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -49,6 +75,7 @@ class JourneyCoder:
                 pass
 
             def do_GET(self):
+                coder.note("GET", self.path)
                 if self.path == "/health":
                     self.reply(200, {"status": "ok"})
                 elif self.path == "/v1/models":
@@ -57,7 +84,20 @@ class JourneyCoder:
                 else:
                     self.reply(404, {"error": "unknown path"})
 
+            def do_PUT(self):
+                coder.note(self.command, self.path)
+                self.reply(405, {"error": "not allowed"})
+
+            do_DELETE = do_PATCH = do_OPTIONS = do_PUT
+
+            def do_HEAD(self):
+                coder.note("HEAD", self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def do_POST(self):
+                coder.note("POST", self.path)
                 length = int(self.headers.get("Content-Length", "0") or 0)
                 try:
                     body = json.loads(self.rfile.read(length))
@@ -70,6 +110,10 @@ class JourneyCoder:
                     or body.get("model") not in coder.models
                 ):
                     self.reply(404, {"error": "unknown model or path"})
+                    return
+                refusal = coder.refusal(body)
+                if refusal:
+                    self.reply(*refusal)
                     return
                 sent = {name.lower() for name in self.headers}
                 with coder.lock:
@@ -135,6 +179,34 @@ class JourneyCoder:
 
         self.server = ThreadingHTTPServer((host, port), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def note(self, method, path):
+        with self.lock:
+            self.log.append((method, path))
+
+    def refusal(self, body):
+        """The (status, body) a misbehaving model answers with, or None."""
+        model = body["model"]
+        with self.lock:
+            self.calls[model] += 1
+            if model in self.down:
+                return 503, {"error": {"message": "the model is down"}}
+            if self.flaky.get(model, 0) > 0:
+                self.flaky[model] -= 1
+                return 503, {"error": {"message": "the model is down"}}
+            limit = self.limit.get(model)
+            size = user_text(body) if limit is not None else 0
+            if limit is not None and size > limit:
+                return 400, {
+                    "error": {
+                        "code": 400,
+                        "type": "exceed_context_size_error",
+                        "message": f"request ({size // 4} tokens) exceeds the "
+                        f"available context size ({limit // 4} tokens), try "
+                        "increasing it",
+                    }
+                }
+        return None
 
     def next_message(self, body):
         """Read, then edit, then answer: counted from this turn's tool results."""
