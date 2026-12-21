@@ -3213,7 +3213,7 @@ def kept_cap_text(value):
         return None
     try:
         return cap_text_of(value) if Decimal(str(value)).is_finite() else None
-    except (InvalidOperation, ValueError):
+    except (ArithmeticError, ValueError):
         return None
 
 

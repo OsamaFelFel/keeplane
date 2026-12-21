@@ -3256,7 +3256,7 @@ class BaselineTests(unittest.TestCase):
 
     def test_a_capped_case_needs_the_recorded_mark_and_a_cap_that_is_a_number(self):
         self.kept_cap = "0.2"
-        for bad in ("abc", ["0.2"], {"a": 1}, True, "NaN", ""):
+        for bad in ("abc", ["0.2"], {"a": 1}, True, "NaN", "", "1e999999999"):
             self.keep(self.capped_runs(125, cap=bad))
             with self.assertRaises(kb.BacktestError, msg=repr(bad)):
                 kb.check_baseline(self.options(max_case_usd="0.2"))

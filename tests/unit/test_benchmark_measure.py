@@ -1753,7 +1753,12 @@ class BacktestWorkflowTests(unittest.TestCase):
         self.assertNotIn("LIVE_", step)
 
     def test_every_price_list_use_follows_the_models_own_rates(self):
-        self.assertEqual(BACKTEST.count("--price-list"), 4)
+        # Every use takes the job's own file: the plan's argument, the kept-run check,
+        # the build, the case container's mounted copy and the report.
+        self.assertEqual(BACKTEST.count("--price-list"), 5)
+        self.assertEqual(BACKTEST.count('--price-list "$PRICE_LIST_FILE"'), 2)
+        fetch = BACKTEST.split("- name: Fetch the kept run")[1].split("- name:")[0]
+        self.assertIn('--price-list "$PRICE_LIST_FILE"', fetch)
         self.assertEqual(
             BACKTEST.count("list-prices.json"), 2
         )  # only the shipped fallback
