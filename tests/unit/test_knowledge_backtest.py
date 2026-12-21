@@ -1852,6 +1852,23 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(failing.results["key_usage"]["notes"]), 1)
 
     def test_the_unexplained_figure_is_stored_only_when_every_sender_was_read(self):
+        with unittest.mock.patch.object(kb.key_movement, "COMPARISON_BUILT", True):
+            self.check_the_unexplained_figure()
+        # Shipped switched off: nothing is stored or shown, whatever the readings.
+        key = "a" * 16
+        off = self.rehearse(tokens="1000000,0", max_cost="10")
+        off.env["FAKE_COUNT_REQUESTS"] = "1"
+        off.env["FAKE_READINGS"] = f"{key}=1.00,{key}=1.00,{key}=10.50,{key}=10.50"
+        off.run()
+        usage = off.results["key_usage"]
+        self.assertIsNone(usage["unexplained_usd"])
+        self.assertEqual(usage["not_compared_reason"], kb.key_movement.SWITCHED_OFF)
+        text = (off.out / "report.md").read_text()
+        self.assertIn("The key's own usage moved $9.5000 during the run", text)
+        self.assertNotIn("explain", text.split("The key's own usage moved")[1].split("\n")[0])
+        self.assertNotIn("not compared", text)
+
+    def check_the_unexplained_figure(self):
         key = "a" * 16
         # The key moves $9.50 while the two runs of the first case cost $2 between them.
         busy = self.rehearse(tokens="1000000,0", max_cost="10")

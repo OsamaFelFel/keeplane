@@ -37,6 +37,13 @@ def reading(key=A, usd="1", at="2026-12-21T01:00:00+00:00"):
         {"key_id": key, "usage_usd": str(usd), "limit_usd": None, "taken_at": at}))
 
 
+@pytest.fixture(autouse=True)
+def comparison_built(request, monkeypatch):
+    """The comparison is shipped switched off; its rule is tested with the switch on, and
+    the shipped setting by the tests with ``shipped`` in their name."""
+    monkeypatch.setattr(key_movement, "COMPARISON_BUILT", "shipped" not in request.node.name)
+
+
 # ---- the old rules (main at e68115f) -----------------------------------------------------
 
 
@@ -1177,3 +1184,71 @@ def test_km_31_a_pair_run_stores_a_figure_with_both_models_read_and_none_with_on
     changed = drive(f"{A}=1.00,{A}=1.00,{A}=1.20,{B}=7.00")
     assert changed["key_usage"]["unexplained_usd"] is None
     assert "claude-opus-5" in changed["key_usage"]["not_compared_reason"]
+
+
+HALVES11 = [
+    # A start handed in (no time) of $0.50 in one half, $0.10 at T0 in the other: the key's
+    # usage never goes down, so the lowest start and the highest end are the window.
+    block(("0.50", None), ("1.00", T0)),
+    block(("0.10", T0), ("2.10", T1)),
+]
+
+
+def test_km_32_a_key_never_goes_down_so_the_window_is_lowest_start_to_highest_end():
+    merged = key_movement.combine(HALVES11)
+    assert merged["movement_usd"] == "2.00"
+    assert key_movement.combine(HALVES11[::-1])["movement_usd"] == "2.00"
+    a = sender("a", cost="0.30", start=key_movement.readings_of(HALVES11[0]["start"]),
+               end=key_movement.readings_of(HALVES11[0]["end"]))
+    b = sender("b", cost="0.30", start=key_movement.readings_of(HALVES11[1]["start"]),
+               end=key_movement.readings_of(HALVES11[1]["end"]))
+    assert key_movement.compare([a, b]).movement_usd == D("2.00")
+    # One reading on a key (a start, no end) gives no movement line.
+    watch = key_movement.Watch()
+    watch.check({"m": reading(A, 1)})
+    assert watch.summary()["movement_usd"] is None
+    lone = {"start": [row(A, "1.00", T0)], "end": [], "movement_usd": None, "notes": []}
+    shown = key_movement.lines(lone, key_movement.not_compared("x"), benchmark_report.dollars)
+    assert not any("moved" in line for line in shown)
+
+
+def test_km_33_shipped_switched_off_no_output_carries_a_figure_or_the_comparison_lines(
+        tmp_path, monkeypatch):
+    assert key_movement.COMPARISON_BUILT is False
+    found = key_movement.compare([sender(cost="0.30", **GOOD)])
+    assert found.unexplained_usd is None and found.reason == key_movement.SWITCHED_OFF
+    # A backtest report of halves that would be compared shows the movement and no more.
+    for documents in ([half(["with"], WITH, block(("1.00", T0), ("3.00", T1)))],
+                      [half(["with"], WITH, block(("1.00", T0), ("3.00", T1))),
+                       half(["without"], KEPT, block(("1.00", T0), ("2.00", T1)))],
+                      [half(["with"], WITH)], SHAPES["empty readings"]):
+        text, stored = report_of(tmp_path, documents)
+        assert "more than this run's requests explain" not in text
+        assert "not compared" not in text
+        if stored is not None:
+            assert stored["unexplained_usd"] is None
+            assert stored["not_compared_reason"] == key_movement.SWITCHED_OFF
+    text, _ = report_of(tmp_path, [half(["with"], WITH, block(("1.00", T0), ("3.00", T1)))])
+    assert "The key's own usage moved $2.0000 during the run" in text
+    # A benchmark report with every model read.
+    both = bench_of({"ex-model": "0.032", "ad-model": "0.0088"},
+                    {m: (span(A, "1.00", "1.06")["start"], span(A, "1.00", "1.06")["end"])
+                     for m in ("ex-model", "ad-model")})
+    both["key_usage"]["movement_usd"] = "0.06"
+    key_movement.stamp(both["key_usage"], benchmark_report.key_comparison(both))
+    assert both["key_usage"]["unexplained_usd"] is None
+    shown = dict(_bench_shell(), **both)
+    benchmark_report.finish(shown, None)
+    text = benchmark_report.markdown(shown)
+    assert "moved $0.0600 during the run" in text
+    assert "explain" not in text and "not compared" not in text
+    # A pair run on the stand-in command stores no figure either.
+    monkeypatch.setenv("FAKE_KEEPLANE_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setenv("FAKE_KEEPLANE_READINGS", f"{A}=1.00,{A}=1.00,{A}=1.20,{A}=1.20")
+    report = benchmark_run.run(benchmark_run.Options(
+        model=None, pair="duo", turn_command=[sys.executable, str(FAKE)], keep_privileges=True,
+        timeout=60, tasks=["fix-chunk-bug"], max_usd=D("5")))[0]
+    assert report["key_usage"]["unexplained_usd"] is None
+    assert report["key_usage"]["not_compared_reason"] == key_movement.SWITCHED_OFF
+    text = benchmark_report.markdown(report)
+    assert "explain" not in text and "not compared" not in text

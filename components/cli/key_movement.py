@@ -235,7 +235,7 @@ class Watch:
         ``unexplained_usd`` is set only by ``stamp``, from a ``Comparison``."""
         if not self.answered:
             return None  # no reading ever came: nothing is added to any output
-        moved = self.movement()
+        moved = self.movement() if self.checks > 1 else None  # one reading is no movement
         found = {
             "start": [_row(k, usd, at) for k, (usd, at) in sorted(self.start.items())],
             "end": [_row(k, r.reading.usage_usd, r.reading.taken_at)
@@ -332,15 +332,20 @@ class Comparison:
                     raise ValueError("the figure is the movement less the cost sent")
 
 
+# The comparison with this run's requests is not built yet: with the switch off every
+# caller stores no figure and shows nothing about it. ``compare`` reads it in one place.
+COMPARISON_BUILT = False
+SWITCHED_OFF = "the comparison with this run's requests is not built yet"
+
+
 def not_compared(reason):
     return Comparison(None, reason, None, None)
 
 
 def _order(entry):
-    """The reading's own order: when it was taken (a start handed in has no time and comes
-    first), then the amount."""
-    usd, at = entry
-    return (EARLIEST if at is None else at, usd)
+    """The reading's own order: a key's usage never goes down, so the amount alone; the
+    time of a reading (a start handed in has none) is never used to pick one."""
+    return entry[0]
 
 
 def _before(end, start):
@@ -361,6 +366,13 @@ def compare(senders):
     is the sum over exactly the keys those senders used, each key once, from the earliest
     start to the latest end among the senders on it. A sender that sent nothing is left
     out whole. Anything else, or anything that cannot be read, is "not compared"."""
+    if not COMPARISON_BUILT:
+        return not_compared(SWITCHED_OFF)
+    return compare_inner(senders)
+
+
+def compare_inner(senders):
+    """``compare`` with the switch on: the rule above."""
     try:
         return _compare([s for s in senders])
     except Exception:  # noqa: BLE001 - never a figure from something unreadable
@@ -443,7 +455,9 @@ def lines(block, comparison, dollars, whole_key=False):
             out.append("The key's own usage moved %s during the run%s." % (
                 dollars(moved),
                 " (the whole key, including other runs on it)" if whole_key else ""))
-        if comparison.reason is not None:
+        if not COMPARISON_BUILT:
+            pass  # nothing is said about a comparison that is not built
+        elif comparison.reason is not None:
             if isinstance(block.get("start"), list):
                 out.append("The key's usage was not compared with this run's requests: %s."
                            % comparison.reason)
@@ -459,18 +473,9 @@ def lines(block, comparison, dollars, whole_key=False):
     return out
 
 
-def _when(row):
-    from datetime import datetime, timezone
-
-    try:
-        return datetime.fromisoformat(row["taken_at"])
-    except (KeyError, TypeError, ValueError):
-        return datetime.min.replace(tzinfo=timezone.utc)
-
-
 def combine(blocks):
     """One kept ``key_usage`` block from the blocks of several jobs of one run (the two
-    halves of a backtest): for each key the earliest start and the latest end, the
+    halves of a backtest): for each key the lowest start and the highest end (a key's usage never goes down), the
     movement between them, the notes of all. None when none holds a reading; a malformed
     block is left out."""
     good = [b for b in blocks if isinstance(b, dict) and isinstance(b.get("start"), list)
@@ -484,11 +489,11 @@ def combine(blocks):
         for block in good:
             for row in block["start"]:
                 old = starts.get(row["key_id"])
-                if old is None or (_when(row), Decimal(row["usd"])) < (_when(old), Decimal(old["usd"])):
+                if old is None or Decimal(row["usd"]) < Decimal(old["usd"]):
                     starts[row["key_id"]] = row
             for row in block["end"]:
                 old = ends.get(row["key_id"])
-                if old is None or (_when(row), Decimal(row["usd"])) > (_when(old), Decimal(old["usd"])):
+                if old is None or Decimal(row["usd"]) > Decimal(old["usd"]):
                     ends[row["key_id"]] = row
             for note in block.get("notes") or []:
                 if isinstance(note, str) and note not in notes:

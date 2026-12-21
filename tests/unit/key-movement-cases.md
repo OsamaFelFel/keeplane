@@ -37,3 +37,5 @@ The guides are [`benchmark.md`](../../docs/guide/benchmark.md) and
 | KM-29 Kept baseline and two keys | A kept half adds neither readings nor cost; two fresh halves on two keys that moved what they cost show no line. |
 | KM-30 Only `compare` | No other code works out the figure; `lines`, `unexplained_line` and the stored figure refuse anything that is not a `Comparison`. |
 | KM-31 A pair run | A run on a pair with both models read stores a figure; with one unread it stores null and the reason. |
+| KM-32 The window | For one key the start is the lowest amount and the end the highest, whatever the times (a start handed in has none); one reading on a key is no movement. |
+| KM-33 Switched off | With the shipped setting `compare` gives no figure and the reason "not built yet"; no benchmark or backtest output carries a figure or a comparison line. KM-22 to KM-31 run with the switch on. |
