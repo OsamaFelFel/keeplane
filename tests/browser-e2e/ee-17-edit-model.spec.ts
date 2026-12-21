@@ -32,7 +32,7 @@ test("EE-17: an admin edits a model's approved classes and the shared key is kep
     await expect(dialog.getByLabel('Replace shared key', { exact: true })).toHaveValue('')
     await expect(dialog.getByText('Leave it empty to keep the current key.')).toBeVisible()
     await expect(dialog.getByRole('checkbox', { name: 'Public', exact: true })).toBeChecked()
-    // control: Public is not unticked
+    await dialog.getByRole('checkbox', { name: 'Public', exact: true }).uncheck()
     await dialog.getByRole('checkbox', { name: 'Internal', exact: true }).check()
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
 
