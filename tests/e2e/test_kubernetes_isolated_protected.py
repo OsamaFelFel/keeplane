@@ -126,6 +126,18 @@ def ready_page():
         return type(error).__name__
 
 
+def wait_for_public_address(limit=120, every=2):
+    """Poll the public address until it answers ready: (status, not-ready polls)."""
+    deadline = time.monotonic() + limit
+    misses = 0
+    while True:
+        page = ready_page()
+        if page == 200 or time.monotonic() + every > deadline:
+            return page, misses
+        misses += 1
+        time.sleep(every)
+
+
 def protected_call(token, project, model):
     """One request to the public model path: (status or None, answer)."""
     body = json.dumps(
@@ -525,7 +537,7 @@ def run_cases():
             iso.wait_for_node()
             ready, pods = wait_for_release(since)
             enrolled, reports = wait_for_enrollers(state["approved_before"] + 1)
-            page = ready_page()
+            page, not_ready = wait_for_public_address()
             reaches, code = iso.node_reaches_registry()
             still = cli.run("whoami", "--profile", str(browser_profile))
             again = root / "developer/device-after-restart"
@@ -547,6 +559,7 @@ def run_cases():
                     "pods_restarted_and_ready": pods,
                     "enroller_reports": reports,
                     "public_ready_check": page,
+                    "public_not_ready_polls": not_ready,
                     "node_registry_status": code,
                     "earlier_sign_in_still_works": still[0] == 0
                     and developer in still[1],
