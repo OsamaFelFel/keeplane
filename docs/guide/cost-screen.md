@@ -24,13 +24,18 @@ A provider that states its charge in each answer needs nothing. For one that doe
 choose **Upload report** on its row, then choose the cost report as you downloaded it
 from the provider, or Keeplane's CSV: day, model, cost in US dollars. The file is read in
 your browser and its text is sent to Keeplane. If it cannot be read, the dialog says why
-and nothing is saved. A file larger than 60 KiB is refused; upload fewer days. A report
+and nothing is saved. A file of more than about 60 KiB of text is refused with "The file is too large; upload fewer days", as [the server guide](cost-sources.md) says, and nothing is saved. A report
 for days already uploaded replaces the older figures for those days. When the upload is
 read, both tables are read again.
+
+## Limits
+
+Past days are priced with today's price list, not the list of their day. A report row for a
+model Keeplane does not know is shown under the provider's own model name.
 
 ## Not there yet
 
 - Why a row differs: the screen does not explain a difference yet.
-- Confirming by a key that lets Keeplane read the provider's report itself: only upload
-  is available.
+- Confirming by a key that lets Keeplane read the provider's report daily: only upload is
+  built. The provider's own export is not read yet either; send Keeplane's CSV.
 - The price list: it is held by the gateway and is not edited on this screen yet.

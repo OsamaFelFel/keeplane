@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { CostPage } from '../../../components/admin-ui/src/features/cost/CostPage'
+import { fields } from '../../../components/admin-ui/src/features/cost/cost'
 import { Shell } from '../../../components/admin-ui/src/app/Shell'
 
 type Call = { method: string; path: string; body?: Record<string, unknown> }
@@ -228,4 +229,22 @@ test('COST-UI-15: Cancel closes the dialog without sending', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(calls.some(call => call.method === 'POST')).toBe(false)
+})
+
+test('COST-UI-16: the fake answers use exactly the field names the server test checks', () => {
+  const names = (value: object) => Object.keys(value).sort()
+  expect(names(sample)).toEqual([...fields.answer].sort())
+  expect(names(sample.period)).toEqual([...fields.period].sort())
+  for (const item of sample.rows.slice(0, 7)) {
+    expect(names(item)).toEqual([...fields.row].sort())
+    expect(names(item.connection)).toEqual([...fields.row_connection].sort())
+  }
+  for (const item of sample.connections) expect(names(item)).toEqual([...fields.connection].sort())
+})
+
+test('COST-UI-17: a report row with no matching model shows the provider model and a zero estimate', async () => {
+  serve({}, { ...sample, rows: [row({ connection: { id: 'z', name: 'Zed' }, models: [], provider_model: 'report-only', estimate_usd: '0.00000000' })], connections: [] })
+  render(<CostPage />)
+  await screen.findByText('report-only')
+  expect(within(rowOf('Zed')).getAllByRole('cell').map(cell => cell.textContent).slice(1, 3)).toEqual(['report-only', '$0.00'])
 })

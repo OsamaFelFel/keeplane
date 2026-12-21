@@ -156,3 +156,5 @@ kind off; the 1280px and 320px looks are in the
 | COST-UI-13 | Choose a file over 60 KiB. | The same alert with "The file is too large; upload fewer days"; nothing is sent. |
 | COST-UI-14 | The server answers 413. | Its message is shown in the same alert. |
 | COST-UI-15 | Choose Cancel. | The dialog closes and nothing is sent. |
+| COST-UI-16 | Compare the screen's fake answers with the field list the server test also checks. | The names are the same, so the screen and the server cannot drift apart silently. |
+| COST-UI-17 | Read a report row that matches no model. | The provider's model name and "$0.00". |

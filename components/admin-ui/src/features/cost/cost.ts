@@ -1,7 +1,10 @@
 import { api, action } from '@/app/api'
+import fieldList from './cost-fields.json'
 
 // The server's answers for the Cost screen, in one place: a change to the
-// contract is one edit here.
+// contract is one edit here. The field names it reads are listed in cost-fields.json,
+// which a server test and a screen test both check against the real answers.
+export const fields = fieldList
 
 export type Period = 'today' | 'this_month' | 'last_month'
 export type Status = 'confirmed_by_answers' | 'confirmed_by_report' | 'partly_confirmed' | 'differs' | 'estimate_only'
@@ -17,9 +20,11 @@ export type CostRow = {
   confirmed_usd: string | null
   confirmed_requests: number
   requests: number
+  estimate_of_confirmed_usd: string | null
   difference_usd: string | null
   differs: boolean
   status: Status
+  confirmed_by: string[]
   report_received_at: string | null
 }
 
