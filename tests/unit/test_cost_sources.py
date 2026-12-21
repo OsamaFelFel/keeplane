@@ -31,6 +31,7 @@ LISTED = prices.shipped()
 LISTED_ROWS = sorted(LISTED.prices)
 SAMPLE = "sample-cost-ext"
 SHIPPED_CLI = ["standard-usage", "usage-cost-field"]
+SHIPPED_SERVER = ["price-list", "key-usage-endpoint"]
 
 
 @pytest.fixture(autouse=True)
@@ -170,7 +171,7 @@ def answered(tokens):
 # CSR-01 The shipped sources are found through the group, built-in first.
 def test_csr_01_the_shipped_sources_are_loaded_by_the_loader():
     assert [s.id for s in cli_sources.installed()] == SHIPPED_CLI
-    assert [s.id for s in server_sources.installed()] == ["price-list"]
+    assert [s.id for s in server_sources.installed()] == SHIPPED_SERVER
     assert cli_sources.get("price-list") is None
     assert server_sources.get("price-list").answers == {server_interface.RATES}
 
@@ -313,7 +314,7 @@ def test_csr_05_an_added_source_needs_no_change_to_components(
     register({"made": names["FlatRates"]}, module=module, folder=folder)
     found = sources.installed()
     ident = names["flat-rates"]
-    shipped = len(SHIPPED_CLI) if sources is cli_sources else 1
+    shipped = len(SHIPPED_CLI if sources is cli_sources else SHIPPED_SERVER)
     assert [s.id for s in found][shipped:] == [ident]
     flat = sources.get(ident)
     assert (EXT / "sample_costs.py").is_file() and not str(folder).startswith(
@@ -385,7 +386,7 @@ def test_csr_06_a_source_is_not_one_of_the_shipped_ids(register):
     register({"a-price": "ReservedId", "b-usage": "ReservedCli"})
     said, warn = sink()
     assert [s.id for s in cli_sources.installed(warn)] == SHIPPED_CLI
-    assert [s.id for s in server_sources.installed(warn)] == ["price-list"]
+    assert [s.id for s in server_sources.installed(warn)] == SHIPPED_SERVER
     assert len([m for m in said if "its id is reserved" in m]) == 4
 
 
@@ -447,7 +448,7 @@ def test_csr_06_unreadable_entry_points_leave_only_the_built_in(monkeypatch):
     monkeypatch.setattr(server_interface, "entry_points", broken)
     said, warn = sink()
     assert [s.id for s in cli_sources.installed(warn)] == SHIPPED_CLI
-    assert [s.id for s in server_sources.installed(warn)] == ["price-list"]
+    assert [s.id for s in server_sources.installed(warn)] == SHIPPED_SERVER
     assert len(said) == 2 and not any("disk text" in m for m in said)
 
 

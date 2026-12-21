@@ -622,7 +622,12 @@ def test_csr_13_usage_cost_field_equals_charge_of(name):
 
 def test_csr_13_the_shipped_sources_are_reserved_on_both_sides():
     for module in (cli_interface, server_interface):
-        assert module.RESERVED == {"standard-usage", "usage-cost-field", "price-list"}
+        assert module.RESERVED == {
+            "standard-usage",
+            "usage-cost-field",
+            "price-list",
+            "key-usage-endpoint",
+        }
 
     class Taker(cli_interface.Source):
         id, answers = "usage-cost-field", frozenset({1})

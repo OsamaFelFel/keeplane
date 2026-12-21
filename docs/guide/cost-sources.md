@@ -35,7 +35,48 @@ The shipped sources are `usage-cost-field` (question 1: the provider's own charg
 known usage shape in the command line program; it reads an answer or stream event's
 `usage` or `response.usage`, as the relay does, and not a bare usage object) and `price-list` (question 4: the
 shipped price list and the rates registered for a model on a connection, in the
-server). Questions 2 and 3 have no shipped source yet.
+server) and `key-usage-endpoint` (question 2: a connection key's own usage, read from the provider, in the server;
+see below). Question 3 has no shipped source yet.
+
+### `key-usage-endpoint`: the key's own usage
+
+A provider can say what a key has spent: one `GET` on its own address answers a usage
+figure and sometimes a limit. This source reads it. It is off for every connection until
+an admin turns it on. Nothing uses the reading yet: no limit, report or run changes.
+
+Turn it on for a connection with a key and an `https://` address (kinds `openai` and
+`openai_compatible`, which send the key as `Authorization: Bearer`; `anthropic` sends it
+another way and is refused) in the connection's create or change request, in a request of
+its own:
+
+```json
+{"usage_reading": {"path": "/api/v1/key", "usage_field": "data.usage", "limit_field": "data.limit"}}
+```
+
+`null` turns it off. `path` starts with one `/`, then only letters, digits, `.`, `_`, `-`
+and `/`, with no `..`, no `//`, no query or fragment, at most 200 characters. Each field is
+a dotted path of at most four parts of letters, digits and `_`; `limit_field` is optional.
+The setting is stored on the connection and shown in its public form; the audit record says
+only "usage reading: on" or "off".
+
+What is sent, and where. Only when a reading is asked for (`GET /api/usage/reading?connection=<id or name>`,
+for a signed-in admin, as the connections API), the server starts a small worker and gives it the
+key on its standard input only. The worker sends one `GET` to the connection's own scheme,
+host and port plus the configured path, over HTTPS with the certificate and the host
+name checked. The request holds only the headers `Host`, `Accept: application/json`,
+`Accept-Encoding: identity` and `Authorization: Bearer <key>`; the key is in that one
+header and nowhere else. It never follows a redirect, uses no proxy (proxy variables are
+ignored), reads at most 64 KiB, and waits at most 8 seconds for each network step; the
+server stops the worker after 10 seconds in all. Only an answer with status 200 and JSON
+counts. From it the worker takes the two numbers and nothing else: each must be a finite,
+non-negative JSON number (not a string, a boolean or `NaN`). Any failure gives no reading,
+with one fixed reason that holds no text from the provider, and the route answers 503.
+The server asks a connection's provider at most once every 5 seconds, counted in each
+server process, so with several replicas each one asks on its own: a call inside that
+window gets the last answer (with its own `taken_at`). No reading is stored.
+
+The figure covers the whole key, so it also moves with other people's use of the same key,
+not only this installation's.
 
 What core still does. Which connections ask for the charge is not a source's choice
 (today every connection to an OpenAI-compatible provider does). A server that answers
@@ -95,7 +136,7 @@ flat-rates = "my_package.sources:Flat"
 
 The shipped sources go through the same loader as an installed one, so there is
 no second path. Sources are used in the order of their entry-point names, the
-shipped ones first, at most eight (entry points past the limit are not loaded). The ids `standard-usage`, `usage-cost-field` and `price-list` are reserved on both sides. The answer is kept for the life of the process. A source that fails to load, is not valid
+shipped ones first, at most eight (entry points past the limit are not loaded). The ids `standard-usage`, `usage-cost-field`, `price-list` and `key-usage-endpoint` are reserved on both sides. The answer is kept for the life of the process. A source that fails to load, is not valid
 (its id is not valid, it names no question, or it lacks a method for a question
 it answers), repeats an id that is taken or reserved, or is over the limit is left out. One
 warning names its entry point (made plain and cut to 60 characters) and the reason
