@@ -873,9 +873,12 @@ def case_sums(record):
     """One case's (or the build's) sums when every figure is known, else None.
 
     Known means: both counts are whole numbers (a missing count is never read as 0), the
-    case was not priced by a stand-in, the charges cover as many requests as are said to
-    carry one, and the requests are priced, either by an estimate or by a charge on each
-    of them.
+    charges cover no more requests than were counted, an estimate above zero stands for at
+    least one request, and the requests are priced, either by an estimate or by a charge on
+    each of them. The pricing must also be one of ``PLAIN_PRICING`` (an allow-list: no
+    ``priced_as``, or the usage the case recorded before it was stopped); a case priced any
+    other way, a stand-in or any label added later, is known only when every one of its
+    counted requests carried a charge.
     """
     charged, requests = record.get("provider_charge_requests"), record.get("counted_requests")
     if not (whole_count(charged) and whole_count(requests)) or charged > requests:
@@ -887,6 +890,8 @@ def case_sums(record):
         return None
     ours = provider_charge.amount(record.get("cost_usd"))
     theirs = provider_charge.amount(record.get("provider_charge_floor_usd"))
+    if ours and not requests:  # an estimate that stands for no request is not a figure
+        return None
     if charged and theirs is None:
         return None
     if ours is None and not (requests > 0 and charged == requests):
@@ -2814,11 +2819,13 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     flags = charge_flags(present, scored)
     if flags:
         lines += ["", *flags]
-    lines += [""] + [
+    of_record = [
         f"Cost of record, {label}: {record_text(runs_record(scored[condition]))}."
         for condition, label in (("with", "with the knowledge base"), ("without", "without"))
         if condition in present
     ]
+    if of_record:
+        lines += ["", *of_record]
     lines += ["", *kinds_table(present, scored, document.get("rates"))]
     lines += [
         "",

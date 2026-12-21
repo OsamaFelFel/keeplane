@@ -6,6 +6,8 @@ and its basis beside what they showed before; nothing that was shown changes.
 
 import argparse
 import json
+import sys
+from pathlib import Path
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -670,3 +672,150 @@ def test_backtest_run_report_writes_results_with_the_new_keys(tmp_path):
     assert written["condition_costs"]["with"] == {
         "cost_of_record_usd": "1.00", "cost_basis": "charged"}
     assert written["condition_costs"]["without"]["cost_basis"] == "estimated"
+
+
+# ----------------------------------------------------------- third review
+
+
+def month_reading(tokens_in, tokens_out, cost, charge=None, charged=0, requests=0, nousage=0):
+    period = {"input_tokens": tokens_in, "cache_write_tokens": 0, "cache_read_tokens": 0,
+              "output_tokens": tokens_out, "requests": requests,
+              "requests_without_usage": nousage, "requests_without_kinds": 0,
+              "estimated_cost": cost, "cost_partial": False}
+    if charge is not None:
+        period["provider_charge_usd"] = charge
+        period["provider_charge_requests"] = charged
+    return period
+
+
+def reading_text(rows):
+    return json.dumps({
+        "time_zone": "UTC", "today": "2026-12-10", "month": "2026-12", "price_list": None,
+        "models": [{"model": n, "cost_status": "estimate", "today": p, "this_month": p}
+                   for n, p in rows]})
+
+
+def driven_task(tmp_path, *readings):
+    """The record and report of the real ``benchmark_run.run_task`` over scripted readings."""
+    from components.cli import benchmark_run as brun
+
+    class Cli:
+        def __init__(self):
+            self.left = [reading_text(r) for r in readings]
+
+        def usage(self, work):
+            return brun.parse_usage(self.left.pop(0))
+
+        def run(self, args, work, limit, env):
+            (Path(work) / "a.py").write_text("changed\n")
+            return 0, "", False
+
+    folder = tmp_path / "t"
+    (folder / "repo").mkdir(parents=True)
+    (folder / "repo" / "a.py").write_text("x\n")
+    task = {"id": "t1", "title": "T", "kind": "change", "files": ["a.py"], "dir": folder,
+            "prompt": "p", "time_limit_s": 60}
+    suite = SimpleNamespace(id="s")
+    options = brun.Options(model="a", pair=None, roles={}, timeout=60)
+    record = brun.run_task(options, suite, task, Cli(), False, sys.executable)
+    record.pop("_delta", None)
+    report = bench_report([record])
+    return record, report
+
+
+def test_benchmark_run_task_records_every_request_sent_and_reads_not_known(tmp_path):
+    # Model a: 2 requests charged $0.12. Model b: 1 request with no tokens (its tokens do
+    # not change, so the usage change leaves it out). 3 requests were sent.
+    record, report = driven_task(
+        tmp_path,
+        [("a", month_reading(1000, 100, "0.10", "1.00", 10, 10)),
+         ("b", month_reading(500, 50, "0.05", None, 0, 5))],
+        [("a", month_reading(2000, 200, "0.22", "1.12", 12, 12)),
+         ("b", month_reading(500, 50, "0.05", None, 0, 6, nousage=1))])
+    assert record["counted_requests"] == 2 and record["sent_requests"] == 3
+    assert report["totals"]["cost_of_record_usd"] is None
+    assert report["totals"]["cost_basis"] is None
+    assert "Cost of record: not known." in benchmark_report.markdown(report)
+
+
+def test_benchmark_run_task_sent_requests_cover_every_model_in_the_reading(tmp_path):
+    record, report = driven_task(
+        tmp_path,
+        [("a", month_reading(1000, 100, "0.10", "1.00", 10, 10)),
+         ("z", month_reading(9000, 900, "4.00", "4.10", 90, 90))],
+        [("a", month_reading(2000, 200, "0.22", "1.12", 12, 12)),
+         ("z", month_reading(9000, 900, "4.00", "4.10", 90, 90))])
+    # z made no request in the task and a made 2.
+    assert record["sent_requests"] == record["counted_requests"] == 2
+    assert report["totals"]["cost_basis"] == "charged"
+    # A model first seen in the task counts from zero.
+    record, _ = driven_task(
+        tmp_path / "second",
+        [],
+        [("a", month_reading(2000, 200, "0.22", "0.20", 2, 2))])
+    assert record["sent_requests"] == 2
+
+
+def test_benchmark_sent_requests_against_counted():
+    for sent, known in ((2, True), (1, False), (3, False), (2.0, False)):
+        task = dict(bench_task("a", "1.00", 2, 2, "0.30"), sent_requests=sent)
+        found = benchmark_report.record_of_tasks([task]) is not None
+        assert found is known, sent
+
+
+def test_benchmark_the_per_model_line_of_an_estimate_only_model():
+    text = benchmark_report.markdown(bench_report([bench_task("a", "1.00", 0, 2, "0")]))
+    assert "- m: cost of record $1.00 (%s)." % ESTIMATE in text
+
+
+def test_backtest_a_stand_in_or_partly_estimated_case_with_no_requests_is_not_known():
+    nothing = {"counted_requests": 0, "provider_charge_requests": 0,
+               "provider_charge_floor_usd": None}
+    for cost in ("0", "0.3"):
+        row = dict(nothing, cost_usd=cost, priced_as=kb.PRICED_DEAREST, charged=True)
+        assert kb.runs_record([row]) is None
+    ten_of_thirteen = {"cost_usd": "1", "counted_requests": 13, "provider_charge_requests": 10,
+                       "provider_charge_floor_usd": "0.5", "priced_as": kb.PRICED_PARTLY}
+    assert kb.runs_record([ten_of_thirteen]) is None
+    assert kb.runs_record([dict(ten_of_thirteen, priced_as=None)]).basis == "partly charged"
+
+
+def test_charged_more_than_requests_beside_an_uncharged_row_is_not_known():
+    over = bench_task("a", "1.00", 3, 2, "0.30")
+    plain = bench_task("b", "1.00", 0, 2, "0")
+    assert benchmark_report.record_of_tasks([over, plain]) is None
+    assert benchmark_report.record_of_tasks([plain]) is not None
+    case_over = dict(CHARGED_RUNS, cost_usd="1", provider_charge_requests=3)
+    case_plain = dict(ESTIMATED_RUNS, cost_usd="1")
+    assert kb.runs_record([case_over, case_plain]) is None
+    assert kb.runs_record([case_plain]) is not None
+
+
+def test_an_estimate_with_no_request_is_not_known_alone_or_in_a_sum():
+    nothing = bench_task("a", "1.00", 0, 0, "0")
+    good = bench_task("b", "1.00", 2, 2, "0.30")
+    assert benchmark_report.record_of_tasks([nothing]) is None
+    assert benchmark_report.record_of_tasks([good, nothing]) is None
+    free = bench_task("c", "0", 0, 0, "0")  # zero cost, zero requests: as before
+    assert benchmark_report.record_of_tasks([free]) is not None
+    assert benchmark_report.record_of_tasks([good, free]).basis == "charged"
+    row = dict(ESTIMATED_RUNS, cost_usd="1", counted_requests=0)
+    assert kb.runs_record([row]) is None
+    assert kb.runs_record([dict(CHARGED_RUNS, cost_usd="1"), row]) is None
+    assert kb.runs_record([dict(ESTIMATED_RUNS, cost_usd="0", counted_requests=0)]) is not None
+
+
+def test_backtest_write_results_falls_back_to_the_unchanged_document(tmp_path, monkeypatch):
+    document, _ = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    monkeypatch.setattr(kb, "with_cost_of_record", lambda d: 1 / 0)
+    kb.write_results(tmp_path, document)
+    assert json.loads((tmp_path / "results.json").read_text()) == document
+    assert (tmp_path / "report.md").exists()
+
+
+def test_backtest_a_job_stopped_before_its_first_case_has_no_extra_blank_line():
+    document, _ = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    document["runs"] = []
+    text = kb.build_report([document])
+    assert "\n\n\n" not in text
+    assert "\n\n## Cost by kind" in text and "Cost of record, " not in text

@@ -179,6 +179,8 @@ def row_sums(estimate, floor, charged, requests):
     if not (whole_count(charged) and whole_count(requests)) or charged > requests:
         return None
     ours, theirs = provider_charge.amount(estimate), provider_charge.amount(floor)
+    if ours and not requests:  # an estimate that stands for no request is not a figure
+        return None
     if charged and theirs is None:
         return None
     if ours is None and not (requests > 0 and charged == requests):
