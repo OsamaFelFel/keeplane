@@ -215,6 +215,8 @@ an estimate of 0; it is never dropped. Money is a decimal string with 8 places.
 carried a charge, `uploaded_reports` when it has report days, else `none`), the days its reports
 `covers` and when the newest `received_at`. `price_list_date` is the date of the price list.
 
+When a row has no price (`no_price`), only the days that have usage are left out of the comparison; a final report day on which Keeplane saw no requests is compared with an estimate of $0, as a report line that matches no model is.
+
 All of a model's usage in the period is shown under the connection the model has now, so
 moving a model to another connection moves its past usage on this screen. The row's estimate
 and the estimate of the confirmed days are rounded at different grains (a period, and a model

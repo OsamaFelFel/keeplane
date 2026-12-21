@@ -288,7 +288,7 @@ def row_of(group, record, prices):
         figures = group.days.get(day)
         requests = figures["requests"] if figures else 0
         found = group.reports.get(day)
-        comparable = day not in group.not_comparable and not no_price
+        comparable = day not in group.not_comparable
         if found is not None and found["final"]:
             confirmed += found["usd"]
             confirmed_requests += requests

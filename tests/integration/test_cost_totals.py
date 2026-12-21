@@ -1,6 +1,6 @@
 """The estimate against the provider's report and answers, over HTTP on the test database.
 
-Spec 020 stories A1, A2 and A4, task 020-05 (the totals half). Cases CT-01 to CT-30 in
+Spec 020 stories A1, A2 and A4, task 020-05 (the totals half). Cases CT-01 to CT-31 in
 unit/cost-totals-cases.md. Usage rows, models and report days are written directly; the
 route is read as an admin. No provider is contacted.
 """
@@ -678,6 +678,46 @@ def test_ct_25_a_model_with_a_report_and_no_usage(site):
     reported(conn, D10, "vendor/nobody", "1")
     rows = {r["provider_model"]: r for r in read(site)["rows"]}
     assert rows["vendor/nobody"]["models"] == []
+
+
+# CT-26 A model with origin "" on a connection is never matched to a report line.
+def test_ct_26_an_unrecorded_model_is_never_matched_to_a_report_line(site):
+    conn = connection()
+    ModelApproval.objects.create(
+        model_id="bare",
+        key_choice="none",
+        approved_classes=[],
+        gateway_fingerprint="x",
+        connection=conn,
+    )
+    used(site, "ann", "bare", D10, input_tokens=5)
+    reported(conn, D10, "bare", "1")
+    rows = {r["provider_model"]: r for r in read(site)["rows"]}
+    assert set(rows) == {"", "bare"}
+    assert rows[""]["models"] == ["bare"] and rows[""]["confirmed_usd"] is None
+    assert rows["bare"]["models"] == [] and rows["bare"]["status"] == "differs"
+
+
+# CT-31 Without a price only days with usage are left out of the comparison.
+def test_ct_31_unpriced_days_are_left_out_and_empty_days_are_compared(site):
+    conn = connection()
+    model(conn, "mine", "vendor/m1", rate_input=None)
+    used(site, "ann", "mine", D10, input_tokens=1_000_000, requests=2)
+    reported(conn, D10, "vendor/m1", "50")  # usage the price cannot cover: not compared
+    row = only_row(site)
+    assert row["no_price"] is True and row["estimate_usd"] is None
+    assert row["confirmed_usd"] == "50.00000000"
+    assert row["difference_usd"] is None and row["differs"] is False
+    reported(conn, D12, "vendor/m1", "0.01")  # no requests that day: estimate is 0
+    row = only_row(site)
+    assert row["no_price"] is True and row["estimate_usd"] is None
+    assert row["estimate_of_confirmed_usd"] == "0.00000000"
+    assert row["difference_usd"] == "0.01000000" and row["differs"] is False
+    assert row["status"] == "confirmed_by_report"
+    ProviderReportDay.objects.filter(day=D12).update(usd=Decimal("0.0101"))
+    row = only_row(site)
+    assert row["difference_usd"] == "0.01010000" and row["differs"] is True
+    assert row["status"] == "differs"
 
 
 # CT-27 A priced model whose usage is all before its first priced hour, beside an unpriced one.
