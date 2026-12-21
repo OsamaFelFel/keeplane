@@ -166,3 +166,6 @@ kind off; the 1280px and 320px looks are in the
 | COST-UI-23 | Open the dialog for an OpenAI, an Anthropic and an OpenAI-compatible connection. | The hint names OpenAI, Anthropic and the connection's own name. |
 | COST-UI-24 | Compare the statuses and ways of being confirmed the page maps. | They are the ones the server sends. |
 | COST-UI-25 | The answer has no price list date. | The price-list sentence is left out; the rest of the footer stays. |
+| COST-UI-26 | Format a missing, null, numeric, empty, "abc", "1e-7" or signed amount. | It is not a figure; nothing is shown from it. |
+| COST-UI-27 | The answer has such a value in Estimate, Confirmed or Difference. | "no list price", "Not confirmed" or "Not known" is shown, never the raw value, and the page stays. |
+| COST-UI-28 | A negative difference. | "$2.50 less". An amount of $0.995 reads "$0.995", as in the command line. |

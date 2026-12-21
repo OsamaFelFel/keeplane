@@ -7,6 +7,7 @@ tests check their fakes against the same file, so neither side can drift alone.
 
 import json
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from usage import cost_totals
@@ -40,6 +41,13 @@ def test_cost_answer_has_exactly_the_names_the_screen_reads(site):
     model(conn, "priced", "p-model")
     used(site, "alice", "priced", D10, input_tokens=1000, output_tokens=1000)
     reported(conn, D10, "p-model", "0.5")
+    answered = connection("Answered")
+    model(answered, "answered-model", "vendor/a1")
+    used(
+        site, "bob", "answered-model", D10, input_tokens=1000, requests=1,
+        provider_charge_usd=Decimal("0.5"), provider_charge_requests=1,
+    )
+    connection("Nothing yet")
     other = connection("Report only")
     reported(other, date(2026, 12, 11), "unknown-model", "1")
     answer = site.admin.get("/api/cost", {"period": "this_month"})
@@ -56,6 +64,9 @@ def test_cost_answer_has_exactly_the_names_the_screen_reads(site):
         assert item["confirmed_by"] in FIELDS["connection_confirmed_by"]
         if item["covers"] is not None:
             assert names(item["covers"]) == names(FIELDS["covers"])
+    assert {item["confirmed_by"] for item in body["connections"]} == set(
+        FIELDS["connection_confirmed_by"]
+    )
     for row in body["rows"]:
         assert row["status"] in FIELDS["statuses"]
         assert set(row["confirmed_by"]) <= set(FIELDS["row_confirmed_by"])

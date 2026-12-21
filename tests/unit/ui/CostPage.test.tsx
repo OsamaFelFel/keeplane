@@ -252,7 +252,7 @@ test('COST-UI-17: a report row with no matching model shows the provider model a
 
 test.each([
   ['0.00000050', '$0.000001'], ['0.12345650', '$0.123457'], ['0.12345649', '$0.123456'], ['0.00000049', '$0.00'],
-  ['0.00000000', '$0.00'], ['0.004', '$0.004'], ['0.5', '$0.50'], ['0.99999950', '$1.00'], ['1', '$1.00'],
+  ['0.00000000', '$0.00'], ['0.004', '$0.004'], ['0.5', '$0.50'], ['0.99999950', '$1.00'], ['0.995', '$0.995'], ['0.99', '$0.99'], ['1', '$1.00'],
   ['1.005', '$1.01'], ['1.00499999', '$1.00'], ['1234567.891', '$1,234,567.89'],
 ])('COST-UI-18: %s is shown as %s, from the digits and half up', (value, shown) => {
   expect(dollars(value)).toBe(shown)
@@ -325,4 +325,35 @@ test('COST-UI-25: the price-list sentence is dropped when the answer has no date
   await screen.findByText('m-answers')
   expect(screen.getByText(/^A row differs when/)).toBeTruthy()
   expect(screen.queryByText(/price list of/)).toBeNull()
+})
+
+test.each([[undefined], [null], [12], [''], ['abc'], ['1e-7'], ['-2'], [' ']])('COST-UI-26: %s is not a money value and is never shown', value => {
+  expect(dollars(value)).toBeNull()
+})
+
+test.each([[undefined], [null], [12], [''], ['abc'], ['1e-7']])('COST-UI-27: a bad money field (%s) shows the no-figure words and the page stays', async bad => {
+  const rows = [
+    row({ connection: { id: 'k1', name: 'BadEstimate' }, models: ['m1'], estimate_usd: bad }),
+    row({ connection: { id: 'k2', name: 'BadConfirmed' }, models: ['m2'], confirmed_usd: bad, status: 'confirmed_by_answers', confirmed_requests: 10 }),
+    row({ connection: { id: 'k3', name: 'BadDifference' }, models: ['m3'], estimate_usd: '1', confirmed_usd: '2', confirmed_requests: 10, difference_usd: bad, differs: true, status: 'differs' }),
+  ]
+  const answer = { ...sample, rows } as { rows: Record<string, unknown>[] }
+  if (bad === undefined) for (const item of answer.rows) { delete item.estimate_usd; delete item.confirmed_usd; delete item.difference_usd }
+  serve({}, answer)
+  const { container } = render(<CostPage />)
+  await screen.findByText('m1')
+  const cells = (name: string) => within(rowOf(name)).getAllByRole('cell').map(cell => cell.textContent)
+  expect(cells('BadEstimate')[2]).toBe('no list price')
+  expect(cells('BadConfirmed')[3]).toBe('Not confirmed')
+  expect(cells('BadDifference')[4]).toBe('Not known')
+  expect(container.textContent).not.toMatch(/abc|1e-7|undefined|null|NaN/)
+})
+
+test('COST-UI-28: a negative difference reads less, and a negative sign elsewhere is not a figure', async () => {
+  serve({}, { ...sample, rows: [row({ connection: { id: 'n', name: 'Neg' }, models: ['mn'], estimate_usd: '-1', confirmed_usd: '3', confirmed_requests: 10, difference_usd: '-2.5', differs: true, status: 'differs' })], connections: [] })
+  render(<CostPage />)
+  await screen.findByText('mn')
+  const cells = within(rowOf('Neg')).getAllByRole('cell').map(cell => cell.textContent)
+  expect(cells[2]).toBe('no list price')
+  expect(cells[4]).toBe('$2.50 less')
 })

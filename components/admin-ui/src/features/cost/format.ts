@@ -10,10 +10,14 @@ function roundedUnits(value: string, places: number): bigint | null {
   return fraction.length > places && fraction.charCodeAt(places) >= 53 ? kept + 1n : kept
 }
 
-export function dollars(value: string): string {
+// The dollars of a money field, or null when it is not a plain decimal string (a
+// missing field, a number, "", "abc", "1e-7"): the caller then shows its "no figure" words,
+// never the raw value. Cents only when the amount itself is at least $1, as in the command line.
+export function dollars(value: unknown): string | null {
+  if (typeof value !== 'string') return null
   const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim())
-  if (!match) return value
-  if (match[1] !== '0' || roundedUnits(value, 2)! >= 100n) {
+  if (!match) return null
+  if (BigInt(match[1]) >= 1n) {
     const cents = roundedUnits(value, 2)!
     const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
     return `$${whole}.${(cents % 100n).toString().padStart(2, '0')}`

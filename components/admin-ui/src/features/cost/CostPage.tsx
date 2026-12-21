@@ -33,14 +33,15 @@ function statusText(row: CostRow): string {
 const modelLabel = (row: CostRow) => row.models.length ? row.models.join(', ') : row.provider_model
 
 function EstimateCell({ row }: { row: CostRow }) {
-  if (row.no_price || row.estimate_usd === null) return <>no list price</>
-  return <>{dollars(row.estimate_usd)}
+  const estimate = row.no_price ? null : dollars(row.estimate_usd)
+  if (estimate === null) return <>no list price</>
+  return <>{estimate}
     {row.estimate_partial && <span className="mt-1 block text-[14px] leading-5 text-muted-foreground">{modelLabel(row)}: some of its tokens couldn't be priced, so its cost may be low.</span>}</>
 }
 
 function confirmedText(row: CostRow): ReactNode {
-  if (row.status === 'estimate_only' || row.confirmed_usd === null) return 'Not confirmed'
-  const amount = dollars(row.confirmed_usd)
+  const amount = row.status === 'estimate_only' ? null : dollars(row.confirmed_usd)
+  if (amount === null) return 'Not confirmed'
   return row.confirmed_requests < row.requests ? `${amount} (${row.confirmed_requests} of ${row.requests} requests)` : amount
 }
 
@@ -48,9 +49,10 @@ function differenceText(row: CostRow): ReactNode {
   if (row.status === 'partly_confirmed') return 'Not known yet'
   if (row.status === 'estimate_only') return 'Not known'
   if (row.status !== 'differs') return 'None'
-  if (row.difference_usd === null) return 'Not known'
+  if (typeof row.difference_usd !== 'string') return 'Not known'
   const negative = row.difference_usd.startsWith('-')
-  return `${dollars(negative ? row.difference_usd.slice(1) : row.difference_usd)} ${negative ? 'less' : 'more'}`
+  const amount = dollars(negative ? row.difference_usd.slice(1) : row.difference_usd)
+  return amount === null ? 'Not known' : `${amount} ${negative ? 'less' : 'more'}`
 }
 
 function confirmedBy(connection: CostConnection): { by: string; latest: string } {
