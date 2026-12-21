@@ -46,7 +46,7 @@ class PriceList(cost_source.Source):
         _, price = costs.pricing(origin, listed)
         if price is None:
             return None
-        if own is not None:
+        if costs.own_price(origin) is not None:
             source, when = own.source, own.date
         else:
             source, when = LIST_SOURCE, listed.date

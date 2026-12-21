@@ -17,14 +17,15 @@ class StandardUsage(cost_source.Source):
     answers = frozenset({cost_source.USAGE})
 
     def usage(self, answer):
-        """The tokens of an answer or stream event (or of a bare ``usage`` object), or None."""
+        """The tokens of an answer or a stream event, read as the relay's ``Reader`` reads it.
+
+        Only the envelope counts: ``usage`` or ``response.usage``. A bare usage object is
+        not an answer, so it gives None here as it does for the relay.
+        """
         found = usage_relay.usage_of(answer)
         if found is None:
-            found = answer  # a bare usage object, which ``kinds`` reads on its own
-        counts = usage_relay.kinds(found)
-        if counts is None:
             return None
-        new, write, read, output, known = counts
+        new, write, read, output, known = usage_relay.kinds(found)
         return cost_source.Tokens(
             new, write, read, output, known, usage_relay.cache_reported(found)
         )

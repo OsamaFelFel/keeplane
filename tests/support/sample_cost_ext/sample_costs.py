@@ -80,3 +80,48 @@ class RaisesOnBuild:
 class AnswersNothing(FlatRates):
     id = "answers-nothing"
     answers = frozenset()
+
+
+class ExitsOnBuild:
+    id = "exits-on-build"
+    answers = frozenset({4})
+
+    def __init__(self):
+        raise SystemExit(3)
+
+
+class _HashFails(str):
+    def __hash__(self):
+        raise RuntimeError("no hash")
+
+
+class StrangeId(FlatRates):
+    id = _HashFails("strange-id")
+
+
+class ReservedId(FlatRates):
+    id = "price-list"
+
+
+class ReservedCli(FlatRates):
+    id = "standard-usage"
+
+
+class BoolAnswers(FlatRates):
+    id = "bool-answers"
+    answers = frozenset({True})
+
+
+class LongId(FlatRates):
+    id = "a" * 41
+
+
+class FunctionMade:
+    """Not a class: the entry point is a function that returns the source."""
+
+
+def make_function_made():
+    return FlatRates()
+
+
+FUNCTION = make_function_made

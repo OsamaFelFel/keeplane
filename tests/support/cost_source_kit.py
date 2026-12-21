@@ -15,7 +15,9 @@ money); a question the source does not answer gives ``None`` (``{}`` for the cha
 fields); and no call, with real or junk arguments, lets an exception out.
 """
 
+import copy
 import dataclasses
+import importlib
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -57,8 +59,21 @@ def count(value, label):
     assert type(value) is int and value >= 0, "%s must be a count" % label
 
 
+def interfaces():
+    """The interface module of each side: a source returns the classes of its own side."""
+    return [
+        importlib.import_module(n)
+        for n in ("components.cli.cost_source", "common.cost_source")
+    ]
+
+
 def is_row(value, name):
-    return dataclasses.is_dataclass(value) and type(value).__name__ == name
+    """True when ``value`` is an instance of the interface's own frozen dataclass ``name``."""
+    for module in interfaces():
+        cls = getattr(module, name)
+        if type(value) is cls:
+            return dataclasses.is_dataclass(cls) and cls.__dataclass_params__.frozen
+    return False
 
 
 def tokens_ok(found):
@@ -130,20 +145,41 @@ CHECKS = {
 }
 
 
+def snapshot(arguments):
+    """What each argument looks like now, so that a change shows (plain values by content)."""
+    plain = (dict, list, str, int, float, bytes, bool, type(None), date)
+    return [
+        repr(copy.deepcopy(a)) if isinstance(a, plain) else id(a) for a in arguments
+    ]
+
+
 def call(source, name, arguments):
+    """One call: it must not raise, must not change what it was given, and must repeat."""
+    before = snapshot(arguments)
     try:
-        return getattr(source, name)(*arguments)
+        first = getattr(source, name)(*arguments)
+        second = getattr(source, name)(*arguments)
     except Exception as error:  # the point: nothing escapes
         raise AssertionError("%s raised %s" % (name, type(error).__name__)) from None
+    assert snapshot(arguments) == before, "%s changed what it was given" % name
+    if name != "reading":  # a reading may move between two calls
+        if name == "report" and first is not None:
+            same = list(first) == list(second)
+        else:
+            same = first == second
+        assert same, "%s gave two different answers to one question" % name
+    return first
 
 
 def check(source, samples=None):
     from components.cli import cost_source as shape
 
     assert shape.problem(source) is None, shape.problem(source)
-    ident = source.id
-    assert source.id == ident == source.id, "the id must be stable"
-    answers = frozenset(source.answers)
+    ident, answers = source.id, frozenset(source.answers)
+    for _ in range(5):
+        assert source.id == ident and frozenset(source.answers) == answers, (
+            "id and answers must be stable"
+        )
     samples = samples or {}
     assert set(samples) <= answers, "samples only for the questions the source answers"
     for question, junk_calls in calls(source).items():
@@ -154,10 +190,10 @@ def check(source, samples=None):
                 assert found == expected, (
                     "%s must say nothing for a question it does not answer" % name
                 )
-            elif found is not None and name != "charge_fields":
-                CHECKS[name](found)
             elif name == "charge_fields":
                 fields_ok(found)
+            elif found is not None:
+                CHECKS[name](found)
     for question in answers:
         given = samples.get(question)
         assert given, "give the kit a sample for question %d" % question

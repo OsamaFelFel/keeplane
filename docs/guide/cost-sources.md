@@ -28,7 +28,8 @@ Money is always `Decimal`, never a float. No method may let an exception out; a
 source that cannot answer returns `None`.
 
 The shipped sources are `standard-usage` (question 0: the one reader of every
-known usage shape in the command line program) and `price-list` (question 4: the
+known usage shape in the command line program; it reads an answer or stream event's
+`usage` or `response.usage`, as the relay does, and not a bare usage object) and `price-list` (question 4: the
 shipped price list and the rates registered for a model on a connection, in the
 server). Questions 1 to 3 have no shipped source yet.
 
@@ -68,11 +69,13 @@ flat-rates = "my_package.sources:Flat"
 
 The shipped sources go through the same loader as an installed one, so there is
 no second path. Sources are used in the order of their entry-point names, the
-shipped ones first, at most eight. A source that fails to load, is not valid
+shipped ones first, at most eight (entry points past the limit are not loaded). The ids `standard-usage` and `price-list` are reserved on both sides. The answer is kept for the life of the process. A source that fails to load, is not valid
 (its id is not valid, it names no question, or it lacks a method for a question
-it answers), repeats an id that is taken, or is over the limit is left out. One
-warning names its entry point and the reason in fixed words, never the error's
-text, and Keeplane carries on.
+it answers), repeats an id that is taken or reserved, or is over the limit is left out. One
+warning names its entry point (made plain and cut to 60 characters) and the reason
+in fixed words, never the error's text or class name, and Keeplane carries on. A
+source that raises or exits with `SystemExit` is left out; an interrupt is not
+swallowed.
 
 ## The conformance kit
 
@@ -86,7 +89,9 @@ answer. It fails when:
 - an answer is not the interface's shape, or money is not a `Decimal`;
 - a question the source does not answer gives anything but `None` (`{}` for the
   charge fields);
-- any call, with real or junk arguments, raises.
+- any call, with real or junk arguments, raises, changes what it was given, or gives
+  two different answers to one question (a reading may move);
+- an answer is not an instance of the interface's own frozen dataclass.
 
 `unique(sources)` checks that ids differ across a set of sources. The two shipped
 sources run the kit in CI (`tests/unit/test_cost_sources.py`), and so does a

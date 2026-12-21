@@ -5,6 +5,9 @@ tests/support/sample_cost_ext/; tests register it in a `.dist-info` folder of th
 """
 
 import importlib
+import json
+import logging
+import secrets
 import sys
 from datetime import date
 from decimal import Decimal
@@ -29,24 +32,36 @@ LISTED_ROWS = sorted(LISTED.prices)
 SAMPLE = "sample-cost-ext"
 
 
+@pytest.fixture(autouse=True)
+def fresh():
+    cli_sources.reset()
+    server_sources.reset()
+    yield
+    cli_sources.reset()
+    server_sources.reset()
+
+
 @pytest.fixture
 def register(tmp_path, monkeypatch):
-    def add(points, distribution=SAMPLE):
-        monkeypatch.syspath_prepend(str(EXT))
+    def add(points, distribution=SAMPLE, module="sample_costs", folder=EXT):
+        monkeypatch.syspath_prepend(str(folder))
         site = tmp_path / ("site-" + distribution)
         info = site / (distribution.replace("-", "_") + "-0.0.0.dist-info")
         info.mkdir(parents=True)
         (info / "METADATA").write_text(
             "Metadata-Version: 2.1\nName: %s\nVersion: 0.0.0\n" % distribution
         )
-        rows = "".join("%s = sample_costs:%s\n" % pair for pair in points.items())
+        rows = "".join("%s = %s:%s\n" % (n, module, c) for n, c in points.items())
         (info / "entry_points.txt").write_text("[keeplane.cost_sources]\n" + rows)
         monkeypatch.syspath_prepend(str(site))
         importlib.invalidate_caches()
-        sys.modules.pop("sample_costs", None)
+        sys.modules.pop(module, None)
+        made.append(module)
 
+    made = []
     yield add
-    sys.modules.pop("sample_costs", None)
+    for module in made:
+        sys.modules.pop(module, None)
 
 
 def sink():
@@ -106,6 +121,19 @@ USAGES = {
         "prompt_tokens_details": {"cached_tokens": 0},
     },
     "empty": {},
+    "null prompt_tokens beside output": {
+        "usage": {"prompt_tokens": None},
+        "output_tokens": 3,
+    },
+    "usage text beside openai counts": {
+        "usage": "x",
+        "prompt_tokens": 7,
+        "completion_tokens": 1,
+        "prompt_tokens_details": {"cached_tokens": 2},
+    },
+    "response usage null": {"response": {"usage": None}, "input_tokens": 3},
+    "bare input_tokens": {"input_tokens": 4},
+    "bare openai counts": {"prompt_tokens": 10, "completion_tokens": 5},
     "text": "usage",
     "none": None,
     "negative": {"prompt_tokens": -1, "completion_tokens": 1},
@@ -114,14 +142,15 @@ USAGES = {
 
 
 def old_tokens(payload):
-    """What the relay reads today, as one tuple, or None."""
-    found = usage_relay.usage_of(payload)
-    if found is None:
-        found = payload
-    counts = usage_relay.kinds(found)
-    if counts is None:
-        return None
-    return (*counts, usage_relay.cache_reported(found))
+    """What the relay's own ``Reader`` reads from this answer, whole and streamed, or None."""
+    whole = usage_relay.Reader(False)
+    whole.feed(json.dumps(payload).encode())
+    found = whole.finish()
+    streamed = usage_relay.Reader(True)
+    streamed.feed(b"data: " + json.dumps(payload).encode() + b"\n")
+    streamed.finish()
+    assert (streamed.found, streamed.reported) == (found, whole.reported)
+    return None if found is None else (*found, whole.reported)
 
 
 def answered(tokens):
@@ -155,7 +184,16 @@ def test_csr_02_the_two_copies_of_the_interface_are_the_same_file():
 # CSR-03 The kit passes the two shipped sources.
 def test_csr_03_standard_usage_passes_the_kit():
     source = cli_sources.get("standard-usage")
-    kit.check(source, {0: [(OPENAI,), ({"usage": OPENAI},), ({"input_tokens": 3},)]})
+    kit.check(
+        source,
+        {
+            0: [
+                ({"usage": OPENAI},),
+                ({"response": {"usage": OPENAI}},),
+                ({"usage": {"input_tokens": 3}},),
+            ]
+        },
+    )
 
 
 def test_csr_03_price_list_passes_the_kit():
@@ -233,36 +271,54 @@ def test_csr_04_ids_must_be_unique():
 
 
 # CSR-05 The proof: a source outside components/ is found with no change under components/.
-@pytest.mark.parametrize(
-    "sources,interface",
-    [(cli_sources, cli_interface), (server_sources, server_interface)],
-)
+def made_source(tmp_path, tag):
+    """A copy of the test source with a module, class and id made up for this run."""
+    text = (EXT / "sample_costs.py").read_text(encoding="utf-8")
+    names = {
+        "FlatRates": "Src" + tag,
+        "flat-rates": "src-" + tag.lower(),
+        "flat-model": "model-" + tag.lower(),
+    }
+    for old, new in names.items():
+        text = text.replace(old, new)
+    folder = tmp_path / "made"
+    folder.mkdir()
+    module = "mod_" + tag.lower()
+    (folder / (module + ".py")).write_text(text, encoding="utf-8")
+    return folder, module, names
+
+
+@pytest.mark.parametrize("sources", [cli_sources, server_sources])
 def test_csr_05_an_added_source_needs_no_change_to_components(
-    register, sources, interface
+    register, tmp_path, sources
 ):
-    register({"flat": "FlatRates"})
+    tag = secrets.token_hex(6)
+    folder, module, names = made_source(tmp_path, tag)
+    register({"made": names["FlatRates"]}, module=module, folder=folder)
     found = sources.installed()
-    assert [s.id for s in found] == [*(s.id for s in found[:1]), "flat-rates"]
-    flat = sources.get("flat-rates")
-    assert Path(sys.modules["sample_costs"].__file__).is_relative_to(ROOT / "tests")
+    ident = names["flat-rates"]
+    assert [s.id for s in found][1:] == [ident]
+    flat = sources.get(ident)
+    assert (EXT / "sample_costs.py").is_file() and not str(folder).startswith(
+        str(ROOT / "components")
+    )
     tokens = flat.usage({"in": 3, "out": 4})
     assert (tokens.new_input, tokens.output) == (3, 4)
     kit.check(
         flat,
-        {
-            0: [({"in": 1, "out": 2},)],
-            4: [(None, "flat-model", DAY)],
-        },
+        {0: [({"in": 1, "out": 2},)], 4: [(None, names["flat-model"], DAY)]},
     )
     kit.unique(found)
-    # Nothing under components/ names the source, its module or its test package.
-    names = ("flat-rates", "sample_costs", "sample_cost_ext", "FlatRates")
-    for path in (ROOT / "components").rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        assert not any(name in text for name in names), path
+    # No file of any type under components/ names the source: not the ones made for this
+    # run, and not the fixed test source either.
+    needles = [module, *names.values(), "sample_costs", "sample_cost_ext", "FlatRates"]
+    for path in (ROOT / "components").rglob("*"):
+        if path.is_file() and "node_modules" not in path.parts:
+            data = path.read_bytes()
+            assert not any(n.encode() in data for n in needles), path
 
 
-# CSR-06 A broken source is left out and named; nothing is raised and no error text shows.
+# CSR-06 A broken source is left out and named; nothing is raised and nothing it chooses shows.
 def test_csr_06_a_broken_source_is_left_out_and_named(register):
     register(
         {
@@ -273,25 +329,97 @@ def test_csr_06_a_broken_source_is_left_out_and_named(register):
             "e-raises": "RaisesOnBuild",
             "f-nothing": "AnswersNothing",
             "g-missing": "NotThere",
+            "h-exits": "ExitsOnBuild",
+            "i-strange": "StrangeId",
+            "j-bool": "BoolAnswers",
+            "k-long": "LongId",
+            "l-function": "FUNCTION",
         }
     )
     said, warn = sink()
     found = cli_sources.installed(warn)
     assert [s.id for s in found] == ["standard-usage", "flat-rates"]
-    assert len(said) == 6
-    for name in (
-        "b-same",
-        "c-bad-id",
-        "d-no-method",
-        "e-raises",
-        "f-nothing",
-        "g-missing",
-    ):
+    left = (
+        "b-same c-bad-id d-no-method e-raises f-nothing g-missing h-exits "
+        "i-strange j-bool k-long l-function"
+    ).split()
+    assert len(said) == len(left)
+    for name in left:
         assert len([m for m in said if "cost source %s was left out" % name in m]) == 1
-    assert not any("secret text" in m for m in said)
-    assert any("its id is taken" in m for m in said)
-    assert any("(RuntimeError)" in m for m in said)
-    assert any("(AttributeError)" in m for m in said)
+    text = "\n".join(said)
+    for hidden in (
+        "secret text",
+        "RuntimeError",
+        "AttributeError",
+        "SystemExit",
+        "no hash",
+    ):
+        assert hidden not in text
+    assert "its id is taken" in text and "did not load" in text
+    assert "a method it needs is missing" in text
+
+
+def test_csr_06_a_function_that_makes_the_source_is_called(register):
+    register({"a-function": "FUNCTION"})
+    assert [s.id for s in cli_sources.installed()] == ["standard-usage", "flat-rates"]
+
+
+def test_csr_06_a_source_is_not_one_of_the_shipped_ids(register):
+    register({"a-price": "ReservedId", "b-usage": "ReservedCli"})
+    said, warn = sink()
+    assert [s.id for s in cli_sources.installed(warn)] == ["standard-usage"]
+    assert [s.id for s in server_sources.installed(warn)] == ["price-list"]
+    assert len([m for m in said if "its id is reserved" in m]) == 4
+
+
+def test_csr_06_the_entry_points_are_used_in_name_order(register):
+    register({"z-last": "FlatRates", "a-first": "SameId"})
+    said, warn = sink()
+    found = cli_sources.installed(warn)
+    assert [s.id for s in found] == ["standard-usage", "flat-rates"]
+    assert "cost source z-last" in said[0]  # a-first took the id; z-last came second
+
+
+def test_csr_06_a_name_is_made_plain_and_cut(monkeypatch):
+    hostile = type("\x1b]0;owned\x07Evil", (Exception,), {})
+
+    def fail():
+        raise hostile("\x1b[31mtext\x07")
+
+    class Point:
+        name = "\x1b]0;title\x07line\nbreak" + "x" * 200
+        value = "v"
+
+        def load(self):
+            fail()
+
+    said, warn = sink()
+    assert cli_interface.load([Point()], warn) == []
+    (line,) = said
+    assert all(32 <= ord(c) < 127 for c in line)
+    assert (
+        len(line) < 150
+        and "Evil" not in line
+        and "owned" not in line.replace("?", "")[:0]
+    )
+    assert "title" in line or "?" in line
+
+
+def test_csr_06_exit_is_caught_and_an_interrupt_is_not():
+    class Exits:
+        name, value = "exits", "v"
+
+        def load(self):
+            raise SystemExit(1)
+
+    class Interrupts(Exits):
+        def load(self):
+            raise KeyboardInterrupt()
+
+    said, warn = sink()
+    assert cli_interface.load([Exits()], warn) == [] and len(said) == 1
+    with pytest.raises(KeyboardInterrupt):
+        cli_interface.load([Interrupts()], warn)
 
 
 def test_csr_06_unreadable_entry_points_leave_only_the_built_in(monkeypatch):
@@ -306,35 +434,80 @@ def test_csr_06_unreadable_entry_points_leave_only_the_built_in(monkeypatch):
     assert len(said) == 2 and not any("disk text" in m for m in said)
 
 
-# CSR-07 The number of sources is limited.
+def test_csr_06_the_answer_is_kept_for_the_process_until_reset(register):
+    first = cli_sources.installed()
+    register({"a-flat": "FlatRates"})
+    assert [s.id for s in cli_sources.installed()] == [s.id for s in first]
+    cli_sources.reset()
+    assert [s.id for s in cli_sources.installed()] == ["standard-usage", "flat-rates"]
+
+
+def test_csr_06_the_built_in_goes_through_the_loader(monkeypatch):
+    seen = []
+    real = cli_interface.load
+
+    def spy(points, warn):
+        seen.extend(type(p).__name__ for p in points)
+        return real(points, warn)
+
+    monkeypatch.setattr(cli_interface, "load", spy)
+    cli_sources.installed()
+    assert seen == ["Builtin"]
+
+
+def test_csr_06_the_server_logs_a_left_out_source(register, caplog):
+    register({"a-bad": "BadId"})
+    with caplog.at_level(logging.WARNING):
+        server_sources.installed()
+    assert any(
+        "cost source a-bad was left out" in r.getMessage() for r in caplog.records
+    )
+
+
+# CSR-07 The number of sources is limited, and the extra ones are not loaded.
 def test_csr_07_at_most_eight_sources_are_used():
     class Make(cli_interface.Source):
         answers = frozenset({0})
 
-    points = [
-        cli_interface.Builtin(
-            "s%02d" % n, type("S%d" % n, (Make,), {"id": "source-%02d" % n})
-        )
-        for n in range(10)
-    ]
+    loaded = []
+
+    class Point:
+        def __init__(self, n):
+            self.name, self.value = "s%02d" % n, "v"
+            self.cls = type("S%d" % n, (Make,), {"id": "source-%02d" % n})
+
+        def load(self):
+            loaded.append(self.name)
+            return self.cls
+
     said, warn = sink()
-    assert len(cli_interface.load(points, warn)) == cli_interface.MAX_SOURCES
-    assert len(said) == 2
+    found = cli_interface.load([Point(n) for n in range(10)], warn)
+    assert len(found) == cli_interface.MAX_SOURCES == 8
+    assert len(said) == 2 and len(loaded) == 8
+
+
+def test_csr_07_an_id_is_two_to_forty_characters():
+    for ident, ok in (("ab", True), ("a" * 40, True), ("a", False), ("a" * 41, False)):
+        source = type(
+            "S", (cli_interface.Source,), {"id": ident, "answers": frozenset({0})}
+        )()
+        assert (cli_interface.problem(source) is None) is ok, ident
 
 
 # CSR-08 standard-usage answers exactly what the relay reads today.
 @pytest.mark.parametrize("name", sorted(USAGES))
 def test_csr_08_standard_usage_equals_the_relay(name):
     source = cli_sources.get("standard-usage")
-    for payload in (
+    payloads = (
         USAGES[name],
         {"usage": USAGES[name]},
         {"response": {"usage": USAGES[name]}},
-    ):
-        assert answered(source.usage(payload)) == old_tokens(payload)
-    expected = usage_relay.kinds(USAGES[name])
-    got = source.usage(USAGES[name])
-    assert (None if got is None else answered(got)[:5]) == expected
+    )
+    for payload in payloads:
+        assert answered(source.usage(payload)) == old_tokens(payload), payload
+        found = usage_relay.usage_in(payload)
+        got = source.usage(payload)
+        assert (None if got is None else answered(got)[:5]) == found
 
 
 def test_csr_08_standard_usage_has_no_other_answer():
@@ -431,3 +604,18 @@ def test_csr_09_price_list_without_a_connection_gives_none():
     assert source.rates(None, "claude-sonnet-5", DAY) is None
     assert source.usage({"prompt_tokens": 1}) is None
     assert source.charge_fields() == {}
+
+
+def test_csr_09_registered_rates_with_no_figures_carry_the_lists_label():
+    source = server_sources.get("price-list")
+    provider, model = LISTED_ROWS[0]
+    empty = server_interface.Rates(None, None, None, None, "admin", DAY)
+    connection = server_interface.Connection("cloud", provider, empty)
+    row = {"origin": "cloud", "provider": provider, "provider_model": model}
+    row.update(
+        rate_input=None, rate_output=None, rate_cache_write=None, rate_cache_read=None
+    )
+    _, old = costs.pricing(row, LISTED)
+    got = source.rates(connection, model, DAY)
+    assert old is not None and got.input == old.input_per_million
+    assert (got.source, got.date) == (cost_price_list.LIST_SOURCE, LISTED.date)

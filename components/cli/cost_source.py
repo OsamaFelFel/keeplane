@@ -31,8 +31,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from importlib import metadata
-from typing import Iterable, Mapping, Optional, Protocol, runtime_checkable
+from typing import Iterable, Mapping, Optional, Protocol
 
 GROUP = "keeplane.cost_sources"
 MAX_SOURCES = 8
@@ -113,7 +112,6 @@ class ReportRow:
     requests: Optional[int]
 
 
-@runtime_checkable
 class CostSource(Protocol):
     """What a cost source provides. ``Source`` below gives every question's default."""
 
@@ -162,29 +160,46 @@ class Source:
         return None
 
 
-def problem(source):
-    """Why ``source`` is not a valid cost source, as a short fixed phrase, or None."""
+# The ids of the shipped sources. Each side reserves both, so an installed source
+# cannot take the place of a built-in one on either side.
+RESERVED = frozenset({"standard-usage", "price-list"})
+
+
+def shown(name):
+    """A name safe for a message: plain characters only, cut to 60 (like the other groups)."""
+    try:
+        text = " ".join(str(name).split())
+    except Exception:
+        return "?"
+    return re.sub(r"[^A-Za-z0-9._:-]", "?", text[:60]) or "?"
+
+
+def inspect(source):
+    """``(id, why)``: the id read once, and why the source is not valid (a fixed phrase) or None."""
     ident = getattr(source, "id", None)
-    if not isinstance(ident, str) or not ID.fullmatch(ident):
-        return "its id is not valid"
+    if type(ident) is not str or not ID.fullmatch(ident):
+        return None, "its id is not valid"
     answers = getattr(source, "answers", None)
-    if (
-        not isinstance(answers, (set, frozenset))
-        or not answers
-        or not answers <= QUESTIONS
-    ):
-        return "it does not say which questions it answers"
+    if type(answers) not in (set, frozenset) or not answers or not answers <= QUESTIONS:
+        return None, "it does not say which questions it answers"
     if any(type(item) is not int for item in answers):
-        return "it does not say which questions it answers"
+        return None, "it does not say which questions it answers"
     for question in answers:
         for name in METHODS[question]:
             if not callable(getattr(source, name, None)):
-                return "it answers question %d but has no %s" % (question, name)
-    return None
+                return None, "a method it needs is missing"
+    return ident, None
+
+
+def problem(source):
+    """Why ``source`` is not a valid cost source, as a short fixed phrase, or None."""
+    return inspect(source)[1]
 
 
 def entry_points():
     """The group's installed entry points, ordered by name then value."""
+    from importlib import metadata  # not at import: most runs never ask
+
     found = metadata.entry_points()
     if hasattr(found, "select"):
         chosen = found.select(group=GROUP)
@@ -209,12 +224,21 @@ def load(points, warn):
     """``[source]`` from entry points (or ``Builtin``), in order; never raises.
 
     ``warn(message)`` is called once for each source that is left out. The message
-    names the entry point and says why, in fixed words.
+    holds only fixed words and the entry point's name made plain; nothing an extension
+    chooses (error text, class names) is passed on. A source that raises, or exits with
+    ``SystemExit``, is left out; ``KeyboardInterrupt`` and other ``BaseException``s are
+    not an extension's to swallow and go on. Entry points past the limit are not loaded.
     """
     sources = []
     taken = set()
     for point in points:
-        label = str(getattr(point, "name", "?"))[:60]
+        label = shown(getattr(point, "name", "?"))
+        if len(sources) >= MAX_SOURCES:
+            warn(
+                "cost source %s was left out: at most %d sources are used"
+                % (label, MAX_SOURCES)
+            )
+            continue
         try:
             loaded = point.load()
             source = loaded
@@ -222,20 +246,17 @@ def load(points, warn):
                 not hasattr(loaded, "id") and callable(loaded)
             ):
                 source = loaded()
-            why = problem(source)
-        except (Exception, SystemExit) as error:
-            warn(
-                "cost source %s was left out: it did not load (%s)"
-                % (label, type(error).__name__)
-            )
+            ident, why = inspect(source)
+            if why is None and ident in RESERVED and not isinstance(point, Builtin):
+                why = "its id is reserved"
+            if why is None and ident in taken:
+                why = "its id is taken"
+        except (Exception, SystemExit):
+            warn("cost source %s was left out: it did not load" % label)
             continue
-        if why is None and len(sources) >= MAX_SOURCES:
-            why = "at most %d sources are used" % MAX_SOURCES
-        if why is None and source.id in taken:
-            why = "its id is taken"
         if why is not None:
             warn("cost source %s was left out: %s" % (label, why))
             continue
-        taken.add(source.id)
+        taken.add(ident)
         sources.append(source)
     return sources
