@@ -80,3 +80,31 @@ def test_the_adapter_applies_it_to_what_the_gateway_returns(monkeypatch):
         "/api/config/resources/llm.model", {"resources": []}, "PUT"
     ) == (200, served)
     assert len(calls) == 4
+
+
+STORED_OTHER = [
+    {"kind": "traffic.route", "id": "r", "source": "database", "revision": 3, "value": {}},
+    {"kind": "llm.policy", "id": "p", "revision": 1, "value": {}},
+]
+
+
+@pytest.mark.parametrize("path", ["/api/config/resources", "/api/config/resources/llm.model"])
+def test_a_stored_row_of_another_kind_is_passed_on_to_be_refused(path):
+    """Only file rows are dropped: a stored non-model row still reaches the enroller."""
+    body = {"resources": FILE_ROWS + STORED_OTHER + STORED}
+    assert stored_rows(path, "GET", 200, body) == {"resources": STORED_OTHER + STORED}
+
+
+@pytest.mark.parametrize("source", ["File", "FILE", "files", " file", None, "database"])
+def test_only_the_exact_file_mark_drops_a_row(source):
+    row = {"kind": "llm.model", "id": "x", "source": source, "revision": 1, "value": MODEL}
+    assert stored_rows("/api/config/resources", "GET", 200, {"resources": [row]}) == {
+        "resources": [row]
+    }
+
+
+def test_a_row_without_a_revision_is_not_dropped_unless_marked_file():
+    row = {"kind": "llm.model", "id": "x", "source": "database", "value": MODEL}
+    bare = {"kind": "llm.model", "id": "y", "value": MODEL}
+    body = {"resources": [row, bare]}
+    assert stored_rows("/api/config/resources/llm.model", "GET", 200, body) == body

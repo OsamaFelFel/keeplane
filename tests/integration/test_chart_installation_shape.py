@@ -474,7 +474,9 @@ def bundled_setting_cases(results):
             found[role] = [(name, secret) for name, _, secret in env(gateway)
                            if name == "SESSION_KEY"]
         return {"exit": result.returncode, **found,
-                "secret": "name: gateway-session" in result.stdout}
+                "secret": bool(re.search(
+                    r"SESSION_KEY\s+valueFrom:\s+secretKeyRef:\s+name: gateway-session\s+key: key\b",
+                    result.stdout))}
 
     keyed, plain = session_key("managed-session-secret"), session_key("managed-default")
     init = results["managed-init-container"]

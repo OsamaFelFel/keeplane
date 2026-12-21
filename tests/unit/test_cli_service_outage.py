@@ -157,6 +157,8 @@ def with_keeplane_down(connected, runtime, monkeypatch, tmp_path, capsys, failed
     [
         # agentgateway's own refusal when Keeplane's check doesn't answer.
         (403, "external authorization failed"),
+        # The same refusal as gateway 1.8 words it.
+        (403, "authorization failed"),
         # Keeplane's check passed on by the gateway, with its storage down.
         (503, '{"error": "Keeplane storage is unavailable; contact your operator"}'),
         (503, '{"error": "Gateway authorization is unavailable"}'),
@@ -220,6 +222,25 @@ def test_out_05_a_refusal_with_keeplane_answering_keeps_its_own_message(
     err = capsys.readouterr().err
     assert "Keeplane isn't available" not in err
     assert ("coder is unavailable right now" in err) == (status == 503)
+
+
+@pytest.mark.parametrize(
+    "reason", ["authorization failed", "external authorization failed"]
+)
+def test_out_05_a_plain_denial_with_keeplane_answering_is_not_an_outage(
+    connected,  # noqa: F811 - imported pytest fixture
+    runtime,  # noqa: F811 - imported pytest fixture
+    monkeypatch,
+    tmp_path,
+    capsys,
+    reason,
+):
+    """Gateway 1.8 words a policy denial like a failed check: Keeplane answering decides."""
+    failed_turn(monkeypatch, runtime, api_error(403, reason))
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    err = capsys.readouterr().err
+    assert "Keeplane isn't available" not in err
+    assert SERVER_DOWN_MORE not in err
 
 
 def test_out_06_an_expired_sign_in_still_wins(
@@ -307,6 +328,8 @@ def body_only(status, body):
     [
         (api_error(403, "external authorization failed"), True),
         (body_only(403, "external authorization failed"), True),
+        (api_error(403, "authorization failed"), True),
+        (body_only(403, "authorization failed"), True),
         (body_only(503, '{"error": "Gateway authorization is unavailable"}'), True),
         # A model's own error that merely mentions one of the phrases.
         (api_error(503, "Upstream: gateway authorization is unavailable"), False),
@@ -333,6 +356,8 @@ def body_only(status, body):
         ),
         # Not an error event.
         ({"type": "text", "text": "external authorization failed"}, False),
+        ({"type": "text", "text": "authorization failed"}, False),
+        (api_error(503, "Upstream: authorization failed"), False),
     ],
 )
 def test_out_11_only_the_gateway_s_own_reason_counts(event, refused):
