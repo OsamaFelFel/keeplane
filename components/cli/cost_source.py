@@ -118,6 +118,10 @@ class ReportRow:
     model: Optional[str]
     usd: Decimal
     requests: Optional[int]
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    # False for a day the provider may still change; a file's rows are final.
+    final: bool = True
 
 
 class CostSource(Protocol):
@@ -171,7 +175,13 @@ class Source:
 # The ids of the shipped sources. Each side reserves all of them, so an installed source
 # cannot take the place of a built-in one on either side.
 RESERVED = frozenset(
-    {"standard-usage", "usage-cost-field", "price-list", "key-usage-endpoint"}
+    {
+        "standard-usage",
+        "usage-cost-field",
+        "price-list",
+        "key-usage-endpoint",
+        "report-file",
+    }
 )
 
 MILLION = Decimal(1_000_000)

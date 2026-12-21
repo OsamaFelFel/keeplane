@@ -282,7 +282,7 @@ def test_led_11_properties():
     assert len({cost(list(p)) for p in itertools.permutations(rows)}) == 1
 
 
-# LED-12 One file, carried twice; only the three reports use it.
+# LED-12 One file, carried twice; only the two reports use it.
 def test_led_12_the_two_copies_are_the_same_file():
     cli = ROOT / "components/cli/cost_ledger.py"
     server = ROOT / "components/control-plane/common/cost_ledger.py"
@@ -294,7 +294,6 @@ REPORTS_THAT_MAY_IMPORT = [
     "components/cli/benchmark_report.py",
     "components/cli/key_movement.py",  # the key's movement against the cost of record
     "components/cli/knowledge_backtest.py",
-    "components/cli/usage.py",
 ]
 
 

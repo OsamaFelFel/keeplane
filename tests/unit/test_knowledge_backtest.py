@@ -1364,7 +1364,7 @@ class PassMarkTests(unittest.TestCase):
         self.assertIs(passed, True)
         self.assertEqual(
             text,
-            "Pass: the knowledge base cost 25.0% less (real cost $1.5000 with, "
+            "Pass: the knowledge base cost 25.0% less (estimate $1.5000 with, "
             "$2.0000 without) at a score that is no worse (mean F1 0.500 with, "
             "0.400 without). "
             "A difference this small over 2 cases from one run is not proof.",
@@ -1397,7 +1397,7 @@ class PassMarkTests(unittest.TestCase):
             cohort("with", [0.5, 0.5], 1000), cohort("without", [0.4, 0.4], 1000), 2
         )
         self.assertIs(passed, False)
-        self.assertIn("did not cost less (the same real cost", text)
+        self.assertIn("did not cost less (the same estimate", text)
 
     def test_a_worse_score_fails_naming_the_score(self):
         passed, text = kb.pass_mark(
@@ -1407,7 +1407,7 @@ class PassMarkTests(unittest.TestCase):
         self.assertEqual(
             text,
             "Fail: the score was worse (mean F1 0.200 with, 0.400 without), "
-            "although it cost 50.0% less (real cost $1.0000 with, $2.0000 without). "
+            "although it cost 50.0% less (estimate $1.0000 with, $2.0000 without). "
             "A difference this small over 2 cases from one run is not proof.",
         )
 
@@ -2711,7 +2711,7 @@ class TimeoutTests(unittest.TestCase):
             report,
         )
         self.assertIn("no files (timed out)", report)
-        self.assertIn("$1.0000 (charged)", report)
+        self.assertIn("$1.0000 (stand-in price)", report)
         self.assertIn(
             "the totals and the spending limit count it", report.replace("\n", " ")
         )
@@ -3831,7 +3831,7 @@ class ReportTests(unittest.TestCase):
         }
         text = kb.build_report([document])
         self.assertIn("## Knowledge base build", text)
-        self.assertIn("5,000 input, 700 output, estimated cost $0.2500", text)
+        self.assertIn("5,000 input, 700 output, Estimate $0.2500, Confirmed not confirmed", text)
         self.assertIn("not part of the totals or the pass mark", text)
 
     def test_the_report_says_when_the_overview_came_from_the_index(self):
@@ -3974,8 +3974,8 @@ class BuildTotalsTests(unittest.TestCase):
             document = ReportTests().document("with", [1.0])
             document["build"] = build
             text = kb.build_report([document])
-            self.assertIn("estimated cost $3.6000", text)
-            self.assertIn("provider's own charge", text)
+            self.assertIn("Estimate $3.6000", text)
+            self.assertIn("Confirmed $0.8000 (2 of 3 requests)", text)
             self.assertIn("1 request(s) with no count estimated", text)
             json.dumps(build)  # plain JSON types all through
 
@@ -4293,7 +4293,7 @@ class CompareTests(unittest.TestCase):
         # Only #1 and #2 are in both runs.
         self.assertIn("Compared on 2 cases both runs have (this run 3, kept run 3)", text)
         self.assertIn("| New input tokens / cost | 2,000 / $2.0000 | 4,000 / $4.0000 |", text)
-        self.assertIn("| Real cost | $2.0000 | $4.0000 |", text)
+        self.assertIn("| Estimate | $2.0000 | $4.0000 |", text)
         self.assertIn("| Mean F1 | 0.750 | 0.500 |", text)
         self.assertIn("| Timeouts | 1 | 0 |", text)
         self.assertIn("| Seconds | 2.0 | 2.0 |", text)
@@ -4309,7 +4309,7 @@ class CompareTests(unittest.TestCase):
         self.assertNotIn("| #3 |", text)
         self.assertNotIn("| #4 |", text)
         # This run planned 3 cases and 2 are shared: no verdict.
-        self.assertIn("Real cost on the shared cases: this run $2.0000, kept run $4.0000: no verdict.", text)
+        self.assertIn("Estimate on the shared cases: this run $2.0000, kept run $4.0000: no verdict.", text)
         for kind in ("Cache write", "Cache read", "Output"):
             self.assertIn(kind, text)
 
@@ -4811,7 +4811,7 @@ class WorkflowTests(unittest.TestCase):
             "A case cannot be stopped mid-run",
             "about \\$0.85 with the knowledge base and \\$1.24 without",
             "assuming prompt caching: 85% of the input read again, 10% stored for reuse and 5% new",
-            "The projection stop after each case uses the real cost",
+            "The projection stop after each case uses the cost counted for the limit",
         ):
             self.assertIn(text, plan)
 
@@ -5036,15 +5036,15 @@ class SharedCaseTests(unittest.TestCase):
         text = self.section(this, kept)
         self.assertIn("Compared on 2 cases both runs have (this run 2, kept run 20)", text)
         self.assertIn("Only the kept run has:", text)
-        self.assertIn("| Real cost | $3.0000 | $2.0000 |", text)
-        self.assertIn("Real cost on the shared cases: this run $3.0000, kept run $2.0000: above", text)
+        self.assertIn("| Estimate | $3.0000 | $2.0000 |", text)
+        self.assertIn("Estimate on the shared cases: this run $3.0000, kept run $2.0000: above", text)
 
     def test_disjoint_sets_have_nothing_to_compare_and_no_verdict(self):
         text = self.section(self.results({1: "1"}), self.results({2: "1"}))
         self.assertIn("Compared on 0 cases both runs have (this run 1, kept run 1)", text)
         self.assertIn("nothing to compare", text)
-        self.assertNotIn("Real cost on the shared cases", text)
-        self.assertNotIn("| Real cost |", text)
+        self.assertNotIn("Estimate on the shared cases", text)
+        self.assertNotIn("| Estimate |", text)
 
     def test_one_shared_case_and_an_equal_cost_is_not_above(self):
         text = self.section(self.results({1: "1", 5: "9"}), self.results({1: "1", 6: "1"}))

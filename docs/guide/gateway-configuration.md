@@ -339,7 +339,7 @@ key and keep its `authorization` header in the last transformation. Keeplane
 doesn't hold, check or rotate that key: it lives only in your gateway, and
 keeping it valid and rotating it is up to you. This is not Keeplane's
 shared-key option. Keeplane still records the provider and model name it
-added, so developers' usage shows an estimated cost for it:
+added, so developers' usage shows an Estimate for it:
 
 ```yaml
 policies:

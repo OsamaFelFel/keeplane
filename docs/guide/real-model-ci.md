@@ -5,7 +5,7 @@ journey** workflow (`.github/workflows/real-model.yml`) does it once, on
 purpose: an admin adds a real cloud model on a shared key, a developer signs in
 from the CLI and runs `keeplane code "Make the failing test pass"` on a small
 sample repo, and the run checks that the test passes, the CLI says
-`Answered by <model>.`, and `keeplane usage` shows tokens and an estimated cost.
+`Answered by <model>.`, and `keeplane usage` shows tokens, an Estimate and, where the provider states it, a Confirmed cost.
 It starts the preview with `KEEPLANE_REAL_PROVIDERS=1 python3 deploy/local/up.py`
 (see [Run Keeplane locally](local-preview.md)).
 

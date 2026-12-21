@@ -108,7 +108,7 @@ on:
         default: "2"
         type: string
       max_total_usd:
-        description: Most the whole run may cost in US dollars (above 0, at most 15); no new model starts once the real costs reach it
+        description: Most the whole run may cost in US dollars (above 0, at most 15); no new model starts once the costs counted for the limit reach it
         required: false
         default: "6"
         type: string

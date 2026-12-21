@@ -7,8 +7,8 @@ developers will meet it. It runs on any model you may use.
 
 **It spends real money** (the model's provider bills you). The command prints the
 expected cost and its limit before the first task, stops a task's turn when the
-cost reaches what is left of the limit, and stops the run when the real cost reaches
-the limit.
+cost reaches what is left of the limit, and stops the run when the cost counted for the limit (the larger of the
+estimate and the provider's charge) reaches the limit.
 
 ## The commands
 
@@ -51,9 +51,9 @@ recorded tokens per task times the model's list rates and the number of tasks, w
 no cache discount, and the limit. The rates are the ones `keeplane usage` prices
 with. It is a rough figure, not a promise.
 
-The **real cost** of a task is what `keeplane usage` shows for the tokens the task
+The **the cost counted for the limit** for a task is the larger of the Estimate and the provider's charge that `keeplane usage` shows for the tokens the task
 used. The limit is also checked after each task, and the run stops once it is reached;
-the report says so ("Stopped: the limit of $X was reached (real cost $Y)"). If a task used
+the report says so ("Stopped: the limit of $X was reached (the cost counted for the limit $Y)"). If a task used
 tokens but its cost can't be read (usage unreadable, a model with no price among
 the models used, or the month rolled over), the run stops with "the cost could not
 be read", exit 2, because the limit can't be kept.
@@ -74,10 +74,10 @@ the run.) A priced run always has a limit, so it always has a cap; an `--unprice
 has a token limit and no cap, and `--max-task-usd` is refused with it.
 
 The cap counts cache reads and writes at the rates the server prices the model with (a
-kind with no rate of its own at the input rate), like the real cost. On a pair, both
+kind with no rate of its own at the input rate), like the cost counted for the limit. On a pair, both
 models' requests count toward the cap, the executor at its rates and the advisor at
 the server's list rates for it, with every cache kind priced at the input rate, so
-its estimate can differ from its real cost either way (a model's cache write rate can
+its estimate can differ from the cost counted for the limit either way (a model's cache write rate can
 be higher than its input rate). Where the provider reports its own charge for a
 request, the relay counts the larger of its estimate and that charge, a partial charge
 counting as a floor.
@@ -93,22 +93,39 @@ reached and the run stops as above.
 are finished and counted, so a task, and with it a limit, can still be passed by the
 cost of those.
 
-**The provider's own charge.** Where the provider's answers carry a per-request charge
-(OpenRouter's `usage.cost`), the report shows it beside Keeplane's figure: a
-**Provider charge** column for each task, a total, and a line per model with both totals and
-how many of its counted requests carried a charge ("3 of 5 requests charged"; a figure with
-a **+** is a floor, because a request with no usage, a cut stream or a server error has no
-charge). The provider's
-figure is the provider's own; Keeplane's real cost is an estimate from the price list. A model
-whose two totals differ by more than the larger of $0.01 and 5% of the provider's total is
-named on a line with both figures. The limit counts the larger of the two figures for a
-task, a floor included. A request with no token counts is priced at the dearest request so far in the same task
-and counted as estimated (the run itself counts, in `keeplane usage`, the requests that
-did not report tokens).
+**Estimate and Confirmed.** Every cost the report shows is an **Estimate**: the tokens at the
+price list, whose date the line under the table gives. Where the provider's answers carry a
+per-request charge (OpenRouter's `usage.cost`), the report shows it beside the estimate as
+**Confirmed**: a column for each task, a total ("Confirmed: $X"), and, when the run used
+several models, a line per model with both. Confirmed covers only the requests whose answer
+stated a charge: "$0.4000 (3 of 4 requests)" when not every request carried one, and "not
+confirmed" with no figure when none did (a request with no usage, a cut stream or a server
+error has no charge). The estimate covers every request the task sent, including one that was
+never answered. The two figures are never made into one. A model whose requests are all
+confirmed and whose Confirmed total differs from its estimate by more than the larger of $0.01
+and 5% is named on a line: "m: confirmed is $0.38 more than the estimate of the same
+requests." The report does not say which requests were charged at another price; it keeps
+sums, not each request. The limit counts the larger of the two figures for a task, a floor
+included, exactly as before. A request with no token counts is priced at the dearest request so
+far in the same task and counted as estimated (the run itself counts, in `keeplane usage`, the
+requests that did not report tokens).
 
-**The key's own usage.** Where the server can read what the provider says the model's key has spent (see [cost sources](cost-sources.md)), the run reads it before its first request, after each task and after the last, never during a turn and with no waiting. The first reading works out the first task's project and records it once; every later reading names that project and makes one request, the reading itself, and a model the server says has no reading (or whose reading was lost) is not asked again. With the reading setting off, a run process makes at most one project registration (the same one a turn makes) and one reading request more than before, at its start, and nothing after. The run's total limit (`--max-usd`) then counts the larger of the run's real cost and the key's movement: the readings now less the start reading of each distinct key the run uses (two models on one key count once, two keys add), each never below zero. So a run may stop earlier than before and never later, and the stop line says "The key's own usage since the run began (...) reached the limit of ..., though the run's own requests came to ...". The per-task cap and what is left for the next task are worked out from the run's own figure exactly as before. Without a reading (the setting off, a refusal, an outage, a failed or changed key) every figure and output is what it was; a reading that fails is noted once in the report and never stops the run. `--key-start` replaces the run's own start reading; a key that does not match the handed one is not counted. The key's reading covers the whole key, so other runs on it move it too. The report adds "The key's own usage moved $X during the run." (a single reading on a key is no movement, and so no line). The comparison of that movement with the cost of the run's own requests is not in this change: the JSON stores `unexplained_usd` as null with `not_compared_reason` saying so, and the report says nothing about it. The JSON gains `key_usage` (`start` and `end` readings with `key_id`, `usd` and `taken_at`, each model's own `by_model` readings, `movement_usd`, `unexplained_usd`, `not_compared_reason`, `notes`). A kept report without `key_usage` loads as before. The workflow's own run total (`max_total_usd`) counts estimates only and is not changed.
+In the JSON, every task row, the totals and each model's entry under `totals.by_model` hold one
+object `cost` with the two figures apart: `estimate_usd`, `price_list_date`, `confirmed_usd`
+(null unless a provider's answer confirmed at least one request), `confirmed_by`
+(`"provider_answer"` beside a confirmed amount), `confirmed_requests` and `requests`; the report
+has `price_list_date` for the run. A task's `requests` is every request the usage reading counted over the
+task for all models (`sent_requests`, in a row that has it): a model whose requests all went
+unanswered has no token counts, so those requests are in `requests` and not in
+`confirmed_requests`. A missing or malformed count gives null, never 0, and no confirmed
+amount. The older keys stay (`cost_usd`, `provider_charge_usd`, `provider_charge_floor_usd`,
+`provider_charge_requests`, `counted_requests`, `sent_requests`, `by_model`): their numbers are
+the numbers under the new names. The keys `cost_of_record_usd` and
+`cost_basis`, the per-finished figure of it and the `charge_flags` lines of an earlier report
+are gone; a report written with them is read as before and written without them when its totals
+are built again.
 
-**The cost of record.** After the provider-charge lines the report adds "Cost of record: $X in all, $Y per finished task (basis)" and one line per model. The basis says whether the figure is charged by the provider, partly charged (with how many requests carried a charge) or an estimate from the price list. "Real cost" and its per-finished-task figure stay as they were. The JSON totals and each model's entry gain `cost_of_record_usd` and `cost_basis` (null whenever any task behind it is not fully known), and the totals gain `cost_of_record_per_finished_usd`. Requests that were sent and never answered count as requests without a charge. Each task also records `sent_requests`, every request the usage reading counted over the task for all models (a request refused before it was sent, or answered from a stored answer, is not in it); when that differs from the requests counted for the task (a model whose requests all went unanswered has no counts), the task, and every sum that includes it, has no cost of record ("not known").
+**The key's own usage.** Where the server can read what the provider says the model's key has spent (see [cost sources](cost-sources.md)), the run reads it before its first request, after each task and after the last, never during a turn and with no waiting. The first reading works out the first task's project and records it once; every later reading names that project and makes one request, the reading itself, and a model the server says has no reading (or whose reading was lost) is not asked again. With the reading setting off, a run process makes at most one project registration (the same one a turn makes) and one reading request more than before, at its start, and nothing after. The run's total limit (`--max-usd`) then counts the larger of the cost counted for the limit and the key's movement: the readings now less the start reading of each distinct key the run uses (two models on one key count once, two keys add), each never below zero. So a run may stop earlier than before and never later, and the stop line says "The key's own usage since the run began (...) reached the limit of ..., though the run's own requests came to ...". The per-task cap and what is left for the next task are worked out from the run's own figure exactly as before. Without a reading (the setting off, a refusal, an outage, a failed or changed key) every figure and output is what it was; a reading that fails is noted once in the report and never stops the run. `--key-start` replaces the run's own start reading; a key that does not match the handed one is not counted. The key's reading covers the whole key, so other runs on it move it too. The report adds "The key's own usage moved $X during the run." (a single reading on a key is no movement, and so no line). The comparison of that movement with the cost of the run's own requests is not in this change: the JSON stores `unexplained_usd` as null with `not_compared_reason` saying so, and the report says nothing about it. The JSON gains `key_usage` (`start` and `end` readings with `key_id`, `usd` and `taken_at`, each model's own `by_model` readings, `movement_usd`, `unexplained_usd`, `not_compared_reason`, `notes`). A kept report without `key_usage` loads as before. The workflow's own run total (`max_total_usd`) counts estimates only and is not changed.
 
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures
@@ -121,8 +138,8 @@ use `--max-usd`. A price that can't be read stops the run before any task (exit 
 
 Markdown on standard output, and with `--json` the same as JSON. For each task:
 finished or not, the score (tests passed, or the F1 of a `change` task), seconds,
-input and output tokens, real cost, tool calls and how many failed. In total: tasks
-finished of the planned tasks, the real cost and the real cost per finished task
+input and output tokens, Estimate and Confirmed, tool calls and how many failed. In total: tasks
+finished of the planned tasks, the Estimate and the Estimate per finished task
 (cost of all tasks divided by the tasks finished, or "none finished"), total time,
 and the share of failed tool calls. The report names the model id, the provider's
 model name when the server gives it, the suite id, version and hash, and the
@@ -368,10 +385,10 @@ How it works:
   that carries the key refuses every redirect.
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
   --json <file>`. `<N>` is the lower of `max_usd_per_model` and what is left of
-  `max_total_usd`. No new model (or the pair) starts once the real costs add up to
+  `max_total_usd`. No new model (or the pair) starts once the costs counted for the limit add up to
   `max_total_usd`; a model with no report counts its whole limit.
 - The report (step summary and artifact, kept 30 days, with every JSON report) is one
-  table: model id, provider model, tasks finished of planned, real cost per finished
+  table: model id, provider model, tasks finished of planned, cost counted for the limit per finished
   task, total cost, seconds, share of failed tool calls, and whether the run stopped
   and why. The pair has its own row. Two yes/no lines follow: did the pair finish more
   tasks than its executor alone, and did it cost less in total than its advisor model
@@ -425,12 +442,12 @@ and reason), and `stop_kind` (`provider`, `sign_in` or `not_allowed`) and `provi
 
 ## Running a pair
 
-The price limit counts the real cost of both models of the pair together. Both models
+The price limit counts the cost counted for the limit of both models of the pair together. Both models
 need a price: if either has none the command stops unless `--unpriced` is given, and
 `--unpriced` is refused when both have prices. The expected cost printed first is worked
 out from the executor's recorded tokens, so the advisor's cost comes on top of it.
 
 The report names the pair and its two models, and shows each task's tokens and cost by
-role (`executor`, `advisor`) and, in the totals, the real cost of each role. In the JSON
+role (`executor`, `advisor`) and, in the totals, the estimate of each role ("Estimate by role"). In the JSON
 these are `pair`, `executor_model`, `advisor_model`, each task's `roles` and the totals'
 `cost_by_role`. A role's cost is `null` when its model has no price.

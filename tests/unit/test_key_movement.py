@@ -49,7 +49,7 @@ def comparison_built(request, monkeypatch):
 
 def old_limit_stop(spent, limit):
     if limit is not None and spent >= limit:
-        return "Stopped: the limit of %s was reached (real cost %s)." % (
+        return "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
             benchmark_report.dollars(limit), benchmark_report.dollars(spent))
     return None
 
@@ -57,7 +57,7 @@ def old_limit_stop(spent, limit):
 def old_hold_stop(case, total, held, rule, limit):
     if total + held > limit:
         return (
-            f"Stopped before PR #{case['pr']}: the estimated cost "
+            f"Stopped before PR #{case['pr']}: the cost counted for the limit "
             f"{knowledge_backtest.dollars(total)} plus {knowledge_backtest.dollars(held)} "
             f"held back for the next case ({rule}) would pass the spending limit "
             f"{knowledge_backtest.dollars(limit)}."

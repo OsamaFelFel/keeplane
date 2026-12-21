@@ -42,6 +42,14 @@ class RequestLimitMiddleware(MiddlewareMixin):
             return JsonResponse({"error": "Invalid request length"}, status=400)
         limit = CHECK_LIMIT if request.path in CHECK_PATHS else 64 * 1024
         if length < 0 or length > limit:
+            if request.path == "/api/cost/reports":
+                return JsonResponse(
+                    {
+                        "error": "The report wasn't read",
+                        "reason": "The file is too large; upload fewer days",
+                    },
+                    status=400,
+                )
             return JsonResponse({"error": "Request is too large"}, status=413)
 
 

@@ -1,6 +1,6 @@
 # Writing a cost source
 
-A cost source tells Keeplane what a request or a model costs. Keeplane ships three,
+A cost source tells Keeplane what a request or a model costs. Keeplane ships five,
 and a package installed beside Keeplane can add more. Like the other
 [extensions](server-extensions.md), an added source is trusted code that runs as
 the program that loads it: install only packages you trust. With none installed,
@@ -36,7 +36,7 @@ known usage shape in the command line program; it reads an answer or stream even
 `usage` or `response.usage`, as the relay does, and not a bare usage object) and `price-list` (question 4: the
 shipped price list and the rates registered for a model on a connection, in the
 server) and `key-usage-endpoint` (question 2: a connection key's own usage, read from the provider, in the server;
-see below). Question 3 has no shipped source yet.
+see below) and `report-file` (question 3: a cost report read from a file an admin uploads, in the server; see below).
 
 ### `key-usage-endpoint`: the key's own usage
 
@@ -127,6 +127,108 @@ Installed sources are still found by the loader and the kit. The shipped sources
 looked up once per process; if that lookup fails or a source fails on an answer, the
 built-in reading is used for it and the turn goes on.
 
+## Uploading a cost report
+
+Question 3, the provider's own cost report, has one shipped source, `report-file`. An
+admin gives Keeplane a report as a file; Keeplane reads it and keeps its figures per
+connection and day. Nothing is sent to a provider.
+
+`POST /api/cost/reports` (an admin, from Keeplane's admin UI) takes
+`{"connection": "<id>", "text": "<the file's text>"}`; the browser reads the file. Keeplane's
+own CSV shape is the one it reads. The first line names the columns:
+
+```csv
+day,model,cost_usd,input_tokens,output_tokens,requests
+2026-12-01,claude-sonnet-4-5,12.50,100000,20000,310
+```
+
+- `day`, `model` and `cost_usd` are needed; `input_tokens`, `output_tokens` and `requests`
+  are optional. The columns may come in any order. A file with any other column is refused.
+- `day` is `YYYY-MM-DD`, a UTC day from 2020-01-01 up to today. `model` is the provider's
+  model name as the report writes it (1 to 256 printable characters).
+- `cost_usd` is US dollars, a plain decimal below 10 000 000 with at most 8 decimal places:
+  no sign, exponent, thousands separator, blank or space around it. Counts are whole numbers or empty, with no space around them. A day with a space around it is refused too.
+- A day and model may appear once. A file has at most 2 000 rows. A byte order mark and
+  CRLF line ends are fine.
+
+A file that is not read gives 400 `{"error": "The report wasn't read", "reason": "..."}`
+and nothing is saved. A reason names a line and a column, never what a cell held.
+
+The answer to an accepted file is `{"days": {"first", "last", "count"}, "models": [...],
+"rows": n, "unmatched_models": [...]}`. `unmatched_models` are report models that are not
+the provider model of any model on the connection; they are saved all the same.
+
+**The same days again.** For every day in the new file, the connection's earlier rows for
+that day are replaced by the file's rows, in one step. Days the file does not hold are not
+touched. A file that is refused changes nothing.
+
+**What is kept.** For each connection, day and model: the dollars, the counts if given, the
+model's name as the report gives it and the time it arrived. No file name, no file text and
+no figure per developer. One audit entry records who uploaded, for which connection, the days
+covered and the row count. `GET /api/cost/reports` (an admin) lists each connection with the
+days its report covers and when it arrived, or `null` when none has.
+
+**Size.** A file of about 60 KiB of text is the most Keeplane takes; a larger file is refused
+with the reason "The file is too large; upload fewer days", and nothing is saved.
+
+A report in another shape (a provider's own export) is read by one more reader function,
+chosen by the file's first line; none is built yet.
+
+**Not built yet.** The provider's own export reader (it needs a real downloaded export to
+see its columns) and a report key with its daily read.
+
+## The estimate against what confirms it
+
+`GET /api/cost?period=today|this_month|last_month` (an admin) compares, per connection and
+provider model, Keeplane's estimate with what confirms it. It is worked out when it is read, in
+UTC, from the hourly usage totals and the uploaded report days already stored: no table, no job
+and no call to a provider. The totals cover every developer, and the answer holds no developer's
+ID, name or figure. A model with no connection (a local model) is not in it.
+
+A row is one connection and one provider model. Keeplane models that share the provider model
+of a connection are one row, and `models` names them. For each UTC day, what confirms it is, in
+this order:
+
+1. a report row of that connection and provider model with `final` true: its figure, for all of
+   the day's requests (`provider_report`);
+2. otherwise the charges the provider's answers stated, for only the requests that carried one
+   (`provider_answer`);
+3. otherwise nothing: the day stays an estimate. A report day that is not final is one of these.
+
+The two are never made into one figure. A row holds `estimate_usd` (every request, priced as a
+developer's own usage is: own rates first, then the shipped list, hours before the model's
+origin was recorded left out and shown as `estimate_partial`; `no_price` only when no model of the
+row has a price at all; a row with a priced model whose usage all lies before its first priced
+hour has an estimate of 0 and `estimate_partial`), `confirmed_usd` (the confirmed days and requests only, or `null`),
+`confirmed_requests` of `requests`, `estimate_of_confirmed_usd` (the estimate of exactly what is
+confirmed), `difference_usd` (confirmed minus that estimate, or `null`) and `differs`: true when
+the difference is more than one cent and more than 5% of that estimate. An hourly usage row is
+compared only when every request in it carried a charge; the estimate of part of a row is not
+stored, so a partly charged row's amount and estimate both stay out of the difference.
+`status` is `confirmed_by_answers`, `confirmed_by_report`, `partly_confirmed`, `differs` (it wins
+over the others) or `estimate_only`; `confirmed_by` lists `provider_answer` and `provider_report`,
+and `report_received_at` is the date the newest report that confirmed a day arrived. A report row
+whose model is no model's provider name on the connection is a row of its own with no models and
+an estimate of 0; it is never dropped. Money is a decimal string with 8 places.
+
+`connections` lists every connection with `confirmed_by` (`answers` when requests in the period
+carried a charge, `uploaded_reports` when it has report days, else `none`), the days its reports
+`covers` and when the newest `received_at`. `price_list_date` is the date of the price list.
+
+All of a model's usage in the period is shown under the connection the model has now, so
+moving a model to another connection moves its past usage on this screen. The row's estimate
+and the estimate of the confirmed days are rounded at different grains (a period, and a model
+and day), so they can differ by less than a millionth of a dollar per model and day.
+A model with no recorded provider model is a row of its own with an empty `provider_model`;
+no report line is matched to it, so only answers can confirm it.
+
+A report confirms totals, not people: no developer's own usage, in `keeplane usage` or in the
+runtime route, changes because a report was uploaded.
+
+**Limits.** Past days are priced with today's price list, not the list of their day. The reasons
+a difference exists need each request's numbers and are not given. The daily read of a report
+key is not built. There is no screen in this change.
+
 ## One estimate
 
 `estimate(rates, tokens)` in `cost_source.py` prices the four kinds of token at their
@@ -200,9 +302,9 @@ sources run the kit in CI (`tests/unit/test_cost_sources.py`), and so does a
 test-only source that lives outside `components/` (`tests/support/sample_cost_ext/`),
 which is found only through the entry-point group.
 
-## The cost of record
+## The cost ledger
 
-When a provider charges for a request, that charge is the cost of record. The price list only gives an estimate. The cost ledger (`cost_ledger.py`) turns a set of requests into one figure and says what it rests on. It has three bases:
+When a provider charges for a request, that charge is what the provider says it cost. The price list only gives an estimate. The cost ledger (`cost_ledger.py`) turns a set of requests into one figure for a limit and says what it rests on. It has three bases:
 
 - **charged**: every request has a charge from the provider. The figure is their sum.
 - **partly charged**: some requests have a charge and some do not. A request without a charge counts at the larger of two figures: the dearest charge of the same task, and its own estimate if it has one. If its task has no charge at all, it counts at its own estimate. If it has no estimate either, it is counted as unpriced and adds nothing. Nothing is priced at zero without being counted.
@@ -212,6 +314,11 @@ A request that was sent and never answered is treated like any request without a
 
 Sums are exact: the order of the requests never changes a figure. Where only totals are kept, the figure is the larger of the charges and the estimate, and requests with no price are counted as unpriced.
 
-`keeplane usage`, the benchmark report and the knowledge base backtest report now show the cost of record and its basis beside the figures they showed before. Nothing that was shown changes: Keeplane's estimate, the provider's charge, the "N of M requests charged" texts and the difference flag stay as they were, and no limit or verdict reads the new figure. Each report takes the sums it already holds (the estimate, the provider's charge, how many requests carried one, and how many requests were sent) and passes them to the ledger, so a request that was sent and never answered counts as a request without a charge. A figure whose basis is "estimated" is labelled "an estimate from the price list", never as a charge. When anything behind a figure is not fully known the report says "not known" and the JSON has null. The figure is given only when every task, case, model or period behind it is fully known: its requests are counted, and each request is priced by an estimate or by a charge. A missing count is never read as zero. If any one of them is not known (usage could not be read, a count is missing, a case was priced by a stand-in, a stored value is malformed), the figure is "not known", the JSON has null for both `cost_of_record_usd` and `cost_basis`, and every sum that includes it is not known too. A period with no request in `keeplane usage` has no cost of record line.
+## Estimate and Confirmed
 
-Reports and kept results written before this change have no such keys; the report works the figure out from the sums they hold.
+No report shows the ledger's figure. `keeplane usage`, the benchmark report and the knowledge base backtest report show two figures, never one made from both:
+
+- **Estimate**: the tokens at the price list, whose date the report says. It covers every request, including one that was sent and never answered.
+- **Confirmed**: the sum of the charges the provider's answers stated, for the requests whose answer stated one, with "([k] of [n] requests)" when not every request did. "not confirmed" and no figure when none did. This is a request confirmed by its answer: the `usage-cost-field` source's reading of the charge. Reported cache use and public prices may help explain a difference; they do not confirm a figure.
+
+In data each is one object, `cost`: `estimate_usd`, `price_list_date`, `confirmed_usd`, `confirmed_by` (`"provider_answer"`), `confirmed_requests` and `requests`, the same in `keeplane usage --json`, the benchmark report and the backtest results. A missing or malformed count gives null, never 0 and never a confirmed amount. A backtest case priced at a stand-in price has `estimate_usd` null and the price the limit used in `limit_stand_in_usd`; a malformed or missing price list date is read as unknown. A cost source that confirms in another way than the provider's answer adds its own value of `confirmed_by`. The keys `cost_of_record_usd` and `cost_basis` of an earlier version are gone, and so are the basis words they carried; reports and results written with them are read as before. Limits still count the larger of the estimate and what the provider states, from the same sums, and no limit, cap, stop or verdict changed.
