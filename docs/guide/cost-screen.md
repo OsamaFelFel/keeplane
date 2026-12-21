@@ -21,9 +21,10 @@ The screen shows totals only. Nobody's own usage is shown on it.
 ## How each connection is confirmed
 
 A provider that states its charge in each answer needs nothing. For one that does not,
-choose **Upload report** on its row, then choose the cost report as you downloaded it
-from the provider, or Keeplane's CSV: day, model, cost in US dollars. The file is read in
-your browser and its text is sent to Keeplane. If it cannot be read, the dialog says why
+choose **Upload report** on its row, then choose a file. Until the reader for a provider's own export is built, Keeplane reads only
+its own CSV: day, model, cost in US dollars (the dialog's hint still names the provider's
+report, as the design does). The file is read in your browser, as UTF-8, and its text is
+sent to Keeplane. If it cannot be read, the dialog says why
 and nothing is saved. A file of more than about 60 KiB of text is refused with "The file is too large; upload fewer days", as [the server guide](cost-sources.md) says, and nothing is saved. A report
 for days already uploaded replaces the older figures for those days. When the upload is
 read, both tables are read again.

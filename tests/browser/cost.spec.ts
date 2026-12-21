@@ -12,10 +12,10 @@ function answer(period: string) {
   return {
     period: { first: '2026-12-01', last: '2026-12-21' }, price_list_date: '2026-12-01',
     rows: [
-      row({ connection: { id: 'a', name: 'Answers conn' }, models: [`answers-${label}`], estimate_usd: '2.00', confirmed_usd: '2.00', status: 'confirmed_by_answers' }),
+      row({ connection: { id: 'a', name: 'Answers conn' }, models: [`answers-${label}`], estimate_usd: '2.00', confirmed_usd: '2.00', confirmed_requests: 10, status: 'confirmed_by_answers' }),
       row({ connection: { id: 'b', name: 'Partial conn' }, models: ['partial-model'], estimate_usd: '3.00', confirmed_usd: '1.25', confirmed_requests: 4, requests: 9, status: 'partly_confirmed' }),
-      row({ connection: { id: 'c', name: 'Differs conn' }, models: ['differs-model'], estimate_usd: '10.00', confirmed_usd: '12.00', difference_usd: '2.00', differs: true, status: 'differs' }),
-      row({ connection: { id: 'd', name: 'Report conn' }, models: ['report-model'], estimate_usd: '0.004', confirmed_usd: '0.004', status: 'confirmed_by_report', report_received_at: '2026-12-20T09:30:00Z' }),
+      row({ connection: { id: 'c', name: 'Differs conn' }, models: ['differs-model'], estimate_usd: '10.00', confirmed_usd: '12.00', confirmed_requests: 10, difference_usd: '2.00', differs: true, status: 'differs' }),
+      row({ connection: { id: 'd', name: 'Report conn' }, models: ['report-model'], estimate_usd: '0.004', confirmed_usd: '0.004', confirmed_requests: 10, status: 'confirmed_by_report', report_received_at: '2026-12-20' }),
       row({ connection: { id: 'e', name: 'Estimate conn' }, models: ['estimate-model'], estimate_usd: '0.5', status: 'estimate_only', per_developer: [{ user: 'alice', usd: '0.1' }] }),
     ],
     connections: [
@@ -79,7 +79,7 @@ test('COST-BR-02: the period select asks for the chosen period', async ({ page }
   expect(seen.periods).toEqual(['this_month', 'last_month', 'today'])
 })
 
-test('COST-BR-03: an accepted upload sends the file text, closes the dialog and reloads both tables', async ({ page }) => {
+test('COST-BR-07: an accepted upload sends the file text, closes the dialog and reloads both tables', async ({ page }) => {
   const seen = await mockCost(page)
   await page.goto('/app/cost')
   await page.getByRole('button', { name: 'Upload report for Estimate conn' }).click()
@@ -133,4 +133,15 @@ test('COST-BR-06: at 320px the page and the dialog stay inside the viewport', as
   const box = await dialog.boundingBox()
   expect(box!.x).toBeGreaterThanOrEqual(0)
   expect(box!.x + box!.width).toBeLessThanOrEqual(320)
+})
+
+test.describe('in a time zone west of UTC', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' })
+  test('COST-BR-08: a day the server names stays that day', async ({ page }) => {
+    await mockCost(page)
+    await page.goto('/app/cost')
+    await expect(page.getByRole('row', { name: /Report conn/ }).first()).toContainText('20 December 2026')
+    await expect(page.getByText(/Estimates use the price list of 1 December 2026\./)).toBeVisible()
+    await expect(page.getByRole('row', { name: /Report conn/ }).last()).toContainText('Covers 1 December 2026 to 19 December 2026')
+  })
 })

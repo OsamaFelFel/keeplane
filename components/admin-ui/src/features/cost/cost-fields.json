@@ -1,13 +1,78 @@
 {
-  "answer": ["period", "price_list_date", "rows", "connections"],
-  "period": ["first", "last"],
-  "row": [
-    "connection", "provider_model", "models", "estimate_usd", "estimate_partial", "no_price",
-    "confirmed_usd", "confirmed_requests", "requests", "estimate_of_confirmed_usd",
-    "difference_usd", "differs", "status", "confirmed_by", "report_received_at"
+  "answer": [
+    "period",
+    "price_list_date",
+    "rows",
+    "connections"
   ],
-  "row_connection": ["id", "name"],
-  "connection": ["id", "name", "kind", "confirmed_by", "covers", "received_at"],
-  "upload_answer": ["days", "models", "rows", "unmatched_models"],
-  "upload_days": ["first", "last", "count"]
+  "period": [
+    "first",
+    "last"
+  ],
+  "row": [
+    "connection",
+    "provider_model",
+    "models",
+    "estimate_usd",
+    "estimate_partial",
+    "no_price",
+    "confirmed_usd",
+    "confirmed_requests",
+    "requests",
+    "estimate_of_confirmed_usd",
+    "difference_usd",
+    "differs",
+    "status",
+    "confirmed_by",
+    "report_received_at"
+  ],
+  "row_connection": [
+    "id",
+    "name"
+  ],
+  "connection": [
+    "id",
+    "name",
+    "kind",
+    "confirmed_by",
+    "covers",
+    "received_at"
+  ],
+  "upload_answer": [
+    "days",
+    "models",
+    "rows",
+    "unmatched_models"
+  ],
+  "upload_days": [
+    "first",
+    "last",
+    "count"
+  ],
+  "covers": [
+    "first",
+    "last"
+  ],
+  "statuses": [
+    "confirmed_by_answers",
+    "confirmed_by_report",
+    "partly_confirmed",
+    "differs",
+    "estimate_only"
+  ],
+  "connection_confirmed_by": [
+    "answers",
+    "uploaded_reports",
+    "none"
+  ],
+  "row_confirmed_by": [
+    "provider_answer",
+    "provider_report"
+  ],
+  "money": [
+    "estimate_usd",
+    "confirmed_usd",
+    "estimate_of_confirmed_usd",
+    "difference_usd"
+  ]
 }

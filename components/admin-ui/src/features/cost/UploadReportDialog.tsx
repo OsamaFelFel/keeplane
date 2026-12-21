@@ -6,18 +6,28 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { kindNames, type ConnectionKind } from '@/features/models/connections'
-import { MAX_REPORT_BYTES, NOT_READ, TOO_LARGE_REASON, uploadReport, type CostConnection } from './cost'
+import { MAX_REPORT_BYTES, NOT_A_CSV, NOT_READ, TOO_LARGE_REASON, uploadReport, type CostConnection } from './cost'
 
 const sentence = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`
 
+// The file's text, read strictly as UTF-8: a file that is not UTF-8 is not sent.
 function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onload = () => {
+      try { resolve(new TextDecoder('utf-8', { fatal: true }).decode(reader.result as ArrayBuffer)) } catch (cause) { reject(cause) }
+    }
     reader.onerror = () => reject(reader.error)
-    reader.readAsText(file)
+    reader.readAsArrayBuffer(file)
   })
+}
+
+// Where the hint names the provider: the product's own name for the two kinds Keeplane
+// knows, and the connection's own name for an OpenAI-compatible server.
+function providerName(connection: CostConnection): string {
+  if (connection.kind === 'openai') return 'OpenAI'
+  if (connection.kind === 'anthropic') return 'Anthropic'
+  return connection.name
 }
 
 type Failure = { kind: 'refused'; reason: string } | { kind: 'unclear'; reason: string }
@@ -34,19 +44,22 @@ export function UploadReportDialog({ connection, onClose, onUploaded }: {
     if (!connection || !file || busy) return
     if (file.size > MAX_REPORT_BYTES) { setFailure({ kind: 'refused', reason: TOO_LARGE_REASON }); return }
     setBusy(true); setFailure(null)
+    let text: string
+    try { text = await readText(file) } catch {
+      setBusy(false); setFailure({ kind: 'refused', reason: NOT_A_CSV }); return
+    }
     try {
-      const text = await readText(file)
       await uploadReport(connection.id, text)
       onUploaded()
     } catch (cause) {
       if (definiteRefusal(cause)) {
         const reason = typeof cause.body.reason === 'string' && cause.body.reason ? cause.body.reason : cause.message
         setFailure({ kind: 'refused', reason })
-      } else setFailure({ kind: 'unclear', reason: cause instanceof ApiError ? cause.message : "Keeplane couldn't read the file." })
+      } else setFailure({ kind: 'unclear', reason: cause instanceof ApiError ? cause.message : 'Keeplane did not answer.' })
     } finally { setBusy(false) }
   }
 
-  const provider = connection ? kindNames[connection.kind as ConnectionKind] ?? connection.kind : ''
+  const provider = connection ? providerName(connection) : ''
   return <Dialog open={!!connection} onOpenChange={open => { if (!open && !busy) onClose() }}>
     <DialogContent showCloseButton={false} onEscapeKeyDown={event => { if (busy) event.preventDefault() }}>
       <DialogHeader><DialogTitle className="text-[22px] font-semibold">Upload report</DialogTitle></DialogHeader>

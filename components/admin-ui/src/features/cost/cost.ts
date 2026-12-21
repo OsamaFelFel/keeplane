@@ -50,6 +50,7 @@ export type ReportAnswer = {
 // here, with the server's own reason for that case, before anything is sent.
 export const MAX_REPORT_BYTES = 60 * 1024
 export const TOO_LARGE_REASON = 'The file is too large; upload fewer days'
+export const NOT_A_CSV = 'The file is not a CSV Keeplane can read'
 export const NOT_READ = "The report wasn't read"
 
 export function readCost(period: Period, signal?: AbortSignal): Promise<CostAnswer> {

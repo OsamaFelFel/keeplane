@@ -158,3 +158,11 @@ kind off; the 1280px and 320px looks are in the
 | COST-UI-15 | Choose Cancel. | The dialog closes and nothing is sent. |
 | COST-UI-16 | Compare the screen's fake answers with the field list the server test also checks. | The names are the same, so the screen and the server cannot drift apart silently. |
 | COST-UI-17 | Read a report row that matches no model. | The provider's model name and "$0.00". |
+| COST-UI-18 | Show money from the decimal string. | Cents from $1 with thousands separators, otherwise to the millionth and at least two decimals; halves round up (0.00000050 is $0.000001, 0.12345650 is $0.123457); no float is used. |
+| COST-UI-19 | Read a differing row with only some requests confirmed. | "([k] of [n] requests)" follows Confirmed whatever the status. |
+| COST-UI-20 | A connection name holds markup. | It is shown as text. |
+| COST-UI-21 | Upload a file of 61 441 bytes, then one of 61 440. | The first is refused in the browser; the second is sent. |
+| COST-UI-22 | Upload a file that is not UTF-8. | Nothing is sent; "The report wasn't read" with "The file is not a CSV Keeplane can read". |
+| COST-UI-23 | Open the dialog for an OpenAI, an Anthropic and an OpenAI-compatible connection. | The hint names OpenAI, Anthropic and the connection's own name. |
+| COST-UI-24 | Compare the statuses and ways of being confirmed the page maps. | They are the ones the server sends. |
+| COST-UI-25 | The answer has no price list date. | The price-list sentence is left out; the rest of the footer stays. |

@@ -1,11 +1,27 @@
-// Money is a decimal string. As in `keeplane usage`: cents from $1, otherwise to
-// the millionth of a dollar, never fewer than two decimals.
+// Money is a decimal string, and is formatted from the digits with whole-number
+// arithmetic, never through a float. As in `keeplane usage`: cents from $1 (with
+// thousands separators), otherwise to the millionth of a dollar and never fewer than
+// two decimals; halves round up.
+function roundedUnits(value: string, places: number): bigint | null {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim())
+  if (!match) return null
+  const fraction = match[2] ?? ''
+  const kept = BigInt(match[1] + fraction.slice(0, places).padEnd(places, '0'))
+  return fraction.length > places && fraction.charCodeAt(places) >= 53 ? kept + 1n : kept
+}
+
 export function dollars(value: string): string {
-  const amount = Number(value)
-  if (!Number.isFinite(amount)) return value
-  if (amount >= 1) return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-  const [whole, fraction = ''] = amount.toFixed(6).split('.')
-  return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim())
+  if (!match) return value
+  if (match[1] !== '0' || roundedUnits(value, 2)! >= 100n) {
+    const cents = roundedUnits(value, 2)!
+    const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    return `$${whole}.${(cents % 100n).toString().padStart(2, '0')}`
+  }
+  const millionths = roundedUnits(value, 6)!
+  const whole = millionths / 1_000_000n
+  const fraction = (millionths % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '').padEnd(2, '0')
+  return `$${whole}.${fraction}`
 }
 
 // A day as the command line shows it: "21 December 2026". A timestamp is read in UTC.

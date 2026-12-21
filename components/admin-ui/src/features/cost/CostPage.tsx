@@ -41,7 +41,7 @@ function EstimateCell({ row }: { row: CostRow }) {
 function confirmedText(row: CostRow): ReactNode {
   if (row.status === 'estimate_only' || row.confirmed_usd === null) return 'Not confirmed'
   const amount = dollars(row.confirmed_usd)
-  return row.status === 'partly_confirmed' ? `${amount} (${row.confirmed_requests} of ${row.requests} requests)` : amount
+  return row.confirmed_requests < row.requests ? `${amount} (${row.confirmed_requests} of ${row.requests} requests)` : amount
 }
 
 function differenceText(row: CostRow): ReactNode {

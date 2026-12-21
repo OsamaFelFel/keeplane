@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { CostPage } from '../../../components/admin-ui/src/features/cost/CostPage'
+import { dollars } from '../../../components/admin-ui/src/features/cost/format'
 import { fields } from '../../../components/admin-ui/src/features/cost/cost'
 import { Shell } from '../../../components/admin-ui/src/app/Shell'
 
@@ -20,10 +21,10 @@ const connection = (over: Record<string, unknown>) => ({ id: 'c1', name: 'Main',
 const sample = {
   period: { first: '2026-12-01', last: '2026-12-21' }, price_list_date: '2026-12-01',
   rows: [
-    row({ connection: { id: 'a', name: 'Answers' }, models: ['m-answers'], estimate_usd: '2.00', confirmed_usd: '2.00', status: 'confirmed_by_answers' }),
+    row({ connection: { id: 'a', name: 'Answers' }, models: ['m-answers'], estimate_usd: '2.00', confirmed_usd: '2.00', confirmed_requests: 10, status: 'confirmed_by_answers' }),
     row({ connection: { id: 'b', name: 'Partial' }, models: ['m-partial'], estimate_usd: '3.00', confirmed_usd: '1.25', confirmed_requests: 4, requests: 9, status: 'partly_confirmed' }),
-    row({ connection: { id: 'c', name: 'Differs' }, models: ['m-differs'], estimate_usd: '10.00', confirmed_usd: '12.00', difference_usd: '2.00', differs: true, status: 'differs' }),
-    row({ connection: { id: 'd', name: 'Report' }, models: ['m-report'], estimate_usd: '0.004', confirmed_usd: '0.004', status: 'confirmed_by_report', report_received_at: '2026-12-20T09:30:00Z' }),
+    row({ connection: { id: 'c', name: 'Differs' }, models: ['m-differs'], estimate_usd: '10.00', confirmed_usd: '12.00', confirmed_requests: 10, difference_usd: '2.00', differs: true, status: 'differs' }),
+    row({ connection: { id: 'd', name: 'Report' }, models: ['m-report'], estimate_usd: '0.004', confirmed_usd: '0.004', confirmed_requests: 10, status: 'confirmed_by_report', report_received_at: '2026-12-20' }),
     row({ connection: { id: 'e', name: 'Estimate' }, models: ['m-estimate'], estimate_usd: '0.5', status: 'estimate_only' }),
     row({ connection: { id: 'f', name: 'Unpriced' }, models: [], provider_model: 'raw-name', estimate_usd: null, no_price: true, status: 'estimate_only' }),
     row({ connection: { id: 'g', name: 'Low' }, models: ['m-low'], estimate_usd: '0.25', estimate_partial: true, status: 'estimate_only' }),
@@ -173,7 +174,7 @@ test('COST-UI-11: the dialog asks for the file and sends its text for the connec
   const dialog = await openDialog(user)
   expect(within(dialog).getByRole('heading', { name: 'Upload report' })).toBeTruthy()
   expect(within(dialog).getByText('For Estimate. The newest figures replace older ones for the same days.')).toBeTruthy()
-  expect(within(dialog).getByText("The cost report as you downloaded it from OpenAI-compatible server, or Keeplane's CSV: day, model, cost in US dollars.")).toBeTruthy()
+  expect(within(dialog).getByText("The cost report as you downloaded it from Estimate, or Keeplane's CSV: day, model, cost in US dollars.")).toBeTruthy()
   const send = within(dialog).getByRole('button', { name: 'Upload report' }) as HTMLButtonElement
   expect(send.disabled).toBe(true)
   await user.upload(within(dialog).getByLabelText('Report file'), reportFile())
@@ -247,4 +248,81 @@ test('COST-UI-17: a report row with no matching model shows the provider model a
   render(<CostPage />)
   await screen.findByText('report-only')
   expect(within(rowOf('Zed')).getAllByRole('cell').map(cell => cell.textContent).slice(1, 3)).toEqual(['report-only', '$0.00'])
+})
+
+test.each([
+  ['0.00000050', '$0.000001'], ['0.12345650', '$0.123457'], ['0.12345649', '$0.123456'], ['0.00000049', '$0.00'],
+  ['0.00000000', '$0.00'], ['0.004', '$0.004'], ['0.5', '$0.50'], ['0.99999950', '$1.00'], ['1', '$1.00'],
+  ['1.005', '$1.01'], ['1.00499999', '$1.00'], ['1234567.891', '$1,234,567.89'],
+])('COST-UI-18: %s is shown as %s, from the digits and half up', (value, shown) => {
+  expect(dollars(value)).toBe(shown)
+})
+
+test('COST-UI-19: confirmed requests fewer than the requests are shown whatever the status', async () => {
+  serve({}, { ...sample, rows: [row({ connection: { id: 'p', name: 'Mixed' }, models: ['m-mixed'], estimate_usd: '10.00', confirmed_usd: '12.00', confirmed_requests: 3, requests: 8, difference_usd: '2.00', differs: true, status: 'differs' })], connections: [] })
+  render(<CostPage />)
+  await screen.findByText('m-mixed')
+  expect(within(rowOf('Mixed')).getAllByRole('cell')[3].textContent).toBe('$12.00 (3 of 8 requests)')
+})
+
+test('COST-UI-20: a name that holds markup is shown as text', async () => {
+  const name = '<img src=x onerror=alert(1)>'
+  serve({}, { ...sample, rows: [row({ connection: { id: 'q', name }, models: ['m-markup'] })], connections: [connection({ id: 'q', name })] })
+  const { container } = render(<CostPage />)
+  await screen.findByText('m-markup')
+  expect(container.querySelector('img')).toBeNull()
+  expect(screen.getAllByText(name).length).toBe(2)
+})
+
+test('COST-UI-21: the size limit is exactly 61 440 bytes', async () => {
+  const user = userEvent.setup()
+  const calls = serve({ 'POST /api/cost/reports': () => ({ body: { days: { first: '2026-12-01', last: '2026-12-01', count: 1 }, models: [], rows: 1, unmatched_models: [] } }) })
+  render(<CostPage />)
+  const dialog = await openDialog(user)
+  await user.upload(within(dialog).getByLabelText('Report file'), reportFile('x'.repeat(61_441)))
+  await user.click(within(dialog).getByRole('button', { name: 'Upload report' }))
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('The file is too large')
+  expect(calls.some(call => call.method === 'POST')).toBe(false)
+  await user.upload(within(dialog).getByLabelText('Report file'), reportFile('x'.repeat(61_440)))
+  await user.click(within(dialog).getByRole('button', { name: 'Upload report' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(calls.filter(call => call.method === 'POST').length).toBe(1)
+})
+
+test('COST-UI-22: a file that is not UTF-8 is not sent and gets the not-a-CSV alert', async () => {
+  const user = userEvent.setup()
+  const calls = serve()
+  render(<CostPage />)
+  const dialog = await openDialog(user)
+  await user.upload(within(dialog).getByLabelText('Report file'), new File([new Uint8Array([0x64, 0xff, 0xfe, 0x2c])], 'r.csv'))
+  await user.click(within(dialog).getByRole('button', { name: 'Upload report' }))
+  expect((await within(dialog).findByRole('alert')).textContent).toBe("The report wasn't readThe file is not a CSV Keeplane can read. Nothing was saved. Check the details and try again.")
+  expect(calls.some(call => call.method === 'POST')).toBe(false)
+})
+
+test('COST-UI-23: the hint names OpenAI, Anthropic, or the connection for an OpenAI-compatible server', async () => {
+  const user = userEvent.setup()
+  serve({}, { ...sample, connections: [connection({ id: 'x', name: 'Mine', kind: 'openai' }), connection({ id: 'y', name: 'Theirs', kind: 'anthropic' })] })
+  render(<CostPage />)
+  await screen.findByText('m-answers')
+  await user.click(screen.getByRole('button', { name: 'Upload report for Mine' }))
+  expect(screen.getByText(/downloaded it from OpenAI, or/)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await user.click(screen.getByRole('button', { name: 'Upload report for Theirs' }))
+  expect(screen.getByText(/downloaded it from Anthropic, or/)).toBeTruthy()
+})
+
+test('COST-UI-24: every status and way of being confirmed the server can send is one the page shows', () => {
+  expect(sample.rows.map(item => item.status).filter((value, index, all) => all.indexOf(value) === index).sort()).toEqual([...fields.statuses].sort())
+  expect(sample.connections.map(item => item.confirmed_by).sort()).toEqual(['answers', 'none', 'uploaded_reports'])
+  expect([...fields.connection_confirmed_by].sort()).toEqual(['answers', 'none', 'uploaded_reports'])
+})
+
+test('COST-UI-25: the price-list sentence is dropped when the answer has no date', async () => {
+  serve({}, { ...sample, price_list_date: null })
+  render(<CostPage />)
+  await screen.findByText('m-answers')
+  expect(screen.getByText(/^A row differs when/)).toBeTruthy()
+  expect(screen.queryByText(/price list of/)).toBeNull()
 })

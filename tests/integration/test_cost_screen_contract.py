@@ -9,6 +9,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+from usage import cost_totals
+
 from tests.integration.test_cost_report_upload import (  # noqa: F401
     FILE,
     route,
@@ -51,6 +53,27 @@ def test_cost_answer_has_exactly_the_names_the_screen_reads(site):
         assert names(row["connection"]) == names(FIELDS["row_connection"])
     for item in body["connections"]:
         assert names(item) == names(FIELDS["connection"])
+        assert item["confirmed_by"] in FIELDS["connection_confirmed_by"]
+        if item["covers"] is not None:
+            assert names(item["covers"]) == names(FIELDS["covers"])
+    for row in body["rows"]:
+        assert row["status"] in FIELDS["statuses"]
+        assert set(row["confirmed_by"]) <= set(FIELDS["row_confirmed_by"])
+        for name in FIELDS["money"]:
+            assert row[name] is None or isinstance(row[name], str)
+        assert isinstance(row["estimate_usd"], str) or row["no_price"]
+
+
+def test_the_status_and_source_names_are_the_servers():
+    served = {
+        cost_totals.CONFIRMED_BY_ANSWERS,
+        cost_totals.CONFIRMED_BY_REPORT,
+        cost_totals.PARTLY,
+        cost_totals.DIFFERS,
+        cost_totals.ESTIMATE_ONLY,
+    }
+    assert served == set(FIELDS["statuses"])
+    assert {cost_totals.ANSWER, cost_totals.REPORT} == set(FIELDS["row_confirmed_by"])
 
 
 def test_cost_upload_answer_has_exactly_the_names_the_screen_reads(route):
