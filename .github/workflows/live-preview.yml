@@ -17,8 +17,12 @@ name: Live preview gateway checks
 # on a fresh preview with no secret: the command-started tests in the pinned-
 # runtime container, then the screen-started tests in Chromium on the runner,
 # then a check that every case in tests/e2e/user-story-must-run.txt ran and
-# passed. live-e2e-detection repeats it on a preview started with the detection
-# image and detection switched on, and may fail without failing the workflow.
+# passed. live-e2e-detection starts a preview with the detection image and
+# detection installed, and runs only the user-story tests that need it (the
+# specs under tests/browser-e2e/detection, listed in
+# tests/e2e/user-story-must-run-detection.txt) and one probe that is no case
+# (tests/e2e/test_detection_probe_command.py); it may fail without failing the
+# workflow.
 # An unrun case is not a pass: each job fails if any case is skipped or missing.
 
 on:
@@ -231,7 +235,7 @@ jobs:
               apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
               python -m venv /tmp/venv
               /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
-              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m "live and user_story" \
+              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m "live and user_story and not detection" \
                 -p no:cacheprovider -s -rs --junitxml="$RESULTS/command-junit.xml"
             '
       - name: Install Chromium on the runner for the screen-started tests
@@ -290,8 +294,8 @@ jobs:
   live-e2e-detection:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # Finding only: whether the user-story tests also pass on a preview started
-    # with personal-data detection installed and switched on. It never fails the workflow.
+    # Finding only: the user-story tests that need personal-data detection, on a
+    # preview started with it installed. It never fails the workflow.
     continue-on-error: true
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
@@ -340,9 +344,9 @@ jobs:
             docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml --profile runtime \
               exec -T app python -c "import importlib.util as u; print('detector installed in the app image:', u.find_spec('presidio_analyzer') is not None and u.find_spec('spacy') is not None)"
           } | tee "$RESULTS/detection-proof.txt"
-      # First: EE-09 needs an install with no models (the order rule in
-      # tests/e2e/user-story-cases.md). The runtime is built for musl, so the
-      # command-started tests run in Alpine, as in live-gateway.
+      # First, the command-started detection tests (marker `detection`; the plain
+      # job leaves them out). The runtime is built for musl, so they run in
+      # Alpine, as in live-gateway.
       - name: Command-started user-story tests, pinned runtime container
         env:
           KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-e2e-detection/command-cases
@@ -359,7 +363,7 @@ jobs:
               apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
               python -m venv /tmp/venv
               /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
-              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m "live and user_story" \
+              /tmp/venv/bin/python -m pytest tests/e2e/test_detection_probe_*.py -m "live and user_story and detection" \
                 -p no:cacheprovider -s -rs --junitxml="$RESULTS/command-junit.xml"
             '
       - name: Install Chromium on the runner for the screen-started tests
@@ -378,11 +382,11 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/live-e2e-detection/browser-results.json
         run: |
           echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME"), Playwright $(npx playwright --version)"
-          npx playwright test --reporter=list,json
+          npx playwright test --config=playwright.detection.config.ts --reporter=list,json
       - name: Fail if a user-story case was skipped, did not pass or did not run
         if: ${{ !cancelled() }}
         run: |
-          python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run.txt \
+          python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run-detection.txt \
             --junit "$RESULTS/command-junit.xml" --playwright "$RESULTS/browser-results.json"
       - name: Collect container diagnostics
         if: failure()

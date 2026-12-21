@@ -14,6 +14,11 @@ ROOT = TESTS.parent
 SCREEN = TESTS / "browser-e2e"
 CASES = TESTS / "e2e/user-story-cases.md"
 MUST_RUN = TESTS / "e2e/user-story-must-run.txt"
+# The cases that need an install with personal-data detection: their specs are
+# under browser-e2e/detection and only the live-e2e-detection job runs them.
+MUST_RUN_DETECTION = TESTS / "e2e/user-story-must-run-detection.txt"
+DETECTION = SCREEN / "detection"
+WORKFLOW = ROOT / ".github/workflows/live-preview.yml"
 CHECKS = ROOT / ".github/workflows/checks.yml"
 # A fulfilled route, a recorded HAR, or a response built in the page's own code.
 FORBIDDEN = re.compile(
@@ -116,25 +121,105 @@ def test_use_03_other_browser_runs_cannot_pick_up_these_specs():
         assert "browser-e2e" not in other.read_text(), other.name
 
 
+def titles_of(files):
+    return "\n".join(
+        title for path in files for _, title in TITLE.findall(path.read_text())
+    )
+
+
+def in_detection(path):
+    return DETECTION in path.parents
+
+
+def detection_command(path):
+    """A command-side test that needs the detection install (marker `detection`)."""
+    return path.name.startswith("test_user_story_detection_")
+
+
 def test_use_04_every_listed_case_has_a_test_a_row_and_no_other_does():
     listed = check.listed(MUST_RUN)
+    detection_listed = check.listed(MUST_RUN_DETECTION)
+    assert not set(listed) & set(detection_listed), "A case is in both lists"
     cases = CASES.read_text()
-    screen = "\n".join(
-        title for path in screen_files() for _, title in TITLE.findall(path.read_text())
-    )
+    screen = titles_of(path for path in screen_files() if not in_detection(path))
+    detection = titles_of(path for path in screen_files() if in_detection(path))
     command = "\n".join(
-        path.read_text() for path in (TESTS / "e2e").glob("test_user_story_*.py")
+        path.read_text() for path in COMMAND_FILES() if not detection_command(path)
     )
+    detection_command_text = "\n".join(
+        path.read_text() for path in COMMAND_FILES() if detection_command(path)
+    )
+    for case in listed + detection_listed:
+        assert re.search(rf"^\| {case} \|", cases, re.MULTILINE), f"{case} has no row"
     for case in listed:
         number = case.split("-")[1]
-        assert re.search(rf"^\| {case} \|", cases, re.MULTILINE), f"{case} has no row"
         assert re.search(rf"^{case}\b", screen, re.MULTILINE) or re.search(
             rf"^def test_ee_{number}_", command, re.MULTILINE
+        ), f"{case} has no test"
+    for case in detection_listed:
+        number = case.split("-")[1]
+        assert re.search(rf"^{case}\b", detection, re.MULTILINE) or re.search(
+            rf"^def test_ee_{number}_", detection_command_text, re.MULTILINE
         ), f"{case} has no test"
     found = set(re.findall(r"^(EE-\d+)\b", screen, re.MULTILINE)) | {
         f"EE-{n}" for n in re.findall(r"^def test_ee_(\d+)_", command, re.MULTILINE)
     }
     assert found == set(listed), "Every user-story test is in the must-run list"
+    assert set(re.findall(r"^(EE-\d+)\b", detection, re.MULTILINE)) | {
+        f"EE-{n}"
+        for n in re.findall(
+            r"^def test_ee_(\d+)_", detection_command_text, re.MULTILINE
+        )
+    } == set(detection_listed), "Every detection test is in the detection list only"
+
+
+def test_use_04b_the_detection_specs_are_kept_out_of_the_plain_run():
+    base = (SCREEN / "playwright.config.ts").read_text()
+    other = (SCREEN / "playwright.detection.config.ts").read_text()
+    assert "testIgnore: ['detection/**']" in base
+    assert "testMatch: 'detection/**/*.spec.ts'" in other
+    assert re.search(r"\.\.\.base\b", other), "It starts from the base config"
+    assert "from './playwright.config'" in other
+    assert not re.search(
+        r"\buse:|outputDir|reporter|retries|workers|fullyParallel|timeout", other
+    ), "It changes none of these"
+    for pinned in ("retries: 0", "workers: 1", "fullyParallel: false"):
+        assert pinned in base, pinned
+    assert list(DETECTION.glob("ee-*.spec.ts")), "There are detection specs"
+    assert not list(SCREEN.glob("ee-3[1236]-*")), (
+        "No detection spec is outside detection/"
+    )
+
+
+def job(name):
+    """The text of one job of the live preview workflow."""
+    text = WORKFLOW.read_text()
+    start = text.index(f"\n  {name}:\n")
+    following = re.search(r"\n  [a-z][\w-]*:\n", text[start + 1 :])
+    return text[start : start + 1 + following.start()] if following else text[start:]
+
+
+def test_use_04c_each_job_runs_and_requires_only_its_own_cases():
+    plain, detecting = job("live-e2e"), job("live-e2e-detection")
+    assert "user-story-must-run.txt" in plain
+    assert "user-story-must-run-detection" not in plain
+    assert "playwright.detection.config.ts" not in plain
+    assert "--project" not in plain
+    assert '-m "live and user_story and not detection"' in plain
+    assert "test_user_story_detection_" not in plain
+    assert "user-story-must-run-detection.txt" in detecting
+    assert "user-story-must-run.txt" not in detecting
+    assert "--config=playwright.detection.config.ts" in detecting
+    assert '-m "live and user_story and detection"' in detecting
+    assert "tests/e2e/test_detection_probe_*.py" in detecting
+    assert "test_user_story_detection_" not in detecting
+    assert "--junit" in detecting and "--playwright" in detecting
+    assert "timeout-minutes: 45" in plain and "timeout-minutes: 60" in detecting
+    assert "continue-on-error: true" in detecting
+    assert "continue-on-error" not in plain
+    assert "secrets." not in detecting and "secrets." not in plain
+    assert "KEEPLANE_PERSONAL_DATA_DETECTION" in detecting
+    assert "KEEPLANE_PERSONAL_DATA_DETECTION" not in plain
 
 
 def junit(*cases):
@@ -243,6 +328,10 @@ def test_use_08_every_command_test_is_named_for_its_case_and_marked():
         for name in names:
             assert re.match(r"test_ee_\d{2}_", name), f"{path.name}: {name}"
         assert "pytest.mark.user_story" in path.read_text(), path.name
+        # The marker `detection` is on the detection tests and on no other.
+        assert ("pytest.mark.detection" in path.read_text()) == detection_command(
+            path
+        ), path.name
 
 
 def test_use_09_the_docker_group_does_not_collect_a_user_story_test():
@@ -278,8 +367,11 @@ def test_use_09_the_docker_group_does_not_collect_a_user_story_test():
 
 
 def test_use_10_the_job_selects_the_user_story_tests_by_their_marker():
-    text = (ROOT / ".github/workflows/live-preview.yml").read_text()
-    assert text.count('-m "live and user_story"') == 2
+    text = WORKFLOW.read_text()
+    assert text.count('-m "live and user_story') == 2
+    assert text.count('-m "live and user_story and not detection"') == 1
+    assert text.count('-m "live and user_story and detection"') == 1
+    assert "detection:" in (ROOT / "pytest.ini").read_text()
 
 
 def passing():
@@ -367,3 +459,42 @@ def test_use_14_the_guard_allows_the_two_stand_in_servers(tmp_path):
     for name in ("holding-proxy.ts", "runner.ts"):
         (tmp_path / "support" / name).write_text("createServer(() => {})\n")
     assert violations(tmp_path) == []
+
+
+def test_use_15_each_list_is_checked_on_its_own(reports):
+    passed = playwright(("EE-31: a", "expected"), ("EE-36: b", "expected"))
+    assert run(reports(["EE-31", "EE-36"], None, passed)) == 0
+    # A detection case in the plain run is a case that is not listed there.
+    assert (
+        run(
+            reports(
+                ["EE-10"],
+                None,
+                playwright(("EE-10: a", "expected"), ("EE-31: b", "expected")),
+            )
+        )
+        == 1
+    )
+    # A detection case that did not run, or was skipped, fails its own job.
+    assert (
+        run(reports(["EE-31", "EE-36"], None, playwright(("EE-31: a", "expected"))))
+        == 1
+    )
+    assert run(reports(["EE-31"], None, playwright(("EE-31: a", "skipped")))) == 1
+
+
+def test_use_16_the_detection_probe_is_no_case_and_the_check_ignores_it(tmp_path):
+    probe = TESTS / "e2e/test_detection_probe_command.py"
+    text = probe.read_text()
+    assert "pytest.mark.detection" in text and "pytest.mark.user_story" in text
+    assert not re.search(r"^def test_ee_", text, re.MULTILINE)
+    assert "test_user_story" not in probe.name
+    # Held-back recording is asserted off before it is turned on.
+    assert "held-back recording is off at the start" in text
+    # A junit report holding only the probe's result gives the check no case.
+    report = tmp_path / "probe.xml"
+    report.write_text(
+        '<testsuites><testsuite><testcase classname="tests.e2e.test_detection_probe_command"'
+        ' name="test_probe_which_rule_holds_the_requests_of_a_task"/></testsuite></testsuites>'
+    )
+    assert check.junit_results(report) == []

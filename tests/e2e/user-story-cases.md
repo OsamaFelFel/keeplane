@@ -69,6 +69,62 @@ projects across the install (EE-25 looks only at the Projects column headings an
 EE-26 and EE-28 at their own class's project count), so projects left by other
 tests, including the command side, do not disturb them.
 
+## Tests that need personal-data detection
+
+EE-31, EE-32 and EE-36 need an install with the detector, so they are not
+in the list above. Their ids are in
+[user-story-must-run-detection.txt](user-story-must-run-detection.txt). Two
+kinds of file are involved:
+
+- The screen side is under `tests/browser-e2e/detection/` (`playwright.config.ts`
+  ignores that folder; `playwright.detection.config.ts` collects only it and
+  inherits everything else, one worker, no retries, no recordings). All three
+  cases are here.
+- One command-side probe, `tests/e2e/test_detection_probe_command.py`, is no
+  case and not on the list: its name is not `test_ee_NN_`, so the check ignores
+  it. It has the marker `detection` (the plain job selects
+  `live and user_story and not detection`, the detection job runs the probe's
+  file with `live and user_story and detection`; the marker `user_story` only
+  keeps the `docker` and `kind` groups of `tests/run_regression.py` from
+  collecting it). It starts one one-word `keeplane code` task with recording of
+  held-back requests on, reads Audit, and writes only the exit code, whether the
+  product's sentence appeared, the model call counts and the Audit reasons with
+  their counts, to `detection-probe.json` in the job's artifact.
+
+With detection on, every `keeplane code` task was held whatever it contains (the
+five tasks of code, a stack trace, a log line, a time zone and a package path,
+and a one-word task), so the command start for EE-32 and all of EE-33 are NOT
+COVERED; the probe is the evidence for which rule holds them.
+
+The job `live-e2e-detection` starts the preview with the detection image and
+`KEEPLANE_PERSONAL_DATA_DETECTION=1`, runs only these tests (the plain tests are
+not repeated on that install), the probe first and then the screen side, and
+checks both reports against the detection list. `live-e2e` does not run or
+list them. The job can fail without failing the workflow (`continue-on-error`);
+its timeout is 60 minutes.
+
+- The probe sets up two models, a developer and a signed-in command, and removes
+  them at its end, with detection, held-back recording and the data-class mode,
+  and asserts that. Each screen test makes its own stand-in
+  runner, models, developer and project with no class, and removes them; each
+  removal holds the model enroller about three minutes, so a test that follows
+  another waits that long for its models to be taken by the gateway.
+- Where a test sends a request by raw HTTP to the guarded gateway with a
+  developer's session token rather than by `keeplane code`, its row says so
+  (EE-31, EE-32 and EE-36; none of the three starts at the command).
+- Every test starts by asserting that data classes are off, that detection is
+  installed and off and that recording held-back requests is off, and puts each
+  back and asserts it. The Audit records and the projects they make stay:
+  Keeplane has no way to remove either.
+- The detector runs inside the app in this install, so a fault cannot stop only
+  the detector. The screen side of EE-32 starts the app again with a model name
+  that is not installed, which makes only the detector fail while detection
+  stays on, and starts it again as the job started it; an `afterAll` starts it
+  again if a test left it changed, and compares the app's detector model setting
+  with what it was.
+- The fixed English set cites `build_english_set.py` as its source; that file
+  is not in this repository.
+
 ## How to add a test
 
 1. Add the spec (`tests/browser-e2e/ee-NN-<name>.spec.ts`, every title starting
@@ -81,7 +137,7 @@ tests, including the command side, do not disturb them.
 The command-side tests carry their own marker, `user_story`, so the `docker`
 and `kind` groups of `tests/run_regression.py` do not collect them (they need
 an install with no models and the pinned runtime); the job selects them with
-`-m "live and user_story"`.
+`-m "live and user_story and not detection"`.
 
 The job `live-e2e` in `.github/workflows/live-preview.yml` runs both sides on a
 fresh preview, then `tests/e2e/check_user_story_run.py` fails if a listed case
@@ -128,8 +184,11 @@ rule and can be got around; the reviewer is the real check.
 | EE-28 | E2E-28 | As an admin, I am able to rely on a data class that projects still use not being removed. (Spec 005, ST18) | A class in use | The screen: Data classes, Edit, Remove class | Test 1: data classes on, a class, and a project that uses it (a temporary developer registers the project as the command does; the admin API sets the class). At the screen: Edit, Remove class, confirm. Test 2: a class no project uses is removed the same way. | Test 1: the confirm dialog says "Projects still use this class"; the class is kept (its row shows 1 project, and the API still lists it and the project's class). Test 2: the notice "Removed NAME." shows and the class is gone from the screen and the API. The project's class is cleared, the class and the developer are removed and data classes are off again. Keeplane has no way to remove a project, so the project record `ee28-project-<tag>` stays, with no class. This test found that Remove class at the screen was refused (403); that was fixed in #390. |
 | EE-29 | E2E-29 | As an admin, I am able to rely on a classed project's work going only to models approved for its class, whatever the repo's own settings say. (Spec 005, ST19) | Only approved models; The repo can't change it | The command: `keeplane models`, `keeplane code` | An admin sets a project to Confidential through the admin API; a model for Public and one for Confidential are up. The repo has its own runtime settings naming the Public model. | `keeplane models` lists only the Confidential model. A task passes and is answered only by it. Asking for the Public model is refused with "This model is not currently allowed for the project." and nothing is sent. The class is cleared after. The repo's own settings file cannot fail the test on its own: the runtime runs with project config off and an explicit model; the outcome checks are what count. |
 | EE-30 | E2E-30 | As a developer, I am able to have a task stop with a clear message when none of the approved models is up. (Spec 005, ST19) | No approved model is up | The command: `keeplane code` | A project of the Confidential class whose only approved model is down while models for other classes are up (one task serves this and EE-14's last case). | The command fails with the unavailable and no other model is allowed message; the same gateway-log check as EE-14 holds for the down model (the same task as EE-14's last case); no other model and not the cloud-provider fixture got any; the repo is untouched. The class is cleared and the model is up again after. |
+| EE-31 | E2E-31 | As an admin, I am able to turn on personal-data detection and choose the class detected requests are handled as. (Spec 005, ST20) | Off by default; Choose the class | The screen: Data classes | Runs only in `live-e2e-detection`. Data classes are on and the preview has the detector. Two models from the stand-in runner are approved, one for Internal only and one for Public only; a developer and a project with no class are made. At Data classes the admin finds the switch off, turns it on, picks Internal under Handle it as, then picks Confidential and turns the switch off. At each step the test sends a request with an email (fixed English set) to the models by raw HTTP to the guarded gateway with a developer's session token, not by `keeplane code`. | Off by default: the switch is off, Handle it as reads Confidential, nothing says detection isn't installed, and the request with the email is answered by the Public-only model. Turning it on: "Personal-data detection turned on." shows, the switch is on and the setting reads on, Confidential; the same request is refused for both models with the product's sentence "This request is handled as Confidential and NAME isn't approved for it, so nothing was sent. Run it with a model approved for Confidential, or ask your admin to approve one." and neither model receives it. Choosing Internal: "Detected requests are handled as Internal." shows; the Internal-only model answers and receives the request, the Public-only model is refused with the same sentence for Internal and receives nothing; a request with no personal data is still answered by the Public-only model. Put back at the screen and asserted: Confidential, off. Not covered: that the switch can't be turned on when detection isn't installed. |
+| EE-32 | E2E-32 | As an admin, I am able to rely on a request carrying personal data being held to the stricter class, also when detection fails. (Spec 005, ST20) | What detection finds (an email, a phone number and a card number); Detection holds a request; Detection fails (the request is too long to check; the detector is down). NOT COVERED: a person's name and an address (two fixed-set cases, EN2-002 and EN2-086, were tried at the command and an image's detector, run locally by the reviewer, did not detect either on its own, so no fixed-set case is known to be detected as personal data); a detector that takes longer than 200 ms on a request it checks, and a check that raises an error while the detector is loaded (the detector is not a separate service here, so neither can be caused from outside); the start at `keeplane code`, because with detection on every `keeplane code` task was held whatever it contains (see the probe above). The over-100 000-character request is the product's "too long" case, recorded as "Detection took longer than 200 ms" | The screen: Audit and Data classes, with requests by raw HTTP, not `keeplane code` | Runs only in `live-e2e-detection`. A Playwright spec; its requests go by raw HTTP to the guarded gateway with a developer's session token, not by `keeplane code`. Recording held-back requests and detection are on (through the API, each asserted off first) and detection handles requests as Confidential; one model is approved for Public only and one for Confidential only; the project has no class. A request with an email, a phone number and a card number (the fixed English set: EN2-027, 045, 061) goes to each model, and so does one with code and no personal data (EN2-146) to the Public-only model. Then a request over 100 000 characters goes to each model; then the app is started again so that the detector cannot load its model and a request with no personal data goes to each; then the app is started again as the job started it. | Each of the email, phone and card requests is refused for the Public-only model with the product's sentence "This request is handled as Confidential and NAME isn't approved for it, so nothing was sent. Run it with a model approved for Confidential, or ask your admin to approve one." and answered by the Confidential-only model, which alone receives it; the request with code is answered by the Public-only model in the same state. Audit (Held-back requests, searched for the project) shows three records "Request HR-… in PROJECT held back by detection, handled as Confidential (Personal data detected); model NAME isn't approved for it, nothing was sent" and three ending "approved model NAME". The request over 100 000 characters is refused for the Public-only model with the same sentence and answered by the Confidential-only model, and Audit shows one record "Request HR-… in PROJECT held back because detection couldn't check it, handled as Confidential (Detection took longer than 200 ms); model NAME isn't approved for it, nothing was sent" and one ending "approved model NAME". While the detector cannot load, Data classes shows the switch on with "Personal-data detection isn't installed. Install it, then turn this on.", the same refusal and answer follow for a request with no personal data, and Audit shows the same two kinds of record with "(Detection was down)" (at least one for the answered request, as the entry check and the model attempt each record). After the app is started again: the setting reads installed, the app's detector model setting is what it was, a request with no personal data is answered by the Public-only model and one with an email is refused again. The fault is the detector failing to load, made by starting the app with a model name that isn't installed. |
 | EE-34 | E2E-34 | As an admin, I am able to switch on each kind of record separately. (Spec 006, ST21) | After install; One kind only | The screen: Audit | Settings changes, held-back requests and model answers are off at the start (asserted). At the screen the admin turns each of the three on by itself, reloads, and turns it off. | At the start the three switches are off, the break-glass switch is on and disabled, and the API offers no break-glass option. With one kind on, the other two are off at the screen and through the API, also after a reload; each is off again at the end, asserted at the screen and through the API. |
 | EE-35 | E2E-35 | As an admin, I am able to see who changed which setting and when. (Spec 006, ST21) | Settings changes | The screen: Models and routing, Data classes, Audit | Settings changes recorded and data classes on (admin API). At the screens: Add model from the stand-in runner, change the Simple complexity pick to it, add a data class. Then Audit, Show Settings changes, search for the test's tag. | Three records: "Set up model M", "Changed complexity pick Simple: Keeplane's pick to model M" and "Added data class C", each by first-admin with a time shown; the stored times are UTC and fall inside the test's run. The pick is set back to Keeplane's, the class and model are removed, the switch and data classes are off again, each asserted. The records stay (Audit has no removal). The model removal holds the enroller. It covers adding a model, not editing one (an edit holds the enroller). |
+| EE-36 | E2E-36 | As an admin, I am able to see a record of each held-back request, without its prompt. (Spec 006, ST21) | Held-back requests. NOT COVERED: no record while the switch is off. The other two reasons a record can give ("Detection took longer than 200 ms", "Detection was down") are read at Audit in EE-32 | The screen: Audit | Runs only in `live-e2e-detection`. Recording held-back requests and detection are on (through the API); one model is approved for Public only and one for Confidential only. A request with an email goes to each, by raw HTTP to the guarded gateway with a developer's session token, not by `keeplane code`. The admin opens Audit, shows Held-back requests and searches for the project. | Two records show, one for each model: "Request HR-… in PROJECT held back by detection, handled as Confidential (Personal data detected); model NAME isn't approved for it, nothing was sent" and the same ending "; approved model NAME". Each shows the developer's name and a time; the API's times are those of the requests (within two minutes), the two references differ, and neither the page nor a record holds the prompt, the email or two of its words. Put back and asserted: the switch, detection, data classes. The records stay. |
 | EE-37 | E2E-37 | As an admin, I am able to see a record of each request sent to a model, with no prompt or answer text. (Spec 006, ST21) | Model answers | The screen: Audit (the requests are sent by a developer's session through the guarded gateway) | Model answers recorded (admin API), a model set up from the stand-in runner, a temporary developer with a project. The test waits until the model is enrolled, sends three requests that the stand-in answers, then stops the stand-in and sends a fourth that fails. No provider is called. | At Audit, Show Model answers, search the project: every row reads "Request in P sent to M" under the developer's username with a time; there are at least four (one for each request sent, the failed one included; a retry of the failed one may add more); the prompt's words are in no record and a search for them finds nothing. The requests are sent as raw HTTP with the developer's session through the guarded gateway, not through `keeplane code`. The model, developer and switch are put back, asserted. The records stay, and so does the project record `ee37-project-<tag>` (Keeplane has no way to remove a project). Its own model add restarts the enroller's hold (about 196 seconds), so the model answers only after that, and the test waits up to six minutes for the first answer. |
 | EE-38 | E2E-38 | As an admin, I am able to rely on every break-glass sign-in being recorded, with no switch to turn that off. (Spec 006, ST21) | Break-glass sign-ins | The screen: the sign-in page, then Audit | The three optional kinds are off (asserted). The first admin, who is the break-glass admin, signs in at the screen. A second browser tries a wrong password and then the right one. | Show Break-glass sign-ins counts one record for the first sign-in, none more for the wrong password, one more for the right one; the newest row reads first-admin, "Break-glass admin signed in." and a time (UTC when read through the API). The break-glass switch is on and disabled, and the API refuses to turn it off (400). The sign-in records stay (Audit has no removal). |
 | EE-39 | E2E-39 | As an admin, I am able to search, filter and page through the records. (Spec 006, ST22) | Find records | The screen: Audit | Settings changes recorded and data classes on; through the admin API a class is added, renamed 26 times and removed: 28 settings records with the test's tag. | Searching the tag shows "Showing 1–25 of 28", Previous disabled, Next to "26–28 of 28" and back; a narrower search lists only the two matching records; Show Settings changes keeps the 28, Model answers, Held-back requests and Break-glass sign-ins list none with the tag; Break-glass sign-ins alone lists only break-glass records; a search for nothing says "No records found." The switch and data classes are off again, asserted. The 28 records stay (Audit has no removal). |
@@ -141,6 +200,21 @@ at a time by the steps above. EE-13, EE-16 wait until the command sends a person
 and a complexity level.
 
 - Spec 004 models and routing: EE-05, EE-13, EE-16.
-- Spec 005 data classes: EE-31, EE-32, EE-33 (they need an install with
-  personal-data detection on).
-- Spec 006 Audit: EE-36 (it needs an install with personal-data detection on).
+- Spec 005 data classes: EE-33 (code and stack traces are not personal data).
+  Its command tests were written and run once in the detection job, and not
+  kept: with detection on, `keeplane code --model` the Public-only model with a
+  task of code (EN2-146), a stack trace (EN2-151), a log line (EN2-155), a time
+  zone (EN2-145) or a library with a package path (EN2-140) was each refused with
+  the Confidential sentence and no model received it, so the story could not be
+  shown. No EE-33 id is in the must-run list. What is known from the probe's two CI runs: each time one
+  `keeplane code` task of one word was refused with the product's sentence, no
+  model received it, and Audit held two records for it. Run 50926021008: one
+  "held back because detection couldn't check it" with the reason "Detection took
+  longer than 200 ms" and one "held back by detection" with the reason "Personal
+  data detected". Run 50928795180: two "held back because detection couldn't
+  check it", both with "Detection took longer than 200 ms". The probe does not
+  show which request got which reason. A local reading by the reviewer (not a CI
+  result) is that the pinned runtime sends two requests per task, its
+  title-generating prompt is detected as personal data (a PERSON on the words
+  "Greeting" and "Light" in the runtime's own example text), and the main turn is
+  clean but took 208-216 ms, over the 0.2 s limit.
