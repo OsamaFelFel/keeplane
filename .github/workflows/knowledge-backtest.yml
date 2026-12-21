@@ -914,6 +914,14 @@ jobs:
         run: |
           set -eu
           if [ ! -f "$RESULTS/run/report.md" ]; then
+            # What this half has is still kept, so the report can say that it did not
+            # finish and show the build's spend: a marker and the build's usage files
+            # (counts only, no secret).
+            mkdir -p "$UPLOAD"
+            printf '{"condition": "%s", "finished": false}\n' "$CONDITION" > "$UPLOAD/not-finished.json"
+            if [ "$CONDITION" = with ] && [ -f "$INPUTS/build-usage-before.json" ] && [ -f "$INPUTS/build-usage-after.json" ]; then
+              cp "$INPUTS/build-usage-before.json" "$INPUTS/build-usage-after.json" "$UPLOAD/"
+            fi
             echo "::error::The run wrote no results"
             exit 1
           fi
@@ -1062,6 +1070,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BACKTEST_RESULT: ${{ needs.backtest.result }}
+          CONDITIONS: ${{ needs.plan.outputs.conditions }}
           PRICE_LIST_JSON: ${{ needs.plan.outputs.price_list }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
           COMPARE_RUN: ${{ inputs.compare_run }}
@@ -1080,6 +1089,12 @@ jobs:
             gh run download "$GITHUB_RUN_ID" -n "backtest-$condition-$GITHUB_RUN_ID" -D "$parts/$condition" || true
           done
           set --
+          # The halves that were asked for and wrote no results (a failed half still
+          # uploads its marker and the build's usage files).
+          unfinished=""
+          for condition in $(printf '%s' "$CONDITIONS" | jq -r '.[]'); do
+            if [ ! -f "$parts/$condition/results.json" ]; then unfinished="$unfinished $condition"; fi
+          done
           if [ -f "$parts/with/results.json" ]; then set -- "$@" "$parts/with/results.json"; fi
           if [ -n "$BASELINE_RUN" ]; then
             baseline="$parts/with/baseline/results.json"
@@ -1145,6 +1160,10 @@ jobs:
           if [ -f "$parts/with/build-usage-after.json" ]; then
             usage="--build-usage $parts/with/build-usage-before.json $parts/with/build-usage-after.json"
           fi
+          if [ -n "$unfinished" ]; then
+            usage="$usage --unfinished$unfinished"
+            printf '%s\n' "$unfinished" > "$RUNNER_TEMP/unfinished"
+          fi
           # shellcheck disable=SC2086
           python3 components/cli/knowledge_backtest.py --report "$@" $usage $extra \
             --run-id "$GITHUB_RUN_ID" --earlier-keys $earlier \
@@ -1161,3 +1180,12 @@ jobs:
           path: ${{ runner.temp }}/knowledge-backtest
           retention-days: 30
           if-no-files-found: ignore
+      # After the report is written and kept: a half that was asked for and did not
+      # finish makes the run red.
+      - name: Fail when a half did not finish
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -s "$RUNNER_TEMP/unfinished" ]; then
+            echo "::error::A half that was asked for did not finish; the report says which"
+            exit 1
+          fi

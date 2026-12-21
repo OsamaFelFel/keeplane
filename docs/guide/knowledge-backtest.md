@@ -221,7 +221,17 @@ with `--require-knowledge-tools`: the first request the model gets carries the
 tools, or, if they do not come within 20 seconds, the turn stops with "the knowledge
 tools were not offered to the model" and so does the job. The report says
 "Knowledge tools offered in N of M cases" next to "Knowledge tools used in N of M
-cases".
+cases". The count is the one `keeplane code` prints, which it does at every kind of end
+(a normal one, the cost cap and the time limit), so a case stopped at its cap is counted
+too; a case that called a knowledge tool is never counted as not offered.
+
+When both conditions were asked for and one half wrote no results (it failed before
+its results were written), the report starts with "The with-knowledge half did not
+finish: no results were written. See its job log." (or the same for the half without),
+does not say that only one condition was run, and still shows the knowledge base
+build's usage and cost when the build ran. The failing half uploads a small marker
+and the build's usage files (no secret), and the report job ends red after it has
+written and kept the report.
 
 Results with the knowledge base from before this change are not comparable with later
 ones: the note, the turn text and the model's first step changed (earlier, the first

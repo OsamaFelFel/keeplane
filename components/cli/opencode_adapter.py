@@ -616,6 +616,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
                 # Cut off while still refused for missing tools: that is the cause.
                 raise KnowledgeToolsNotOffered(NOT_OFFERED_STOPPED) from None
             stopped.usage = relay.usage()
+            stopped.offered_tools = relay.offered
             if isinstance(stopped, CostCapped):
                 stopped.cap = max_usd
                 stopped.reason = relay.cap_reason

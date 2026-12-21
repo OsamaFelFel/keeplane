@@ -292,7 +292,7 @@ The note starts with the same ask-first sentence. The line holds nothing from yo
 repo or your task, and without the tools your task text is sent exactly as you
 wrote it. After the turn `keeplane code` prints one line, `Knowledge tools offered
 to the model: 7 (...)`, with the names of the knowledge tools the model's first
-request offered and no arguments or content. `--require-knowledge-tools` stops the turn if the model is not offered them, or if the
+request offered and no arguments or content. The line is printed however the turn ends: at a normal end, at the cost cap (exit 125) and at the time limit (exit 124). `--require-knowledge-tools` stops the turn if the model is not offered them, or if the
 knowledge base is not served. When the project's `knowledge_layers` setting is off,
 `keeplane code` prints one line saying the knowledge base is switched off.
 

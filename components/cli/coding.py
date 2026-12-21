@@ -1056,6 +1056,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             if isinstance(stopped, opencode_adapter.TimedOut):
                 # The closing note of installed packages still goes to the developer.
                 notes = turn_notes(base, index_path, prompt, notify)
+                if base is not None and index_path is not None:
+                    # The tools were offered whatever way the turn ended: say so here too.
+                    line = offered_line(getattr(stopped, "offered_tools", None))
+                    notes = (notes.rstrip("\n") + "\n" if notes else "") + line.rstrip("\n")
                 for secret in (credential.access_token, credential.refresh_token):
                     stopped.output = opencode_adapter.redacted(
                         stopped.output or "", secret)
