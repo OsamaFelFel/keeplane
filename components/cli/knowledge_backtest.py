@@ -64,9 +64,10 @@ except ImportError:  # run as a script, or copied next to its neighbours
     import substitution
 
 try:
-    from . import result_cache
+    from . import result_cache, result_tools
 except ImportError:  # run as a script, or copied next to its neighbours
     import result_cache
+    import result_tools
 
 ANSWER_LIMIT = 15
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
@@ -87,7 +88,6 @@ KNOWLEDGE_TOOLS = (
     "kb_touches",
     "kb_changes_with",
 )
-TRIM_TOOLS = ("recall", "read", "search")  # added by --repo and --results
 KNOWLEDGE_LAYERS_OFF = (
     "The knowledge base is switched off by the knowledge_layers setting, so the with "
     "condition would run without it. Nothing was sent."
@@ -790,6 +790,22 @@ def trim_delta(before, after):
     if before is None or after is None:
         return 0, 0
     return max(after[0] - before[0], 0), max(after[1] - before[1], 0)
+
+
+def tool_server_flags(options, repo, results):
+    """``(flags, extra tool names)`` of the tool server a case's turn gets in this run.
+
+    The same decision as the turn's own flags: with trimming off (`--no-trim`) the turn has
+    no result tools; with trimming on it gets ``--repo`` and ``--results``, and
+    ``--no-tool-cache`` exactly when `keeplane code` is passed ``--no-result-cache``
+    (``result_cache_flags``). The names are the ones ``result_tools`` gives those flags.
+    """
+    if options.trimming != "on":
+        return [], ()
+    no_cache = bool(result_cache_flags(options))
+    flags = ["--repo", str(repo), "--results", str(results)]
+    return (flags + ["--no-tool-cache"] if no_cache else flags,
+            result_tools.offered_names(True, True, not no_cache))
 
 
 def result_cache_flags(options):
@@ -1504,24 +1520,19 @@ class Runner:
             "--index",
             str(self.index),
         ]
-        # The flags a turn uses: trimming off serves the question tools alone; with
-        # trimming on the turn also gives --repo, --results and --no-tool-cache.
+        # The flags a case's turn uses in this run, and the tools they give.
         with scratch_folder("keeplane-preflight-") as folder:
-            listed = {"off": serve_check(command, self.env, self.drop)}
-            if self.options.trimming == "on":
-                results = Path(folder) / "results"
-                results.mkdir(mode=0o700)
-                if self.drop:
-                    hand_over(folder)
-                listed["on"] = serve_check(
-                    [*command, "--repo", str(folder), "--results", str(results),
-                     "--no-tool-cache"],
-                    self.env,
-                    self.drop,
-                    extra=TRIM_TOOLS,
-                )
-        for name, names in listed.items():
-            print(f"Knowledge server, trimming {name}: {', '.join(names)}", flush=True)
+            results = Path(folder) / "results"
+            results.mkdir(mode=0o700)
+            if self.drop:
+                hand_over(folder)
+            flags, extra = tool_server_flags(self.options, folder, results)
+            names = serve_check([*command, *flags], self.env, self.drop, extra=extra)
+        print(
+            f"Knowledge server (trimming {self.options.trimming}, result cache "
+            f"{self.options.result_cache}): {', '.join(names)}",
+            flush=True,
+        )
         self.check_layers_on()
 
     def check_layers_on(self):

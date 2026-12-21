@@ -125,8 +125,10 @@ def main(argv):
                 )
             elif message.get("method") == "tools/list":
                 tools = TOOLS[:-1] if os.environ.get("FAKE_FOUR_TOOLS") else TOOLS
-                if "--results" in argv:  # trimming on: recall, read and search as well
-                    tools = [*tools, "recall", "read", "search"]
+                if "--results" in argv:  # trimming on: recall, and read and search with the cache
+                    tools = [*tools, "recall"]
+                    if "--no-tool-cache" not in argv:
+                        tools += ["read", "search"]
                 print(
                     json.dumps(
                         {
