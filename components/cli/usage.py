@@ -133,11 +133,6 @@ MONTHS = (
     "December",
 )
 
-# Wording decided by the associate product owner (9 November).
-ESTIMATE_LABEL = (
-    "Costs are estimates from each provider's list price (price list of "
-    "{date}), in US dollars."
-)
 NO_LIST_PRICE = "no list price"
 LOCAL_COST = "—"
 NO_TOKENS = "{model}: {count} requests didn't report tokens, so its totals may be low."

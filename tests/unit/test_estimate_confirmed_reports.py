@@ -606,23 +606,93 @@ def test_backtest_a_malformed_value_in_any_case_never_stops_the_report(tmp_path,
     assert (out / "report.md").exists() and (out / "results.json").exists()
 
 
-def test_backtest_a_stand_in_cost_with_no_counts_is_not_confirmed():
+def stand_in_documents(stand_in_cost="0.3", priced_as=None):
     with_, without = backtest(CHARGED_RUNS, CHARGED_RUNS)
     standin = with_["runs"][1]
     for key in ("counted_requests", "provider_charge_requests", "provider_charge_floor_usd",
                 "provider_charge_usd"):
         standin.pop(key)
-    standin.update(cost_usd="0.3", charged=True, priced_as=kb.PRICED_DEAREST)
+    standin.update(cost_usd=stand_in_cost, charged=True, timed_out=True,
+                   priced_as=priced_as or kb.PRICED_DEAREST)
+    return with_, without
+
+
+def test_backtest_a_stand_in_case_has_no_estimate_only_the_limit_price():
+    with_, without = stand_in_documents()
     kept = kb.with_costs(kb.merge_documents([with_, without]))
-    assert kept["runs"][1]["cost"]["confirmed_usd"] is None
-    assert kept["runs"][1]["cost"]["confirmed_requests"] is None
-    # So the condition has no confirmed figure either, only its estimate.
-    assert kept["condition_costs"]["with"]["confirmed_usd"] is None
-    assert kept["condition_costs"]["with"]["estimate_usd"] == "1.3"
+    cost = kept["runs"][1]["cost"]
+    assert cost["estimate_usd"] is None and cost["price_list_date"] is None
+    assert cost["limit_stand_in_usd"] == "0.3"
+    assert cost["confirmed_usd"] is None and cost["confirmed_requests"] is None
+    # The old number the limit and the verdict use is not changed.
+    assert kept["runs"][1]["cost_usd"] == "0.3"
+    # A case priced from its own tokens has no such field.
+    assert "limit_stand_in_usd" not in kept["runs"][0]["cost"]
+    held = kept["condition_costs"]["with"]
+    assert held["estimate_usd"] == "1" and held["confirmed_usd"] is None
+    assert (held["cases"], held["estimate_cases"], held["stand_in_cases"]) == (2, 1, 1)
+    assert held["limit_stand_in_usd"] == "0.3"
+    assert "limit_stand_in_usd" not in kept["condition_costs"]["without"]
+
+
+def test_backtest_a_stand_in_case_is_shown_apart_and_the_totals_say_what_they_cover():
+    with_, without = stand_in_documents()
     text = kb.build_report([with_, without])
-    assert totals_row(text, "With knowledge base").endswith("| $1.3000 | not confirmed |")
+    assert totals_row(text, "With knowledge base").endswith("| $1.0000+ | not confirmed |")
     assert totals_row(text, "Without").endswith("| $2.0000 | $1.0000 |")
-    assert "Ranked by Estimate" in text
+    assert ("With knowledge base: the Estimate covers 1 of 2 cases; 1 case with no usage is "
+            "counted at a stand-in price of $0.3000 for the limit and the verdict.") in text
+    assert "no estimate: $0.3000 (stand-in price)" in text
+    assert "Ranked by Confirmed" not in text and "Ranked by Estimate" not in text
+    assert "Not ranked by Estimate or Confirmed: 1 case with no usage is counted at a stand-in" in text
+    nothing_gone_is_shown(text)
+
+
+def test_backtest_a_stand_in_never_lets_the_ranking_claim_confirmed():
+    # The reviewer's case: one case charged $0.90 against an estimate of $0.10, then a
+    # timed-out case with no usage. Every other case is fully confirmed.
+    with_, without = stand_in_documents("0.9")
+    for run in with_["runs"]:
+        run["cost_usd"] = "0.10" if not run.get("charged") else run["cost_usd"]
+    text = kb.build_report([with_, without])
+    assert "Ranked by Confirmed" not in text
+
+
+def test_backtest_a_stand_in_leaves_the_verdict_arithmetic_alone():
+    with_, without = stand_in_documents("0.3")
+    plain_with, plain_without = stand_in_documents("0.3")
+    before = kb.pass_mark(with_["runs"], without["runs"], 2)
+    assert before == kb.pass_mark(plain_with["runs"], plain_without["runs"], 2)
+    assert kb.spent(with_["runs"]) == Decimal("1.3")
+
+
+def test_backtest_a_partly_estimated_case_is_also_shown_apart():
+    with_, without = stand_in_documents("0.4", kb.PRICED_PARTLY)
+    text = kb.build_report([with_, without])
+    assert "no estimate: $0.4000 (partly estimated, stand-in price)" in text
+    assert totals_row(text, "With knowledge base").endswith("| $1.0000+ | not confirmed |")
+
+
+def test_backtest_more_requests_sent_than_counted_are_not_all_confirmed():
+    with_, without = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    for run in with_["runs"]:
+        run["requests"] = 3  # three sent, two counted and charged
+    kept = kb.with_costs(kb.merge_documents([with_, without]))
+    cost = kept["runs"][0]["cost"]
+    assert (cost["confirmed_requests"], cost["requests"]) == (2, 3)
+    assert cost["confirmed_usd"] == "0.50"
+    text = kb.build_report([with_, without])
+    assert totals_row(text, "With knowledge base").endswith("| $2.0000 | $1.0000 (4 of 6 requests) |")
+    assert "Ranked by Confirmed" not in text
+
+
+def test_backtest_a_missing_counted_requests_gives_requests_null_not_zero():
+    with_, _ = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    run = with_["runs"][0]
+    run.pop("counted_requests")
+    cost = kb.case_cost(run)
+    assert cost["requests"] is None and cost["confirmed_requests"] is None
+    assert cost["confirmed_usd"] is None
 
 
 def test_backtest_every_case_with_tokens_unavailable_has_no_figures():
@@ -1150,3 +1220,93 @@ def test_benchmark_the_estimate_per_finished_task_divides_by_finished_tasks_only
     text = benchmark_report.markdown(bench_report([done, cut]))
     assert "Estimate: $2.00 in all, $2.00 per finished task." in text
     assert "Confirmed: $0.6000." in text
+
+
+# ------------------------------------------------------------ malformed dates, unmatched mutants
+@pytest.mark.parametrize("bad", [["2026-12-01"], {"d": 1}, 5, True, "", "x" * 41, "a\nb"])
+def test_benchmark_a_malformed_price_list_date_is_unknown_never_a_crash(bad):
+    rows = [dict(bench_task("a", "1.00", 0, 2, "0"), price_list_date=bad),
+            dict(bench_task("b", "1.00", 0, 2, "0"), price_list_date="2026-12-01")]
+    assert benchmark_report.price_dates(rows) == ["2026-12-01"]
+    report = bench_report(rows)
+    assert report["price_list_date"] == "2026-12-01"
+    assert benchmark_report.markdown(report).startswith("#")
+    alone = bench_report(rows[:1])
+    assert alone["price_list_date"] is None
+    assert cost_figures.NO_DATE_PRICE_LINE in benchmark_report.markdown(alone)
+
+
+@pytest.mark.parametrize("bad", [["x"], {"a": 1}, 5, None, "", "x" * 41])
+def test_benchmark_run_reads_a_malformed_price_list_date_as_none(bad):
+    from components.cli import benchmark_run as brun
+    assert brun.price_list_date(json.dumps({"price_list": {"date": bad}})) is None
+
+
+def test_benchmark_run_task_survives_a_reading_with_a_malformed_date(tmp_path):
+    texts = []
+
+    def reading(date):
+        text = json.loads(reading_text([("a", month_reading(1000, 100, "0.10", None, 0, 4))]))
+        text["price_list"]["date"] = date
+        return json.dumps(text)
+
+    from components.cli import benchmark_run as brun
+
+    class Cli:
+        price_list_date = None
+
+        def __init__(self):
+            self.left = [reading([1, 2]), reading({"x": 1})]
+
+        def usage(self, work):
+            text = self.left.pop(0)
+            self.price_list_date = brun.price_list_date(text)
+            return brun.parse_usage(text)
+
+        def run(self, args, work, limit, env):
+            (Path(work) / "a.py").write_text("changed\n")
+            return 0, "", False
+
+    folder = tmp_path / "t"
+    (folder / "repo").mkdir(parents=True)
+    (folder / "repo" / "a.py").write_text("x\n")
+    task = {"id": "t1", "title": "T", "kind": "change", "files": ["a.py"], "dir": folder,
+            "prompt": "p", "time_limit_s": 60}
+    options = brun.Options(model="a", pair=None, roles={}, timeout=60)
+    record = brun.run_task(options, SimpleNamespace(id="s"), task, Cli(), False, sys.executable)
+    record.pop("_delta", None)
+    assert record["price_list_date"] is None
+    assert benchmark_report.markdown(bench_report([record])).startswith("#")
+    del texts
+
+
+def test_usage_the_difference_line_comes_from_this_month_never_from_today():
+    full = {"requests": 4, "provider_charge_usd": "1.50000000",
+            "provider_charge_requests": 4, "provider_charge_complete": True}
+    # Today is fully confirmed and differs; this month is only partly confirmed: no line.
+    data = answer({"requests": 5, "provider_charge_usd": "0.10000000",
+                   "provider_charge_requests": 3})
+    data["models"][0]["today"] = dict(data["models"][0]["today"], **full)
+    assert "confirmed is" not in usage.table(data)
+    # This month is fully confirmed and differs; today is not: the line is for this month.
+    data = answer(dict(full))
+    data["models"][0]["today"] = dict(
+        data["models"][0]["today"], provider_charge_usd=None, provider_charge_requests=0,
+        provider_charge_complete=False)
+    assert "m: confirmed is $0.50 more than the estimate of the same requests." in usage.table(data)
+
+
+def test_the_limit_lines_name_the_cost_counted_for_the_limit_and_never_a_real_cost():
+    root = Path(__file__).resolve().parents[2]
+    for name in ("benchmark_run.py", "knowledge_backtest.py", "keeplane.py"):
+        source = (root / "components" / "cli" / name).read_text()
+        for line in source.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            assert "(real cost" not in line and "its real cost is unknown" not in line, line
+            assert "Stop when the real cost" not in line, line
+    assert "the cost counted for the limit" in (
+        root / "components" / "cli" / "benchmark_run.py").read_text()
+    for name in ("benchmark.md", "knowledge-backtest.md"):
+        text = (root / "docs" / "guide" / name).read_text()
+        assert "real cost" not in text

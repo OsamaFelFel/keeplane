@@ -790,7 +790,7 @@ def report_text(
         "# Benchmark: several models",
         "",
         f"Limit per model {dollars(per_model)}; limit for the run {dollars(total)}; "
-        f"real cost counted toward it {dollars(spent)}.",
+        f"the cost counted for the limit {dollars(spent)}.",
         "",
         table(rows).rstrip("\n"),
         "",
@@ -812,7 +812,7 @@ def report_text(
         lines += ["", "Only the pair ran; no model was run alone (" + MEMBERS_NOT_RUN + ")."]
     lines += [
         "",
-        "Costs are the real cost `keeplane usage` shows for each task, at the "
+        "Costs are the Estimate `keeplane usage` shows for each task, at the "
         "rates registered on the connection or in the shipped price list (an "
         "estimate, never a bill).",
     ]

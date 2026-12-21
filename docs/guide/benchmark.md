@@ -7,8 +7,8 @@ developers will meet it. It runs on any model you may use.
 
 **It spends real money** (the model's provider bills you). The command prints the
 expected cost and its limit before the first task, stops a task's turn when the
-cost reaches what is left of the limit, and stops the run when the real cost reaches
-the limit.
+cost reaches what is left of the limit, and stops the run when the cost counted for the limit (the larger of the
+estimate and the provider's charge) reaches the limit.
 
 ## The commands
 
@@ -48,9 +48,9 @@ recorded tokens per task times the model's list rates and the number of tasks, w
 no cache discount, and the limit. The rates are the ones `keeplane usage` prices
 with. It is a rough figure, not a promise.
 
-The **real cost** of a task is what `keeplane usage` shows for the tokens the task
+The **the cost counted for the limit** for a task is the larger of the Estimate and the provider's charge that `keeplane usage` shows for the tokens the task
 used. The limit is also checked after each task, and the run stops once it is reached;
-the report says so ("Stopped: the limit of $X was reached (real cost $Y)"). If a task used
+the report says so ("Stopped: the limit of $X was reached (the cost counted for the limit $Y)"). If a task used
 tokens but its cost can't be read (usage unreadable, a model with no price among
 the models used, or the month rolled over), the run stops with "the cost could not
 be read", exit 2, because the limit can't be kept.
@@ -71,10 +71,10 @@ the run.) A priced run always has a limit, so it always has a cap; an `--unprice
 has a token limit and no cap, and `--max-task-usd` is refused with it.
 
 The cap counts cache reads and writes at the rates the server prices the model with (a
-kind with no rate of its own at the input rate), like the real cost. On a pair, both
+kind with no rate of its own at the input rate), like the cost counted for the limit. On a pair, both
 models' requests count toward the cap, the executor at its rates and the advisor at
 the server's list rates for it, with every cache kind priced at the input rate, so
-its estimate can differ from its real cost either way (a model's cache write rate can
+its estimate can differ from the cost counted for the limit either way (a model's cache write rate can
 be higher than its input rate). Where the provider reports its own charge for a
 request, the relay counts the larger of its estimate and that charge, a partial charge
 counting as a floor.
@@ -380,10 +380,10 @@ How it works:
   that carries the key refuses every redirect.
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
   --json <file>`. `<N>` is the lower of `max_usd_per_model` and what is left of
-  `max_total_usd`. No new model (or the pair) starts once the real costs add up to
+  `max_total_usd`. No new model (or the pair) starts once the costs counted for the limit add up to
   `max_total_usd`; a model with no report counts its whole limit.
 - The report (step summary and artifact, kept 30 days, with every JSON report) is one
-  table: model id, provider model, tasks finished of planned, real cost per finished
+  table: model id, provider model, tasks finished of planned, cost counted for the limit per finished
   task, total cost, seconds, share of failed tool calls, and whether the run stopped
   and why. The pair has its own row. Two yes/no lines follow: did the pair finish more
   tasks than its executor alone, and did it cost less in total than its advisor model
@@ -437,7 +437,7 @@ and reason), and `stop_kind` (`provider`, `sign_in` or `not_allowed`) and `provi
 
 ## Running a pair
 
-The price limit counts the real cost of both models of the pair together. Both models
+The price limit counts the cost counted for the limit of both models of the pair together. Both models
 need a price: if either has none the command stops unless `--unpriced` is given, and
 `--unpriced` is refused when both have prices. The expected cost printed first is worked
 out from the executor's recorded tokens, so the advisor's cost comes on top of it.

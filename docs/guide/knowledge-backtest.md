@@ -110,8 +110,17 @@ same requests." The report keeps sums, not each request's own estimate and charg
 not say which requests were charged at another price. The spending limit counts, for each
 case, the larger of the estimate and the provider's charge, a floor included, exactly as before.
 Every request counts, including a knowledge base build answer that was refused for its shape.
-A case priced at a stand-in price (see the cases below) is labelled "stand-in price" next to
-its estimate.
+A case priced at a stand-in price (a case that timed out or was stopped with no usage to price
+it from, or one whose requests had no token counts; see the cases below) has **no Estimate**: its
+row says "no estimate: $X (stand-in price)", and `cost.estimate_usd` is null with the price in
+`cost.limit_stand_in_usd`. The limit and the verdict count that price exactly as before. The
+totals add up the Estimate of the other cases only, and a sentence under the totals says so:
+"With knowledge base: the Estimate covers 1 of 2 cases; 1 case with no usage is counted at a
+stand-in price of $0.3000 for the limit and the verdict." The condition's `cost` then also holds
+`cases`, `estimate_cases`, `stand_in_cases` and `limit_stand_in_usd`. With such a case in either
+half the ranking line says it does not rank by Estimate or Confirmed, since neither figure
+covers every case. Requests sent and not counted are not confirmed: with more `requests` than
+`counted_requests` the Confirmed figure shows "(k of n requests)".
 
 `results.json` has, for each case, each condition (`condition_costs`) and the build, one object
 `cost` with the two figures apart: `estimate_usd`, `price_list_date`, `confirmed_usd` (null
@@ -212,7 +221,7 @@ cap no case is expected to cost more than the cap plus the requests in flight.
 
 `keeplane code --max-usd` works on its own too: with no `--cost-rates` it takes the model's
 list rates from the server, which have no cache discount, so the estimate can only be too
-high and a turn that reads a lot from a provider cache may stop earlier than its real cost
+high and a turn that reads a lot from a provider cache may stop earlier than the cost counted for the limit
 would; where the provider's answers carry a charge, that charge counts as well.
 
 ## The pass mark
@@ -411,7 +420,7 @@ and 5% new, each at its own list rate (the constants `EXPECTED_COST_WITH` and
 `EXPECTED_COST_WITHOUT`, priced with the model's three rates: new input, cache
 write and cache read; the shares are an assumption from ADR 031 section 7). A
 model whose price row lacks a cache read rate is refused (a missing cache write rate is priced at the input rate). The projection stop after
-each case uses the real cost. A plan whose expected cost for a condition passes
+each case uses the cost counted for the limit. A plan whose expected cost for a condition passes
 its share is refused before anything is paid for. Two rules stop a job early:
 
 - before each case, when what it has spent plus the room held back for that case
@@ -461,11 +470,11 @@ names the first few paths and says to run without `baseline_run` to pay for a
 new one. The check also scores and prices every kept case again with the
 current code: each answer is parsed again from its kept log, scored against the
 stored scored files, and priced from the stored tokens by kind. The F1 and the
-real cost must equal what was stored.
+cost counted for the limit must equal what was stored.
 
 On reuse the plan counts only the condition with the knowledge base: the whole
 limit less the $0.50 build reserve is that job's share, and its expected cost
-is the measured real cost of run 48822882056 with the knowledge base ($3.458
+is the measured cost counted for the limit of run 48822882056 with the knowledge base ($3.458
 for 20 cases, about $0.1729 a case). The report names the baseline run and
 lists earlier paid runs on the same cases, because repeated runs tune towards
 them.

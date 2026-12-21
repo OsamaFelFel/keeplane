@@ -276,9 +276,10 @@ def parse_usage(text):
 def price_list_date(text):
     """The date of the price list `usage --json` priced from, or None when it gives none."""
     try:
-        return json.loads(text)["price_list"]["date"]
+        date = json.loads(text)["price_list"]["date"]
     except (ValueError, KeyError, TypeError):
         return None
+    return date if isinstance(date, str) and 0 < len(date) <= 40 and date.isprintable() else None
 
 
 def usage_delta(before, after):
@@ -1057,7 +1058,7 @@ def run(options):
         say("== %s on %s" % (task["id"], options.model))
         cap = task_cap(figures, spent, options)
         if cap is not None and cap <= 0:
-            stop = "Stopped: the limit of %s was reached (real cost %s)." % (
+            stop = "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
                 benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
             break
         record = run_task(options, suite, task, cli, drop, python, cap, figures["price"])
@@ -1114,7 +1115,7 @@ def run(options):
         elif figures["token_limit"] is not None and delta is None:
             stop = "Stopped: the tokens could not be read, so the limit can't be kept."
         elif figures["limit_usd"] is not None and spent >= figures["limit_usd"]:
-            stop = "Stopped: the limit of %s was reached (real cost %s)." % (
+            stop = "Stopped: the limit of %s was reached (the cost counted for the limit %s)." % (
                 benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
         elif figures["token_limit"] is not None and tokens >= figures["token_limit"]:
             stop = "Stopped: the token limit of %s tokens was reached (%s used)." % (

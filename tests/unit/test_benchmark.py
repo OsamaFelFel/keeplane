@@ -976,7 +976,7 @@ def test_bm_78_each_task_gets_a_cap_equal_to_what_is_left_of_the_limit(seen):
     assert last["exit_status"] == 125 and last["cost_capped_usd"] == "0.002000"
     assert last["finished"] is False and last["not_run"] is None
     assert Decimal(last["cost_usd"]) == Decimal("0.002")
-    assert "limit of $0.0100 was reached (real cost $0.0100)" in report["stopped"]
+    assert "limit of $0.0100 was reached (the cost counted for the limit $0.0100)" in report["stopped"]
     assert [t["cost_capped_usd"] for t in report["tasks"][:2]] == [None, None]
 
 

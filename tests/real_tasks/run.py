@@ -90,7 +90,7 @@ def table(records):
     """The markdown table of a results list."""
     head = (
         "| Task | Model | Tests passed | Input tokens | Output tokens "
-        "| Estimated cost | Seconds | Exit status |"
+        "| Estimate | Seconds | Exit status |"
     )
     lines = [head, "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |"]
     for r in records:
@@ -120,7 +120,7 @@ def write_results(out, records, models, stops):
     text = "# Real task set\n\n" + table(records)
     for model, why in stops.items():
         text += f"\n{model}: {why}\n"
-    text += "\nCosts are the real cost `keeplane usage` shows for each task (an estimate from the list price, never a bill).\n"
+    text += "\nCosts are the Estimate `keeplane usage` shows for each task (an estimate from the list price, never a bill).\n"
     (out / "results.md").write_text(text)
 
 

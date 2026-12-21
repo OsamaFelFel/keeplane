@@ -573,10 +573,12 @@ def run_cases(install=PREVIEW, expected=CASES, report_file=REPORT):
                 own_cloud = tokens(cloud_requests, (2, 3))
                 periods = ("today", "this_month")
                 lines = shown[1].splitlines()
-                label = usage.ESTIMATE_LABEL.format(
-                    date=usage.long_date(data["price_list"]["date"])
+                # The two lines under the table: what the Estimate rests on and what
+                # Confirmed is (Spec 020).
+                label = usage.cost_figures.price_line(
+                    [usage.long_date(data["price_list"]["date"])]
                     if data["price_list"]
-                    else ""
+                    else []
                 )
 
                 def table_rows(model):
@@ -626,14 +628,20 @@ def run_cases(install=PREVIEW, expected=CASES, report_file=REPORT):
                     and cloud_model not in theirs
                     and shown[0] == 0
                     and len(coder_lines) == 2
-                    and all(row[-1] == usage.LOCAL_COST for row in coder_lines)
+                    and all(row[-2:] == [usage.LOCAL_COST] * 2 for row in coder_lines)
                     and coder_lines[0][2:4]
                     == [
                         format(own_coder["input_tokens"], ","),
                         format(own_coder["output_tokens"], ","),
                     ]
                     and len(cloud_lines) == 2
-                    and all(row[-1].startswith("$") for row in cloud_lines)
+                    # Estimate is a dollar figure; Confirmed is "not confirmed" or a
+                    # dollar figure (the mock answer states no charge).
+                    and all(
+                        (row[-3].startswith("$") and row[-2:] == ["not", "confirmed"])
+                        or row[-2].startswith("$")
+                        for row in cloud_lines
+                    )
                     and label in shown[1]
                     else "fail",
                     {

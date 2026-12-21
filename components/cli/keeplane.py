@@ -509,7 +509,7 @@ def main():
     bench_run.add_argument("--pair", help="Run on a pair: an executor model advised by "
                            "another (the executor is the model)")
     bench_run.add_argument("--max-usd", type=Decimal, metavar="N",
-                           help="Stop when the real cost reaches N dollars. Default: 2, most: 20")
+                           help="Stop when the cost counted for the limit (the larger of the estimate and the provider's charge) reaches N dollars. Default: 2, most: 20")
     bench_run.add_argument("--max-task-usd", type=Decimal, metavar="N",
                            help="Stop a task's turn when its cost reaches N dollars (at most 20). "
                                 "Each turn is also stopped at what is left of --max-usd; "

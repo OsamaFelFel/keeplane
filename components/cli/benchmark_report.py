@@ -310,8 +310,9 @@ def models_costs(rows):
 
 def price_dates(rows, report=None):
     """The price list dates the tasks recorded (a report of the same run has them in its rows)."""
-    found = {r.get("price_list_date") for r in rows}
-    return sorted(d for d in (cost_figures.date_text(v) for v in found) if d)
+    found = {cost_figures.date_text(r.get("price_list_date")) for r in rows
+             if isinstance(r, dict)}
+    return sorted(d for d in found if d)
 
 
 def charge_summary(rows):

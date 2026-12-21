@@ -924,21 +924,92 @@ def runs_record(rows):
         return None
 
 
+def stand_in(record):
+    """True for a case whose ``cost_usd`` is a stand-in price (no usage to price it from, or
+    requests with no counts), not an estimate of its tokens. The limit and the verdict count
+    that price; the report shows it apart and holds no Estimate for the case."""
+    try:
+        return bool(record.get("charged")) and record.get("priced_as") not in PLAIN_PRICING
+    except AttributeError:
+        return False
+
+
 def case_cost(record, date=None):
     """The ``cost`` object of one case (or the build), from the sums it holds: the estimate,
-    the charges the provider's answers stated, and how many of the counted requests carried one."""
+    the charges the provider's answers stated, and how many requests there were.
+
+    A case priced at a stand-in has no estimate: ``estimate_usd`` is null and
+    ``limit_stand_in_usd`` holds the price the limit and the verdict used. Requests sent and
+    not counted (``requests`` above ``counted_requests``) are requests that are not
+    confirmed."""
     try:
-        return cost_figures.figures(
-            record.get("cost_usd"), record.get("provider_charge_floor_usd"),
-            record.get("provider_charge_requests"), record.get("counted_requests"), date)
+        counted = record.get("counted_requests")
+        sent = record.get("requests")
+        total = sent if whole_count(sent) and whole_count(counted) and sent > counted else counted
+        held = stand_in(record)
+        found = cost_figures.figures(
+            None if held else record.get("cost_usd"),
+            record.get("provider_charge_floor_usd"),
+            record.get("provider_charge_requests"), counted, date)
+        if total != counted and found["requests"] is not None:
+            found["requests"] = total
+        if held:
+            amount = provider_charge.amount(record.get("cost_usd"))
+            found["limit_stand_in_usd"] = None if amount is None else str(amount)
+        return found
     except Exception:  # noqa: BLE001 - a bad stored value is no figure, never a crash
         return cost_figures.figures(None, None, None, None, date)
 
 
 def runs_cost(rows, date=None):
-    """The ``cost`` object over cases: the estimate when every case has one, Confirmed when
-    every case's counts are known."""
-    return cost_figures.combine([case_cost(r, date) for r in rows], date)
+    """The ``cost`` object over cases: the estimate over the cases that have one, Confirmed
+    when every case's counts are known.
+
+    With cases priced at a stand-in the Estimate covers the others only, and the object also
+    holds ``cases``, ``estimate_cases``, ``stand_in_cases`` and ``limit_stand_in_usd``."""
+    costs = [case_cost(r, date) for r in rows]
+    held = [c for c in costs if "limit_stand_in_usd" in c]
+    if not held:
+        return cost_figures.combine(costs, date)
+    total = cost_figures.combine(costs, date)
+    plain = [c for c in costs if "limit_stand_in_usd" not in c]
+    covered = cost_figures.combine(plain, date) if plain else None
+    estimate = None if covered is None else covered["estimate_usd"]
+    total["estimate_usd"] = estimate
+    total["price_list_date"] = covered["price_list_date"] if estimate is not None else None
+    amounts = [provider_charge.amount(c["limit_stand_in_usd"]) for c in held]
+    total["cases"] = len(costs)
+    total["estimate_cases"] = len(plain) if estimate is not None else 0
+    total["stand_in_cases"] = len(held)
+    total["limit_stand_in_usd"] = (
+        str(sum(amounts, Decimal(0))) if all(v is not None for v in amounts) else None)
+    return total
+
+
+def estimate_cell(rows):
+    """The Estimate cell over cases: the estimates of the cases that have one (a case priced
+    at a stand-in has none), with "+" when some case holds no figure."""
+    rows = list(rows)
+    costs = [Decimal(r["cost_usd"]) for r in rows
+             if not stand_in(r) and r.get("cost_usd")]
+    return cost_text(sum(costs) if costs else None,
+                     partial=bool(costs) and len(costs) < len(rows))
+
+
+def stand_in_lines(label, rows):
+    """The sentence that says how many cases the Estimate covers and what the others were
+    counted at for the limit and the verdict; empty when no case was priced at a stand-in."""
+    rows = list(rows)
+    held = [r for r in rows if stand_in(r)]
+    if not held:
+        return []
+    amounts = [provider_charge.amount(r.get("cost_usd")) for r in held]
+    price = (dollars(sum(amounts, Decimal(0)))
+             if all(v is not None for v in amounts) else "n/a")
+    plural = "case" if len(held) == 1 else "cases"
+    return [f"{label}: the Estimate covers {len(rows) - len(held)} of {len(rows)} cases; "
+            f"{len(held)} {plural} with no usage {'is' if len(held) == 1 else 'are'} counted at a "
+            f"stand-in price of {price} for the limit and the verdict."]
 
 
 OLD_COST_KEYS = ("cost_of_record_usd", "cost_basis")
@@ -2246,7 +2317,7 @@ def run_backtest(options):
             held, rule = room_for_next(results["runs"], cap, len(conditions))
             if total + held > limit:
                 results["stopped"] = (
-                    f"Stopped before PR #{case['pr']}: the estimated cost "
+                    f"Stopped before PR #{case['pr']}: the cost counted for the limit "
                     f"{dollars(total)} plus {dollars(held)} held back for the next case "
                     f"({rule}) would pass the spending limit {dollars(limit)}."
                 )
@@ -2456,6 +2527,14 @@ def cost_comparison(with_runs, without_runs):
     if not with_runs or not without_runs:
         return []
     mine, theirs = runs_cost(with_runs), runs_cost(without_runs)
+    held = sum(1 for r in [*with_runs, *without_runs] if stand_in(r))
+    if held:
+        return [
+            f"Not ranked by Estimate or Confirmed: {held} "
+            f"{'case' if held == 1 else 'cases'} with no usage "
+            f"{'is' if held == 1 else 'are'} counted at a stand-in price, so neither figure "
+            "covers every case."
+        ]
     basis = cost_figures.ranking_basis([mine, theirs])
     why = (
         "every request of both halves is confirmed"
@@ -2609,8 +2688,7 @@ def kinds_table(present, scored, rates):
         lines.append(line)
     total = "| Estimate | |"
     for condition in present:
-        costs = [Decimal(r["cost_usd"]) for r in scored[condition] if r.get("cost_usd")]
-        total += f" | {cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(scored[condition]))} |"
+        total += f" | {estimate_cell(scored[condition])} |"
     lines.append(total)
     return lines
 
@@ -2779,8 +2857,6 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
         rows = scored[condition]
         known_in, _ = sum_known(rows, "input_tokens")
         known_out, _ = sum_known(rows, "output_tokens")
-        costs = [Decimal(r["cost_usd"]) for r in rows if r["cost_usd"] is not None]
-        missing = len(rows) - len(costs)
         label = {"with": "With knowledge base", "without": "Without"}[condition]
         lines.append(
             f"| {label} | {len(rows)} | {mean_text(r['f1'] for r in rows)} "
@@ -2788,10 +2864,13 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
             f"| {mean_text(r['precision'] for r in rows)} "
             f"| {tokens_text(known_in)} "
             f"| {tokens_text(known_out)} "
-            f"| {cost_text(sum(costs) if costs else None, partial=bool(costs) and missing > 0)} "
+            f"| {estimate_cell(rows)} "
             f"| {cost_figures.confirmed_text(runs_cost(rows), dollars)} |"
         )
     lines += ["", cost_figures.price_line([document.get("price_list_date")])]
+    for condition in present:
+        lines += stand_in_lines(
+            {"with": "With knowledge base", "without": "Without"}[condition], scored[condition])
     differs = charge_flags(present, scored)
     if differs:
         lines += differs
@@ -2904,8 +2983,9 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     ordered = sorted(runs, key=lambda r: (-r["pr"], CONDITIONS.index(r["condition"])))
     for r in ordered:
         if r.get("charged"):
-            how = "partly estimated" if r.get("priced_as") == PRICED_PARTLY else "stand-in price"
-            cost = f"{dollars(r['cost_usd'])} ({how})"
+            how = "partly estimated, " if r.get("priced_as") == PRICED_PARTLY else ""
+            cost = (f"no estimate: {dollars(r['cost_usd'])} ({how}stand-in price)"
+                    if stand_in(r) else f"{dollars(r['cost_usd'])} (charged)")
         elif r["cost_usd"] is not None:
             cost = dollars(r["cost_usd"])
         else:
@@ -3422,7 +3502,7 @@ def complete_baseline(results, cases, cap=None):
         raise BacktestError("The kept run has a failed or timed-out case.")
     if any(r.get("new_tokens") is None or r.get("cost_usd") is None for r in runs):
         raise BacktestError(
-            "The kept run has no token kinds for a case, so its real cost is unknown."
+            "The kept run has no token kinds for a case, so the cost counted for the limit is unknown."
         )
     if results.get("case_count") != len(wanted):
         raise BacktestError("The kept run is for a different number of cases.")
@@ -3946,8 +4026,7 @@ def comparison_section(this, this_key, kept, kept_key, kept_run, derived=None):
         lines.append("| " + " | ".join(row) + " |")
     row = ["Estimate"]
     for runs in (mine, theirs):
-        costs = [Decimal(r["cost_usd"]) for r in runs if r.get("cost_usd")]
-        row.append(cost_text(sum(costs) if costs else None, partial=bool(costs) and len(costs) < len(runs)))
+        row.append(estimate_cell(runs))
     lines.append("| " + " | ".join(row) + " |")
     lines.append(
         "| Mean F1 | "
