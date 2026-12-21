@@ -175,8 +175,51 @@ A report in another shape (a provider's own export) is read by one more reader f
 chosen by the file's first line; none is built yet.
 
 **Not built yet.** The provider's own export reader (it needs a real downloaded export to
-see its columns), a report key and a daily read, the comparison of a report with the
-estimate and with the provider's stated charges, and a screen for any of it.
+see its columns) and a report key with its daily read.
+
+## The estimate against what confirms it
+
+`GET /api/cost?period=today|this_month|last_month` (an admin) compares, per connection and
+provider model, Keeplane's estimate with what confirms it. It is worked out when it is read, in
+UTC, from the hourly usage totals and the uploaded report days already stored: no table, no job
+and no call to a provider. The totals cover every developer, and the answer holds no developer's
+ID, name or figure. A model with no connection (a local model) is not in it.
+
+A row is one connection and one provider model. Keeplane models that share the provider model
+of a connection are one row, and `models` names them. For each UTC day, what confirms it is, in
+this order:
+
+1. a report row of that connection and provider model with `final` true: its figure, for all of
+   the day's requests (`provider_report`);
+2. otherwise the charges the provider's answers stated, for only the requests that carried one
+   (`provider_answer`);
+3. otherwise nothing: the day stays an estimate. A report day that is not final is one of these.
+
+The two are never made into one figure. A row holds `estimate_usd` (every request, priced as a
+developer's own usage is: own rates first, then the shipped list, hours before the model's
+origin was recorded left out and shown as `estimate_partial`; `no_price` when no model of the
+row has a price), `confirmed_usd` (the confirmed days and requests only, or `null`),
+`confirmed_requests` of `requests`, `estimate_of_confirmed_usd` (the estimate of exactly what is
+confirmed), `difference_usd` (confirmed minus that estimate, or `null`) and `differs`: true when
+the difference is more than one cent and more than 5% of that estimate. An hourly usage row is
+compared only when every request in it carried a charge; the estimate of part of a row is not
+stored, so a partly charged row's amount and estimate both stay out of the difference.
+`status` is `confirmed_by_answers`, `confirmed_by_report`, `partly_confirmed`, `differs` (it wins
+over the others) or `estimate_only`; `confirmed_by` lists `provider_answer` and `provider_report`,
+and `report_received_at` is the date the newest report that confirmed a day arrived. A report row
+whose model is no model's provider name on the connection is a row of its own with no models and
+an estimate of 0; it is never dropped. Money is a decimal string with 8 places.
+
+`connections` lists every connection with `confirmed_by` (`answers` when requests in the period
+carried a charge, `uploaded_reports` when it has report days, else `none`), the days its reports
+`covers` and when the newest `received_at`. `price_list_date` is the date of the price list.
+
+A report confirms totals, not people: no developer's own usage, in `keeplane usage` or in the
+runtime route, changes because a report was uploaded.
+
+**Limits.** Past days are priced with today's price list, not the list of their day. The reasons
+a difference exists need each request's numbers and are not given. The daily read of a report
+key is not built. There is no screen in this change.
 
 ## One estimate
 
