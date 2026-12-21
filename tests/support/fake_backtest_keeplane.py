@@ -114,8 +114,15 @@ def main(argv):
         counter = Path(str(state_file) + ".readings")
         taken = int(counter.read_text()) if counter.is_file() else 0
         counter.write_text(str(taken + 1))
+        if os.environ.get("FAKE_READING_LOG"):
+            with open(os.environ["FAKE_READING_LOG"], "a") as seen:
+                seen.write(json.dumps(argv) + "\n")
+        if "--project" not in argv:
+            print("project_id=11111111-1111-4111-8111-111111111111")  # recorded once
         if taken >= len(parts) or parts[taken] == "fail":
             return 1
+        if parts[taken] == "off":
+            return 3
         key_id, _, usd = parts[taken].partition("=")
         print(json.dumps({"key_id": key_id, "usage_usd": usd, "limit_usd": None,
                           "taken_at": "2026-12-21T01:%02d:00+00:00" % min(taken, 59)}))

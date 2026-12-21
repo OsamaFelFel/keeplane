@@ -10,6 +10,7 @@ and at the end, never inside a turn. One that fails is "no reading" for that che
 that changes under a model gives no reading for that model from then on.
 """
 
+import re
 from decimal import Decimal, InvalidOperation
 
 if __package__:
@@ -86,6 +87,42 @@ def reading_text(found):
     })
 
 
+PROJECT_LINE = re.compile(r"^project_id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.M)
+OFF_STATUS = 3  # what ``keeplane benchmark reading`` exits with when the server has none
+
+
+class Asker:
+    """Asks for readings through ``keeplane benchmark reading``. ``run(arguments, cwd)``
+    gives ``(exit code, output, timed out)``. The first ask works out the folder's project
+    and records it once; every later ask names that project and makes one request, the
+    reading GET. A model the server said has no reading is not asked again."""
+
+    def __init__(self, run):
+        self.run = run
+        self.project = None
+        self.off = set()
+
+    def ask(self, model, cwd):
+        if model in self.off:
+            return None
+        arguments = ["benchmark", "reading", "--model", model]
+        if self.project is not None:
+            arguments += ["--project", self.project]
+        try:
+            code, out, timed_out = self.run(arguments, cwd)
+        except Exception:  # noqa: BLE001 - no reading, whatever the reason
+            return None
+        if self.project is None:
+            found = PROJECT_LINE.search(out or "")
+            self.project = found.group(1) if found else None
+        if timed_out:
+            return None
+        if code == OFF_STATUS:
+            self.off.add(model)
+            return None
+        return read_from_text(out) if code == 0 else None
+
+
 def _row(key_id, usd, taken_at):
     return {"key_id": key_id, "usd": format(usd, "f"),
             "taken_at": None if taken_at is None else taken_at.isoformat()}
@@ -103,11 +140,19 @@ class Watch:
         self.current = {}  # key_id -> RunReading of the latest check
         self.notes = []
         self.checks = 0
+        self.before_build = False  # the handed-in start was taken before a build began
         self.answered = False  # the server gave at least one reading, whatever came of it
 
     def note(self, text):
         if text not in self.notes:
             self.notes.append(text)
+
+    def take(self, models, asker, cwd):
+        """One check, asked from ``cwd``'s project. A model whose reading was lost, or that
+        the server has none for, is not asked: with the setting off a run makes one
+        request per model, at the start."""
+        self.check({m: asker.ask(m, cwd) for m in models
+                    if m not in self.lost and m not in asker.off})
 
     def check(self, readings):
         """Take one check: ``readings`` is ``{model: RunReading or None}``."""
@@ -172,6 +217,8 @@ class Watch:
             "unexplained_usd": None,
             "notes": list(self.notes),
         }
+        if self.before_build and self.start:
+            found["before_build"] = True
         found["unexplained_usd"] = unexplained(moved, record_usd)
         return found
 
@@ -205,7 +252,7 @@ def unexplained_line(block, record_usd, dollars, whole_key=False):
         return None
 
 
-def lines(block, record_usd, dollars, whole_key=False):
+def lines(block, record_usd, dollars, whole_key=False, build_outside=False):
     """The report lines for a kept ``key_usage`` block ([] for none or a malformed one)."""
     out = []
     try:
@@ -219,6 +266,9 @@ def lines(block, record_usd, dollars, whole_key=False):
             extra = unexplained_line(block, record_usd, dollars, whole_key)
             if extra:
                 out.append(extra)
+        if build_outside and moved is not None:
+            out.append("The knowledge base build ran before the key was first read, so it is "
+                       "outside the compared window and is not subtracted.")
         for note in block.get("notes") or []:
             if isinstance(note, str):
                 out.append(note[:200])
@@ -269,7 +319,9 @@ def combine(blocks):
         return None
     return {"start": [starts[k] for k in sorted(starts)], "end": [ends[k] for k in sorted(ends)],
             "movement_usd": None if moved is None else format(moved, "f"),
-            "unexplained_usd": None, "notes": notes}
+            "unexplained_usd": None, "notes": notes,
+            **({"before_build": True} if any(b.get("before_build") is True for b in good)
+               else {})}
 
 
 def stop_text(total, limit, own, dollars):

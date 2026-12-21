@@ -106,8 +106,7 @@ asking together make at most one fetch per window in a server process. A failed 
 toward the window.
 
 `keeplane benchmark run` and the knowledge backtest ask for it, through the hidden command
-`keeplane benchmark reading --model <id>`, which prints the route's own four fields from the
-folder it is run in (that folder's project) and exits 1 with no output when there is no reading.
+`keeplane benchmark reading --model <id>`, which prints the route's own four fields (after `project_id=<uuid>` when it had to record the folder's project, which only a run's first ask does; with `--project` it makes the one reading request) and exits 1 when there is no reading, 3 when the server says there is none for the model.
 What they do with it is in "The key's own usage" in the benchmark guide and in the backtest guide.
 The real-task workflows turn the reading on, shown to runs, for the keyed connection they add
 (path: the connection's address path plus `/key`; usage field `data.usage`, limit field

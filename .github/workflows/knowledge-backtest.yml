@@ -820,6 +820,12 @@ jobs:
                   --keeplane "python /opt/cli/keeplane.py" \
                   --developer-home "$DEVELOPER_HOME" --sandbox-users
               }
+              # The key reading before the build: the start of this half window, so the
+              # build lies inside it. With no reading nothing is written and nothing fails.
+              (cd /work/repo && python /opt/cli/knowledge_backtest.py \
+                --key-reading /root/inputs/key-start.txt --model "$MODEL" \
+                --keeplane "python /opt/cli/keeplane.py" \
+                --developer-home "$DEVELOPER_HOME" --sandbox-users) || true
               snapshot /root/inputs/build-usage-before.json
               cd /work/repo
               timeout 1500 python -c "import os, sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])" \
@@ -881,7 +887,11 @@ jobs:
               chmod -R a+rX,go-w /opt/cli
               mkdir -p "$DEVELOPER_HOME/bin"
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
-              python /opt/cli/knowledge_backtest.py \
+              start=""
+              if [ -s /root/inputs/key-start.txt ] && grep -Eq "^[0-9a-f]{16}=[0-9]+(\.[0-9]+)?$" /root/inputs/key-start.txt; then
+                start="--key-start $(cat /root/inputs/key-start.txt) --start-before-build"
+              fi
+              python /opt/cli/knowledge_backtest.py $start \
                 --cases /root/inputs/cases.md \
                 --knowledge /root/inputs/knowledge --index /root/inputs/index \
                 --repo /root/target --model "$MODEL" --condition "$CONDITION" \

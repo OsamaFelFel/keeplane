@@ -310,7 +310,10 @@ def test_km_10b_the_command_refuses_a_bad_key_start_with_status_two(capsys):
     assert "twice" in capsys.readouterr().err
 
 
-def test_km_10c_the_reading_command_prints_only_the_routes_fields(capsys, monkeypatch):
+def reading_command(monkeypatch, found, off=False, project=None):
+    """Runs the `benchmark reading` command with the network replaced; returns the calls."""
+    calls = []
+
     class Profile:
         def load(self):
             return SimpleNamespace(issuer="https://x.example.test", access_token="kpc_secret-1")
@@ -323,21 +326,60 @@ def test_km_10c_the_reading_command_prints_only_the_routes_fields(capsys, monkey
             return False
 
     monkeypatch.setattr(keeplane, "opened", lambda profile: Opened())
-    monkeypatch.setattr(keeplane, "register", lambda *args: None)
-    monkeypatch.setattr(keeplane, "repo_project", lambda *a, **k: ("p" * 8, "name"))
-    seen = []
-    monkeypatch.setattr(keeplane.cost_reading, "read", lambda s, m, p: seen.append((m, p)) or reading(A, "1.5"))
-    assert keeplane.benchmark_reading(SimpleNamespace(profile=None, model="m1")) == 0
+    monkeypatch.setattr(keeplane, "register", lambda *args: calls.append("POST project"))
+    monkeypatch.setattr(keeplane, "repo_project", lambda *a, **k: (PROJECT, "name"))
+    monkeypatch.setattr(
+        keeplane.cost_reading, "lookup",
+        lambda s, m, p: calls.append(("GET reading", m, p)) or (found, off))
+    return calls
+
+
+PROJECT = "11111111-1111-4111-8111-111111111111"
+
+
+def test_km_10c_the_reading_command_prints_only_the_routes_fields(capsys, monkeypatch):
+    calls = reading_command(monkeypatch, reading(A, "1.5"))
+    args = SimpleNamespace(profile=None, model="m1", project=None)
+    assert keeplane.benchmark_reading(args) == 0
     out = capsys.readouterr().out
-    assert json.loads(out) == {"key_id": A, "usage_usd": "1.5", "limit_usd": None,
-                               "taken_at": "2026-12-21T01:00:00+00:00"}
-    assert "kpc_secret" not in out and seen == [("m1", "p" * 8)]
+    assert out.splitlines()[0] == "project_id=" + PROJECT
+    assert json.loads(out.splitlines()[1]) == {
+        "key_id": A, "usage_usd": "1.5", "limit_usd": None,
+        "taken_at": "2026-12-21T01:00:00+00:00"}
+    assert "kpc_secret" not in out
     assert key_movement.read_from_text(out).reading.usage_usd == D("1.5")
-    monkeypatch.setattr(keeplane.cost_reading, "read", lambda *a: None)
-    assert keeplane.benchmark_reading(SimpleNamespace(profile=None, model="m1")) == 1
-    assert capsys.readouterr().out == ""
+    assert calls == ["POST project", ("GET reading", "m1", PROJECT)]
     for junk in ("", "nope", "{}", "\n\n"):
         assert key_movement.read_from_text(junk) is None
+
+
+def test_km_10d_with_the_project_named_the_command_makes_one_request_the_reading(
+        capsys, monkeypatch):
+    calls = reading_command(monkeypatch, reading(A, "1.5"))
+    args = SimpleNamespace(profile=None, model="m1", project=PROJECT)
+    assert keeplane.benchmark_reading(args) == 0
+    assert calls == [("GET reading", "m1", PROJECT)]  # no POST of the project
+    assert "project_id=" not in capsys.readouterr().out
+
+
+def test_km_10e_the_exit_says_whether_the_server_has_no_reading_for_the_model(
+        capsys, monkeypatch):
+    args = SimpleNamespace(profile=None, model="m1", project=PROJECT)
+    reading_command(monkeypatch, None, off=True)
+    assert keeplane.benchmark_reading(args) == 3
+    reading_command(monkeypatch, None, off=False)
+    assert keeplane.benchmark_reading(args) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_km_10f_lookup_tells_a_404_from_any_other_failure():
+    for status, off in ((404, True), (503, False), (None, False), (400, False)):
+        def refuse(*a, **k):
+            raise cost_reading.server_connection.ConnectionError("x", status)
+
+        with mock.patch.object(cost_reading.server_connection, "request", refuse):
+            assert cost_reading.lookup(SimpleNamespace(issuer="i", access_token="t"), "m", PROJECT) == (None, off)
+            assert cost_reading.read(SimpleNamespace(issuer="i", access_token="t"), "m", PROJECT) is None
 
 
 # ---- the report -----------------------------------------------------------------------------
@@ -424,6 +466,8 @@ def test_km_13_an_older_report_and_older_results_load_as_before():
 
 
 def block(start, end, key=A, moved=None):
+    if moved is None:
+        moved = format(max(D(end[0]) - D(start[0]), D(0)), "f")
     return {"start": [{"key_id": key, "usd": start[0], "taken_at": start[1]}],
             "end": [{"key_id": key, "usd": end[0], "taken_at": end[1]}],
             "movement_usd": moved, "unexplained_usd": None, "notes": []}
@@ -454,30 +498,90 @@ def case_run(pr, condition, cost):
             "cost_note": None, "trimmed_results": 0, "trimmed_chars": 0}
 
 
-def test_km_14b_the_report_job_keeps_the_whole_runs_unexplained_amount(tmp_path):
-    import argparse
-
-    half = {"model": "m", "base_commit": "c", "cases_sha256": "s", "timeout": 1,
+def half(conditions, runs, key_usage=None, **extra):
+    base = {"model": "m", "base_commit": "c", "cases_sha256": "s", "timeout": 1,
             "max_case_usd": None, "case_count": 1, "stopped": None, "cases": [],
             "price_list_date": "2026-11-09", "rates": {}}
-    one = {**half, "conditions": ["with"], "runs": [case_run(1, "with", "1.00")],
-           "key_usage": block(("1.00", "2026-12-21T01:00:00+00:00"),
-                              ("1.50", "2026-12-21T01:30:00+00:00"), moved="0.50")}
-    two = {**half, "conditions": ["without"], "runs": [case_run(1, "without", "1.00")],
-           "key_usage": block(("1.20", "2026-12-21T01:01:00+00:00"),
-                              ("4.00", "2026-12-21T02:00:00+00:00"), moved="2.80")}
+    return {**base, "conditions": conditions, "runs": runs,
+            **({"key_usage": key_usage} if key_usage else {}), **extra}
+
+
+def report_of(tmp_path, documents, baseline_run=None):
+    import argparse
+
     files = []
-    for name, doc in (("one.json", one), ("two.json", two)):
-        (tmp_path / name).write_text(json.dumps(doc))
-        files.append(str(tmp_path / name))
+    for number, doc in enumerate(documents):
+        (tmp_path / f"{number}.json").write_text(json.dumps(doc))
+        files.append(str(tmp_path / f"{number}.json"))
     options = knowledge_backtest.with_defaults(argparse.Namespace(
-        report=files, out=str(tmp_path / "out")))
+        report=files, out=str(tmp_path / "out"), baseline_run=baseline_run))
     text = knowledge_backtest.run_report(options)
-    kept = json.loads((tmp_path / "out/results.json").read_text())["key_usage"]
-    assert kept["movement_usd"] == "3.00" and kept["start"][0]["usd"] == "1.00"
-    assert kept["unexplained_usd"] is not None and D(kept["unexplained_usd"]) > 0
+    kept = json.loads((tmp_path / "out/results.json").read_text()).get("key_usage")
+    return text, kept
+
+
+WITH = [case_run(n, "with", "0.10") for n in (7, 6, 3)]  # $0.30
+KEPT = [case_run(n, "without", "0.30") for n in (7, 6, 3)]  # $0.90, from an earlier run
+T0, T1 = "2026-12-21T01:00:00+00:00", "2026-12-21T01:03:00+00:00"
+
+
+@pytest.mark.parametrize("end,unexplained,shown", [
+    ("3.00", "1.70", "$1.7000"), ("2.10", "0.80", "$0.8000")])
+def test_km_14b_a_kept_half_adds_neither_readings_nor_cost(tmp_path, end, unexplained, shown):
+    kept = half(["without"], KEPT, block(("0.10", T0), ("1.00", T1)))
+    fresh = half(["with"], WITH, block(("1.00", T0), (end, T1)))
+    text, stored = report_of(tmp_path, [fresh, kept], baseline_run="123")
+    assert stored["unexplained_usd"] == unexplained
+    assert stored["movement_usd"] == format(D(end) - D("1.00"), ".2f")
+    assert f"The key's own usage moved {shown} more than this run's requests explain" in text
     assert "(the whole key, including other runs on it)" in text
-    assert "more than this run's requests explain." in text
+    # The order of the files does not matter.
+    text, stored = report_of(tmp_path, [kept, fresh], baseline_run="123")
+    assert stored["unexplained_usd"] == unexplained
+
+
+def build_row():
+    return case_run(0, "with", "0.40")
+
+
+@pytest.mark.parametrize("before_build,record,unexplained,outside", [
+    (True, "0.70", "1.30", False), (False, "0.30", "1.70", True)])
+def test_km_14c_the_build_is_subtracted_only_when_a_reading_came_before_it(
+        tmp_path, before_build, record, unexplained, outside):
+    usage = block(("1.00", T0), ("3.00", T1))
+    if before_build:
+        usage["before_build"] = True
+    fresh = half(["with"], WITH, usage, build=build_row())
+    text, stored = report_of(tmp_path, [fresh])
+    assert stored["unexplained_usd"] == unexplained
+    line = "outside the compared window and is not subtracted."
+    assert (line in text) is outside
+    assert ("more than this run's requests explain" in text)
+
+
+def test_km_14d_two_fresh_halves_on_one_key_are_compared_with_both_halves_and_the_build(tmp_path):
+    first = block(("1.00", T0), ("2.50", T1))
+    first["before_build"] = True
+    one = half(["with"], WITH, first, build=build_row())
+    two = half(["without"], KEPT, block(("1.20", "2026-12-21T01:01:00+00:00"),
+                                        ("4.00", "2026-12-21T02:00:00+00:00")))
+    text, stored = report_of(tmp_path, [one, two])
+    # Window: earliest start $1.00 to latest end $4.00. Record: $0.30 + $0.90 + the $0.40 build.
+    assert stored["movement_usd"] == "3.00" and stored["unexplained_usd"] == "1.40"
+    assert "$1.4000 more than this run's requests explain" in text
+    assert stored["before_build"] is True
+    # With no reading before the build, the same halves leave the build out of the record.
+    first.pop("before_build")
+    text, stored = report_of(tmp_path, [one, two])
+    assert stored["unexplained_usd"] == "1.80" and "outside the compared window" in text
+
+
+def test_km_14e_a_negative_figure_is_kept_as_it_is_and_never_shown_as_moved_more(tmp_path):
+    fresh = half(["with"], WITH, block(("1.00", T0), ("1.10", T1)))
+    text, stored = report_of(tmp_path, [fresh])
+    assert stored["unexplained_usd"] == "-0.20"
+    assert "more than this run's requests explain" not in text
+    assert "The key's own usage moved $0.1000 during the run" in text
 
 
 def test_km_15_two_halves_on_one_key_keep_their_own_holds_and_only_the_total_can_stop():
@@ -494,6 +598,38 @@ def test_km_15_two_halves_on_one_key_keep_their_own_holds_and_only_the_total_can
                                         watch.movement())
     assert stop and "the key's own usage" in stop and "though this run's own requests came to $0.3000" in stop
     assert knowledge_backtest.hold_stop({"pr": 3}, D("0.30"), holds[0], holds[1], D("5"), D(0)) is None
+
+
+def test_km_15b_the_key_branch_of_the_hold_keeps_the_held_back_money():
+    held = D("2")
+    case = {"pr": 3}
+    # Counted $3.50 plus $2 held back passes $5; $2.90 plus $2 does not.
+    stop = knowledge_backtest.hold_stop(case, D("0.30"), held, "rule", D("5"), D("3.50"))
+    assert stop and "($3.5000) plus $2.0000 held back" in stop
+    assert knowledge_backtest.hold_stop(case, D("0.30"), held, "rule", D("5"), D("2.90")) is None
+    # Exactly the limit is not a pass (the old rule is "more than").
+    assert knowledge_backtest.hold_stop(case, D("0.30"), held, "rule", D("5"), D("3")) is None
+
+
+def test_km_15c_the_benchmark_stop_sentence_shows_the_keys_figure_and_the_runs_own():
+    watch = key_movement.Watch()
+    watch.check({"m1": reading(A, "1.00")})
+    watch.check({"m1": reading(A, "1.06")})
+    text = benchmark_run.limit_stop(D("0.008"), D("0.05"), watch)
+    assert text == (
+        "Stopped: The key's own usage since the run began ($0.0600) reached the limit of "
+        "$0.0500, though the run's own requests came to $0.0080.")
+
+
+def test_km_15d_a_start_that_failed_is_still_a_start_check_and_the_model_is_not_asked_again():
+    watch = key_movement.Watch()
+    watch.check({"m1": None})
+    assert watch.started is True and "m1" in watch.lost
+    asked = []
+    asker = SimpleNamespace(off=set(), ask=lambda m, cwd: asked.append(m))
+    watch.take(["m1"], asker, "/x")
+    assert asked == []
+
 
 
 # ---- the workflow's setting request ---------------------------------------------------------
@@ -535,10 +671,64 @@ def test_km_17_a_reading_that_cannot_be_turned_on_never_fails_the_setup(answer, 
     assert "sk-test" not in shown.out + shown.err and "without it" in shown.err
 
 
-def test_km_18_the_workflows_hand_in_no_start_and_the_setting_is_only_in_the_setup():
-    for name in ("benchmark.yml", "knowledge-backtest.yml"):
-        text = (ROOT / ".github/workflows" / name).read_text()
-        assert "--key-start" not in text  # nothing hands a start in; each job reads its own
-        assert "usage_reading" not in text  # the setting is sent by the setup, not by a step
+def test_km_18_the_workflows_hand_in_a_start_only_from_a_reading_taken_before_the_build():
+    text = (ROOT / ".github/workflows/benchmark.yml").read_text()
+    assert "--key-start" not in text and "usage_reading" not in text
+    text = (ROOT / ".github/workflows/knowledge-backtest.yml").read_text()
+    assert "usage_reading" not in text  # the setting is sent by the setup, not by a step
+    assert text.count("--key-start") == 1 and text.count("--key-reading") == 1
+    assert text.index("--key-reading") < text.index("knowledge build --commit")
+    assert text.index("knowledge build --commit") < text.index("--key-start")
     assert live_setup.reading_setting("https://openrouter.ai/api/v1/")["path"] == "/api/v1/key"
     assert live_setup.reading_setting("https://example.test")["path"] == "/key"
+
+
+def reading_requests(log):
+    """The `benchmark reading` calls a run made, as ``(has the project named)`` flags."""
+    if not Path(log).is_file():
+        return []
+    return ["--project" in json.loads(line) for line in Path(log).read_text().splitlines()]
+
+
+@pytest.mark.parametrize("readings,asked", [
+    # The setting off: one request per watched model, at the start, and no more.
+    ("off", [False]),
+    # Reading on: the start works out the project once; every later check is the one GET.
+    (f"{A}=1.00,{A}=1.00,{A}=1.00,{A}=1.00", [False, True, True, True]),
+    # The key changes after the first task: asked once more, then never again.
+    (f"{A}=1.00,{B}=1.00,{B}=1.00,{B}=1.00", [False, True]),
+    # The start failed: the model is lost, no further request.
+    ("fail,fail,fail,fail", [False]),
+    # A failed check later on is asked again (it may have been an outage).
+    (f"{A}=1.00,fail,{A}=1.00,{A}=1.00", [False, True, True, True]),
+])
+def test_km_19_a_benchmark_run_makes_exactly_the_requests_it_needs(
+        tmp_path, monkeypatch, readings, asked):
+    monkeypatch.setenv("FAKE_KEEPLANE_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setenv("FAKE_KEEPLANE_READINGS", readings)
+    monkeypatch.setenv("FAKE_KEEPLANE_READING_LOG", str(tmp_path / "reading.log"))
+    monkeypatch.delenv("FAKE_KEEPLANE_MODE", raising=False)
+    report, _ = benchmark_run.run(benchmark_run.Options(
+        model="claude-sonnet-5-5", turn_command=[sys.executable, str(FAKE)],
+        keep_privileges=True, timeout=60, max_usd=D("5"),
+        tasks=["fix-chunk-bug", "leaderboard-top", "roman-numerals"]))
+    assert len(report["tasks"]) == 3
+    assert reading_requests(tmp_path / "reading.log") == asked
+    if readings == "off":
+        assert "key_usage" not in report  # nothing is added to any output
+
+
+def test_km_20_the_key_reading_mode_writes_a_start_in_the_form_of_the_option(tmp_path, monkeypatch):
+    import argparse
+
+    monkeypatch.setenv("FAKE_KEEPLANE_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setenv("FAKE_KEEPLANE_READINGS", f"{A}=1.25")
+    out = tmp_path / "start.txt"
+    options = knowledge_backtest.with_defaults(argparse.Namespace(
+        key_reading=out, model="m", keeplane=f"{sys.executable} {FAKE}"))
+    knowledge_backtest.run_key_reading(options)
+    assert out.read_text() == f"{A}=1.25\n"
+    key_movement.parse_start(out.read_text().strip())  # it is what --key-start takes
+    out.unlink()
+    knowledge_backtest.run_key_reading(options)  # no more readings: nothing written, no failure
+    assert not out.exists()

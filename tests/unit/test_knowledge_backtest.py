@@ -1851,6 +1851,47 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(failing.results["runs"]), 6)
         self.assertEqual(len(failing.results["key_usage"]["notes"]), 1)
 
+    def test_the_hold_before_a_case_stops_on_the_key_when_the_projection_does_not(self):
+        key = "a" * 16
+        r = self.rehearse(tokens="1000000,0", max_cost="10")
+        # Readings: the start, then after each of the four runs of two cases. The key
+        # has moved $7.80 by the end of the second case. Today: $4 spent, $2.50 held back
+        # for the third case: fine. The projection (7.80 + 2 for the one case left) is
+        # inside $10, but 7.80 + 2.50 held back is not.
+        r.env["FAKE_READINGS"] = f"{key}=1.00,{key}=1.00,{key}=1.00,{key}=1.00,{key}=8.80"
+        r.run()
+        results = r.results
+        self.assertEqual({x["pr"] for x in results["runs"]}, {7, 6})
+        self.assertEqual(
+            results["stopped"],
+            "Stopped before PR #3: the key's own usage since the run began ($7.8000) plus "
+            "$2.5000 held back for the next case (25% over the dearest case so far) would "
+            "pass the spending limit $10.0000, though this run's own requests came to $4.0000.",
+        )
+
+    def test_the_reading_requests_are_exactly_the_ones_needed(self):
+        key = "a" * 16
+
+        def asked(readings):
+            r = self.rehearse(tokens="1000000,0", max_cost="15")
+            r.env["FAKE_READINGS"] = readings
+            r.env["FAKE_READING_LOG"] = str(r.root / "reading.log")
+            r.run()
+            log = r.root / "reading.log"
+            return (
+                [] if not log.is_file() else
+                ["--project" in json.loads(line) for line in log.read_text().splitlines()]
+            )
+
+        # Setting off: one request, at the start. Reading on: the start and one after each
+        # of the six runs, with the project worked out once, by the first only.
+        self.assertEqual(asked("off"), [False])
+        self.assertEqual(asked(",".join(f"{key}=1.00" for _ in range(7))), [False] + [True] * 6)
+        # The key changes after the first run: asked once more, then never again.
+        self.assertEqual(asked(f"{key}=1.00," + ",".join(f"{'b' * 16}=1.00" for _ in range(6))),
+                         [False, True])
+        self.assertEqual(asked("fail"), [False])  # the start failed: the model is lost
+
     def test_a_run_that_can_finish_is_not_stopped_by_the_projection(self):
         r = self.rehearse(tokens="1000000,0", max_cost="10")
         r.run()

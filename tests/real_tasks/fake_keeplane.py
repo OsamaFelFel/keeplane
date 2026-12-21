@@ -115,16 +115,24 @@ def tool_event(identifier, status):
     )
 
 
-def reading(state_file):
+def reading(state_file, argv_seen):
     """``benchmark reading``: the next of ``FAKE_KEEPLANE_READINGS`` (``key_id=usd,...``, the
-    key id being 16 hex characters; ``fail`` for a reading that fails), one per call.
+    key id being 16 hex characters; ``fail`` for a reading that fails, ``off`` for the
+    server's "no reading for this model"), one per call.
     Nothing set, or the list used up, is no reading (exit 1)."""
     parts = [p for p in os.environ.get("FAKE_KEEPLANE_READINGS", "").split(",") if p]
     counter = Path(str(state_file) + ".readings")
     taken = int(counter.read_text()) if counter.is_file() else 0
     counter.write_text(str(taken + 1))
+    if os.environ.get("FAKE_KEEPLANE_READING_LOG"):
+        with open(os.environ["FAKE_KEEPLANE_READING_LOG"], "a") as seen:
+            seen.write(json.dumps(argv_seen) + "\n")
+    if "--project" not in argv_seen:
+        print("project_id=11111111-1111-4111-8111-111111111111")  # recorded once
     if taken >= len(parts) or parts[taken] == "fail":
         return 1
+    if parts[taken] == "off":
+        return 3
     key_id, _, usd = parts[taken].partition("=")
     print(json.dumps({"key_id": key_id, "usage_usd": usd, "limit_usd": None,
                       "taken_at": "2026-12-21T01:%02d:00+00:00" % min(taken, 59)}))
@@ -162,7 +170,7 @@ def main(argv):
         print(json.dumps(answer))
         return 0
     if argv[:2] == ["benchmark", "reading"]:
-        return reading(state_file)
+        return reading(state_file, argv)
     if argv[:1] != ["code"]:
         return 2
     pair = argv[argv.index("--pair") + 1] if "--pair" in argv else None

@@ -358,16 +358,9 @@ class Cli:
             raise UsageUnavailable("usage failed")
         return parse_usage(out)
 
-    def reading(self, model, cwd):
-        """The usage reading of the key behind ``model`` (a ``RunReading``), or None. Asked
-        in ``cwd``, which is a task's own project; a failure of any kind is None."""
-        try:
-            code, out, timed_out = self.run(["benchmark", "reading", "--model", model], cwd, 60)
-        except Exception:  # noqa: BLE001 - no reading, whatever the reason
-            return None
-        if timed_out or code != 0:
-            return None
-        return key_movement.read_from_text(out)
+    def asker(self):
+        """What asks for the usage reading of the key behind a model, from a task's folder."""
+        return key_movement.Asker(lambda arguments, cwd: self.run(arguments, cwd, 60))
 
     def pair(self, name, cwd):
         """``{"executor", "advisor", "prices": {model: price or None}, "names": {...}}``.
@@ -842,7 +835,8 @@ def plan(options, suite, tasks, cli, neutral, pair=None):
     return plan
 
 
-def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watch=None):
+def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watch=None,
+             asker=None):
     record = {"task": task["id"], "title": task["title"], "kind": task["kind"],
               "finished": False, "score": None, "passed": None, "total": None,
               "seconds": None, "exit_status": None, "input_tokens": None,
@@ -877,7 +871,7 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watc
         file_owner = UNPRIVILEGED if drop else os.geteuid()
         if watch is not None and not watch.started:
             # The run's start: before its first request, from this task's own project.
-            watch.check({m: cli.reading(m, work) for m in watched_models(options)})
+            watch.take(watched_models(options), asker, work)
         try:
             before = cli.usage(work)
         except UsageUnavailable:
@@ -901,7 +895,7 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watc
             after = None
         if watch is not None:
             # After the turn has ended, never inside it.
-            watch.check({m: cli.reading(m, work) for m in watched_models(options)})
+            watch.take(watched_models(options), asker, work)
         delta = usage_delta(before, after)
         record["_delta"] = delta
         if before is not None and after is not None:
@@ -1094,6 +1088,7 @@ def run(options):
     spent, tokens, quiet_first = Decimal(0), 0, []
     # The key's own usage counts against the total limit of a run that has one in dollars.
     watch = key_movement.Watch(options.key_start) if figures["limit_usd"] is not None else None
+    asker = cli.asker() if watch is not None else None
     for task in tasks:
         say("== %s on %s" % (task["id"], options.model))
         cap = task_cap(figures, spent, options)
@@ -1102,7 +1097,7 @@ def run(options):
                 benchmark_report.dollars(figures["limit_usd"]), benchmark_report.dollars(spent))
             break
         record = run_task(options, suite, task, cli, drop, python, cap, figures["price"],
-                          watch)
+                          watch, asker)
         delta = record.pop("_delta")
         message = record.pop("_message")
         report["tasks"].append(record)

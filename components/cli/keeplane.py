@@ -266,17 +266,31 @@ def benchmark_pair(args):
     return 0
 
 
+READING_OFF = 3  # the server said there is no reading for this model: do not ask again
+
+
 def benchmark_reading(args):
-    """Print the usage reading of the key behind a model, asked from this folder's project
-    (for `benchmark run` and the backtest). Nothing but the route's own fields is printed;
-    with no reading it prints nothing and exits 1."""
-    project_id, name = repo_project(None, None, need_name=True)
+    """Print the usage reading of the key behind a model (for `benchmark run` and the
+    backtest). One request, the reading GET, when ``--project`` names the project; without
+    it the folder's project is worked out and recorded once, and its id is printed first
+    (``project_id=<uuid>``) so the run can pass it on. Nothing but that line and the route's
+    own fields is printed. Exit 0 with a reading, 1 with none, 3 when the server says there
+    is none for this model."""
+    if args.project is not None:
+        try:
+            project_id, name = project_identity.resolve(Path.cwd(), args.project, "x").id, None
+        except project_identity.ProjectIdentityError:
+            return 1
+    else:
+        project_id, name = repo_project(None, None, need_name=True)
     with opened(args.profile) as profile:
         credential = profile.load()
-        register(credential.issuer, project_id, name, credential.access_token)
-        found = cost_reading.read(credential, args.model, project_id)
+        if name is not None:
+            register(credential.issuer, project_id, name, credential.access_token)
+            print("project_id=" + project_id)
+        found, off = cost_reading.lookup(credential, args.model, project_id)
     if found is None:
-        return 1
+        return READING_OFF if off else 1
     print(key_movement.reading_text(found))
     return 0
 
@@ -570,6 +584,7 @@ def main():
     bench_pair.add_argument("--name", required=True)
     bench_reading = benchmark_commands.add_parser("reading", help=argparse.SUPPRESS)
     bench_reading.add_argument("--model", required=True)
+    bench_reading.add_argument("--project", help=argparse.SUPPRESS)
     for sub in (bench_run, bench_price, bench_pair, bench_reading):
         sub.add_argument("--profile", help="Default: ~/.config/keeplane/account")
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")

@@ -1628,22 +1628,16 @@ class Runner:
         self.requests_seen = None
         self.trim_seen = None
         self.watch = None  # a key_movement.Watch while the run counts the key's usage
+        self.asker = key_movement.Asker(self.key_command)
 
-    def read_key(self, cwd, model):
-        """The usage reading of the key behind ``model``, asked from the case's own
-        project; None for any failure."""
-        command = [*self.options.keeplane, "benchmark", "reading", "--model", model, *self.profile]
-        try:
-            code, out, timed_out = run_process(command, cwd, self.env, 60, self.drop)
-        except Exception:  # noqa: BLE001 - no reading, whatever the reason
-            return None
-        if timed_out or code != 0:
-            return None
-        return key_movement.read_from_text(out)
+    def key_command(self, arguments, cwd):
+        """Runs ``keeplane benchmark reading ...`` as the case's user."""
+        command = [*self.options.keeplane, *arguments[:2], *self.profile, *arguments[2:]]
+        return run_process(command, cwd, self.env, 60, self.drop)
 
     def check_key(self, cwd):
         if self.watch is not None:
-            self.watch.check({self.options.model: self.read_key(cwd, self.options.model)})
+            self.watch.take([self.options.model], self.asker, cwd)
 
     def read_usage(self, cwd):
         command = [*self.options.keeplane, "usage", "--json", *self.profile]
@@ -2133,15 +2127,26 @@ def projection_stop(runs, case, case_count, done, limit, moved=None):
     )
 
 
-def run_record_usd(document):
-    """The cost of record of everything this run sent through the key: its cases that ran
-    and, when the document has one, the knowledge base build (which spends on the same
-    key). None when any part is not fully known."""
-    ran = [r for r in document.get("runs") or [] if not r.get("not_run")]
-    if isinstance(document.get("build"), dict):
-        ran.append(document["build"])
-    found = runs_record(ran)
-    return None if found is None else found.record_usd
+def window_record(documents, baseline_run=None):
+    """``(cost of record, build outside)`` of exactly the requests this run sent inside the
+    key's window (earliest start to latest end): the cases of the halves this run ran, and
+    the knowledge base build only if a start reading was taken before it began. A half kept
+    from an earlier run (the one without, when ``baseline_run`` is named) contributes
+    nothing. The figure is None when any part of it is not fully known; ``build outside``
+    is True when there is a build that the window does not hold."""
+    fresh = [
+        d for d in documents if not (baseline_run and d.get("conditions") == ["without"])
+    ]
+    rows = [r for d in fresh for r in d.get("runs") or [] if not r.get("not_run")]
+    builds = [d["build"] for d in documents if isinstance(d.get("build"), dict)]
+    inside = any(
+        isinstance(d.get("key_usage"), dict) and d["key_usage"].get("before_build") is True
+        for d in fresh
+    )
+    if inside:
+        rows += builds
+    found = runs_record(rows)
+    return (None if found is None else found.record_usd), bool(builds) and not inside
 
 
 def keep_key_usage(results, watch):
@@ -2308,6 +2313,9 @@ def run_backtest(options):
         except ValueError as error:
             raise BacktestError(str(error)) from None
         runner.watch = key_movement.Watch(handed)
+        runner.watch.before_build = bool(handed) and bool(
+            getattr(options, "start_before_build", False)
+        )
         if knowledge is not None:
             runner.preflight()
         if runner.drop and options.developer_home:
@@ -2912,8 +2920,10 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     if of_record:
         lines += ["", *of_record]
     # The key's own reading is of the whole key, which the other half of the run shares.
+    record, build_outside = window_record(documents, baseline_run)
     key_lines = key_movement.lines(
-        document.get("key_usage"), run_record_usd(document), dollars, whole_key=True
+        document.get("key_usage"), record, dollars, whole_key=True,
+        build_outside=build_outside,
     )
     if key_lines:
         lines += ["", *key_lines]
@@ -3161,6 +3171,32 @@ def run_snapshot(options):
     Path(options.usage_snapshot).write_text(
         json.dumps({m: snapshot_row(v) for m, v in totals.items()})
     )
+
+
+def run_key_reading(options):
+    """Write the key's usage reading now as ``<key id>=<usd>`` (the form of --key-start) to
+    FILE and stop: the start of a half that builds, taken before the build. With no reading
+    nothing is written and nothing fails."""
+    keeplane = (
+        shlex.split(options.keeplane)
+        if options.keeplane
+        else default_keeplane_command()
+    )
+    drop = os.geteuid() == 0 and options.sandbox_users and not options.keep_privileges
+    profile = ["--profile", options.profile] if options.profile else []
+    env = cli_environment(options.developer_home)
+
+    def run(arguments, cwd):
+        command = [*keeplane, *arguments[:2], *profile, *arguments[2:]]
+        return run_process(command, cwd, env, 60, drop)
+
+    if not options.model:
+        raise BacktestError("--key-reading needs --model.")
+    found = key_movement.Asker(run).ask(options.model, Path.cwd())
+    if found is not None:
+        Path(options.key_reading).write_text(
+            f"{found.key_id}={format(found.reading.usage_usd, 'f')}\n"
+        )
 
 
 def build_usage(before, after, prices):
@@ -4309,7 +4345,7 @@ def run_report(options):
         merged["key_usage"] = dict(merged["key_usage"])
         moved = provider_charge.amount(merged["key_usage"].get("movement_usd"))
         merged["key_usage"]["unexplained_usd"] = key_movement.unexplained(
-            moved, run_record_usd(merged)
+            moved, window_record(documents, options.baseline_run)[0]
         )
     earlier = earlier_runs(
         options.earlier_keys, merged.get("cases_sha256"), options.run_id
@@ -4369,6 +4405,18 @@ def add_arguments(parser):
         type=Path,
         metavar="FILE",
         help="Write the current `keeplane usage` tokens to FILE and stop",
+    )
+    parser.add_argument(
+        "--key-reading",
+        type=Path,
+        metavar="FILE",
+        help="Write the key's usage reading now, as KEY_ID=USD, to FILE and stop (needs --model)",
+    )
+    parser.add_argument(
+        "--start-before-build",
+        action="store_true",
+        help="The --key-start readings were taken before the knowledge base build began, "
+        "so the report subtracts the build's cost from the key's movement",
     )
     parser.add_argument(
         "--cases", type=Path, help="The cases file (written by the selection script)"
@@ -4536,6 +4584,8 @@ DEFAULTS = {
     "build_usage": None,
     "unfinished": None,
     "usage_snapshot": None,
+    "key_reading": None,
+    "start_before_build": False,
     "cases": None,
     "model": None,
     "out": None,
@@ -4611,6 +4661,8 @@ def run(args):
     try:
         if options.usage_snapshot:
             return run_snapshot(options)
+        if options.key_reading:
+            return run_key_reading(options)
         if options.plan:
             return run_plan(options)
         if options.write_key:
