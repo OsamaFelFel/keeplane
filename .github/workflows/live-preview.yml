@@ -245,6 +245,8 @@ jobs:
         working-directory: tests/browser-e2e
         env:
           KEEPLANE_BASE_URL: http://127.0.0.1:3000
+          # No page snapshot on a failure: it would hold what was typed in a field.
+          PLAYWRIGHT_NO_COPY_PROMPT: "1"
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/live-e2e/browser-results.json
         run: |
           echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME"), Playwright $(npx playwright --version)"
@@ -274,6 +276,8 @@ jobs:
           path: |
             test-results/live-e2e/
             test-results/browser-e2e/
+            !test-results/browser-e2e/**/trace.zip
+            !test-results/browser-e2e/**/error-context.md
           retention-days: 30
       - name: Stop the disposable application
         if: always()
@@ -369,6 +373,8 @@ jobs:
         working-directory: tests/browser-e2e
         env:
           KEEPLANE_BASE_URL: http://127.0.0.1:3000
+          # No page snapshot on a failure: it would hold what was typed in a field.
+          PLAYWRIGHT_NO_COPY_PROMPT: "1"
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/live-e2e-detection/browser-results.json
         run: |
           echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME"), Playwright $(npx playwright --version)"
@@ -398,6 +404,8 @@ jobs:
           path: |
             test-results/live-e2e-detection/
             test-results/browser-e2e/
+            !test-results/browser-e2e/**/trace.zip
+            !test-results/browser-e2e/**/error-context.md
           retention-days: 30
       - name: Stop the disposable application
         if: always()
