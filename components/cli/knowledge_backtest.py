@@ -862,6 +862,9 @@ def charge_fields(delta):
     }
 
 
+PLAIN_PRICING = (None, PRICED_USAGE)
+
+
 def whole_count(value):
     return type(value) is int and value >= 0
 
@@ -877,7 +880,10 @@ def case_sums(record):
     charged, requests = record.get("provider_charge_requests"), record.get("counted_requests")
     if not (whole_count(charged) and whole_count(requests)) or charged > requests:
         return None
-    if record.get("priced_as") in (PRICED_DEAREST, PRICED_EXPECTED):
+    # Only the known plain ways of pricing give an estimate that stands for the requests; a
+    # case priced any other way (a stand-in, requests with no counts priced from other
+    # cases, a label added later) is known only when every one of its requests was charged.
+    if record.get("priced_as") not in PLAIN_PRICING and not (charged == requests > 0):
         return None
     ours = provider_charge.amount(record.get("cost_usd"))
     theirs = provider_charge.amount(record.get("provider_charge_floor_usd"))
@@ -956,6 +962,15 @@ def with_cost_of_record(document):
     if isinstance(document.get("build"), dict):
         document["build"].update(record_fields(runs_record([document["build"]])))
     return document
+
+
+def kept_document(document):
+    """``with_cost_of_record(document)``, or the document itself when it cannot be read: a
+    results file is always written, with the new keys only where they could be worked out."""
+    try:
+        return with_cost_of_record(document)
+    except Exception:  # noqa: BLE001
+        return document
 
 
 def snapshot_row(usage):
@@ -2061,7 +2076,7 @@ def projection_stop(runs, case, case_count, done, limit):
 def write_results(out, document):
     out = Path(out)
     (out / "results.json").write_text(
-        json.dumps(with_cost_of_record(document), indent=2) + "\n"
+        json.dumps(kept_document(document), indent=2) + "\n"
     )
     (out / "report.md").write_text(build_report([document]))
 
@@ -4192,7 +4207,7 @@ def run_report(options):
     out = Path(options.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(
-        json.dumps(with_cost_of_record(merged), indent=2) + "\n"
+        json.dumps(kept_document(merged), indent=2) + "\n"
     )
     text = build_report(
         documents, options.baseline_run, earlier, tuple(options.unfinished or ())

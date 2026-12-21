@@ -208,6 +208,11 @@ def record_of_rows(parts):
 
 
 def task_sums(r):
+    # A task that sent more requests than its counted ones (a model whose requests all went
+    # unanswered is not in the counts) is not fully known. An older row has no such key.
+    if "sent_requests" in r and (not whole_count(r["sent_requests"])
+                                 or r["sent_requests"] != r.get("counted_requests")):
+        return None
     return row_sums(r.get("cost_usd"), r.get("provider_charge_floor_usd"),
                     r.get("provider_charge_requests"), r.get("counted_requests"))
 

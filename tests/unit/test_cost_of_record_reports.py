@@ -514,3 +514,159 @@ def test_usage_a_partial_charge_with_no_estimate_is_not_known():
     data = answer({"cost": None, "provider_charge_usd": "0.50000000",
                    "provider_charge_requests": 1, "requests": 3}, status="local")
     assert month_line(data) == "m, this month: Cost of record: not known"
+
+
+# ------------------------------------------------------------ second review
+
+
+@pytest.mark.parametrize("label", [kb.PRICED_DEAREST, kb.PRICED_EXPECTED, kb.PRICED_PARTLY,
+                                   "a label added later"])
+def test_backtest_any_pricing_but_the_plain_ones_is_not_known_unless_all_charged(label):
+    with_, without = backtest(ESTIMATED_RUNS, ESTIMATED_RUNS)
+    with_["runs"][0].update(priced_as=label, charged=True)  # counts are present
+    assert kb.runs_record([with_["runs"][0]]) is None
+    # The same case with every request charged is known.
+    with_["runs"][0].update(CHARGED_RUNS)
+    assert kb.runs_record([with_["runs"][0]]).basis == "charged"
+    plain = dict(ESTIMATED_RUNS, cost_usd="1", priced_as=kb.PRICED_USAGE)
+    assert kb.runs_record([plain]).basis == "estimated"
+    assert kb.runs_record([dict(plain, priced_as=None)]).basis == "estimated"
+
+
+def test_backtest_a_dearest_case_stand__in_with_counts_present_is_not_known():
+    with_, without = backtest(ESTIMATED_RUNS, ESTIMATED_RUNS)
+    with_["runs"][1].update(priced_as=kb.PRICED_DEAREST, charged=True)
+    text = kb.build_report([with_, without])
+    assert "Cost of record, with the knowledge base: not known." in text
+
+
+def one_task_report(*tasks):
+    return bench_report(list(tasks))
+
+
+def test_benchmark_requests_sent_to_a_model_with_no_tokens_make_the_task_not_known():
+    # Model a: 2 requests, both charged $0.12. Model b: 1 request, no tokens, so it is not in
+    # the counts. 3 requests were sent.
+    task = bench_task("t", "0.15", 2, 2, "0.12", model="a")
+    task["sent_requests"] = 3
+    report = bench_report([task])
+    assert report["totals"]["cost_of_record_usd"] is None
+    assert report["totals"]["cost_basis"] is None
+    assert report["totals"]["by_model"]["a"]["cost_of_record_usd"] is None
+    assert "Cost of record: not known." in benchmark_report.markdown(report)
+    # b alone: its only request went unanswered, so nothing was counted.
+    alone = bench_task("t", None, 0, 0, "0", model="b")
+    alone["sent_requests"] = 1
+    assert bench_report([alone])["totals"]["cost_of_record_usd"] is None
+    # Equal counts, or a row without the key (an older file), are as before.
+    task["sent_requests"] = 2
+    assert bench_report([task])["totals"]["cost_basis"] == "charged"
+    del task["sent_requests"]
+    assert bench_report([task])["totals"]["cost_basis"] == "charged"
+    task["sent_requests"] = "2"
+    assert bench_report([task])["totals"]["cost_of_record_usd"] is None
+
+
+def test_benchmark_a_model_is_not_known_when_one_of_its_tasks_is_not():
+    good = bench_task("a", "1.00", 2, 2, "0.30")
+    bad = dict(bench_task("b", "1.00", 2, 2, "0.30"), sent_requests=5)
+    report = bench_report([good, bad])
+    assert report["totals"]["by_model"]["m"]["cost_of_record_usd"] is None
+    assert report["totals"]["by_model"]["m"]["cost_basis"] is None
+    only = bench_report([good])
+    assert only["totals"]["by_model"]["m"]["cost_of_record_usd"] == "0.30"
+
+
+def test_benchmark_the_per_model_basis_label_for_each_basis():
+    for task, basis in ((bench_task("a", "1.00", 2, 2, "0.30"), "charged"),
+                        (bench_task("a", "1.00", 1, 2, "0.30"), "partly charged"),
+                        (bench_task("a", "1.00", 0, 2, "0"), "estimated")):
+        report = bench_report([task])
+        assert report["totals"]["by_model"]["m"]["cost_basis"] == basis
+        assert benchmark_report.records_by_model(report["tasks"])["m"].basis == basis
+
+
+def test_benchmark_the_text_line_divides_by_finished_tasks_only():
+    done = bench_task("a", "1.00", 2, 2, "0.30")
+    cut = dict(bench_task("b", "1.00", 2, 2, "0.30"), finished=False)
+    text = benchmark_report.markdown(bench_report([done, cut]))
+    # $0.60 charged over the one finished task.
+    assert "Cost of record: $0.6000 in all, $0.6000 per finished task (%s)." % CHARGED in text
+
+
+def test_charged_more_than_requests_or_a_charge_with_no_floor_is_not_known():
+    assert benchmark_report.record_of_tasks([bench_task("a", "1.00", 3, 2, "0.30")]) is None
+    no_floor = bench_task("a", "1.00", 2, 2, "0.30")
+    no_floor["provider_charge_floor_usd"] = None
+    assert benchmark_report.record_of_tasks([no_floor]) is None
+    case = dict(CHARGED_RUNS, cost_usd="1", provider_charge_requests=3)
+    assert kb.runs_record([case]) is None
+    assert kb.runs_record([dict(CHARGED_RUNS, cost_usd="1", provider_charge_floor_usd=None)]) is None
+
+
+def test_usage_json_totals_cover_only_models_with_requests_and_match_the_line():
+    data = answer({"provider_charge_usd": "0.90000000", "provider_charge_requests": 4,
+                   "provider_charge_complete": True})
+    idle = answer({"requests": 0, "cost": "0.000000"})["models"][0]
+    data["models"].append({**idle, "model": "idle"})
+    total = usage.with_kinds(data)["totals"]["this_month"]
+    assert Decimal(total["cost_of_record_usd"]) == Decimal("0.90")
+    assert total["cost_basis"] == "charged"
+    lines = usage.record_lines(data)
+    assert "All models, this month: Cost of record: $0.90 (%s)" % CHARGED in lines
+    assert not any(l.startswith("idle") for l in lines)
+
+
+SHAPES = {
+    "run None": lambda d: d["runs"].append(None),
+    "run str": lambda d: d["runs"].append("x"),
+    "run no pr": lambda d: d["runs"][0].pop("pr"),
+    "run no condition": lambda d: d["runs"][0].pop("condition"),
+    "runs dict": lambda d: d.__setitem__("runs", {"a": 1}),
+    "build list": lambda d: d.__setitem__("build", [1]),
+    "unhashable pr": lambda d: d["runs"][0].__setitem__("pr", [1]),
+}
+
+
+def report_options(tmp_path, *docs):
+    paths = []
+    for i, doc in enumerate(docs):
+        path = tmp_path / f"{i}.json"
+        path.write_text(json.dumps(doc))
+        paths.append(str(path))
+    parser = argparse.ArgumentParser()
+    kb.add_arguments(parser)
+    return parser.parse_args(["--report", *paths, "--out", str(tmp_path / "out")])
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_backtest_a_malformed_results_file_is_still_written_as_before(tmp_path, shape):
+    with_, _ = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    SHAPES[shape](with_)
+    try:
+        merged = kb.merge_documents([with_])
+    except Exception:  # noqa: BLE001
+        return
+    options = report_options(tmp_path, with_)
+    try:
+        kb.run_report(options)
+    except Exception:  # noqa: BLE001 - the report itself fails as it always did ...
+        pass
+    # ... but results.json is written before it, as it always was.
+    written = json.loads((tmp_path / "out" / "results.json").read_text())
+    assert written == merged or "condition_costs" in written
+
+
+def test_backtest_a_structurally_odd_document_falls_back_to_the_document_itself():
+    odd = {"runs": [None, "x"], "conditions": []}
+    assert kb.kept_document(odd) is odd
+
+
+def test_backtest_run_report_writes_results_with_the_new_keys(tmp_path):
+    with_, without = backtest(CHARGED_RUNS, ESTIMATED_RUNS)
+    kb.run_report(report_options(tmp_path, with_, without))
+    written = json.loads((tmp_path / "out" / "results.json").read_text())
+    assert written["runs"][0]["cost_of_record_usd"] == "0.50"
+    assert written["condition_costs"]["with"] == {
+        "cost_of_record_usd": "1.00", "cost_basis": "charged"}
+    assert written["condition_costs"]["without"]["cost_basis"] == "estimated"
