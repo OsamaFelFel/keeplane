@@ -208,9 +208,10 @@ def test_du_04_an_admin_sees_only_their_own_usage(usage):
     assert post(usage, report()).status_code == 204
     assert get(usage, token=admin.token).json()["models"] == []
     # The only route that reads anyone's usage totals is the developer's own. The other
-    # one reads a connection key's usage from its provider (cost-sources.md); it takes
-    # no account and reads no total.
+    # two read a connection key's usage from its provider (cost-sources.md); they take
+    # no account and read no total.
     assert [route for route in routes(get_resolver()) if "usage" in route] == [
+        "api/runtime/usage/reading",
         "api/runtime/usage",
         "api/usage/reading",
     ]

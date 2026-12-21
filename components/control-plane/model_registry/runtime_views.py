@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from accounts.authentication import RuntimeSessionAuthentication, runtime_bearer_only
 from accounts.cli_credentials import RuntimeIdentity
 from accounts.models import User
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from common.api import CATALOG, DATA_CLASSES, IDENTITY, MODEL_GATEWAY
 from common.errors import StorageUnavailable
 from projects.access import organization_project_access
@@ -142,6 +142,76 @@ def model_price(request):
             "model_id": model_id,
             "price": price,
             "provider_model": origin.get("provider_model") or None,
+        }
+    )
+
+
+NO_USAGE_READING = {"error": "No usage reading is available for this model"}
+
+
+@never_cache
+@runtime_bearer_only
+@api_view(["GET"])
+@authentication_classes([RuntimeSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def usage_reading(request):
+    """The usage reading of the key behind a model, for a run (``shown_to`` ``runs``).
+
+    The caller must be signed in with a runtime bearer, must be able to open the
+    project and must be offered the model for it (the rule of ``project_models``).
+    In every other case (no such model, a model the caller is not offered, no
+    connection, the reading off or shown to admins) the answer is one and the same
+    404, and no key is read and nothing is fetched.
+    """
+    from usage import reading_views
+
+    model_id = request.query_params.get("model", "")
+    project_id = request.query_params.get("project_id", "")
+    if (
+        request.body
+        or set(request.query_params) != {"model", "project_id"}
+        or len(request.query_params.getlist("model")) != 1
+        or len(request.query_params.getlist("project_id")) != 1
+        or not 0 < len(model_id) <= 256
+        or any(ord(c) < 32 or ord(c) == 127 for c in model_id)
+    ):
+        return Response({"error": "Send one model ID and one project ID"}, status=400)
+    unknown = Response(dict(NO_USAGE_READING), status=404)
+    try:
+        project_id = str(uuid.UUID(project_id))
+    except (ValueError, TypeError, AttributeError):
+        return unknown
+    try:
+        # What the caller may use is decided first, so that an outage of the
+        # gateway or the policy says nothing about the connection's setting.
+        if not organization_project_access(str(request.user.pk), project_id):
+            return unknown
+        if model_id not in model_policy().eligible_model_ids(
+            project_id, user_id=str(request.user.pk)
+        ):
+            return unknown
+        record = reading_views.runs_connection(model_id)
+        if record is None:
+            return unknown
+    except GatewayUnavailable:
+        return gateway_unreachable()
+    except (ModelPolicyUnavailable, StorageUnavailable, DatabaseError):
+        return Response({"error": "Model policy is unavailable"}, status=503)
+    try:
+        found, reason = reading_views.read(record)
+    except (DatabaseError, StorageUnavailable):
+        return Response({"error": "Model policy is unavailable"}, status=503)
+    if found is None:
+        LOGGER.warning("usage reading failed: %s", reason)
+        return Response({"error": reading_views.NO_READING}, status=503)
+    return Response(
+        {
+            "key_id": reading_views.key_id(record),
+            "usage_usd": format(found.usage_usd, "f"),
+            "limit_usd": None
+            if found.limit_usd is None
+            else format(found.limit_usd, "f"),
+            "taken_at": found.taken_at.isoformat(),
         }
     )
 

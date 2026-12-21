@@ -78,6 +78,36 @@ window gets the last answer (with its own `taken_at`). No reading is stored.
 The figure covers the whole key, so it also moves with other people's use of the same key,
 not only this installation's.
 
+#### Shown to runs
+
+The setting takes one more optional field, `"shown_to"`: `"admins"` (the default, also when
+the field is absent) or `"runs"`. Any other value is refused with "Give shown_to as admins or
+runs". The audit record then says "usage reading: on, shown to runs".
+
+`"runs"` lets a developer's run (a benchmark or a backtest, signed in with the runtime
+bearer) ask for the reading too: `GET /api/runtime/usage/reading?model=<model id>&project_id=<project>`.
+Said plainly: anyone who may use a model on that connection can then see what the whole key
+has spent and its limit. Use it only for a key kept for measurement.
+
+The route checks the same things as the model list of a project (`GET /api/runtime/projects/{project_id}/models`):
+a runtime bearer, a project the account may open, and a model that project is offered. It answers
+`{"key_id", "usage_usd", "limit_usd", "taken_at"}` (money as text; `limit_usd` may be `null`).
+`key_id` is 16 hex characters made from the connection and its key's fingerprint with a keyed hash of the
+server, so two models on one key can be told apart from two keys without naming the connection; it
+changes when the connection's key is replaced (a run must not subtract one key's total from another's)
+and stays the same when only the address changes; the connection's
+name, address and setting are never in the answer. In every other case (no such model, a model
+the account is not offered, no connection, no key, the reading off or shown to admins, an
+unknown or unopenable project) the answer is one and the same 404, and nothing is fetched and
+no key is read. When the provider gave no reading it is a 503 with a fixed message.
+
+The 5-second window above counts per connection across both routes: a run and an admin
+asking together make at most one fetch per window in a server process. A failed fetch counts
+toward the window.
+
+Nothing uses this yet: no limit, report or run changes. The command line has a function to
+ask for it (`components/cli/cost_reading.py`), and nothing calls it.
+
 What core still does. Which connections ask for the charge is not a source's choice
 (today every connection to an OpenAI-compatible provider does). A server that answers
 400 to the field is sent the request again without it, and the field is left out for
