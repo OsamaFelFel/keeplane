@@ -273,6 +273,14 @@ def parse_usage(text):
         raise UsageUnavailable("no usage") from None
 
 
+def price_list_date(text):
+    """The date of the price list `usage --json` priced from, or None when it gives none."""
+    try:
+        return json.loads(text)["price_list"]["date"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def usage_delta(before, after):
     """Per model what changed between two readings; None when unreadable."""
     if before is None or after is None:
@@ -344,6 +352,7 @@ class Cli:
         self.profile = ["--profile", str(profile)] if profile else []
         self.env = cli_environment(home)
         self.drop = drop
+        self.price_list_date = None
 
     def run(self, arguments, cwd, timeout, extra_env=None):
         at = 2 if arguments[0] == "benchmark" else 1  # after the subcommand's name
@@ -355,7 +364,9 @@ class Cli:
         code, out, timed_out = self.run(["usage", "--json"], cwd, 60)
         if timed_out or code != 0:
             raise UsageUnavailable("usage failed")
-        return parse_usage(out)
+        found = parse_usage(out)
+        self.price_list_date = price_list_date(out)
+        return found
 
     def pair(self, name, cwd):
         """``{"executor", "advisor", "prices": {model: price or None}, "names": {...}}``.
@@ -885,6 +896,8 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None):
             after = None
         delta = usage_delta(before, after)
         record["_delta"] = delta
+        # The date of the price list the estimate rests on (None when the reading gave none).
+        record["price_list_date"] = getattr(cli, "price_list_date", None) if after is not None else None
         if before is not None and after is not None:
             # Every request the task sent, for every model, whether or not its tokens
             # changed (``usage_delta`` leaves out a model whose tokens did not).

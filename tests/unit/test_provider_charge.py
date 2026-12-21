@@ -283,20 +283,19 @@ def test_pch_11_the_benchmark_report_has_the_column_the_total_the_models_and_the
     report = benchmark_report_of([
         task("a", "0.2000", "0.2000", 4, 4), task("b", None, "0.1000", 2, 3)])
     assert report["totals"]["provider_charge_usd"] is None
-    assert report["totals"]["charge_flags"] == []
+    assert "charge_flags" not in report["totals"]
     text = benchmark_report.markdown(report)
-    assert "$0.1000+ (2 of 3 requests charged)" in text
-    assert "Provider charge: $0.3000+ (6 of 7 requests charged)" in text
-    assert "- m: Keeplane's estimate $0.0200, provider's charge $0.3000+ (6 of 7 requests charged)." in text
+    assert "$0.1000 (2 of 3 requests)" in text
+    assert "Confirmed: $0.3000 (6 of 7 requests)." in text
+    assert "confirmed is" not in text
     # Every request charged: the whole figure, per model too, and the flag.
     report = benchmark_report_of([
         task("a", "0.2000", "0.2000", 4, 4), task("b", "0.2000", "0.2000", 3, 3)])
     assert Decimal(report["totals"]["provider_charge_usd"]) == Decimal("0.4000")
     assert report["totals"]["by_model"]["m"]["provider_usd"] == "0.4000"
-    assert len(report["totals"]["charge_flags"]) == 1
     text = benchmark_report.markdown(report)
-    assert "| Provider charge |" in text and "Provider charge: $0.4000" in text
-    assert "m: Keeplane's estimate $0.0200 and the provider's charge $0.4000" in text
+    assert "| Confirmed |" in text and "Confirmed: $0.4000." in text
+    assert "m: confirmed is $0.3800 more than the estimate of the same requests." in text
 
 
 # PCH-12
@@ -306,13 +305,14 @@ def test_pch_12_the_backtest_report_shows_the_charge_per_case_and_in_total():
     partial = {"provider_charge_usd": None, "provider_charge_floor_usd": "0.2",
                "provider_charge_requests": 1, "counted_requests": 4}
     none = {"provider_charge_usd": None, "provider_charge_floor_usd": None}
-    assert knowledge_backtest.charge_cell(whole) == "$0.5000"
-    assert knowledge_backtest.charge_cell(partial) == "$0.2000+ (1 of 4 requests charged)"
-    assert knowledge_backtest.charge_cell(none) == "—"
-    assert knowledge_backtest.charge_total_text([whole, partial]) == \
-        "$0.7000+ (4 of 7 requests charged)"
-    assert knowledge_backtest.charge_total_text([whole, whole]) == "$1.0000"
-    assert knowledge_backtest.charge_total_text([none]) == "—"
+    kb, text = knowledge_backtest, knowledge_backtest.cost_figures.confirmed_text
+    dollars = knowledge_backtest.dollars
+    assert text(kb.case_cost(whole), dollars) == "$0.5000"
+    assert text(kb.case_cost(partial), dollars) == "$0.2000 (1 of 4 requests)"
+    assert text(kb.case_cost(none), dollars) == "not confirmed"
+    assert text(kb.runs_cost([whole, partial]), dollars) == "$0.7000 (4 of 7 requests)"
+    assert text(kb.runs_cost([whole, whole]), dollars) == "$1.0000"
+    assert text(kb.runs_cost([none]), dollars) == "not confirmed"
     flagged = [{"cost_by_model": {"m": "0.10"}, "provider_charge_by_model": {"m": "1.00"}}]
     assert knowledge_backtest.charge_flags(["with"], {"with": flagged})
     quiet = [{"cost_by_model": {"m": "1.00"}, "provider_charge_by_model": {"m": "1.00"}}]

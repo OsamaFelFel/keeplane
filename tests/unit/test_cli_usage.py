@@ -484,25 +484,19 @@ def keeplane_usage(monkeypatch, server, *extra):
 TABLE = """\
 Your usage for today, 9 November 2026, and this month, November 2026.
 
-Model     Period      Input tokens  Output tokens  New input  Cache write  Cache read  Estimated cost
-cloud     Today              2,000            500        500          300       1,200  $0.0035
-          This month     1,250,000        210,000    300,000       50,000     900,000  $4.57
-local     Today              1,200            300      1,200            0           0  —
-          This month         1,200            300      1,200            0           0  —
-unpriced  Today                  0              0          0            0           0  no list price
-          This month            40             10         40            0           0  no list price
+Model     Period      Input tokens  Output tokens  New input  Cache write  Cache read  Estimate       Confirmed
+cloud     Today              2,000            500        500          300       1,200  $0.0035        not confirmed
+          This month     1,250,000        210,000    300,000       50,000     900,000  $4.57          not confirmed
+local     Today              1,200            300      1,200            0           0  —              —
+          This month         1,200            300      1,200            0           0  —              —
+unpriced  Today                  0              0          0            0           0  no list price  not confirmed
+          This month            40             10         40            0           0  no list price  not confirmed
 
-Costs are estimates from each provider's list price (price list of 3 November 2026), in US dollars.
+Estimate: your tokens at the price list of 3 November 2026. Confirmed: the provider's own charge, where it gives one.
+
 cloud: 3 requests didn't report tokens, so its totals may be low.
 unpriced: 1 request didn't report tokens, so its totals may be low.
 """
-
-
-def before_record(text, data):
-    """The table without the cost of record lines added after every other line."""
-    block = "\n\n" + "\n".join(usage.record_lines(data)) + "\n"
-    assert text.endswith(block)
-    return text[: -len(block)] + "\n"
 
 
 # USE-06 `keeplane usage` shows each model's tokens and cost for today and
@@ -511,7 +505,7 @@ def before_record(text, data):
 def test_use_06_usage_table(server, monkeypatch, capsys):
     monkeypatch.setenv("TZ", "Europe/Berlin")
     assert keeplane_usage(monkeypatch, server) == 0
-    assert before_record(capsys.readouterr().out, ANSWER) == TABLE
+    assert capsys.readouterr().out == TABLE
     assert server.calls == [("GET", "/api/runtime/usage?tz=Europe%2FBerlin", None)]
 
 
@@ -575,14 +569,12 @@ def test_use_08_notes_and_empty_state():
     partial["models"] = partial["models"][:1]
     partial["models"][0]["today"]["cost_partial"] = True
     text = usage.table(partial)
-    block = "\n\n" + "\n".join(usage.record_lines(partial))
-    assert text.endswith(block)
-    assert text[: -len(block)].endswith(
+    assert text.endswith(
         "cloud: some of its tokens couldn't be priced, so its cost may be low."
     )
     local_only = json.loads(json.dumps(ANSWER))
     local_only["models"] = local_only["models"][1:2]
-    assert "Costs are estimates" not in usage.table(local_only)
+    assert "$" not in usage.table(local_only)
     empty = {**ANSWER, "models": []}
     assert usage.table(empty, utc=True) == (
         "Your usage for today, 9 November 2026, and this month, November 2026 (UTC)."
@@ -614,7 +606,7 @@ def test_use_08_nothing_used_shows_no_table(server, monkeypatch, capsys, zone, u
         + utc
         + ".\n\nYou haven't used any models this month.\n"
     )
-    assert "Model" not in captured.out and "Costs are estimates" not in captured.out
+    assert "Model" not in captured.out and "Estimate" not in captured.out
     assert captured.err == ""
 
 
@@ -1293,19 +1285,22 @@ def test_use_14_json_output(server, monkeypatch, capsys):
             row[period].update(
                 requests_estimated=0, provider_charge_usd=None,
                 provider_charge_requests=None, provider_charge_complete=False)
-    # The cost of record is added to each period and over all models, nothing else.
-    record = {
-        ("cloud", "today"): ("0.003500", "estimated"),
-        ("cloud", "this_month"): ("4.567890", "estimated"),
+    # Each period gains one object, the two figures of its cost, nothing else.
+    estimates = {
+        ("cloud", "today"): "0.003500",
+        ("cloud", "this_month"): "4.567890",
     }
     for row in expected["models"]:
         for period in ("today", "this_month"):
-            row[period]["cost_of_record_usd"], row[period]["cost_basis"] = record.get(
-                (row["model"], period), (None, None))
-    expected["totals"] = {
-        name: {"cost_of_record_usd": None, "cost_basis": None}
-        for name in ("today", "this_month")
-    }
+            estimate = estimates.get((row["model"], period))
+            row[period]["cost"] = {
+                "estimate_usd": estimate,
+                "price_list_date": "2026-11-03" if estimate else None,
+                "confirmed_usd": None,
+                "confirmed_by": None,
+                "confirmed_requests": 0,
+                "requests": row[period]["requests"],
+            }
     assert json.loads(out) == expected
     assert list(json.loads(out)) == [
         "time_zone",
@@ -1315,7 +1310,6 @@ def test_use_14_json_output(server, monkeypatch, capsys):
         "models",
         "savings",
         "kinds_reported",
-        "totals",
     ]
     assert server.headers == ["1"]
     # A server that doesn't know the zone: UTC, still with the header.
@@ -1340,7 +1334,7 @@ def test_use_15_usage_shows_timed_out_turns(server, monkeypatch, capsys):
     assert keeplane_usage(monkeypatch, server) == 0
     out = capsys.readouterr().out
     assert "cloud: 2 turns timed out; the usage they recorded is included." in out
-    assert "local: " not in out.split("Costs are estimates")[1]
+    assert "local: " not in out.split("Estimate: your tokens")[1]
     server.answer["models"][0]["this_month"]["timed_out_turns"] = 1
     assert keeplane_usage(monkeypatch, server) == 0
     assert "cloud: 1 turn timed out; the usage it recorded is included." in (

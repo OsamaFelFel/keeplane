@@ -71,7 +71,7 @@ limit you give it (at most $25).
   stored for reuse), *cache read* (input read again) and output. New input is all
   input minus the other two. The overview's build tokens are reported
   separately and are not part of the pass mark.
-- **Real cost** is each kind at its own rate from the model's row of the shipped
+- **Estimate** is each kind at its own rate from the model's row of the shipped
   price list (`cache_write_per_million`, `cache_read_per_million`); it is never
   a bill. A model whose row lacks a cache read rate is refused before anything
   is paid for; a row with a cache read rate and no cache write rate prices cache
@@ -79,7 +79,7 @@ limit you give it (at most $25).
   (`requests_without_kinds` above zero), or the usage has no kinds (an older CLI
   or server), that case has no cost and the run has no verdict: list price is
   never used instead. If `keeplane usage` says some requests did not report
-  tokens, the totals may be low: the case's counted requests keep their real cost
+  tokens, the totals may be low: the case's counted requests keep their estimate
   and each request without a count is priced at the dearest request so far and
   marked estimated. The run only records a case's total and its request count, so
   "the dearest request" is the highest cost per request of a counted case (this
@@ -94,21 +94,46 @@ limit you give it (at most $25).
   connection the relay asks the provider to send the counts
   (`stream_options.include_usage`) when the request does not say.
 
-## The provider's own charge
+## Estimate and Confirmed
 
-Where the provider's answers carry a per-request charge (OpenRouter's `usage.cost`), the report
-shows it in a **Provider charge** column for each case and in the totals. A figure with a "+" is
-a floor and says how many of the counted requests carried a charge ("3 of 5 requests charged"):
-a request with no usage, a cut stream or a server error has no charge. It is shown beside Keeplane's real cost. The provider's figure is the provider's own;
-Keeplane's real cost is an estimate from the price list. A model whose two totals differ by
-more than the larger of $0.01 and 5% of the provider's total is named on a line with both
-figures, only when every counted request carried a charge. The spending limit counts, for
-each case, the larger of Keeplane's figure and the provider's, a floor included. Every
-request counts, including a knowledge base build answer that was refused for its shape.
+Every cost the report shows is an **Estimate**: tokens by kind at the shipped price list, whose
+date the line under the totals gives (it is never a bill). Where the provider's answers carry a
+per-request charge (OpenRouter's `usage.cost`), the report shows it beside the estimate as
+**Confirmed**, in a column for each case, in the totals, in the cases not run and in the
+knowledge base build. Confirmed covers only the counted requests whose answer stated a charge:
+"$0.2000 (4 of 6 requests)" when not every request carried one, "not confirmed" with no figure
+when none did. A request that was sent and never answered is counted in the estimate and is not
+confirmed. The two figures are never made into one. A model of a condition whose requests are
+all confirmed and whose Confirmed total differs from its Estimate by more than the larger of
+$0.01 and 5% is named on a line: "m (with): confirmed is $1.00 less than the estimate of the
+same requests." The report keeps sums, not each request's own estimate and charge, so it does
+not say which requests were charged at another price. The spending limit counts, for each
+case, the larger of the estimate and the provider's charge, a floor included, exactly as before.
+Every request counts, including a knowledge base build answer that was refused for its shape.
+A case priced at a stand-in price (see the cases below) is labelled "stand-in price" next to
+its estimate.
 
-## The cost of record
+`results.json` has, for each case, each condition (`condition_costs`) and the build, one object
+`cost` with the two figures apart: `estimate_usd`, `price_list_date`, `confirmed_usd` (null
+unless a provider's answer confirmed at least one request), `confirmed_by`
+(`"provider_answer"` beside a confirmed amount), `confirmed_requests` and `requests`, the same
+object `keeplane usage --json` and the benchmark report have. `cost_usd`,
+`provider_charge_usd`, `provider_charge_floor_usd`, `provider_charge_requests` and
+`counted_requests` stay and give the numbers under the new names. The two keys of the cost of
+record (`cost_of_record_usd`, `cost_basis`) are gone: a results file that has them is read as
+before and written without them. A condition covers the cases the report's cost lines use: those that ran, and, when
+both halves were run, only those that ran in both. A figure that is not known is null: a case with no
+request count has no confirmed amount, and a missing or malformed value is never read as 0.
 
-Beside Keeplane's real cost the report shows the cost of record with its basis (charged by the provider, partly charged, or an estimate from the price list) for each condition and for the knowledge base build, and `results.json` has `cost_of_record_usd` and `cost_basis` for each case, each condition (`condition_costs`) and the build. The verdict is unchanged and still rests on Keeplane's figures. The condition lines and `condition_costs` cover the same cases: those that ran, and, when both halves were run, only those that ran in both. After a verdict (not after a "no verdict" sentence) one line follows. It has one of five wordings: "On the cost of record the knowledge base cost N.N% more" (or "less", or "the same") when both halves have the same basis; "The two halves have different cost bases (a; b), so their costs of record are not compared."; "The cost of record is not known for one half, so the costs of record are not compared."; and "The cost of record is not known for both halves, so the costs of record are not compared." A cost of record is not known when any case behind it has no request count, was priced by a stand-in or from other cases' cost per request (unless every one of its requests carried a charge), or has an unreadable value. The results file is written whenever it was written before; when the cost of record cannot be added to it, it is written as before, without the new keys. A request that was sent and never answered counts as a request without a charge. Results written before this change have no such keys; the report works the figure out from their sums.
+**Ranking.** After a verdict (not after a "no verdict" sentence) one line ranks the two halves by
+cost and says which figure it used: "Ranked by Confirmed (every request of both halves is
+confirmed): the knowledge base cost N.N% less." when every request of both halves is confirmed,
+and "Ranked by Estimate (not every request of both halves is confirmed): ..." otherwise (or "the
+same", or "more"). The verdict itself is unchanged: it always compares the two estimates, and
+its sentence says "estimate". The pass mark, its thresholds and its arithmetic are as they were,
+so the ranking line can differ from the verdict when the halves are fully confirmed and the
+provider's figures rank them the other way. Results written before this change have none of the
+new keys; the report works the figures out from their sums.
 
 ## A case the provider refused
 
@@ -192,12 +217,12 @@ would; where the provider's answers carry a charge, that charge counts as well.
 
 ## The pass mark
 
-Fixed before any result. The knowledge base **passes** when its total real cost
+Fixed before any result. The knowledge base **passes** when its total estimate
 is lower than without it **and** its mean F1 is at least the mean F1 without it
 (F1 rounded to three decimals), over the cases that ran in both conditions. The
 report says one of:
 
-- "Pass: the knowledge base cost N% less (real cost $X with, $Y without) at a
+- "Pass: the knowledge base cost N% less (estimate $X with, $Y without) at a
   score that is no worse (mean F1 X with, Y without)."
 - "Fail: ..." naming the part that failed: a higher cost, a worse score, or both.
 
@@ -324,7 +349,7 @@ worked out from the files of the kept run's commit and marked derived: the relay
 hash over the relay files at that commit (a missing file is a fixed marker), the
 sandbox from that commit's workflow, and both switches off when trimming did not
 exist there. Then, for both runs: cost and tokens by kind (new input, cache write,
-cache read, output), the real cost, mean F1, timeouts, how many cases ran trimmed,
+cache read, output), the Estimate, mean F1, timeouts, how many cases ran trimmed,
 requests, recalls and result cache hits (`not recorded` where a run has no such
 count), and a table of F1 per case with the change, joined on the pull request
 number. A kept case with a pull request number that is not whole, a score that is
@@ -334,14 +359,14 @@ honestly differ if a pull request's text was edited since.
 Only the cases both runs have are totalled: the pull requests with a result without
 the knowledge base in both, whether this run ran all its cases or the limit stopped
 it. The section says "Compared on N cases both runs have (this run X, kept run Y)",
-lists the cases only one run has, and gives cost by kind, real cost, mean F1,
+lists the cases only one run has, and gives cost by kind, Estimate, mean F1,
 timeouts, seconds, requests and trimmed results for both on the shared cases. With
 no shared case it says there is nothing to compare and gives no verdict. One line
-ends it: "Real cost on the shared cases: this run $A, kept run $B: not above / above"
+ends it: "Estimate on the shared cases: this run $A, kept run $B: not above / above"
 (exact decimals; equal is not above). It is report only and does not fail the job.
 There is no verdict when this run was stopped by the limit, when it was compared on
 fewer cases than it planned (the number named, or its case count), when a shared case
-has no real cost or was priced by a charge, or when a shared case has another
+has no estimate or was priced at a stand-in price, or when a shared case has another
 requirement or scored files in the two runs.
 
 **Named cases.** With `cases` set, the plan job checks the list (digits, spaces and

@@ -90,20 +90,37 @@ reached and the run stops as above.
 are finished and counted, so a task, and with it a limit, can still be passed by the
 cost of those.
 
-**The provider's own charge.** Where the provider's answers carry a per-request charge
-(OpenRouter's `usage.cost`), the report shows it beside Keeplane's figure: a
-**Provider charge** column for each task, a total, and a line per model with both totals and
-how many of its counted requests carried a charge ("3 of 5 requests charged"; a figure with
-a **+** is a floor, because a request with no usage, a cut stream or a server error has no
-charge). The provider's
-figure is the provider's own; Keeplane's real cost is an estimate from the price list. A model
-whose two totals differ by more than the larger of $0.01 and 5% of the provider's total is
-named on a line with both figures. The limit counts the larger of the two figures for a
-task, a floor included. A request with no token counts is priced at the dearest request so far in the same task
-and counted as estimated (the run itself counts, in `keeplane usage`, the requests that
-did not report tokens).
+**Estimate and Confirmed.** Every cost the report shows is an **Estimate**: the tokens at the
+price list, whose date the line under the table gives. Where the provider's answers carry a
+per-request charge (OpenRouter's `usage.cost`), the report shows it beside the estimate as
+**Confirmed**: a column for each task, a total ("Confirmed: $X"), and, when the run used
+several models, a line per model with both. Confirmed covers only the requests whose answer
+stated a charge: "$0.4000 (3 of 4 requests)" when not every request carried one, and "not
+confirmed" with no figure when none did (a request with no usage, a cut stream or a server
+error has no charge). The estimate covers every request the task sent, including one that was
+never answered. The two figures are never made into one. A model whose requests are all
+confirmed and whose Confirmed total differs from its estimate by more than the larger of $0.01
+and 5% is named on a line: "m: confirmed is $0.38 more than the estimate of the same
+requests." The report does not say which requests were charged at another price; it keeps
+sums, not each request. The limit counts the larger of the two figures for a task, a floor
+included, exactly as before. A request with no token counts is priced at the dearest request so
+far in the same task and counted as estimated (the run itself counts, in `keeplane usage`, the
+requests that did not report tokens). The report does not rank models by cost.
 
-**The cost of record.** After the provider-charge lines the report adds "Cost of record: $X in all, $Y per finished task (basis)" and one line per model. The basis says whether the figure is charged by the provider, partly charged (with how many requests carried a charge) or an estimate from the price list. "Real cost" and its per-finished-task figure stay as they were. The JSON totals and each model's entry gain `cost_of_record_usd` and `cost_basis` (null whenever any task behind it is not fully known), and the totals gain `cost_of_record_per_finished_usd`. Requests that were sent and never answered count as requests without a charge. Each task also records `sent_requests`, every request the usage reading counted over the task for all models (a request refused before it was sent, or answered from a stored answer, is not in it); when that differs from the requests counted for the task (a model whose requests all went unanswered has no counts), the task, and every sum that includes it, has no cost of record ("not known").
+In the JSON, every task row, the totals and each model's entry under `totals.by_model` hold one
+object `cost` with the two figures apart: `estimate_usd`, `price_list_date`, `confirmed_usd`
+(null unless a provider's answer confirmed at least one request), `confirmed_by`
+(`"provider_answer"` beside a confirmed amount), `confirmed_requests` and `requests`; the report
+has `price_list_date` for the run. A task's `requests` is every request the usage reading counted over the
+task for all models (`sent_requests`, in a row that has it): a model whose requests all went
+unanswered has no token counts, so those requests are in `requests` and not in
+`confirmed_requests`. A missing or malformed count gives null, never 0, and no confirmed
+amount. The older keys stay (`cost_usd`, `provider_charge_usd`, `provider_charge_floor_usd`,
+`provider_charge_requests`, `counted_requests`, `sent_requests`, `by_model`): their numbers are
+the numbers under the new names. The two keys of the cost of record (`cost_of_record_usd`,
+`cost_basis`), the per-finished figure of it and the `charge_flags` lines of an earlier report
+are gone; a report written with them is read as before and written without them when its totals
+are built again.
 
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures
@@ -116,8 +133,8 @@ use `--max-usd`. A price that can't be read stops the run before any task (exit 
 
 Markdown on standard output, and with `--json` the same as JSON. For each task:
 finished or not, the score (tests passed, or the F1 of a `change` task), seconds,
-input and output tokens, real cost, tool calls and how many failed. In total: tasks
-finished of the planned tasks, the real cost and the real cost per finished task
+input and output tokens, Estimate and Confirmed, tool calls and how many failed. In total: tasks
+finished of the planned tasks, the Estimate and the Estimate per finished task
 (cost of all tasks divided by the tasks finished, or "none finished"), total time,
 and the share of failed tool calls. The report names the model id, the provider's
 model name when the server gives it, the suite id, version and hash, and the
@@ -426,6 +443,6 @@ need a price: if either has none the command stops unless `--unpriced` is given,
 out from the executor's recorded tokens, so the advisor's cost comes on top of it.
 
 The report names the pair and its two models, and shows each task's tokens and cost by
-role (`executor`, `advisor`) and, in the totals, the real cost of each role. In the JSON
+role (`executor`, `advisor`) and, in the totals, the estimate of each role ("Estimate by role"). In the JSON
 these are `pair`, `executor_model`, `advisor_model`, each task's `roles` and the totals'
 `cost_by_role`. A role's cost is `null` when its model has no price.

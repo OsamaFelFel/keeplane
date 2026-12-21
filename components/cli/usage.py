@@ -16,12 +16,11 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 if __package__:
-    from . import cost_ledger, provider_charge
+    from . import cost_figures
     from .credential_profile import opened
     from .server_connection import ConnectionError, request
 else:
-    import cost_ledger
-    import provider_charge
+    import cost_figures
     from credential_profile import opened
     from server_connection import ConnectionError, request
 
@@ -509,30 +508,31 @@ ESTIMATED_NOTE = (
     "{model}: {count} requests with no usage were priced at the dearest request so far "
     "(estimated)."
 )
-CHARGE_NOTE = (
-    "The provider's charge is the provider's own figure, where its answers carry one; "
-    "Keeplane's cost is an estimate."
-)
 
 
-def charge_cell(period):
-    """The provider's charge of a period, "—" when none was recorded, "+" when partial."""
-    value = period.get(CHARGE)
-    if value is None:
-        return "—"
-    text = dollars(value)
-    return text if period.get(CHARGE_COMPLETE) else text + "+"
+def confirmed_of(period):
+    """How many requests of a period the provider's answers confirmed: the count the server
+    gave, or every request when it says the charge is whole; None when not known."""
+    seen = period.get(CHARGE_REQUESTS)
+    if seen is None and period.get(CHARGE) is not None and period.get(CHARGE_COMPLETE):
+        return period["requests"]
+    return seen
 
 
-def partial_charge_note(model, period):
-    """"k of n requests charged" for a period whose provider charge is partial, or None."""
-    if period.get(CHARGE) is None or period.get(CHARGE_COMPLETE):
-        return None
-    return "%s: the provider's charge is a floor; %s." % (
-        model,
-        provider_charge.partial_text("", period.get(CHARGE_REQUESTS), period["requests"])
-        .lstrip("+ ").strip("()"),
-    )
+def cost_of(status, period, price_date):
+    """The ``cost`` object of one model's period (see ``cost_figures``), worked out from the
+    sums the server gave; a missing or malformed value is never a figure."""
+    try:
+        estimate = period["estimated_cost"] if status == "estimate" else None
+        return cost_figures.figures(
+            estimate, period.get(CHARGE), confirmed_of(period), period["requests"], price_date)
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return cost_figures.figures(None, None, None, None, price_date)
+
+
+def price_date_of(data):
+    listed = data.get("price_list")
+    return listed.get("date") if isinstance(listed, dict) else None
 
 
 def cost(status, period):
@@ -541,91 +541,6 @@ def cost(status, period):
     if status == "no_list_price":
         return NO_LIST_PRICE
     return dollars(period["estimated_cost"])
-
-
-RECORD_USD = "cost_of_record_usd"
-RECORD_BASIS = "cost_basis"
-PERIOD_NAMES = (("today", "today"), ("this_month", "this month"))
-
-
-def record_of(status, period):
-    """The cost of record of one model's period, from the sums the server gave; or None.
-
-    None when the period has no request (nothing was used, so there is no figure to give),
-    and when the sums cannot be taken together or leave a request unpriced (a charge with
-    no count of the requests that carried it, and not every request charged): nothing is
-    invented to fill the gap. Requests that were sent and never answered are in
-    ``requests``, so they count as requests with no charge.
-    """
-    try:
-        requests = period["requests"]
-        if not requests:
-            return None
-        charge = provider_charge.amount(period.get(CHARGE))
-        paid = period.get(CHARGE_REQUESTS)
-        if paid is None:
-            paid = requests if charge is not None and period.get(CHARGE_COMPLETE) else None
-        if paid is None and charge is not None:
-            return None
-        estimate = (provider_charge.amount(period["estimated_cost"])
-                    if status == "estimate" else None)
-        if estimate is None and paid != requests:
-            return None
-        return cost_ledger.from_totals(estimate, charge, paid, requests)
-    except Exception:  # noqa: BLE001 - a value that does not fit gives no figure
-        return None
-
-
-def record_of_models(found):
-    """The cost of record over several models: their records added, or None if any is unknown.
-
-    Its basis is the models' basis when they share one, else partly charged.
-    """
-    if not found or any(f is None or f.record_usd is None for f in found):
-        return None
-    bases = {f.basis for f in found}
-    with cost_ledger.exact():
-        total = sum((f.record_usd for f in found), cost_ledger.ZERO)
-        charged = sum((f.charged_usd for f in found), cost_ledger.ZERO)
-    return cost_ledger.Cost(
-        record_usd=total,
-        basis=bases.pop() if len(bases) == 1 else cost_ledger.PARTLY,
-        estimate_usd=None,
-        charged_usd=charged,
-        charged_requests=sum(f.charged_requests for f in found),
-        requests=sum(f.requests for f in found),
-        unpriced_requests=sum(f.unpriced_requests for f in found),
-        unexplained_usd=None,
-    )
-
-
-def record_fields(found):
-    """The two keys of a cost of record in ``--json``; both null for no figure."""
-    if found is None or found.record_usd is None:
-        return {RECORD_USD: None, RECORD_BASIS: None}
-    return {RECORD_USD: format(found.record_usd, "f"), RECORD_BASIS: found.basis}
-
-
-def record_line(label, found):
-    """"label: Cost of record: $X (basis)", or "not known" for no figure."""
-    if found is None or found.record_usd is None:
-        return "%s: Cost of record: not known" % label
-    return "%s: Cost of record: %s (%s)" % (
-        label, dollars(found.record_usd), cost_ledger.basis_text(found))
-
-
-def record_lines(data):
-    """The cost of record per model and period, then over all models; [] with no models."""
-    lines = []
-    for key, name in PERIOD_NAMES:
-        used = [row for row in data["models"] if row[key]["requests"]]
-        for row in used:
-            lines.append(record_line(
-                "%s, %s" % (row["model"], name), record_of(row["cost_status"], row[key])))
-        if used:
-            lines.append(record_line("All models, %s" % name, record_of_models(
-                [record_of(row["cost_status"], row[key]) for row in used])))
-    return lines
 
 
 NOT_RECORDED_KIND = "not recorded"
@@ -712,16 +627,12 @@ def table(data, utc=False):
             "New input",
             "Cache write",
             "Cache read",
-            "Estimated cost",
+            "Estimate",
+            "Confirmed",
         )
     ]
-    charged = any(
-        row[name].get(CHARGE) is not None
-        for row in data["models"]
-        for name in ("today", "this_month")
-    )
-    if charged:
-        rows[0] += ("Provider charge",)
+    price_date = price_date_of(data)
+    costs = {}
     for row in data["models"]:
         for label, period, name in (
             ("Today", row["today"], row["model"]),
@@ -729,6 +640,8 @@ def table(data, utc=False):
         ):
             write = period.get("cache_write_tokens", 0)
             read = period.get("cache_read_tokens", 0)
+            figures = cost_of(row["cost_status"], period, price_date)
+            costs[(row["model"], label)] = figures
             rows.append(
                 (
                     name,
@@ -739,10 +652,11 @@ def table(data, utc=False):
                     format(write, ","),
                     format(read, ","),
                     cost(row["cost_status"], period),
+                    LOCAL_COST if row["cost_status"] == "local" and figures["confirmed_usd"] is None
+                    else cost_figures.confirmed_text(figures, dollars),
                 )
-                + ((charge_cell(period),) if charged else ())
             )
-    widths = [max(len(row[index]) for row in rows) for index in range(7)]
+    widths = [max(len(row[index]) for row in rows) for index in range(8)]
     lines = []
     for row in rows:
         cells = [
@@ -753,15 +667,22 @@ def table(data, utc=False):
             row[4].rjust(widths[4]),
             row[5].rjust(widths[5]),
             row[6].rjust(widths[6]),
-            row[7].ljust(max(len(r[7]) for r in rows)) if charged else row[7],
+            row[7].ljust(widths[7]),
+            row[8],
         ]
-        if charged:
-            cells.append(row[8])
         lines.append("  ".join(cells).rstrip())
+    # The two lines under the table: what the figures rest on, and where they differ.
+    try:
+        shown_date = long_date(price_date)
+    except (ValueError, TypeError):
+        shown_date = None
+    under = [cost_figures.price_line([shown_date])]
+    for row in data["models"]:
+        line = cost_figures.difference_line(
+            row["model"], costs[(row["model"], "This month")], dollars)
+        if line:
+            under.append(line)
     notes = []
-    priced = [row for row in data["models"] if row["cost_status"] == "estimate"]
-    if priced and data["price_list"] is not None:
-        notes.append(ESTIMATE_LABEL.format(date=long_date(data["price_list"]["date"])))
     for row in data["models"]:
         missing = row["this_month"]["requests_without_usage"]
         if missing == 1:
@@ -782,26 +703,12 @@ def table(data, utc=False):
         guessed = row["this_month"].get(ESTIMATED, 0)
         if guessed:
             notes.append(ESTIMATED_NOTE.format(model=row["model"], count=format(guessed, ",")))
-        month = row["this_month"]
-        partial = partial_charge_note(row["model"], month)
-        if partial:
-            notes.append(partial)
-        if month.get(CHARGE_COMPLETE) and row["cost_status"] == "estimate":
-            line = provider_charge.flag(row["model"], month["estimated_cost"], month[CHARGE])
-            if line:
-                notes.append(line)
-    if charged:
-        notes.append(CHARGE_NOTE)
-    text = heading + "\n\n" + "\n".join(lines)
+    text = heading + "\n\n" + "\n".join(lines) + "\n\n" + "\n".join(under)
     saved = savings_table(data.get("savings"))
     if saved:
         text += "\n\n" + saved
     if notes:
         text += "\n\n" + "\n".join(notes)
-    # The cost of record is added last, after every line that was already there.
-    recorded = record_lines(data)
-    if recorded:
-        text += "\n\n" + "\n".join(recorded)
     return text
 
 
@@ -833,13 +740,7 @@ def with_kinds(data):
             row[name].setdefault(CHARGE, None)
             row[name].setdefault(CHARGE_COMPLETE, False)
             row[name].setdefault(CHARGE_REQUESTS, None)
-            row[name].update(record_fields(record_of(row["cost_status"], row[name])))
-    data["totals"] = {
-        key: record_fields(record_of_models(
-            [record_of(row["cost_status"], row[key])
-             for row in data["models"] if row[key]["requests"]]))
-        for key, _ in PERIOD_NAMES
-    }
+            row[name]["cost"] = cost_of(row["cost_status"], row[name], price_date_of(data))
     return data
 
 

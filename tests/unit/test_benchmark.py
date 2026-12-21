@@ -693,7 +693,7 @@ def test_bm_50_a_pair_run_reports_the_pair_and_the_cost_of_each_role(fake):
     assert Decimal(report["totals"]["cost_usd"]) == Decimal("0.0255")
     text = benchmark_report.markdown(report)
     assert "Pair: duo (executor claude-sonnet-5-5, advisor claude-opus-5)" in text
-    assert "Real cost by role: executor $0.0200, advisor $0.0055." in text
+    assert "Estimate by role: executor $0.0200, advisor $0.0055." in text
 
 
 def test_bm_51_a_run_with_no_pair_has_no_role_figures(fake):
