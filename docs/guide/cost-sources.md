@@ -8,7 +8,7 @@ nothing changes.
 
 The shipped readers sit behind the interface. The figures Keeplane shows and stores
 are the same as before. The command line program's relay and its knowledge builds read
-an answer's tokens and the provider's charge through the registry's sources, and the
+an answer's tokens and the provider's charge through the shipped sources, and the
 server's estimate of a model's cost is worked out by the one `estimate` function in
 `cost_source.py`; the sources and the estimate call the same code as before.
 
@@ -35,7 +35,29 @@ The shipped sources are `usage-cost-field` (question 1: the provider's own charg
 known usage shape in the command line program; it reads an answer or stream event's
 `usage` or `response.usage`, as the relay does, and not a bare usage object) and `price-list` (question 4: the
 shipped price list and the rates registered for a model on a connection, in the
-server). Questions 1 to 3 have no shipped source yet.
+server). Questions 2 and 3 have no shipped source yet.
+
+What core still does. Which connections ask for the charge is not a source's choice
+(today every connection to an OpenAI-compatible provider does). A server that answers
+400 to the field is sent the request again without it, and the field is left out for
+that server and model for the rest of the process. A source gives the fields to add;
+today only `usage` may be added, so a source cannot ask for a field that changes the
+request itself.
+
+A turn uses only the shipped sources, loaded through the same loader without reading
+the entry-point group: no installed package is imported or consulted while a turn
+runs, and nothing is printed, until a connection names its sources (a later step).
+Installed sources are still found by the loader and the kit. The shipped sources are
+looked up once per process; if that lookup fails or a source fails on an answer, the
+built-in reading is used for it and the turn goes on.
+
+## One estimate
+
+`estimate(rates, tokens)` in `cost_source.py` prices the four kinds of token at their
+own rates, adds them in the order new input, cache write, cache read, output, divides
+by a million and does not round. Every rate must be a `Decimal`: what a missing cache
+rate means, the rounding and the labels belong to the caller. The server's cost of a
+listed model (`ListPrice.cost`) uses it, rounded half up to a millionth as before.
 
 ## Writing one
 

@@ -291,36 +291,41 @@ def cache_reported(usage):
 
 # The cost sources that read an answer (ADR 037 section 3.1): ``standard-usage`` gives the
 # tokens and ``usage-cost-field`` the provider's charge and the field that asks for it.
-# They are looked up once per process. A registry that cannot be read, or a source that
-# fails on an answer, leaves that answer to the functions above, which are what the
-# built-in sources call: a turn is never stopped by the registry.
+# Only these two built-in sources are used in a turn, through the same loader as any
+# source; no installed package is imported or consulted until a connection names its
+# sources (step P1). They are resolved once per process, under a lock. The lookup is our
+# own code, so an ``Exception`` from it (and nothing else) is caught: that answer is then
+# left to the functions above, which are what the built-in sources call, and a turn is
+# never stopped by the lookup.
 _sources = []
+_sources_lock = threading.Lock()
 CHARGE_FIELDS = {"usage": {"include": True}}
-# Fields a charge source may not ask for: they would change what the request is.
-NOT_CHARGE_FIELDS = frozenset(
-    {"model", "messages", "input", "stream", "stream_options", "include_usage", "tools"}
-)
+# The only field a charge source may ask for today.
+CHARGE_FIELD_NAMES = frozenset({"usage"})
 
 
 def forget_sources():
-    del _sources[:]
+    with _sources_lock:
+        del _sources[:]
 
 
 def cost_sources():
-    """``(usage source, charge source)``, either None where the registry gave none."""
-    if _sources:
-        return _sources[0]
-    found = (None, None)
-    try:
-        if __package__:
-            from . import cost_sources as registry
-        else:
-            import cost_sources as registry
-        found = (registry.get("standard-usage"), registry.get("usage-cost-field"))
-    except Exception:  # noqa: BLE001
-        pass
-    _sources.append(found)
-    return found
+    """``(usage source, charge source)``, either None where the loader gave none."""
+    with _sources_lock:
+        if _sources:
+            return _sources[0]
+        found = (None, None)
+        try:
+            if __package__:
+                from . import cost_sources as registry
+            else:
+                import cost_sources as registry
+            shipped = {source.id: source for source in registry.shipped()}
+            found = (shipped.get("standard-usage"), shipped.get("usage-cost-field"))
+        except Exception:  # noqa: BLE001
+            pass
+        _sources.append(found)
+        return found
 
 
 def read_usage(event):
@@ -363,8 +368,7 @@ def charge_request_fields():
         if charging is None:
             raise LookupError
         fields = dict(charging.charge_fields())
-        json.dumps(fields)
-        if all(type(name) is str and name not in NOT_CHARGE_FIELDS for name in fields):
+        if set(fields) <= CHARGE_FIELD_NAMES:
             return json.loads(json.dumps(fields))
     except Exception:  # noqa: BLE001
         pass
@@ -537,7 +541,9 @@ def with_usage_request(body, key, fields=None):
     The charge fields come from the ``usage-cost-field`` source. Not a JSON object:
     the body as it was.
     """
-    charge = charge_request_fields()
+    charge = {}
+    if fields is None or any(name != "include_usage" for name in fields):
+        charge = charge_request_fields()
     if fields is None:
         fields = ("include_usage", *charge)
     try:

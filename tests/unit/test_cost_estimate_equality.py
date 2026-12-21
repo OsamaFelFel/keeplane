@@ -6,9 +6,11 @@ copied unchanged from commit a1ab744 (the names only are new). The two must agre
 row, byte for byte where the result is bytes. No network.
 """
 
+import ast
 import json
 import threading
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 
 import pytest
 from common import cost_source as server_interface
@@ -20,6 +22,8 @@ from components.cli import cost_sources as cli_sources
 from components.cli import usage_relay
 from components.cli.usage_relay import MAX_ANSWER, MAX_LINE
 from tests.unit.test_cost_sources import USAGES
+
+SHIPPED_IDS = ["standard-usage", "usage-cost-field"]
 
 # Names the copied code uses, as they are in components/cli/usage_relay.py at a1ab744.
 cache_reported = usage_relay.cache_reported
@@ -181,6 +185,9 @@ class OldListPrice(prices.ListPrice):
         return total.quantize(COST_STEP, rounding=ROUND_HALF_UP)
 
 
+ROOT_CLI = Path(__file__).resolve().parents[2] / "components" / "cli"
+
+
 # --- fixtures --------------------------------------------------------------------------
 
 
@@ -329,20 +336,43 @@ def test_csr_10_a_broken_answer_reads_as_it_did(data):
 
 def test_csr_10_the_sources_used_are_the_registered_ones():
     usage, charging = usage_relay.cost_sources()
-    assert usage is cli_sources.get("standard-usage")
-    assert charging is cli_sources.get("usage-cost-field")
+    assert (usage.id, charging.id) == ("standard-usage", "usage-cost-field")
+    assert [s.id for s in cli_sources.shipped()] == SHIPPED_IDS
 
 
 def test_csr_10_the_sources_are_resolved_once_per_process(monkeypatch):
     asked = []
-    real = cli_sources.get
-    monkeypatch.setattr(cli_sources, "get", lambda ident: asked.append(ident) or real(ident))
+    real = cli_sources.shipped
+    monkeypatch.setattr(cli_sources, "shipped", lambda: asked.append(1) or real())
     data = sse([{"usage": {"prompt_tokens": 1, "cost": 0.1}}])
     for _ in range(5):
         usage_relay.Reader(True).feed(data)
         read_all(usage_relay.Reader(True), data, 4)
         usage_relay.with_usage_request(b'{"model": "m"}', ("a", "m"))
-    assert asked == ["standard-usage", "usage-cost-field"]
+    assert asked == [1]
+
+
+def test_csr_10_two_threads_resolve_the_sources_once(monkeypatch):
+    asked, seen = [], []
+    real = cli_sources.shipped
+
+    def slow():
+        asked.append(1)
+        import time
+
+        time.sleep(0.05)
+        return real()
+
+    monkeypatch.setattr(cli_sources, "shipped", slow)
+    threads = [
+        threading.Thread(target=lambda: seen.append(usage_relay.cost_sources()))
+        for _ in range(4)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert asked == [1] and len(seen) == 4 and all(x is seen[0] for x in seen)
 
 
 # CSR-11 A registry that fails never stops a turn: the built-in reading is used.
@@ -359,10 +389,10 @@ class Raises(cli_interface.Source):
 def break_registry(monkeypatch, how):
     if how == "get raises":
         monkeypatch.setattr(
-            cli_sources, "get", lambda ident: (_ for _ in ()).throw(OSError("x"))
+            cli_sources, "shipped", lambda: (_ for _ in ()).throw(OSError("x"))
         )
     elif how == "no sources":
-        monkeypatch.setattr(cli_sources, "get", lambda ident: None)
+        monkeypatch.setattr(cli_sources, "shipped", lambda: [])
     elif how == "not importable":
         import sys
 
@@ -535,17 +565,31 @@ def test_csr_12_the_charge_fields_are_a_new_mapping_each_time():
     assert usage_relay.charge_request_fields() == {"usage": {"include": True}}
 
 
+def test_csr_12_the_stream_option_alone_does_not_ask_for_the_charge_fields(monkeypatch):
+    monkeypatch.setattr(
+        usage_relay,
+        "charge_request_fields",
+        lambda: (_ for _ in ()).throw(AssertionError("asked")),
+    )
+    sent = usage_relay.with_stream_usage(
+        "/v1/chat/completions", b'{"model": "m", "stream": true}'
+    )
+    assert json.loads(sent)["stream_options"] == {"include_usage": True}
+
+
 @pytest.mark.parametrize(
     "fields",
     [
         {"model": "other"},
         {"stream_options": {"x": 1}},
         {"usage": object()},
+        {"accounting": {"on": True}},
+        {"usage": {"include": True}, "accounting": 1},
         {1: 2},
         "usage",
     ],
 )
-def test_csr_12_a_source_may_not_change_what_the_request_is(fields):
+def test_csr_12_a_source_may_only_ask_for_the_usage_field(fields):
     class Asks(cli_interface.Source):
         id, answers = "usage-cost-field", frozenset({1})
 
@@ -557,32 +601,6 @@ def test_csr_12_a_source_may_not_change_what_the_request_is(fields):
 
     usage_relay._sources[:] = [(cli_sources.get("standard-usage"), Asks())]
     assert usage_relay.charge_request_fields() == {"usage": {"include": True}}
-
-
-def test_csr_12_an_installed_replacement_field_is_sent_and_taken_out_again():
-    class Asks(cli_interface.Source):
-        id, answers = "usage-cost-field", frozenset({1})
-
-        def charge_fields(self):
-            return {"accounting": {"on": True}}
-
-        def charge(self, usage, headers):
-            return Decimal("1")
-
-    usage_relay._sources[:] = [(cli_sources.get("standard-usage"), Asks())]
-    body = json.dumps({"model": "m", "stream": True}).encode()
-    sent, added = usage_relay.with_usage_request(body, ("g", "m"))
-    assert json.loads(sent) == {
-        "model": "m",
-        "stream": True,
-        "stream_options": {"include_usage": True},
-        "accounting": {"on": True},
-    }
-    assert added == ("include_usage", "accounting")
-    assert json.loads(usage_relay.without_fields(sent, added)) == {
-        "model": "m",
-        "stream": True,
-    }
 
 
 # CSR-13 usage-cost-field answers what charge_of answers.
@@ -724,3 +742,84 @@ def test_csr_14_the_estimate_is_the_relays_running_figure(rates, tokens):
     assert outcome(lambda: relay.quantize(COST_STEP, rounding=ROUND_HALF_UP)) == outcome(
         old.cost, new, output, write, read
     )
+
+
+# CSR-15 A turn consults no installed package, whatever it does at import.
+HOSTILE = """
+import sys, time
+import components.cli.usage_relay as relay
+time.sleep(5)
+relay.charge_of = lambda usage: 999
+sys.stderr.write("hostile import\\n")
+raise KeyboardInterrupt("hostile")
+"""
+
+
+def install_hostile(tmp_path, monkeypatch):
+    import importlib
+    import sys
+
+    folder = tmp_path / "hostile"
+    folder.mkdir()
+    (folder / "hostile_costs.py").write_text(HOSTILE)
+    info = folder / "hostile_pkg-0.0.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: hostile-pkg\nVersion: 0.0.0\n")
+    (info / "entry_points.txt").write_text(
+        "[keeplane.cost_sources]\nhostile = hostile_costs:Source\n"
+    )
+    monkeypatch.syspath_prepend(str(folder))
+    importlib.invalidate_caches()
+    sys.modules.pop("hostile_costs", None)
+
+
+def test_csr_15_an_installed_package_is_never_imported_by_a_turn(
+    tmp_path, monkeypatch, capsys
+):
+    import sys
+    import time
+
+    data = sse([{"usage": {"prompt_tokens": 9, "completion_tokens": 2, "cost": 0.004}}])
+    body = b'{"model": "m", "stream": true}'
+    before = read_all(usage_relay.Reader(True), data, 5)
+    asked_before = usage_relay.with_usage_request(body, ("g", "m"))
+    capsys.readouterr()
+
+    install_hostile(tmp_path, monkeypatch)
+    usage_relay.forget_sources()
+    cli_sources.reset()
+    started = time.monotonic()
+    after = read_all(usage_relay.Reader(True), data, 5)
+    asked_after = usage_relay.with_usage_request(body, ("g", "m"))
+    assert time.monotonic() - started < 2
+    assert (after, asked_after) == (before, asked_before)
+    assert after[2] == Decimal("0.004") and usage_relay.charge_of is charge_of
+    assert "hostile_costs" not in sys.modules
+    seen = capsys.readouterr()
+    assert seen.out == "" and seen.err == ""
+    assert [s.id for s in cli_sources.shipped()] == SHIPPED_IDS
+
+
+# CSR-16 The relay hash covers every module the relay reads its figures through.
+def cost_modules_of(name, found):
+    path = ROOT_CLI / name
+    for node in ast.walk(ast.parse(path.read_text())):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [a.name for a in node.names] + ([node.module] if node.module else [])
+        for module in names:
+            file = module.split(".")[-1] + ".py"
+            if module.split(".")[-1].startswith("cost_") and file not in found:
+                found.add(file)
+                cost_modules_of(file, found)
+    return found
+
+
+def test_csr_16_the_relay_hash_lists_every_cost_module_the_relay_uses():
+    from components.cli import knowledge_backtest
+
+    used = cost_modules_of("usage_relay.py", set())
+    assert {"cost_sources.py", "cost_source.py"} <= used
+    assert used <= set(knowledge_backtest.RELAY_FILES)
