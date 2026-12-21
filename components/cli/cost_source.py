@@ -160,9 +160,28 @@ class Source:
         return None
 
 
-# The ids of the shipped sources. Each side reserves both, so an installed source
+# The ids of the shipped sources. Each side reserves all of them, so an installed source
 # cannot take the place of a built-in one on either side.
-RESERVED = frozenset({"standard-usage", "price-list"})
+RESERVED = frozenset({"standard-usage", "usage-cost-field", "price-list"})
+
+MILLION = Decimal(1_000_000)
+
+
+def estimate(rates, tokens):
+    """The cost in US dollars of ``tokens`` at ``rates``, not rounded.
+
+    Each kind of token is priced at its own rate and the four products are added in the
+    order new input, cache write, cache read, output, then divided by a million. Every
+    rate must be a ``Decimal``: what a missing cache rate means (the input rate, a
+    refusal) is the caller's to settle before the call. Rounding, labels and the other
+    rules around an estimate stay with the caller.
+    """
+    return (
+        Decimal(tokens.new_input) * rates.input
+        + Decimal(tokens.cache_write) * rates.cache_write
+        + Decimal(tokens.cache_read) * rates.cache_read
+        + Decimal(tokens.output) * rates.output
+    ) / MILLION
 
 
 def shown(name):

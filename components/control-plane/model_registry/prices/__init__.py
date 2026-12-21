@@ -16,6 +16,8 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from common import cost_source
+
 LIST_PATH = Path(__file__).with_name("list-prices.json")
 CURRENCY = "USD"
 # Each provider's prices must come from that provider's own pages.
@@ -64,12 +66,18 @@ class ListPrice:
             write_rate = self.input_per_million
         if read_rate is None:
             read_rate = self.input_per_million
-        total = (
-            Decimal(input_tokens) * self.input_per_million
-            + Decimal(cache_write) * write_rate
-            + Decimal(cache_read) * read_rate
-            + Decimal(output_tokens) * self.output_per_million
-        ) / MILLION
+        total = cost_source.estimate(
+            cost_source.Rates(
+                self.input_per_million,
+                self.output_per_million,
+                write_rate,
+                read_rate,
+                "price list",
+            ),
+            cost_source.Tokens(
+                input_tokens, cache_write, cache_read, output_tokens, True, True
+            ),
+        )
         return total.quantize(COST_STEP, rounding=ROUND_HALF_UP)
 
 

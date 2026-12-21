@@ -289,6 +289,88 @@ def cache_reported(usage):
     return False
 
 
+# The cost sources that read an answer (ADR 037 section 3.1): ``standard-usage`` gives the
+# tokens and ``usage-cost-field`` the provider's charge and the field that asks for it.
+# They are looked up once per process. A registry that cannot be read, or a source that
+# fails on an answer, leaves that answer to the functions above, which are what the
+# built-in sources call: a turn is never stopped by the registry.
+_sources = []
+CHARGE_FIELDS = {"usage": {"include": True}}
+# Fields a charge source may not ask for: they would change what the request is.
+NOT_CHARGE_FIELDS = frozenset(
+    {"model", "messages", "input", "stream", "stream_options", "include_usage", "tools"}
+)
+
+
+def forget_sources():
+    del _sources[:]
+
+
+def cost_sources():
+    """``(usage source, charge source)``, either None where the registry gave none."""
+    if _sources:
+        return _sources[0]
+    found = (None, None)
+    try:
+        if __package__:
+            from . import cost_sources as registry
+        else:
+            import cost_sources as registry
+        found = (registry.get("standard-usage"), registry.get("usage-cost-field"))
+    except Exception:  # noqa: BLE001
+        pass
+    _sources.append(found)
+    return found
+
+
+def read_usage(event):
+    """``(counts, reported, charge)`` of the usage in an answer or stream event, or None.
+
+    ``counts`` is what ``kinds`` gives, ``reported`` what ``cache_reported`` gives and
+    ``charge`` what ``charge_of`` gives, each through its cost source.
+    """
+    usage, charging = cost_sources()
+    counts = reported = None
+    try:
+        if usage is None:
+            raise LookupError
+        tokens = usage.usage(event)
+        if tokens is None:
+            return None
+        counts = (tokens.new_input, tokens.cache_write, tokens.cache_read,
+                  tokens.output, tokens.kinds_known)
+        reported = tokens.cache_reported
+    except Exception:  # noqa: BLE001
+        found = usage_of(event)
+        if found is None:
+            return None
+        counts, reported = kinds(found), cache_reported(found)
+    found = usage_of(event)
+    charge = None
+    try:
+        if charging is None:
+            raise LookupError
+        charge = charging.charge(found, {})
+    except Exception:  # noqa: BLE001
+        charge = charge_of(found)
+    return counts, reported, charge
+
+
+def charge_request_fields():
+    """The request fields that ask for the provider's charge, as a new mapping."""
+    _, charging = cost_sources()
+    try:
+        if charging is None:
+            raise LookupError
+        fields = dict(charging.charge_fields())
+        json.dumps(fields)
+        if all(type(name) is str and name not in NOT_CHARGE_FIELDS for name in fields):
+            return json.loads(json.dumps(fields))
+    except Exception:  # noqa: BLE001
+        pass
+    return json.loads(json.dumps(CHARGE_FIELDS))
+
+
 class Reader:
     """Reads the usage of one answer from the bytes passed back to the runtime."""
 
@@ -335,13 +417,11 @@ class Reader:
             event = json.loads(payload)
         except (ValueError, RecursionError):
             return
-        found = usage_of(event)
-        if found is not None:
+        got = read_usage(event)
+        if got is not None:
             # A provider that repeats usage in later chunks sends running
             # totals, so the last one counts.
-            self.found = kinds(found)
-            self.reported = cache_reported(found)
-            self.charge = charge_of(found)
+            self.found, self.reported, self.charge = got
 
     def finish(self):
         if self.streamed:
@@ -349,13 +429,11 @@ class Reader:
                 self.line(bytes(self.buffer))
         elif not self.skipping and self.buffer:
             try:
-                found = usage_of(json.loads(bytes(self.buffer)))
+                got = read_usage(json.loads(bytes(self.buffer)))
             except (ValueError, RecursionError):
-                found = None
-            if found is not None:
-                self.found = kinds(found)
-                self.reported = cache_reported(found)
-                self.charge = charge_of(found)
+                got = None
+            if got is not None:
+                self.found, self.reported, self.charge = got
         self.buffer.clear()
         return self.found
 
@@ -451,13 +529,17 @@ def is_chat(path):
     return path.split("?")[0].rstrip("/").split("/")[-2:] == ["chat", "completions"]
 
 
-def with_usage_request(body, key, fields=("include_usage", "usage")):
+def with_usage_request(body, key, fields=None):
     """``(body, added)``: the request with the usage fields asked for.
 
     ``added`` names what was added (``include_usage`` and ``usage``); a field the
     request already has is never changed, and one this server refused is not added.
-    Not a JSON object: the body as it was.
+    The charge fields come from the ``usage-cost-field`` source. Not a JSON object:
+    the body as it was.
     """
+    charge = charge_request_fields()
+    if fields is None:
+        fields = ("include_usage", *charge)
     try:
         data = json.loads(body)
     except (ValueError, RecursionError, TypeError):
@@ -475,9 +557,10 @@ def with_usage_request(body, key, fields=("include_usage", "usage")):
         elif isinstance(options, dict) and "include_usage" not in options:
             options["include_usage"] = True
             added.append("include_usage")
-    if "usage" in fields and "usage" not in data and "usage" not in refused:
-        data["usage"] = {"include": True}
-        added.append("usage")
+    for name, value in charge.items():
+        if name in fields and name not in data and name not in refused:
+            data[name] = value
+            added.append(name)
     if not added:
         return body, ()
     return dump_json(data), tuple(added)
@@ -502,10 +585,9 @@ def without_fields(body, added):
     """The request body with the fields named in ``added`` taken out again."""
     try:
         data = json.loads(body)
-        if "usage" in added:
-            data.pop("usage", None)
-        if "reasoning_effort" in added:
-            data.pop("reasoning_effort", None)
+        for name in added:
+            if name != "include_usage":
+                data.pop(name, None)
         if "include_usage" in added:
             options = data.get("stream_options")
             if isinstance(options, dict):
@@ -1310,6 +1392,9 @@ class Relay:
             except Exception:  # noqa: BLE001
                 pass
         asked = ()
+        # Which connections ask for the provider's charge is chosen here. Step P1 moves
+        # the choice into the provider's description; until then it is every
+        # openai_compatible connection.
         if (
             self.provider_kind == "openai_compatible"
             and client.command == "POST"

@@ -560,6 +560,8 @@ class Turn:
             "stream": False,
         }).encode("utf-8")
         added = ()
+        # Which connections ask for the charge: step P1 moves the choice into the
+        # provider's description; until then it is every openai_compatible one.
         if getattr(relay, "provider_kind", None) == "openai_compatible":
             payload, added = usage_relay.with_usage_request(payload, (relay.netloc, self.advisor))
         try:

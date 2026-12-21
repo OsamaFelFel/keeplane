@@ -1,14 +1,16 @@
 # Writing a cost source
 
-A cost source tells Keeplane what a request or a model costs. Keeplane ships two,
+A cost source tells Keeplane what a request or a model costs. Keeplane ships three,
 and a package installed beside Keeplane can add more. Like the other
 [extensions](server-extensions.md), an added source is trusted code that runs as
 the program that loads it: install only packages you trust. With none installed,
 nothing changes.
 
-This release only puts the two shipped readers behind the interface. The figures
-Keeplane shows and stores are the same as before, and the callers that read tokens
-and prices still call the same functions.
+The shipped readers sit behind the interface. The figures Keeplane shows and stores
+are the same as before. The command line program's relay and its knowledge builds read
+an answer's tokens and the provider's charge through the registry's sources, and the
+server's estimate of a model's cost is worked out by the one `estimate` function in
+`cost_source.py`; the sources and the estimate call the same code as before.
 
 ## The five questions
 
@@ -27,7 +29,9 @@ for the others.
 Money is always `Decimal`, never a float. No method may let an exception out; a
 source that cannot answer returns `None`.
 
-The shipped sources are `standard-usage` (question 0: the one reader of every
+The shipped sources are `usage-cost-field` (question 1: the provider's own charge, the
+`cost` in an answer's `usage` object, and the request field that asks for it,
+`usage: {"include": true}`), `standard-usage` (question 0: the one reader of every
 known usage shape in the command line program; it reads an answer or stream event's
 `usage` or `response.usage`, as the relay does, and not a bare usage object) and `price-list` (question 4: the
 shipped price list and the rates registered for a model on a connection, in the
@@ -69,7 +73,7 @@ flat-rates = "my_package.sources:Flat"
 
 The shipped sources go through the same loader as an installed one, so there is
 no second path. Sources are used in the order of their entry-point names, the
-shipped ones first, at most eight (entry points past the limit are not loaded). The ids `standard-usage` and `price-list` are reserved on both sides. The answer is kept for the life of the process. A source that fails to load, is not valid
+shipped ones first, at most eight (entry points past the limit are not loaded). The ids `standard-usage`, `usage-cost-field` and `price-list` are reserved on both sides. The answer is kept for the life of the process. A source that fails to load, is not valid
 (its id is not valid, it names no question, or it lacks a method for a question
 it answers), repeats an id that is taken or reserved, or is over the limit is left out. One
 warning names its entry point (made plain and cut to 60 characters) and the reason
@@ -93,7 +97,7 @@ answer. It fails when:
   two different answers to one question (a reading may move);
 - an answer is not an instance of the interface's own frozen dataclass.
 
-`unique(sources)` checks that ids differ across a set of sources. The two shipped
+`unique(sources)` checks that ids differ across a set of sources. The shipped
 sources run the kit in CI (`tests/unit/test_cost_sources.py`), and so does a
 test-only source that lives outside `components/` (`tests/support/sample_cost_ext/`),
 which is found only through the entry-point group.

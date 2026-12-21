@@ -8,12 +8,16 @@ answer is kept for the life of the process; ``reset`` forgets it.
 import sys
 
 if __package__:
-    from . import cost_source, cost_standard_usage
+    from . import cost_source, cost_standard_usage, cost_usage_cost_field
 else:
     import cost_source
     import cost_standard_usage
+    import cost_usage_cost_field
 
-BUILT_IN = (("standard-usage", cost_standard_usage.StandardUsage),)
+BUILT_IN = (
+    ("standard-usage", cost_standard_usage.StandardUsage),
+    ("usage-cost-field", cost_usage_cost_field.UsageCostField),
+)
 _kept = []
 
 
