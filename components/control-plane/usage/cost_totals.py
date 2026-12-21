@@ -223,10 +223,15 @@ def build(period, now=None):
         key = (found["connection_id"], found["model"])
         group = group_for(key)
         group.reports[found["day"]] = found
+    # How a connection is confirmed describes the connection, not the period: any
+    # stored usage of its models that carried a charge, in the whole retained window.
+    charged = set(
+        UsageTotal.objects.filter(provider_charge_requests__gt=0)
+        .values_list("model_id", flat=True)
+        .distinct()
+    )
     charged_connections = {
-        group.connection_id
-        for group in groups.values()
-        if any(day["charge_requests"] for day in group.days.values())
+        origin["connection_id"] for model, origin in origins.items() if model in charged
     }
     connections = {
         record.pk: record for record in ProviderConnection.objects.order_by("name")
@@ -254,7 +259,7 @@ def connection_of(record, report, answered):
         "name": record.name,
         "kind": record.kind,
         "confirmed_by": (
-            "answers" if answered else "uploaded_reports" if report else "none"
+            "uploaded_reports" if report else "answers" if answered else "none"
         ),
         "covers": (
             {"first": report["first"].isoformat(), "last": report["last"].isoformat()}

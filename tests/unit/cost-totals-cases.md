@@ -37,3 +37,4 @@ The guide is [`cost-sources.md`](../../docs/guide/cost-sources.md#the-estimate-a
 | CT-29 Not final, no usage | Such report days do not change the status. |
 | CT-30 All days | A day confirmed by answers beside an unconfirmed day is partly confirmed. |
 | CT-31 No price, days with and without requests | Only days with unpriced usage are left out of the comparison; a final report day with no requests is compared with an estimate of 0 (a cent is not a difference, more is). |
+| CT-32 Connections | How a connection is confirmed is the same for today, this month and last month: reports first, then charged answers anywhere in the retained usage, else none. |
