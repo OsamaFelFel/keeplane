@@ -22,11 +22,30 @@ from tests.fixtures.journey_coder import JourneyCoder
 from tests.support.client import Browser
 from tests.support.reporting import report_path
 
-pytestmark = [pytest.mark.live, pytest.mark.docker_only]
+pytestmark = [pytest.mark.live, pytest.mark.docker_only, pytest.mark.user_story]
 
 REPORT = report_path("user-story-ee-09.json")
 # The words of the spec scenario: no models yet, and nothing was sent.
 SAID = ("No models are available for this project yet", "nothing was sent")
+
+
+def settled_counts(coder, install, window=6, limit=40):
+    """The counts once they have stayed the same for ``window`` seconds.
+
+    A request the command sent late would show in the stand-in at once and in
+    the gateway's request log within a second or two; six seconds with no
+    change, read every two, is well past that, so a late send cannot pass.
+    """
+    deadline = time.monotonic() + limit
+    last, since = None, time.monotonic()
+    while time.monotonic() < deadline:
+        now = journey.sent_counts(coder, install)
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since >= window:
+            return now
+        time.sleep(2)
+    raise AssertionError("The counts did not settle: " + repr(last))
 
 
 def test_ee_09_no_models_yet_the_command_says_so_and_sends_nothing():
@@ -80,8 +99,7 @@ def test_ee_09_no_models_yet_the_command_says_so_and_sends_nothing():
             before = journey.sent_counts(coder, install)
             assert None not in before, before
             code, out, err = developer.run("code", journey.TASK, cwd=repo)
-            time.sleep(2)  # Let the gateway write any request it received.
-            after = journey.sent_counts(coder, install)
+            after = settled_counts(coder, install)
 
             # Then: the CLI says no models are available yet, and nothing is sent.
             observed = {
@@ -90,6 +108,12 @@ def test_ee_09_no_models_yet_the_command_says_so_and_sends_nothing():
                 "counts_before": before,
                 "counts_after": after,
                 "files_changed": journey.changed_files(repo),
+                # `code` registers the project before it asks for models, and
+                # Keeplane has no way to remove a project: this record stays.
+                "project_left_behind": journey.project_entry(
+                    admin, "ee09/sample-" + suffix
+                )
+                is not None,
             }
             assert code != 0, observed
             assert all(phrase in out + err for phrase in SAID), (out + err)[-300:]

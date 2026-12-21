@@ -12,3 +12,8 @@ themselves are in [user-story-cases.md](../e2e/user-story-cases.md).
 | USE-05 | Feed the must-run check reports where every listed case passed. | It exits 0. |
 | USE-06 | Feed it a skipped, failed, flaky, missing or unlisted case. | It exits 1. |
 | USE-07 | Feed it a missing report, or an empty list. | It exits 1. |
+| USE-08 | Read the command-side test files. | Every test is named `test_ee_NN_...` and the file carries the `user_story` marker. |
+| USE-09 | Collect the `docker` group's expression over `tests/e2e`. | No `test_user_story_` test is collected, and the `kind` group excludes them too. |
+| USE-10 | Read the workflow's command-side steps. | Both select `-m "live and user_story"`. |
+| USE-11 | Feed the check a Playwright test that is expected to fail and fails, a flaky one, or one whose last try failed. | It exits 1; a plain pass exits 0. |
+| USE-12 | Feed the check a test with no `EE-NN:` title or `test_ee_NN_` name. | It exits 1. |

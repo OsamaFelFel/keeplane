@@ -158,13 +158,13 @@ def main():
         "docker": pytest_group(
             "docker",
             ["tests/e2e"],
-            "not kubernetes and not infrastructure and not optional",
+            "not kubernetes and not infrastructure and not optional and not user_story",
             {"KEEPLANE_BASE_URL": "http://127.0.0.1:3000"},
         ),
         "kind": pytest_group(
             "kind",
             ["tests/e2e"],
-            "not kubernetes and not infrastructure and not optional and not docker_only",
+            "not kubernetes and not infrastructure and not optional and not docker_only and not user_story",
             {"KEEPLANE_BASE_URL": "http://127.0.0.1:13000"},
         ),
         "deployments": pytest_group(

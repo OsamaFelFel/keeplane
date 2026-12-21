@@ -53,7 +53,8 @@ test("EE-10: Models and routing shows Keeplane's pick for Simple, Standard and C
 
     // Known windows. Names run against the windows (a is largest, d smallest)
     // and b and c share a window, so only the model ID tells them apart.
-    for (const letter of ['a', 'b', 'c', 'd']) await setUp(letter, KNOWN[letter])
+    // Added c before b, so the tie between them is told by model ID, not by order added.
+    for (const letter of ['d', 'a', 'c', 'b']) await setUp(letter, KNOWN[letter])
     await signInAtScreen(page)
     await page.goto('/app/models')
     for (const letter of Object.keys(KNOWN)) await expect(page.getByRole('cell', { name: id(letter), exact: true })).toBeVisible()

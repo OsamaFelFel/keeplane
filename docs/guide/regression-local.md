@@ -105,15 +105,16 @@ models) and the screen side after it:
 ```sh
 python3 deploy/local/up.py
 KEEPLANE_OPENCODE_V2_BIN=/path/to/opencode \
-  .venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m live
+  .venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m "live and user_story"
 cd tests/browser-e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
 
 The command side needs the pinned coding runtime, as the developer journey does
 (see `tests/e2e/developer-journey-cases.md`), and host port 14424 free. The
 screen side keeps its own folder, `tests/browser-e2e`, so the browser behavior
-checks above never run it. A missing service or runtime fails a test; nothing
-is skipped. In CI the `live-e2e` job of the live preview workflow runs both
+checks above never run it. The command-side tests have their own `user_story` marker, so the `docker` and
+`kind` groups of `tests/run_regression.py` do not collect them. A missing
+service or runtime fails a test; nothing is skipped. In CI the `live-e2e` job of the live preview workflow runs both
 sides and then `tests/e2e/check_user_story_run.py`, which fails unless every case
 in `tests/e2e/user-story-must-run.txt` ran and passed.
 

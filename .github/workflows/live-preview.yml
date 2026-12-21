@@ -231,7 +231,7 @@ jobs:
               apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
               python -m venv /tmp/venv
               /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
-              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m live \
+              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m "live and user_story" \
                 -p no:cacheprovider -s -rs --junitxml="$RESULTS/command-junit.xml"
             '
       - name: Install Chromium on the runner for the screen-started tests
@@ -355,7 +355,7 @@ jobs:
               apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
               python -m venv /tmp/venv
               /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
-              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m live \
+              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m "live and user_story" \
                 -p no:cacheprovider -s -rs --junitxml="$RESULTS/command-junit.xml"
             '
       - name: Install Chromium on the runner for the screen-started tests

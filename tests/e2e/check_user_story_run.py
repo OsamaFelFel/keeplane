@@ -16,8 +16,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ID = re.compile(r"^EE-\d{2,}$")
-SCREEN_TITLE = re.compile(r"^(EE-\d{2,})\b")
-COMMAND_NAME = re.compile(r"^test_ee_(\d{2,})(?:_|$)")
+SCREEN_TITLE = re.compile(r"^(EE-\d{2}):")
+COMMAND_NAME = re.compile(r"^test_ee_(\d{2})_")
 
 
 def listed(path):
@@ -34,15 +34,19 @@ def junit_results(path):
     """(case id, outcome) for each pytest test whose name starts test_ee_NN."""
     results = []
     for case in ET.parse(path).iter("testcase"):
-        found = COMMAND_NAME.match(case.get("name", ""))
-        if not found:
+        name = case.get("name", "")
+        found = COMMAND_NAME.match(name)
+        if not found and "test_user_story" not in case.get("classname", ""):
             continue
         outcome = "passed"
         if case.find("skipped") is not None:
             outcome = "skipped"
         elif case.find("failure") is not None or case.find("error") is not None:
             outcome = "failed"
-        results.append((f"EE-{found.group(1)}", outcome))
+        # A test of this family not named test_ee_NN_ has no case id.
+        results.append(
+            (f"EE-{found.group(1)}" if found else "UNNAMED " + name, outcome)
+        )
     return results
 
 
@@ -52,17 +56,22 @@ def playwright_results(path):
 
     def walk(suite):
         for spec in suite.get("specs", []):
-            found = SCREEN_TITLE.match(spec.get("title", ""))
-            if not found:
-                continue
+            title = spec.get("title", "")
+            found = SCREEN_TITLE.match(title)
+            case = found.group(1) if found else "UNNAMED " + title
             for test in spec.get("tests", []):
-                status = test.get("status")
-                outcome = {"expected": "passed", "skipped": "skipped"}.get(
-                    status, "failed"
+                last = (test.get("results") or [{}])[-1].get("status")
+                # Passed means: expected to pass, the last try passed, and the
+                # run judged it as expected. A test.fail() that fails is not one.
+                ok = (
+                    test.get("status") == "expected"
+                    and test.get("expectedStatus") == "passed"
+                    and last == "passed"
                 )
-                if outcome == "passed" and not test.get("results"):
-                    outcome = "failed"
-                results.append((found.group(1), outcome))
+                skipped = test.get("status") == "skipped" or last == "skipped"
+                results.append(
+                    (case, "passed" if ok else "skipped" if skipped else "failed")
+                )
         for child in suite.get("suites", []):
             walk(child)
 
@@ -86,7 +95,10 @@ def problems(must_run, results):
                 f"{case} did not pass: " + ", ".join(sorted(set(outcomes) - {"passed"}))
             )
     for case in sorted(set(found) - set(must_run)):
-        lines.append(f"{case} ran but is not in the must-run list")
+        if case.startswith("UNNAMED "):
+            lines.append(f"A test has no case id (EE-NN: or test_ee_NN_): {case[8:]}")
+        else:
+            lines.append(f"{case} ran but is not in the must-run list")
     if not must_run:
         lines.append("The must-run list is empty")
     return lines

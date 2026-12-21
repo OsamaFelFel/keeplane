@@ -1,4 +1,4 @@
-import { chromium, expect, test, type Page, type Route } from '@playwright/test'
+import { chromium, expect, test, type Locator, type Page, type Route } from '@playwright/test'
 import { adminApi, base, removeUsers, signInAtScreen, suffix, usersMatching } from './support/keeplane'
 import { HoldingProxy } from './support/holding-proxy'
 
@@ -19,6 +19,15 @@ async function fillCreateUser(page: Page, username: string) {
   await dialog.getByLabel('Username', { exact: true }).fill(username)
   await dialog.getByLabel('Password', { exact: true }).fill(password)
   return dialog
+}
+
+// The canvas words (Users-create-no-answer): the title names the user, and the
+// body says Keeplane didn't answer in time.
+async function expectNoAnswer(dialog: Locator, username: string) {
+  await expect(dialog.getByText(`It isn't clear whether ${username} was created`, { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(dialog.getByText("Keeplane didn't answer in time. Check to find out.", { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Check' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible()
 }
 
 async function usersShows(page: Page, username: string) {
@@ -42,10 +51,8 @@ test('EE-01: case A, no answer for over 10 seconds but the request was served; C
     const pressed = Date.now()
     await dialog.getByRole('button', { name: 'Create user' }).click()
 
-    await expect(dialog.getByText(`It isn't clear whether ${username} was created`)).toBeVisible({ timeout: 30_000 })
+    await expectNoAnswer(dialog, username)
     expect(Date.now() - pressed, 'the dialog waited for the 10 second limit').toBeGreaterThanOrEqual(9_500)
-    await expect(dialog.getByRole('button', { name: 'Check' })).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible()
     expect(proxy.held, 'the create answer was held').toBe(1)
     expect(await usersMatching(admin, username), 'the request was served although the dialog got no answer').toHaveLength(1)
 
@@ -77,9 +84,7 @@ test('EE-01: case B, the request is held and dropped; Check does not find the us
     const dialog = await fillCreateUser(page, username)
     await dialog.getByRole('button', { name: 'Create user' }).click()
 
-    await expect(dialog.getByText(`It isn't clear whether ${username} was created`)).toBeVisible({ timeout: 30_000 })
-    await expect(dialog.getByRole('button', { name: 'Check' })).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible()
+    await expectNoAnswer(dialog, username)
     await held!.abort().catch(() => { /* the browser had already given up on it */ })
     expect(await usersMatching(admin, username), 'the server never got the request').toHaveLength(0)
 
