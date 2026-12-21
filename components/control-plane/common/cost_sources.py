@@ -19,11 +19,12 @@ def warn(message):
 
 
 def built_in():
-    from model_registry import cost_key_usage, cost_price_list
+    from model_registry import cost_key_usage, cost_price_list, cost_report_file
 
     return (
         ("price-list", cost_price_list.PriceList),
         ("key-usage-endpoint", cost_key_usage.KeyUsageEndpoint),
+        ("report-file", cost_report_file.ReportFile),
     )
 
 

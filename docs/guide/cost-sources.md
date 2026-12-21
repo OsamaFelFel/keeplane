@@ -1,6 +1,6 @@
 # Writing a cost source
 
-A cost source tells Keeplane what a request or a model costs. Keeplane ships three,
+A cost source tells Keeplane what a request or a model costs. Keeplane ships five,
 and a package installed beside Keeplane can add more. Like the other
 [extensions](server-extensions.md), an added source is trusted code that runs as
 the program that loads it: install only packages you trust. With none installed,
@@ -36,7 +36,7 @@ known usage shape in the command line program; it reads an answer or stream even
 `usage` or `response.usage`, as the relay does, and not a bare usage object) and `price-list` (question 4: the
 shipped price list and the rates registered for a model on a connection, in the
 server) and `key-usage-endpoint` (question 2: a connection key's own usage, read from the provider, in the server;
-see below). Question 3 has no shipped source yet.
+see below) and `report-file` (question 3: a cost report read from a file an admin uploads, in the server; see below).
 
 ### `key-usage-endpoint`: the key's own usage
 
@@ -126,6 +126,58 @@ runs, and nothing is printed, until a connection names its sources (a later step
 Installed sources are still found by the loader and the kit. The shipped sources are
 looked up once per process; if that lookup fails or a source fails on an answer, the
 built-in reading is used for it and the turn goes on.
+
+## Uploading a cost report
+
+Question 3, the provider's own cost report, has one shipped source, `report-file`. An
+admin gives Keeplane a report as a file; Keeplane reads it and keeps its figures per
+connection and day. Nothing is sent to a provider.
+
+`POST /api/cost/reports` (an admin, from Keeplane's admin UI) takes
+`{"connection": "<id>", "text": "<the file's text>"}`; the browser reads the file. Keeplane's
+own CSV shape is the one it reads. The first line names the columns:
+
+```csv
+day,model,cost_usd,input_tokens,output_tokens,requests
+2026-12-01,claude-sonnet-4-5,12.50,100000,20000,310
+```
+
+- `day`, `model` and `cost_usd` are needed; `input_tokens`, `output_tokens` and `requests`
+  are optional. The columns may come in any order and no other column is read.
+- `day` is `YYYY-MM-DD`, a UTC day from 2020-01-01 up to today. `model` is the provider's
+  model name as the report writes it (1 to 256 printable characters).
+- `cost_usd` is US dollars, a plain decimal below 10 000 000 with at most 8 decimal places:
+  no sign, exponent, thousands separator or blank. Counts are whole numbers or empty.
+- A day and model may appear once. A file has at most 2 000 rows. A byte order mark and
+  CRLF line ends are fine.
+
+A file that is not read gives 400 `{"error": "The report wasn't read", "reason": "..."}`
+and nothing is saved. A reason names a line and a column, never what a cell held.
+
+The answer to an accepted file is `{"days": {"first", "last", "count"}, "models": [...],
+"rows": n, "unmatched_models": [...]}`. `unmatched_models` are report models that are not
+the provider model of any model on the connection; they are saved all the same.
+
+**The same days again.** For every day in the new file, the connection's earlier rows for
+that day are replaced by the file's rows, in one step. Days the file does not hold are not
+touched. A file that is refused changes nothing.
+
+**What is kept.** For each connection, day and model: the dollars, the counts if given, the
+model's name as the report gives it and the time it arrived. No file name, no file text and
+no figure per developer. One audit entry records who uploaded, for which connection, the days
+covered and the row count. `GET /api/cost/reports` (an admin) lists each connection with the
+days its report covers and when it arrived, or `null` when none has.
+
+**Size.** The text may be at most 60 KiB; a larger file is refused with a reason that says to
+upload fewer days. A request body over the server's 64 KiB limit is answered by the server's
+own "Request is too large" (413), as for every route.
+
+A report in another shape (a provider's own export) is read by one more reader function,
+chosen by the file's first line; none is built yet.
+
+**Not built yet.** The provider's own export reader (it needs a real downloaded export to
+see its columns), a report key and a daily read, the comparison of a report with the
+estimate and with the provider's stated charges, and a screen for any of it.
 
 ## One estimate
 

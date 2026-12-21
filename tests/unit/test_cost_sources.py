@@ -31,7 +31,7 @@ LISTED = prices.shipped()
 LISTED_ROWS = sorted(LISTED.prices)
 SAMPLE = "sample-cost-ext"
 SHIPPED_CLI = ["standard-usage", "usage-cost-field"]
-SHIPPED_SERVER = ["price-list", "key-usage-endpoint"]
+SHIPPED_SERVER = ["price-list", "key-usage-endpoint", "report-file"]
 
 
 @pytest.fixture(autouse=True)
