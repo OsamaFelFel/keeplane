@@ -211,9 +211,11 @@ and `report_received_at` is the date the newest report that confirmed a day arri
 whose model is no model's provider name on the connection is a row of its own with no models and
 an estimate of 0; it is never dropped. Money is a decimal string with 8 places.
 
-`connections` lists every connection with `confirmed_by` (`answers` when requests in the period
-carried a charge, `uploaded_reports` when it has report days, else `none`), the days its reports
-`covers` and when the newest `received_at`. `price_list_date` is the date of the price list.
+`connections` lists every connection and is the same for every period: `confirmed_by` is
+`uploaded_reports` when the connection has any stored report day, else `answers` when any stored
+usage of its models carried a charge (the whole retained window, not the period), else `none`.
+`covers` is the first and last day of all its report days and `received_at` the newest arrival.
+`price_list_date` is the date of the price list.
 
 When a row has no price (`no_price`), only the days that have usage are left out of the comparison; a final report day on which Keeplane saw no requests is compared with an estimate of $0, as a report line that matches no model is.
 

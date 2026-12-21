@@ -1,6 +1,6 @@
 """The estimate against the provider's report and answers, over HTTP on the test database.
 
-Spec 020 stories A1, A2 and A4, task 020-05 (the totals half). Cases CT-01 to CT-31 in
+Spec 020 stories A1, A2 and A4, task 020-05 (the totals half). Cases CT-01 to CT-32 in
 unit/cost-totals-cases.md. Usage rows, models and report days are written directly; the
 route is read as an admin. No provider is contacted.
 """
@@ -797,3 +797,54 @@ def test_ct_30_all_days_not_any(site):
 
 def test_ct_15_a_repeated_period_is_refused(site):
     assert site.admin.get(ROUTE + "?period=today&period=this_month").status_code == 400
+
+
+# CT-32 How a connection is confirmed does not depend on the period shown.
+def test_ct_32_connections_are_the_same_for_every_period(site, monkeypatch):
+    both, answered, last_month, none = (
+        connection("A both"),
+        connection("B answers"),
+        connection("C last month"),
+        connection("D none"),
+    )
+    for conn, name in ((both, "m-a"), (answered, "m-b"), (last_month, "m-c")):
+        model(conn, name, "vendor/m1")
+    charge = {"provider_charge_usd": Decimal("0.1"), "provider_charge_requests": 1}
+    used(site, "ann", "m-a", D10, input_tokens=1, **charge)
+    reported(both, D12, "vendor/m1", "1")
+    used(site, "ann", "m-b", D10, input_tokens=1, **charge)
+    used(site, "ann", "m-c", date(2026, 11, 20), input_tokens=1, **charge)
+    answers = {
+        period: {c["name"]: c for c in read(site, period)["connections"]}
+        for period in ("today", "this_month", "last_month")
+    }
+    assert answers["today"] == answers["this_month"] == answers["last_month"]
+    kinds = {name: c["confirmed_by"] for name, c in answers["today"].items()}
+    assert kinds == {
+        "A both": "uploaded_reports",
+        "B answers": "answers",
+        "C last month": "answers",
+        "D none": "none",
+    }
+    assert answers["today"]["A both"]["covers"] == {"first": "2026-12-12", "last": "2026-12-12"}
+    assert answers["today"]["D none"]["id"] == str(none.pk)
+
+
+def test_ct_32_the_queries_do_not_grow_with_developers_or_days(site):
+    conn = connection()
+    model(conn, "mine", "vendor/m1")
+    used(site, "dev0", "mine", D10, input_tokens=1, provider_charge_usd=Decimal(1), provider_charge_requests=1)
+
+    def queries():
+        with CaptureQueriesContext(database) as seen:
+            assert site.admin.get(ROUTE, {"period": "this_month"}).status_code == 200
+        return len(seen)
+
+    few = queries()
+    for number in range(1, 10):
+        for day in (D10, D11, D12):
+            used(
+                site, f"dev{number}", "mine", day, input_tokens=1,
+                provider_charge_usd=Decimal(1), provider_charge_requests=1,
+            )
+    assert queries() == few
