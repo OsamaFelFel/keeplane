@@ -227,13 +227,69 @@ def test_cru_21_a_large_file_says_so(route):
     answer = upload(route.admin, route.connection, big)
     assert answer.status_code == 400
     assert "too large" in answer.json()["reason"] and "fewer days" in answer.json()["reason"]
-    over = route.admin.post(
-        ROUTE,
-        data=json.dumps({"connection": route.connection, "text": "x" * 70000}),
+    for text in ("x" * 70000, '"\n' * 40000):  # the second grows when JSON escapes it
+        over = route.admin.post(
+            ROUTE,
+            data=json.dumps({"connection": route.connection, "text": text}),
+            content_type="application/json",
+            HTTP_X_KEEPLANE_ACTION="1",
+        )
+        assert over.status_code == 400
+        assert over.json() == {
+            "error": "The report wasn't read",
+            "reason": "The file is too large; upload fewer days",
+        }
+    assert not ProviderReportDay.objects.exists()
+
+
+def test_cru_21_other_paths_keep_the_generic_413(route):
+    answer = route.admin.post(
+        "/api/connections",
+        data=json.dumps({"name": "x" * 70000}),
         content_type="application/json",
         HTTP_X_KEEPLANE_ACTION="1",
     )
-    assert over.status_code == 413
+    assert answer.status_code == 413
+    assert answer.json() == {"error": "Request is too large"}
+
+
+# CRU-27 Models are matched inside the save: a failure there saves nothing.
+def test_cru_27_a_failure_after_the_rows_saves_nothing(route, monkeypatch):
+    from django.db import DatabaseError
+
+    upload(route.admin, route.connection, FILE)
+    before = stored()
+
+    class Broken:
+        class objects:
+            @staticmethod
+            def filter(*args, **kwargs):
+                raise DatabaseError("down")
+
+    monkeypatch.setattr(report_views, "ModelApproval", Broken)
+    answer = upload(route.admin, route.connection, HEAD + "2026-12-01,new,1,,,\n")
+    assert answer.status_code == 503
+    assert stored() == before
+
+
+# CRU-28 Removing a connection says its report went too.
+def test_cru_28_removal_is_audited_with_its_report(route):
+    from audit.models import AuditOption, AuditRecord
+
+    AuditOption.objects.update_or_create(pk="settings", defaults={"enabled": True})
+    _, bare = add_connection(route.setup, name="Bare", key=KEY)
+    upload(route.admin, route.connection, FILE)
+    for connection_id in (route.connection, bare["id"]):
+        route.setup.registrar.connections.delete(connection_id, ("1", "first-admin"))
+    texts = [
+        r.description
+        for r in AuditRecord.objects.all()
+        if r.description.startswith("Removed connection")
+    ]
+    assert texts == [
+        "Removed connection OpenRouter; its cost report (2 days) was removed too",
+        "Removed connection Bare",
+    ]
     assert not ProviderReportDay.objects.exists()
 
 

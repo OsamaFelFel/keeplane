@@ -110,7 +110,7 @@
       "model_pairs": "0001_initial",
       "model_registry": "0013_connection_usage_reading",
       "projects": "0001_initial",
-      "usage": "0008_seen_reports",
+      "usage": "0009_provider_report_day",
       "web_access": "0001_initial"
     },
     "postgres_server": {

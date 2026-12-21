@@ -239,3 +239,12 @@ def test_cru_12_a_new_shape_is_one_reader_function(monkeypatch):
     monkeypatch.setattr(reader, "READERS", ((fits, parse),) + reader.READERS)
     assert len(read("when,what\n1,2\n3,4\n")) == 2
     assert read(HEAD + "2026-12-01,m,1\n")[0].model == "m"
+
+
+# CRU-13a The reason for a csv error is fixed words.
+def test_cru_03_a_csv_error_gives_fixed_words(monkeypatch):
+    def broken(*args, **kwargs):
+        raise reader.csv.Error("SECRETWORD from the csv module")
+
+    monkeypatch.setattr(reader.csv, "reader", broken)
+    assert refusal(HEAD + "2026-12-01,m,1\n") == "The file is not a CSV Keeplane can read"

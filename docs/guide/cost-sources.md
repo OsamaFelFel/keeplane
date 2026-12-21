@@ -143,11 +143,11 @@ day,model,cost_usd,input_tokens,output_tokens,requests
 ```
 
 - `day`, `model` and `cost_usd` are needed; `input_tokens`, `output_tokens` and `requests`
-  are optional. The columns may come in any order and no other column is read.
+  are optional. The columns may come in any order. A file with any other column is refused.
 - `day` is `YYYY-MM-DD`, a UTC day from 2020-01-01 up to today. `model` is the provider's
   model name as the report writes it (1 to 256 printable characters).
 - `cost_usd` is US dollars, a plain decimal below 10 000 000 with at most 8 decimal places:
-  no sign, exponent, thousands separator or blank. Counts are whole numbers or empty.
+  no sign, exponent, thousands separator, blank or space around it. Counts are whole numbers or empty, with no space around them. A day with a space around it is refused too.
 - A day and model may appear once. A file has at most 2 000 rows. A byte order mark and
   CRLF line ends are fine.
 
@@ -168,9 +168,8 @@ no figure per developer. One audit entry records who uploaded, for which connect
 covered and the row count. `GET /api/cost/reports` (an admin) lists each connection with the
 days its report covers and when it arrived, or `null` when none has.
 
-**Size.** The text may be at most 60 KiB; a larger file is refused with a reason that says to
-upload fewer days. A request body over the server's 64 KiB limit is answered by the server's
-own "Request is too large" (413), as for every route.
+**Size.** A file of about 60 KiB of text is the most Keeplane takes; a larger file is refused
+with the reason "The file is too large; upload fewer days", and nothing is saved.
 
 A report in another shape (a provider's own export) is read by one more reader function,
 chosen by the file's first line; none is built yet.

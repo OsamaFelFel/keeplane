@@ -95,11 +95,11 @@ def save(record, rows, user):
             f"days: {days[0].isoformat()} to {days[-1].isoformat()} ({len(days)}); "
             f"rows: {len(rows)}",
         )
-    known = set(
-        ModelApproval.objects.filter(connection_id=record.pk)
-        .exclude(provider_model="")
-        .values_list("provider_model", flat=True)
-    )
+        known = set(
+            ModelApproval.objects.filter(connection_id=record.pk)
+            .exclude(provider_model="")
+            .values_list("provider_model", flat=True)
+        )
     names = sorted({row.model for row in rows})
     return {
         "days": {

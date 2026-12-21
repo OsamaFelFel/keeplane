@@ -31,7 +31,6 @@ COUNTS = ("input_tokens", "output_tokens", "requests")
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 MONEY = re.compile(r"[0-9]{1,7}(?:\.[0-9]{1,8})?", re.ASCII)
 COUNT = re.compile(r"[0-9]{1,15}", re.ASCII)
-LIMIT = Decimal(10_000_000)
 UNKNOWN_SHAPE = (
     "This is not a cost report Keeplane knows. Use a CSV file whose first line is "
     "day,model,cost_usd with the optional columns input_tokens, output_tokens and requests"
@@ -119,13 +118,10 @@ def parse_day(text, line, now):
 def parse_money(text, line):
     if not MONEY.fullmatch(text):
         raise ReportRefused(
-            f"Line {line}: cost_usd must be a plain decimal such as 12.5, "
+            f"Line {line}: cost_usd must be a plain decimal from 0 to 9999999.99999999 "
             "with at most 8 decimal places"
         )
-    amount = Decimal(text)
-    if amount >= LIMIT:
-        raise ReportRefused(f"Line {line}: cost_usd is too large")
-    return amount
+    return Decimal(text)
 
 
 def parse_count(text, name, line):
@@ -151,8 +147,8 @@ def read_text(text, now=None):
     if not text.strip():
         raise ReportRefused("The file is empty")
     now = now or today()
-    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
+        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
         header = next(reader, None)
         for fits, parse in READERS:
             names = fits(header) if header else None

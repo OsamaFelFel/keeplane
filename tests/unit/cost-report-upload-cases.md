@@ -27,9 +27,11 @@ The guide is [`cost-sources.md`](../../docs/guide/cost-sources.md#uploading-a-co
 | CRU-18 Who | Signed out gives 401 and a developer 403, for GET and POST; the file is not read. |
 | CRU-19 Header | A change without Keeplane's action header is 403; a body that is not an object is 400. |
 | CRU-20 Connection and body | An unknown connection is 404; a missing or non-text field is 400. |
-| CRU-21 Size | A file over the view's 60 KiB is refused with "too large; upload fewer days"; a request over the server's 64 KiB body cap is the server's 413. |
+| CRU-21 Size | A file over the view's 60 KiB is refused with "too large; upload fewer days"; a request over the server's body cap, also one made large by JSON escaping, gets the same answer on this path only; other paths keep the generic 413. |
 | CRU-22 GET | Each connection with the days its report covers and when it arrived, or `null`; no figure per developer. |
 | CRU-23 Stored | Only the listed columns, no file name or text; one row per connection, day and model; a removed connection takes its rows. |
 | CRU-24 Audit | One entry per accepted upload (who, connection, days, row count); none for a refusal; no file content. |
 | CRU-25 Registry | The upload view asks `cost_sources.get("report-file")` and does not import the reader's function. |
 | CRU-26 Migration | 0009 applies and reverses. |
+| CRU-27 One step | The models are matched inside the save; a failure there saves nothing. |
+| CRU-28 Removing a connection | The audit entry says its cost report's days were removed too, when it had any. |

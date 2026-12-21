@@ -343,8 +343,16 @@ class DjangoConnections:
                 row = _row(record)
                 if ModelApproval.objects.filter(connection=record).exists():
                     raise ProtectedError("in use", [])
+                from usage.models import ProviderReportDay
+
+                held = ProviderReportDay.objects.filter(connection=record)
+                days = held.values("day").distinct().count()
                 record.delete()
-                self._audit(actor, f"Removed connection {row['name']}")
+                self._audit(
+                    actor,
+                    f"Removed connection {row['name']}"
+                    + (f"; its cost report ({days} days) was removed too" if days else ""),
+                )
         except ProviderConnection.DoesNotExist:
             raise ConnectionRefused(404, "Connection not found") from None
         except ProtectedError:
