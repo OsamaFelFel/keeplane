@@ -27,3 +27,13 @@ The guides are [`benchmark.md`](../../docs/guide/benchmark.md) and
 | KM-16 The setup | The workflow's setup turns the reading on in a request of its own, after the connection and its models exist. |
 | KM-17 No failure | If that request fails or raises, the setup goes on, prints one fixed line and nothing the server said. |
 | KM-18 Workflows | The workflow files gain comment text only. |
+| KM-22 One allow-list | `key_movement.compare(senders)` gives a figure only if some sender sent requests and every sender that sent requests has a start and an end reading on the same keys (no end before its start) and a known cost; otherwise no figure and one plain reason. |
+| KM-23 Nothing sent | A sender that sent nothing (no request counted, cost zero) is left out whole, readings included. |
+| KM-24 Each check | Empty or unreadable start or end, a changed key, an end before its start, an unknown cost: each is "not compared"; a start handed in has no time and still counts. |
+| KM-25 The keys | The movement is summed over exactly the keys the senders used, each once, from the earliest start to the latest end. |
+| KM-26 Every kind in every state | Backtest half, build, benchmark executor and advisor, each with no readings block, empty start, start without end, a key change, another key, nothing sent and an unknown cost. |
+| KM-27 The reviewer's benchmark numbers | A pair with one model unread is not compared, whichever the unread model's cost. |
+| KM-28 The reviewer's halves | The halves that once leaked a figure are not compared. |
+| KM-29 Kept baseline and two keys | A kept half adds neither readings nor cost; two fresh halves on two keys that moved what they cost show no line. |
+| KM-30 Only `compare` | No other code works out the figure; `lines`, `unexplained_line` and the stored figure refuse anything that is not a `Comparison`. |
+| KM-31 A pair run | A run on a pair with both models read stores a figure; with one unread it stores null and the reason. |

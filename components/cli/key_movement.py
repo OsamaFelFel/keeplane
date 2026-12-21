@@ -8,10 +8,16 @@ never later. Without a usable reading the movement is None and nothing changes.
 ``Watch`` keeps the readings. A reading is taken at the start, after each task or case
 and at the end, never inside a turn. One that fails is "no reading" for that check; a key
 that changes under a model gives no reading for that model from then on.
+
+``compare`` is the one place that sets the key's movement against what the run's own
+requests cost; see its docstring for when it gives a figure and when it says "not compared".
 """
 
 import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from typing import Optional
 
 if __package__:
     from . import cost_ledger, cost_reading, provider_charge
@@ -136,6 +142,7 @@ class Watch:
         self.started = False
         self.start = {}  # key_id -> (usd, taken_at or None)
         self.model_key = {}  # model -> key_id
+        self.model_now = {}  # model -> RunReading of the latest check (none when it failed)
         self.lost = set()  # models with no reading for the rest of the run
         self.current = {}  # key_id -> RunReading of the latest check
         self.notes = []
@@ -158,6 +165,7 @@ class Watch:
         """Take one check: ``readings`` is ``{model: RunReading or None}``."""
         self.checks += 1
         self.current = {}
+        self.model_now = {}
         for model in sorted(readings):
             found = readings[model]
             if model in self.lost:
@@ -174,6 +182,7 @@ class Watch:
                           "from then on." % model)
             else:
                 self.current[found.key_id] = found
+                self.model_now[model] = found
         self.started = True
 
     def _first(self, model, found):
@@ -190,10 +199,12 @@ class Watch:
             self.model_key[model] = found.key_id
             self.start.setdefault(found.key_id, (self.handed[found.key_id], None))
             self.current[found.key_id] = found
+            self.model_now[model] = found
         else:
             self.model_key[model] = found.key_id
             self.start.setdefault(found.key_id, (found.reading.usage_usd, found.reading.taken_at))
             self.current[found.key_id] = found
+            self.model_now[model] = found
 
     def movement(self):
         """The sum over the keys read at the latest check, or None when none was."""
@@ -204,8 +215,24 @@ class Watch:
         with cost_ledger.exact():
             return sum(parts, Decimal(0)) if parts else None
 
-    def summary(self, record_usd=None):
-        """The block a results file keeps; None when no reading was ever taken."""
+    def models(self):
+        """``{model: {"start": [row], "end": [row]}}`` for each model that has a start
+        reading: its key's reading at the run's start, and its own reading at the latest
+        check (none when that check failed or its key changed)."""
+        found = {}
+        for model, key in sorted(self.model_key.items()):
+            usd, at = self.start[key]
+            now = self.model_now.get(model)
+            found[model] = {
+                "start": [_row(key, usd, at)],
+                "end": [] if now is None else [_row(
+                    now.key_id, now.reading.usage_usd, now.reading.taken_at)],
+            }
+        return found
+
+    def summary(self):
+        """The block a results file keeps; None when no reading was ever taken. Its
+        ``unexplained_usd`` is set only by ``stamp``, from a ``Comparison``."""
         if not self.answered:
             return None  # no reading ever came: nothing is added to any output
         moved = self.movement()
@@ -215,46 +242,198 @@ class Watch:
                     for k, r in sorted(self.current.items())],
             "movement_usd": None if moved is None else format(moved, "f"),
             "unexplained_usd": None,
+            "not_compared_reason": None,
             "notes": list(self.notes),
+            "by_model": self.models(),
         }
         if self.before_build and self.start:
             found["before_build"] = True
-        found["unexplained_usd"] = unexplained(moved, record_usd)
         return found
 
 
-def unexplained(moved, record_usd):
-    """The movement less the run's cost of record, as a dollar text (it may be negative);
-    None when either is not known."""
+ZERO = Decimal(0)
+EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def readings_of(rows):
+    """``{key_id: (usd, taken_at or None)}`` from the stored start or end rows of a block;
+    None when they cannot be read (so the comparison is not made)."""
     try:
-        if moved is None or record_usd is None:
+        if not isinstance(rows, list):
             return None
-        with cost_ledger.exact():
-            return format(Decimal(str(moved)) - Decimal(str(record_usd)), "f")
-    except (InvalidOperation, ValueError, TypeError):
+        found = {}
+        for row in rows:
+            key_id, usd = row["key_id"], Decimal(str(row["usd"]))
+            if not usd.is_finite() or cost_reading.KEY_ID.fullmatch(str(key_id)) is None:
+                return None
+            at = row.get("taken_at")
+            if at is not None:
+                at = datetime.fromisoformat(at)
+                at = at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
+            if key_id in found:
+                return None
+            found[key_id] = (usd, at)
+        return found
+    except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
         return None
 
 
-def unexplained_line(block, record_usd, dollars, whole_key=False):
-    """The one report line for what the requests do not explain, or None. Only when the
-    movement is more than the record by over max($0.01, 5%)."""
+def block_readings(block):
+    """``(start, end)`` of a stored block as ``readings_of`` gives them; ``({}, {})`` for no
+    block at all (nothing was read)."""
+    if not isinstance(block, dict):
+        return {}, {}
+    return readings_of(block.get("start")), readings_of(block.get("end"))
+
+
+@dataclass(frozen=True)
+class Sender:
+    """One thing that sent requests on the run's keys: a backtest half's cases, the
+    knowledge base build, one benchmark model. ``cost`` is its cost of record (None when
+    not known), ``requests`` the requests it counted (None when not known), ``start`` and
+    ``end`` its readings as ``readings_of`` gives them (``{}`` for none, None for
+    unreadable)."""
+
+    name: str
+    cost: Optional[Decimal]
+    requests: Optional[int]
+    start: Optional[dict]
+    end: Optional[dict]
+
+    def sent(self):
+        """True unless it is known that it sent nothing and cost nothing."""
+        known = type(self.requests) is int and self.requests >= 0
+        priced = isinstance(self.cost, Decimal) and self.cost.is_finite() and self.cost >= 0
+        return not known or self.requests > 0 or not priced or self.cost > 0
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """The one answer to "how much did the key move that this run's requests do not
+    explain": a figure, or no figure with the reason. Only ``compare`` makes one."""
+
+    unexplained_usd: Optional[Decimal]
+    reason: Optional[str]
+    movement_usd: Optional[Decimal]
+    sent_usd: Optional[Decimal]
+
+    def __post_init__(self):
+        if self.reason is not None:
+            if not isinstance(self.reason, str) or not self.reason or any(
+                    x is not None for x in (self.unexplained_usd, self.movement_usd,
+                                            self.sent_usd)):
+                raise ValueError("a comparison with no figure holds only its reason")
+        else:
+            if not all(isinstance(x, Decimal) for x in (
+                    self.unexplained_usd, self.movement_usd, self.sent_usd)):
+                raise ValueError("a comparison holds a figure or a reason")
+            with cost_ledger.exact():
+                if self.movement_usd - self.sent_usd != self.unexplained_usd:
+                    raise ValueError("the figure is the movement less the cost sent")
+
+
+def not_compared(reason):
+    return Comparison(None, reason, None, None)
+
+
+def _order(entry):
+    """The reading's own order: when it was taken (a start handed in has no time and comes
+    first), then the amount."""
+    usd, at = entry
+    return (EARLIEST if at is None else at, usd)
+
+
+def _before(end, start):
+    """True when an end reading cannot follow a start reading: it was taken earlier, or
+    the key's usage went down. (A start handed in has no time, so only the amount counts.)"""
+    if end[0] < start[0]:
+        return True
+    return end[1] is not None and start[1] is not None and end[1] < start[1]
+
+
+def compare(senders):
+    """The figure for "the key moved this much more than this run's requests explain", or
+    no figure and one plain reason. The only place the figure is worked out.
+
+    It is made only if: at least one sender sent requests; every sender that sent
+    requests (cost above zero, cost not known, or any request counted) has a start and an
+    end reading on the same keys, no end before its start, and a known cost. The movement
+    is the sum over exactly the keys those senders used, each key once, from the earliest
+    start to the latest end among the senders on it. A sender that sent nothing is left
+    out whole. Anything else, or anything that cannot be read, is "not compared"."""
     try:
-        moved = provider_charge.amount(block.get("movement_usd"))
-        record = provider_charge.amount(record_usd)
-        if moved is None or record is None or moved <= record:
+        return _compare([s for s in senders])
+    except Exception:  # noqa: BLE001 - never a figure from something unreadable
+        return not_compared("the readings could not be compared")
+
+
+def _compare(items):
+    for item in items:
+        if not isinstance(item, Sender):
+            raise TypeError("senders are Sender values")
+    sent = [s for s in items if s.sent()]
+    if not sent:
+        return not_compared("no request of this run was counted")
+    starts, ends = {}, {}
+    for s in sent:
+        if s.start is None or s.end is None:
+            return not_compared("the key readings of %s could not be read" % s.name)
+        if not s.start:
+            return not_compared("%s has no reading at its start" % s.name)
+        if not s.end:
+            return not_compared("%s has no reading at its end" % s.name)
+        if set(s.start) != set(s.end):
+            return not_compared("%s has no reading at its end for the key it started with "
+                                "(the key changed or later readings failed)" % s.name)
+        for key in s.start:
+            if _before(s.end[key], s.start[key]):
+                return not_compared("%s has a reading at its end that is before its start"
+                                    % s.name)
+            if key not in starts or _order(s.start[key]) < _order(starts[key]):
+                starts[key] = s.start[key]
+            if key not in ends or _order(s.end[key]) > _order(ends[key]):
+                ends[key] = s.end[key]
+    for s in sent:
+        if not isinstance(s.cost, Decimal) or not s.cost.is_finite() or s.cost < 0:
+            return not_compared("the cost of %s is not known" % s.name)
+    with cost_ledger.exact():
+        moved = sum((ends[k][0] - starts[k][0] for k in starts), ZERO)
+        paid = sum((s.cost for s in sent), ZERO)
+        return Comparison(moved - paid, None, moved, paid)
+
+
+def stamp(block, comparison):
+    """Keep a comparison in a stored ``key_usage`` block: the figure as a dollar text (it
+    may be negative) or null, and the reason when there is none."""
+    if not isinstance(comparison, Comparison):
+        raise TypeError("only a comparison can be kept as the unexplained figure")
+    block["unexplained_usd"] = (
+        None if comparison.unexplained_usd is None else format(comparison.unexplained_usd, "f"))
+    block["not_compared_reason"] = comparison.reason
+
+
+def unexplained_line(comparison, dollars, whole_key=False):
+    """The one report line for what the requests do not explain, or None. Only when the
+    movement is more than the cost sent by over max($0.01, 5%)."""
+    if not isinstance(comparison, Comparison):
+        raise TypeError("only a comparison can be shown as the unexplained figure")
+    try:
+        if comparison.unexplained_usd is None or comparison.unexplained_usd <= 0:
             return None
-        if not provider_charge.differs(record, moved):
+        if not provider_charge.differs(comparison.sent_usd, comparison.movement_usd):
             return None
         return "The key's own usage moved %s more than this run's requests explain.%s" % (
-            dollars(moved - record),
+            dollars(comparison.unexplained_usd),
             " This is the whole key, including other runs on it." if whole_key else "")
-    except Exception:  # noqa: BLE001 - a bad stored value gives no line
+    except Exception:  # noqa: BLE001
         return None
 
 
-def lines(block, record_usd, dollars, whole_key=False, build_outside=False,
-          not_compared=None):
-    """The report lines for a kept ``key_usage`` block ([] for none or a malformed one)."""
+def lines(block, comparison, dollars, whole_key=False):
+    """The report lines for a kept ``key_usage`` block ([] for none or a malformed one).
+    ``comparison`` is a ``Comparison``: nothing else is accepted."""
+    if not isinstance(comparison, Comparison):
+        raise TypeError("lines take a comparison, not a bare total")
     out = []
     try:
         if not isinstance(block, dict):
@@ -264,16 +443,14 @@ def lines(block, record_usd, dollars, whole_key=False, build_outside=False,
             out.append("The key's own usage moved %s during the run%s." % (
                 dollars(moved),
                 " (the whole key, including other runs on it)" if whole_key else ""))
-            if not_compared:
+        if comparison.reason is not None:
+            if isinstance(block.get("start"), list):
                 out.append("The key's usage was not compared with this run's requests: %s."
-                           % not_compared)
-            else:
-                extra = unexplained_line(block, record_usd, dollars, whole_key)
-                if extra:
-                    out.append(extra)
-        if build_outside and moved is not None and not not_compared:
-            out.append("The knowledge base build ran before the key was first read, so it is "
-                       "outside the compared window and is not subtracted.")
+                           % comparison.reason)
+        else:
+            extra = unexplained_line(comparison, dollars, whole_key)
+            if extra:
+                out.append(extra)
         for note in block.get("notes") or []:
             if isinstance(note, str):
                 out.append(note[:200])
@@ -324,7 +501,7 @@ def combine(blocks):
         return None
     return {"start": [starts[k] for k in sorted(starts)], "end": [ends[k] for k in sorted(ends)],
             "movement_usd": None if moved is None else format(moved, "f"),
-            "unexplained_usd": None, "notes": notes,
+            "unexplained_usd": None, "not_compared_reason": None, "notes": notes,
             **({"before_build": True} if any(b.get("before_build") is True for b in good)
                else {})}
 

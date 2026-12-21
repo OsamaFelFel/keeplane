@@ -2127,62 +2127,70 @@ def projection_stop(runs, case, case_count, done, limit, moved=None):
     )
 
 
-def window_record(documents, baseline_run=None):
-    """``(cost of record, build outside)`` of exactly the requests this run sent inside the
-    key's window (earliest start to latest end): the cases of the halves this run ran, and
-    the knowledge base build only if a start reading was taken before it began. A half kept
-    from an earlier run (the one without, when ``baseline_run`` is named) contributes
-    nothing. The figure is None when any part of it is not fully known; ``build outside``
-    is True when there is a build that the window does not hold."""
-    fresh = [
-        d for d in documents if not (baseline_run and d.get("conditions") == ["without"])
-    ]
-    rows = [r for d in fresh for r in d.get("runs") or [] if not r.get("not_run")]
-    builds = [d["build"] for d in documents if isinstance(d.get("build"), dict)]
-    inside = any(
-        isinstance(d.get("key_usage"), dict) and d["key_usage"].get("before_build") is True
-        for d in fresh
-    )
-    if inside:
-        rows += builds
-    why = not_compared_reason(fresh)
-    found = None if why else runs_record(rows)
-    return (None if found is None else found.record_usd), bool(builds) and not inside, why
+def counted_requests(rows):
+    """The requests the rows counted; None when any row does not say."""
+    counts = [r.get("counted_requests") for r in rows]
+    return sum(counts) if all(whole_count(c) for c in counts) else None
 
 
-def not_compared_reason(fresh):
-    """Why the key's movement cannot be set against this run's requests, or None when it
-    can: every fresh half that sent requests needs a start and an end reading of the same
-    key, so that its requests lie between readings that were used."""
-    for document in fresh:
-        if not [r for r in document.get("runs") or [] if r]:
-            continue
-        usage = document.get("key_usage")
-        if not isinstance(usage, dict):
-            return "a half that sent requests has no key readings"
-        try:
-            starts = {row["key_id"] for row in usage["start"]}
-            ends = {row["key_id"] for row in usage["end"]}
-        except (KeyError, TypeError):
-            return "a half's key readings could not be read"
-        if not starts:
-            return "a half has no reading at its start"
-        if starts != ends:
-            return (
-                "a half has no reading at its end for the key it started with "
-                "(the key changed or later readings failed)"
-            )
-    return None
+def key_senders(documents, baseline_run=None):
+    """The senders of a backtest for ``key_movement.compare``: each half this run ran (its
+    cases, not_run ones too) and the knowledge base build, each with its cost of record from
+    the stored sums and its readings. A half kept from an earlier run (the one without, when
+    ``baseline_run`` is named) is not a sender. The build's start is the reading taken before
+    it, which only the half it ran in can hold (and only when the flag says so); its end is
+    that half's end. A build that was flagged but is not recorded is an unknown sender."""
+    try:
+        fresh = [d for d in documents
+                 if not (baseline_run and d.get("conditions") == ["without"])]
+        senders = []
+        for d in fresh:
+            rows = [r for r in d.get("runs") or []]
+            if rows:
+                found = runs_record(rows)
+                cost = None if found is None else found.record_usd
+                requests = counted_requests(rows)
+            else:
+                cost, requests = Decimal(0), 0
+            start, end = key_movement.block_readings(d.get("key_usage"))
+            name = "the %s half" % "+".join(d.get("conditions") or []) if d.get(
+                "conditions") else "a half"
+            senders.append(key_movement.Sender(name, cost, requests, start, end))
+        owner = next((d for d in fresh if "with" in (d.get("conditions") or [])), None)
+        usage = owner.get("key_usage") if owner is not None else None
+        start, end = key_movement.block_readings(usage)
+        if not (isinstance(usage, dict) and usage.get("before_build") is True):
+            start = {}  # no reading came before the build: it has no start
+        built = False
+        for d in documents:
+            if isinstance(d.get("build"), dict):
+                built = True
+                found = runs_record([d["build"]])
+                senders.append(key_movement.Sender(
+                    "the knowledge base build", None if found is None else found.record_usd,
+                    counted_requests([d["build"]]), start if owner is not None else {},
+                    end if owner is not None else {}))
+        if not built and isinstance(usage, dict) and usage.get("before_build") is True:
+            senders.append(key_movement.Sender(
+                "the knowledge base build, which is not recorded", None, None, start, end))
+        return senders
+    except Exception:  # noqa: BLE001 - nothing is compared from what cannot be read
+        return [key_movement.Sender("this run's requests", None, None, {}, {})]
+
+
+def key_comparison(documents, baseline_run=None):
+    """The key's movement against this run's requests: the one ``key_movement.compare``."""
+    return key_movement.compare(key_senders(documents, baseline_run))
 
 
 def keep_key_usage(results, watch):
     """Put the key's readings in the results (nothing when none was ever taken)."""
     if watch is None:
         return
-    found = runs_record([r for r in results["runs"] if not r.get("not_run")])
-    block = watch.summary(None if found is None else found.record_usd)
+    block = watch.summary()
     if block is not None:
         results["key_usage"] = block
+        key_movement.stamp(block, key_comparison([results]))
 
 
 def write_results(out, document):
@@ -2946,10 +2954,9 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
     if of_record:
         lines += ["", *of_record]
     # The key's own reading is of the whole key, which the other half of the run shares.
-    record, build_outside, why = window_record(documents, baseline_run)
     key_lines = key_movement.lines(
-        document.get("key_usage"), record, dollars, whole_key=True,
-        build_outside=build_outside, not_compared=why,
+        document.get("key_usage"), key_comparison(documents, baseline_run), dollars,
+        whole_key=True,
     )
     if key_lines:
         lines += ["", *key_lines]
@@ -4369,9 +4376,8 @@ def run_report(options):
     if isinstance(merged.get("key_usage"), dict):
         # The whole run's figures: both halves' cases and the build, against the whole key.
         merged["key_usage"] = dict(merged["key_usage"])
-        moved = provider_charge.amount(merged["key_usage"].get("movement_usd"))
-        merged["key_usage"]["unexplained_usd"] = key_movement.unexplained(
-            moved, window_record(documents, options.baseline_run)[0]  # None: not compared
+        key_movement.stamp(
+            merged["key_usage"], key_comparison(documents, options.baseline_run)
         )
     earlier = earlier_runs(
         options.earlier_keys, merged.get("cases_sha256"), options.run_id

@@ -1006,10 +1006,10 @@ def keep_key_usage(report, watch):
     """Put the key's readings in the report (nothing when none was ever taken)."""
     if watch is None:
         return
-    found = benchmark_report.record_of_tasks(report["tasks"])
-    block = watch.summary(None if found is None else found.record_usd)
+    block = watch.summary()
     if block is not None:
         report["key_usage"] = block
+        key_movement.stamp(block, benchmark_report.key_comparison(report))
 
 
 def last_message(output):

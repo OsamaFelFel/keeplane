@@ -260,14 +260,14 @@ def test_km_08_a_handed_in_start_is_used_and_a_replaced_key_is_not_counted():
     assert watch.movement() == D("1.5")
     watch.check({"m1": reading(A, "2.25")})
     assert watch.movement() == D("1.75")
-    assert watch.summary(None)["start"][0] == {"key_id": A, "usd": "0.5", "taken_at": None}
+    assert watch.summary()["start"][0] == {"key_id": A, "usd": "0.5", "taken_at": None}
     watch = key_movement.Watch({B: D(1)})
     watch.check({"m1": reading(A, 2)})
     watch.check({"m1": reading(A, 9)})
     assert watch.movement() is None and "replaced" in " ".join(watch.notes)
     assert len(watch.notes) == 1
     # Noted in the results too, though no key was counted.
-    shown = watch.summary(None)
+    shown = watch.summary()
     assert shown["start"] == [] and shown["movement_usd"] is None and shown["notes"] == watch.notes
 
 
@@ -399,8 +399,11 @@ def test_km_10f_lookup_tells_a_404_from_any_other_failure():
     (None, "5", False),
 ])
 def test_km_11_the_unexplained_line_only_above_the_threshold(record, moved, line):
-    block = {"movement_usd": moved}
-    found = key_movement.unexplained_line(block, record, benchmark_report.dollars)
+    if record is None:
+        comparison = key_movement.not_compared("a cost is not known")
+    else:
+        comparison = key_movement.Comparison(D(moved) - D(record), None, D(moved), D(record))
+    found = key_movement.unexplained_line(comparison, benchmark_report.dollars)
     assert (found is not None) is line
     if line:
         assert found.startswith("The key's own usage moved $")
@@ -463,8 +466,9 @@ def test_km_13_an_older_report_and_older_results_load_as_before():
     benchmark_report.finish(old, stopped=None)
     assert "key_usage" not in old
     assert not any("key's own usage" in line for line in benchmark_report.markdown(old).splitlines())
-    assert key_movement.lines(None, "1", benchmark_report.dollars) == []
-    assert key_movement.lines({"junk": 1}, "1", benchmark_report.dollars) == []
+    none = key_movement.not_compared("x")
+    assert key_movement.lines(None, none, benchmark_report.dollars) == []
+    assert key_movement.lines({"junk": 1}, none, benchmark_report.dollars) == []
     assert key_movement.combine([None, {}, "x"]) is None
     document = {"model": "m", "base_commit": "c", "cases_sha256": "s", "timeout": 1,
                 "max_case_usd": None, "runs": [], "conditions": [], "stopped": None}
@@ -485,7 +489,8 @@ def test_km_14_two_halves_show_the_whole_key_from_the_earliest_start_to_the_late
     second = block(("1.10", "2026-12-21T01:01:00+00:00"), ("1.90", "2026-12-21T02:00:00+00:00"))
     merged = key_movement.combine([first, second])
     assert merged["movement_usd"] == "0.90"
-    lines = key_movement.lines(merged, "0.50", benchmark_report.dollars, whole_key=True)
+    figure = key_movement.Comparison(D("0.40"), None, D("0.90"), D("0.50"))
+    lines = key_movement.lines(merged, figure, benchmark_report.dollars, whole_key=True)
     assert lines[0] == ("The key's own usage moved $0.9000 during the run "
                         "(the whole key, including other runs on it).")
     assert lines[1].startswith("The key's own usage moved $0.4000 more than")
@@ -551,19 +556,18 @@ def build_row():
     return case_run(0, "with", "0.40")
 
 
-@pytest.mark.parametrize("before_build,record,unexplained,outside", [
-    (True, "0.70", "1.30", False), (False, "0.30", "1.70", True)])
-def test_km_14c_the_build_is_subtracted_only_when_a_reading_came_before_it(
-        tmp_path, before_build, record, unexplained, outside):
+@pytest.mark.parametrize("before_build,unexplained", [(True, "1.30"), (False, None)])
+def test_km_14c_the_build_is_compared_only_when_a_reading_came_before_it(
+        tmp_path, before_build, unexplained):
     usage = block(("1.00", T0), ("3.00", T1))
     if before_build:
         usage["before_build"] = True
     fresh = half(["with"], WITH, usage, build=build_row())
     text, stored = report_of(tmp_path, [fresh])
     assert stored["unexplained_usd"] == unexplained
-    line = "outside the compared window and is not subtracted."
-    assert (line in text) is outside
-    assert ("more than this run's requests explain" in text)
+    assert ("more than this run's requests explain" in text) is before_build
+    assert ("the knowledge base build has no reading at its start" in text) is not before_build
+    assert (stored["not_compared_reason"] is None) is before_build
 
 
 def test_km_14d_two_fresh_halves_on_one_key_are_compared_with_both_halves_and_the_build(tmp_path):
@@ -577,10 +581,11 @@ def test_km_14d_two_fresh_halves_on_one_key_are_compared_with_both_halves_and_th
     assert stored["movement_usd"] == "3.00" and stored["unexplained_usd"] == "1.40"
     assert "$1.4000 more than this run's requests explain" in text
     assert stored["before_build"] is True
-    # With no reading before the build, the same halves leave the build out of the record.
+    # With no reading before the build, the build has no start: not compared.
     first.pop("before_build")
     text, stored = report_of(tmp_path, [one, two])
-    assert stored["unexplained_usd"] == "1.80" and "outside the compared window" in text
+    assert stored["unexplained_usd"] is None
+    assert "has no reading at its start" in text and "more than this run" not in text
 
 
 def test_km_14e_a_negative_figure_is_kept_as_it_is_and_never_shown_as_moved_more(tmp_path):
@@ -753,8 +758,8 @@ def test_km_21_a_comparison_is_shown_only_when_every_half_that_sent_requests_was
     text, stored = report_of(tmp_path, [
         half(["with"], WITH, read), half(["without"], KEPT)])
     assert stored["unexplained_usd"] is None
-    assert ("The key's usage was not compared with this run's requests: a half that sent "
-            "requests has no key readings.") in text
+    assert ("The key's usage was not compared with this run's requests: the without half "
+            "has no reading at its start.") in text
     assert "more than this run's requests explain" not in text
     assert "The key's own usage moved $2.0000 during the run" in text
     # A start handed in before the build, with every later reading lost: no end.
@@ -764,8 +769,7 @@ def test_km_21_a_comparison_is_shown_only_when_every_half_that_sent_requests_was
         half(["with"], WITH, lost, build=build_row()),
         half(["without"], KEPT, block(("1.00", T0), ("4.00", T1)))])
     assert stored["unexplained_usd"] is None
-    assert "no reading at its end for the key it started with" in text
-    assert "outside the compared window" not in text
+    assert "has no reading at its end" in text
     # The key changed in one half: it started on one key and ended on none of it.
     changed = block(("1.00", T0), ("2.00", T1))
     changed["end"][0]["key_id"] = B
@@ -778,3 +782,398 @@ def test_km_21_a_comparison_is_shown_only_when_every_half_that_sent_requests_was
     assert stored["unexplained_usd"] is not None and "was not compared" not in text
     text, stored = report_of(tmp_path, [half(["with"], WITH), half(["without"], KEPT)])
     assert stored is None and "not compared" not in text and "key's own usage" not in text
+
+
+# ---- the comparison as one allow-list (KM-22 to KM-30) ----------------------------------
+
+ROWS_BENCH = {"executor": "ex-model", "advisor": "ad-model"}
+
+
+def row(key, usd, at):
+    return {"key_id": key, "usd": usd, "taken_at": at}
+
+
+def span(key, start, end, t0=T0, t1=T1):
+    return {"start": [row(key, start, t0)], "end": [row(key, end, t1)]}
+
+
+def sender(name="s", cost="0.50", requests=1, start=(), end=()):
+    """A sender; no readings by default, ``None`` for readings that cannot be read."""
+    return key_movement.Sender(
+        name, None if cost is None else D(cost), requests,
+        {} if start == () else start, {} if end == () else end)
+
+
+def read(key, usd, at=T0):
+    return key_movement.readings_of([row(key, usd, at)])
+
+
+GOOD = dict(start=read(A, "1.00", T0), end=read(A, "2.00", T1))
+
+
+def figures(found):
+    return None if found.unexplained_usd is None else (
+        found.unexplained_usd, found.movement_usd, found.sent_usd)
+
+
+def test_km_22_compare_is_an_allow_list_in_one_place():
+    # The shape: a figure, or no figure and one reason, never both.
+    found = key_movement.compare([sender(cost="0.30", **GOOD)])
+    assert figures(found) == (D("0.70"), D("1.00"), D("0.30")) and found.reason is None
+    none = key_movement.compare([])
+    assert none.unexplained_usd is None and none.reason and none.movement_usd is None
+    with pytest.raises(ValueError):
+        key_movement.Comparison(D(1), "a reason", D(2), D(1))
+    with pytest.raises(ValueError):
+        key_movement.Comparison(D(5), None, D(2), D(1))
+    with pytest.raises(ValueError):
+        key_movement.Comparison(None, None, None, None)
+    # Something that is not a sender, or cannot be read, is never a figure.
+    assert key_movement.compare([object()]).unexplained_usd is None
+    assert key_movement.compare(None).unexplained_usd is None
+
+
+def test_km_23_a_sender_that_sent_nothing_is_left_out_whole():
+    nothing = sender("idle", cost="0", requests=0)  # no readings at all
+    found = key_movement.compare([sender(cost="0.30", **GOOD), nothing])
+    assert figures(found) == (D("0.70"), D("1.00"), D("0.30"))
+    assert key_movement.compare([nothing]).unexplained_usd is None  # nobody sent anything
+    # Any one of the three marks makes it a sender that needs readings.
+    for odd in (sender(cost="0", requests=1), sender(cost="0.01", requests=0),
+                sender(cost=None, requests=0), sender(cost="0", requests=None)):
+        assert key_movement.compare([sender(cost="0.30", **GOOD), odd]).unexplained_usd is None
+
+
+def test_km_24_the_checks_one_by_one():
+    base = dict(cost="0.30", **GOOD)
+    cases = {
+        "empty start": (dict(base, start={}), "has no reading at its start"),
+        "empty end": (dict(base, end={}), "has no reading at its end"),
+        "unreadable start": (dict(base, start=None), "could not be read"),
+        "unreadable end": (dict(base, end=None), "could not be read"),
+        "other key at the end": (dict(base, end=read(B, "2.00", T1)), "for the key it started with"),
+        "more keys at the end": (dict(base, end={**read(A, "2.00", T1), **read(B, "2", T1)}),
+                                 "for the key it started with"),
+        "end before start in time": (
+            dict(base, end=read(A, "2.00", "2026-12-21T00:00:00+00:00")), "before its start"),
+        "end below start": (dict(base, end=read(A, "0.50", T1)), "before its start"),
+        "cost unknown": (dict(base, cost=None), "is not known"),
+    }
+    for label, (given, why) in cases.items():
+        found = key_movement.compare([sender(**given)])
+        assert found.unexplained_usd is None and why in found.reason, label
+    # A start handed in has no time: it comes first, and is not above the end.
+    handed = dict(base, start=key_movement.readings_of([row(A, "1.00", None)]))
+    assert key_movement.compare([sender(**handed)]).unexplained_usd == D("0.70")
+    dropped = dict(base, start=key_movement.readings_of([row(A, "2.50", None)]))
+    assert key_movement.compare([sender(**dropped)]).unexplained_usd is None
+    # A repeated reading (same time, same amount) is a movement of nothing, not a failure.
+    same = dict(base, end=read(A, "1.00", T0))
+    assert key_movement.compare([sender(**same)]).movement_usd == D("0")
+
+
+def test_km_25_the_movement_is_over_exactly_the_keys_the_senders_used_once_each():
+    one = sender("one", cost="0.30", start=read(A, "1.00", T0), end=read(A, "2.00", T1))
+    two = sender("two", cost="0.20", start=read(A, "1.20", "2026-12-21T01:01:00+00:00"),
+                 end=read(A, "3.00", "2026-12-21T02:00:00+00:00"))
+    # One key once, from the earliest start to the latest end: 1.00 to 3.00.
+    assert figures(key_movement.compare([one, two])) == (D("1.50"), D("2.00"), D("0.50"))
+    # Two keys add.
+    other = sender("other", cost="0.40", start=read(B, "5.00", T0), end=read(B, "5.60", T1))
+    assert figures(key_movement.compare([one, other])) == (D("0.90"), D("1.60"), D("0.70"))
+    # A key no sender used does not count, though a sender that sent nothing is on it.
+    idle = sender("idle", cost="0", requests=0, start=read(C, "0", T0), end=read(C, "50", T1))
+    assert figures(key_movement.compare([one, idle])) == (D("0.70"), D("1.00"), D("0.30"))
+
+
+C = "c" * 16
+
+
+def doc_half(condition, cost, key_usage=None, requests=1, **extra):
+    rows = [dict(case_run(7, condition, cost), counted_requests=requests)] if cost else []
+    return half([condition], rows, key_usage, **extra)
+
+
+def bench_rows(models):
+    """One task of a benchmark run: ``{model: cost}``."""
+    total = sum((D(c) for c in models.values()), D(0))
+    return [{
+        "task": "t", "kind": "tests", "score": None, "passed": 1, "total": 1,
+        "finished": True, "seconds": 1.0, "input_tokens": 10, "cache_write_tokens": 0,
+        "cache_read_tokens": 0, "output_tokens": 5, "cost_usd": str(total), "cost_note": None,
+        "cost_by_model": dict(models), "provider_charge_usd": None,
+        "provider_charge_floor_usd": None, "provider_charge_requests": 0,
+        "counted_requests": len(models),
+        "charge_detail": {m: {"floor_usd": None, "charged": 0, "requests": 1} for m in models},
+        "tool_calls": 1, "failed_tool_calls": 0, "not_run": None, "cost_capped_usd": None,
+    }]
+
+
+def bench_of(models, readings):
+    """A benchmark report: ``readings`` is ``{model: (start rows, end rows)}``."""
+    block = {"start": [], "end": [], "movement_usd": "0", "unexplained_usd": None,
+             "not_compared_reason": None, "notes": [],
+             "by_model": {m: {"start": a, "end": b} for m, (a, b) in readings.items()}}
+    return {"tasks": bench_rows(models), "key_usage": block, "totals": {}}
+
+
+# Each kind of sender has one scenario builder: the companion is a good sender on key A
+# ($0.30 spent, key at $1.00 to $2.00); the target is the one under test ($0.50).
+def scenario(kind, state):
+    mine = span(B if state == "other key" else A, "5.00" if state == "other key" else "1.00",
+                "5.60" if state == "other key" else "3.00")
+    usage = {"no block": None, "empty start": {**mine, "start": []},
+             "start without end": {**mine, "end": []},
+             "key change": {**mine, "end": [row(B, "9.00", T1)]}}.get(state, mine)
+    cost = "0.50"
+    sent = state != "nothing sent"
+    if kind == "half":
+        target = doc_half("with", cost if sent else None, usage if sent else None)
+        if state == "cost unknown" and sent:
+            target["runs"][0].pop("cost_usd")
+        companion = doc_half("without", "0.30", span(A, "1.00", "2.00"))
+        return key_movement_of_documents([target, companion])
+    if kind == "build":
+        build = case_run(0, "with", "0.50" if sent else "0")
+        if not sent:
+            build["counted_requests"] = 0
+        if state == "cost unknown":
+            build.pop("cost_usd")
+        usage = None if usage is None else {**usage, "before_build": True}
+        target = doc_half("with", "0.20", usage, build=build)
+        companion = doc_half("without", "0.30", span(A, "1.00", "2.00"))
+        return key_movement_of_documents([target, companion])
+    other = {"executor": "advisor", "advisor": "executor"}[kind]
+    names = ROWS_BENCH
+    reading = {names[other]: (span(A, "1.00", "2.00")["start"], span(A, "1.00", "2.00")["end"])}
+    costs = {names[other]: "0.30"}
+    if sent:
+        costs[names[kind]] = cost
+        if usage is not None:
+            reading[names[kind]] = (usage["start"], usage["end"])
+    report = bench_of(costs, reading)
+    if state == "cost unknown":
+        report["tasks"][0]["cost_by_model"].pop(names[kind])
+        report["tasks"][0]["cost_usd"] = None
+    return benchmark_report.key_comparison(report)
+
+
+def key_movement_of_documents(documents):
+    return knowledge_backtest.key_comparison(documents)
+
+
+KINDS = ["half", "build", "executor", "advisor"]
+STATES = {
+    "ok": (D("1.20"), D("2.00"), D("0.80")),
+    "other key": (D("0.80"), D("1.60"), D("0.80")),
+    "nothing sent": (D("0.70"), D("1.00"), D("0.30")),
+    "no block": None, "empty start": None, "start without end": None,
+    "key change": None, "cost unknown": None,
+}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("state", list(STATES))
+def test_km_26_every_kind_of_sender_in_every_state(kind, state):
+    found = scenario(kind, state)
+    expected = STATES[state]
+    if kind == "build":
+        # The half's $0.20 and the build's $0.50 are both sent on the target's key.
+        expected = {"ok": (D("1.00"), D("2.00"), D("1.00")),
+                    "other key": (D("0.60"), D("1.60"), D("1.00")),
+                    "nothing sent": (D("1.50"), D("2.00"), D("0.50"))}.get(state, expected)
+    assert figures(found) == expected, (kind, state, found.reason)
+    if expected is None:
+        assert found.reason and not found.reason.endswith(".")
+
+
+def test_km_27_the_reviewers_benchmark_numbers_are_not_compared_when_a_model_is_unread():
+    # Key A moved $0.06. The read model cost $0.032; the unread one cost $0.0088, or $0.05.
+    span_a = span(A, "1.00", "1.06")
+    for unread_cost in ("0.0088", "0.05"):
+        for unread in ({}, {"ad-model": (span_a["start"], [])}):
+            report = bench_of({"ex-model": "0.032", "ad-model": unread_cost},
+                              {"ex-model": (span_a["start"], span_a["end"]), **unread})
+            found = benchmark_report.key_comparison(report)
+            assert found.unexplained_usd is None and "ad-model" in found.reason
+            report["key_usage"]["movement_usd"] = "0.06"
+            shown = dict(_bench_shell(), **report)
+            benchmark_report.finish(shown, None)
+            text = benchmark_report.markdown(shown)
+            assert "The key's usage was not compared with this run's requests" in text
+            assert "more than this run's requests explain" not in text
+    # Both read: the figure is the movement less the two models' costs.
+    both = bench_of({"ex-model": "0.032", "ad-model": "0.0088"},
+                    {"ex-model": (span_a["start"], span_a["end"]),
+                     "ad-model": (span_a["start"], span_a["end"])})
+    assert figures(benchmark_report.key_comparison(both)) == (D("0.0192"), D("0.06"), D("0.0408"))
+    # A task with no cost at all (usage unreadable) is never compared, whatever was read.
+    broken = bench_of({"ex-model": "0.032"}, {"ex-model": (span_a["start"], span_a["end"])})
+    broken["tasks"].append({"task": "u", "cost_usd": None, "cost_note": "tokens unavailable"})
+    assert benchmark_report.key_comparison(broken).unexplained_usd is None
+    # No task at all: nothing was sent.
+    assert benchmark_report.key_comparison({"tasks": [], "key_usage": both["key_usage"]}
+                                           ).unexplained_usd is None
+
+
+def _bench_shell():
+    return {"format": 1, "keeplane_version": "0", "model": "m", "provider_model": None,
+            "pair": None, "suite": {"id": "s", "title": "S", "version": "1", "hash": "0" * 64},
+            "planned_tasks": 0, "unpriced": False, "limit_usd": "2", "token_limit": None,
+            "expected_cost_usd": None, "stopped": None, "tasks": [], "totals": {}}
+
+
+SHAPES = {
+    # halves5: the half with has a start before the build and no end; a kept-style half is read.
+    "start only before the build": (
+        [doc_half("with", "0.50", {**span(A, "0.50", "0.50", None, None), "end": [],
+                                   "before_build": True}, build=build_row()),
+         doc_half("without", "0.30", span(A, "1.00", "2.40"))]),
+    # halves7: the half with sent nothing but its build did; the build has a start, no end.
+    "build alone with a start": (
+        [half(["with"], [], {"start": [row(C, "0.00", None)], "end": [], "before_build": True},
+              build=build_row()),
+         doc_half("without", "0.30", span(A, "1.00", "2.40"))]),
+    # halves8: the build alone and the half with has no readings.
+    "build alone with no readings": (
+        [half(["with"], [], None, build=build_row()),
+         doc_half("without", "0.30", span(A, "1.00", "2.40"))]),
+    # halves9: every case of the half with is not run (it still sent requests), no readings.
+    "rows marked not run": (
+        [half(["with"], [dict(case_run(n, "with", "0.10"), not_run="refused")
+                         for n in (7, 6, 3)], None),
+         doc_half("without", "0.30", span(A, "0.10", "1.00"))]),
+    # halves10: the half with has empty start and end lists.
+    "empty readings": (
+        [doc_half("with", "0.30", {"start": [], "end": []}),
+         doc_half("without", "0.30", span(A, "1.00", "2.40"))]),
+    # the build's half has no readings block, though a build was flagged elsewhere
+    "a flagged build that is not recorded": (
+        [doc_half("with", "0.30", {**span(A, "1.00", "2.00"), "before_build": True}),
+         doc_half("without", "0.30", span(A, "1.00", "2.40"))]),
+}
+
+
+@pytest.mark.parametrize("name", list(SHAPES))
+def test_km_28_the_halves_the_reviewer_built_are_not_compared(tmp_path, name):
+    text, stored = report_of(tmp_path, SHAPES[name])
+    assert stored is None or stored["unexplained_usd"] is None, name
+    assert "more than this run's requests explain" not in text, name
+    if stored is not None and stored.get("movement_usd") is not None:
+        assert "was not compared with this run's requests" in text, name
+        assert stored["not_compared_reason"], name
+
+
+def test_km_29_a_kept_baseline_and_fresh_halves_on_two_keys(tmp_path):
+    # The kept baseline still adds no readings and no cost (as in km_14b).
+    for end, unexplained in (("3.00", "1.70"), ("2.10", "0.80")):
+        kept = half(["without"], KEPT, block(("0.10", T0), ("1.00", T1)))
+        fresh = half(["with"], WITH, block(("1.00", T0), (end, T1)))
+        _, stored = report_of(tmp_path, [fresh, kept], baseline_run="123")
+        assert stored["unexplained_usd"] == unexplained
+    # Two fresh halves on two keys: $0.30 + $0.90 spent, $0.30 + $0.90 moved: no line.
+    one = half(["with"], WITH, block(("1.00", T0), ("1.30", T1)))
+    two = half(["without"], KEPT, block(("5.00", T0), ("5.90", T1), key=B))
+    text, stored = report_of(tmp_path, [one, two])
+    assert stored["movement_usd"] == "1.20" and stored["unexplained_usd"] == "0.00"
+    assert "more than this run's requests explain" not in text
+    assert "was not compared" not in text
+    # A kept baseline that carries a build the run did not make is never compared.
+    kept = half(["without"], KEPT, block(("0.10", T0), ("1.00", T1)), build=build_row())
+    text, stored = report_of(tmp_path, [half(["with"], WITH, block(("1.00", T0), ("3.00", T1))),
+                                        kept], baseline_run="123")
+    assert stored["unexplained_usd"] is None
+    # The order of the files never matters, and the build is placed with the half with.
+    first = block(("1.00", T0), ("3.00", T1))
+    first["before_build"] = True
+    with_half = half(["with"], WITH, first, build=build_row())
+    without = half(["without"], KEPT, block(("1.00", T0), ("3.00", T1)))
+    a = report_of(tmp_path, [with_half, without])[1]["unexplained_usd"]
+    moved = dict(without, build=with_half.pop("build"))
+    with_half = half(["with"], WITH, first)
+    assert a == report_of(tmp_path, [with_half, moved])[1]["unexplained_usd"]
+    assert a is not None
+
+
+def test_km_30_nothing_outside_compare_works_out_the_figure():
+    import ast
+
+    cli = ROOT / "components/cli"
+    for name in ("key_movement", "benchmark_report", "benchmark_run", "knowledge_backtest"):
+        source = (cli / f"{name}.py").read_text()
+        tree = ast.parse(source)
+        # The old routes are gone, and every place that names the figure goes through a
+        # Comparison: it is never assigned from anything but ``stamp`` / ``compare``.
+        defined = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        assert not defined & {"unexplained", "window_record", "not_compared_reason"}, name
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Subscript) and ast.unparse(t.slice) == "'unexplained_usd'"
+                    for t in node.targets):
+                inside = [f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+                          and node in ast.walk(f)]
+                assert name == "key_movement" and ("stamp" in inside or "summary" in inside), (
+                    name, node.lineno)
+    # In key_movement a subtraction of Decimals feeds the figure only inside compare.
+    tree = ast.parse((cli / "key_movement.py").read_text())
+    for func in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        subs = [x for x in ast.walk(func) if isinstance(x, ast.BinOp) and isinstance(x.op, ast.Sub)]
+        if func.name not in ("_compare", "movement", "combine", "__post_init__", "_before"):
+            assert not subs, func.name
+    # `lines`, `unexplained_line` and the stored figure refuse anything but a Comparison.
+    for bare in ("1.00", D("1.00"), None, ("1", "2"), {"unexplained_usd": "1"}):
+        with pytest.raises(TypeError):
+            key_movement.lines({"movement_usd": "1"}, bare, benchmark_report.dollars)
+        with pytest.raises(TypeError):
+            key_movement.unexplained_line(bare, benchmark_report.dollars)
+        with pytest.raises(TypeError):
+            key_movement.stamp({}, bare)
+    block_ = {}
+    key_movement.stamp(block_, key_movement.compare([sender(cost="0.30", **GOOD)]))
+    assert block_ == {"unexplained_usd": "0.70", "not_compared_reason": None}
+    key_movement.stamp(block_, key_movement.compare([]))
+    assert block_["unexplained_usd"] is None and block_["not_compared_reason"]
+    # The report line for no figure.
+    lines = key_movement.lines({"start": [], "movement_usd": "1.00"},
+                               key_movement.not_compared("a cost is "
+                               "not known"), benchmark_report.dollars)
+    assert lines == ["The key's own usage moved $1.00 during the run.",
+                     "The key's usage was not compared with this run's requests: "
+                     "a cost is not known."]
+
+
+def test_km_31_a_pair_run_stores_a_figure_with_both_models_read_and_none_with_one_unread(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_STATE", str(tmp_path / "state.json"))
+    monkeypatch.delenv("FAKE_KEEPLANE_MODE", raising=False)
+
+    def drive(readings, **given):
+        monkeypatch.setenv("FAKE_KEEPLANE_READINGS", readings)
+        (tmp_path / "state.json.readings").unlink(missing_ok=True)
+        (tmp_path / "state.json").unlink(missing_ok=True)
+        return benchmark_run.run(benchmark_run.Options(
+            model=None, pair="duo", turn_command=[sys.executable, str(FAKE)],
+            keep_privileges=True, timeout=60,
+            **{"tasks": ["fix-chunk-bug"], "max_usd": D("5"), **given}))[0]
+
+    # Asked in order: the executor and the advisor at the start, and again after the task.
+    both = drive(f"{A}=1.00,{A}=1.00,{A}=1.20,{A}=1.20")
+    block = both["key_usage"]
+    assert set(block["by_model"]) == {"claude-sonnet-5-5", "claude-opus-5"}
+    # The key moved $0.20; the two models cost $0.004 and $0.0011 between them.
+    assert block["movement_usd"] == "0.20" and block["unexplained_usd"] == "0.1949"
+    assert block["not_compared_reason"] is None
+    assert "moved $0.1949 more than this run's requests explain" in benchmark_report.markdown(both)
+    # The advisor could not be read at the start: nothing is compared, and the reason says so.
+    unread = drive(f"{A}=1.00,fail,{A}=1.20")
+    block = unread["key_usage"]
+    assert block["movement_usd"] == "0.20" and block["unexplained_usd"] is None
+    assert block["not_compared_reason"] == "the model claude-opus-5 has no reading at its start"
+    text = benchmark_report.markdown(unread)
+    assert ("The key's usage was not compared with this run's requests: the model "
+            "claude-opus-5 has no reading at its start.") in text
+    assert "more than this run's requests explain" not in text
+    # The key behind the advisor changes mid-run: its end is lost, so not compared.
+    changed = drive(f"{A}=1.00,{A}=1.00,{A}=1.20,{B}=7.00")
+    assert changed["key_usage"]["unexplained_usd"] is None
+    assert "claude-opus-5" in changed["key_usage"]["not_compared_reason"]

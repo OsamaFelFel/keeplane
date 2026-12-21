@@ -1851,6 +1851,30 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(failing.results["runs"]), 6)
         self.assertEqual(len(failing.results["key_usage"]["notes"]), 1)
 
+    def test_the_unexplained_figure_is_stored_only_when_every_sender_was_read(self):
+        key = "a" * 16
+        # The key moves $9.50 while the two runs of the first case cost $2 between them.
+        busy = self.rehearse(tokens="1000000,0", max_cost="10")
+        busy.env["FAKE_COUNT_REQUESTS"] = "1"
+        busy.env["FAKE_READINGS"] = f"{key}=1.00,{key}=1.00,{key}=10.50,{key}=10.50"
+        busy.run()
+        usage = busy.results["key_usage"]
+        self.assertEqual(usage["unexplained_usd"], "7.50")
+        self.assertIsNone(usage["not_compared_reason"])
+        # The last reading failed: the half has no end, so nothing is compared, and why.
+        lost = self.rehearse(tokens="1000000,0", max_cost="10")
+        lost.env["FAKE_COUNT_REQUESTS"] = "1"
+        lost.env["FAKE_READINGS"] = f"{key}=1.00,{key}=2.00,fail,fail,fail,fail,fail"
+        lost.run()
+        usage = lost.results["key_usage"]
+        self.assertIsNone(usage["unexplained_usd"])
+        self.assertEqual(usage["not_compared_reason"], "the with+without half has no reading at its end")
+        self.assertIn(
+            "The key's usage was not compared with this run's requests: the with+without "
+            "half has no reading at its end.",
+            (lost.out / "report.md").read_text(),
+        )
+
     def test_the_hold_before_a_case_stops_on_the_key_when_the_projection_does_not(self):
         key = "a" * 16
         r = self.rehearse(tokens="1000000,0", max_cost="10")
