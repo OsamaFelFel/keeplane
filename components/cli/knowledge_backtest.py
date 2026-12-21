@@ -2480,7 +2480,9 @@ def pass_mark(with_runs, without_runs, case_count):
     cheaper = cost_with < cost_without
     no_worse = f1_with >= f1_without
     scores = f"mean F1 {f1_with:.3f} with, {f1_without:.3f} without"
-    costs = f"estimate {dollars(cost_with)} with, {dollars(cost_without)} without"
+    # With a stand-in price in either half the amounts are not estimates: say what they are.
+    what = "the cost counted for the limit" if any(stand_in(r) for r in runs) else "estimate"
+    costs = f"{what} {dollars(cost_with)} with, {dollars(cost_without)} without"
     proof = NOT_PROOF.format(n=case_count)
     for label, kept in (
         ("timed-out", [r for r in priced_timeouts if r.get("timed_out")]),
@@ -2504,7 +2506,7 @@ def pass_mark(with_runs, without_runs, case_count):
         )
     elif cost_with == cost_without:
         text = (
-            f"it did not cost less (the same estimate, {dollars(cost_with)}; "
+            f"it did not cost less (the same {"cost counted for the limit" if what != "estimate" else "estimate"}, {dollars(cost_with)}; "
             f"{'the score was no worse' if no_worse else 'the score was worse'}: {scores})"
         )
     elif no_worse:
@@ -2985,7 +2987,7 @@ def build_report(documents, baseline_run=None, earlier_runs=(), unfinished=()):
         if r.get("charged"):
             how = "partly estimated, " if r.get("priced_as") == PRICED_PARTLY else ""
             cost = (f"no estimate: {dollars(r['cost_usd'])} ({how}stand-in price)"
-                    if stand_in(r) else f"{dollars(r['cost_usd'])} (charged)")
+                    if stand_in(r) else dollars(r["cost_usd"]))
         elif r["cost_usd"] is not None:
             cost = dollars(r["cost_usd"])
         else:

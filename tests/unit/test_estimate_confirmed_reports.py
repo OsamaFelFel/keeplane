@@ -1310,3 +1310,33 @@ def test_the_limit_lines_name_the_cost_counted_for_the_limit_and_never_a_real_co
     for name in ("benchmark.md", "knowledge-backtest.md"):
         text = (root / "docs" / "guide" / name).read_text()
         assert "real cost" not in text
+
+
+def test_backtest_the_verdict_names_what_the_amounts_are_with_a_stand_in():
+    with_, without = stand_in_documents("0.3")
+    plain_with, plain_without = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    sw, sn = with_["runs"], without["runs"]
+    passed, sentence = kb.pass_mark(sw, sn, 2)
+    assert "the cost counted for the limit $1.3000 with, $2.0000 without" in sentence
+    assert "estimate $" not in sentence
+    # The decision and the numbers are those the arithmetic always gave.
+    assert passed is True
+    assert "$1.3000" in sentence and "$2.0000" in sentence
+    passed, sentence = kb.pass_mark(plain_with["runs"], plain_without["runs"], 2)
+    assert "the same estimate, $2.0000" in sentence
+
+
+def test_a_charged_case_that_is_not_a_stand_in_has_no_charged_label():
+    with_, without = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    for how in (None, kb.PRICED_USAGE):
+        run = with_["runs"][0]
+        run.update(charged=True, priced_as=how)
+        text = kb.build_report([with_, without])
+        assert "(charged)" not in text and "charged" not in " ".join(
+            l for l in text.splitlines() if l.startswith("| #"))
+
+
+def test_benchmark_task_requests_is_null_when_the_count_is_missing():
+    assert benchmark_report.task_requests({}) is None
+    assert benchmark_report.task_requests({"counted_requests": None, "sent_requests": 3}) is None
+    assert benchmark_report.task_requests({"counted_requests": 2}) == 2
