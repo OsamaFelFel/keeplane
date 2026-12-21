@@ -9,8 +9,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 if __package__:
-    from . import provider_charge
+    from . import cost_ledger, provider_charge
 else:
+    import cost_ledger
     import provider_charge
 
 REPORT_FORMAT = 1
@@ -164,6 +165,119 @@ def charge_totals(rows):
     return total, by_model
 
 
+def whole_count(value):
+    return type(value) is int and value >= 0
+
+
+def row_sums(estimate, floor, charged, requests):
+    """One task's (or one task's model's) sums when every figure is known, else None.
+
+    Known means: both counts are whole numbers, the charges cover as many requests as are
+    said to carry one, and the requests are priced, either by an estimate or by a charge on
+    each of them. A missing count is never read as 0.
+    """
+    if not (whole_count(charged) and whole_count(requests)) or charged > requests:
+        return None
+    ours, theirs = provider_charge.amount(estimate), provider_charge.amount(floor)
+    if ours and not requests:  # an estimate that stands for no request is not a figure
+        return None
+    if charged and theirs is None:
+        return None
+    if ours is None and not (requests > 0 and charged == requests):
+        return None
+    return ours, theirs, charged, requests
+
+
+def record_of_rows(parts):
+    """The ledger's cost of record over the ``row_sums`` of every row, or None.
+
+    None when there is no row, when any row is not fully known, and when any error occurs:
+    a malformed stored value never stops a report.
+    """
+    try:
+        if not parts or any(p is None for p in parts):
+            return None
+        paid, requests = sum(p[2] for p in parts), sum(p[3] for p in parts)
+        estimate = (sum((p[0] for p in parts), Decimal(0))
+                    if all(p[0] is not None for p in parts) else None)
+        if estimate is None and paid != requests:
+            return None
+        floors = [p[1] for p in parts if p[1] is not None]
+        return cost_ledger.from_totals(
+            estimate, sum(floors, Decimal(0)) if paid else None, paid, requests)
+    except Exception:  # noqa: BLE001 - a bad stored value gives no figure, not a crash
+        return None
+
+
+def task_sums(r):
+    # A task that sent more requests than its counted ones (a model whose requests all went
+    # unanswered is not in the counts) is not fully known. An older row has no such key.
+    if "sent_requests" in r and (not whole_count(r["sent_requests"])
+                                 or r["sent_requests"] != r.get("counted_requests")):
+        return None
+    return row_sums(r.get("cost_usd"), r.get("provider_charge_floor_usd"),
+                    r.get("provider_charge_requests"), r.get("counted_requests"))
+
+
+def model_sums(r, name):
+    """A task's sums for one model; None when the task is not fully known, and "skip" when it
+    did not use the model."""
+    if task_sums(r) is None:
+        return None
+    ours, detail = (r.get("cost_by_model") or {}), (r.get("charge_detail") or {})
+    if name not in ours and name not in detail:
+        return "skip"
+    row = detail.get(name)
+    if not isinstance(row, dict):
+        return None
+    return row_sums(ours.get(name), row.get("floor_usd"), row.get("charged"), row.get("requests"))
+
+
+def record_of_tasks(rows):
+    try:
+        return record_of_rows([task_sums(r) for r in rows])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def records_by_model(rows):
+    """``{model: Cost or None}`` over the tasks; a task that is not fully known leaves every
+    model not known."""
+    try:
+        names = {name for r in rows for name in
+                 set(r.get("cost_by_model") or {}) | set(r.get("charge_detail") or {})}
+    except Exception:  # noqa: BLE001
+        return {}
+    found = {}
+    for name in names:
+        try:
+            parts = [model_sums(r, name) for r in rows]
+            found[name] = record_of_rows([p for p in parts if p != "skip"])
+        except Exception:  # noqa: BLE001
+            found[name] = None
+    return found
+
+
+def record_fields(found):
+    """The two keys a report keeps for a cost of record; both None for no figure."""
+    try:
+        if found is None or found.record_usd is None:
+            raise ValueError
+        return {"cost_of_record_usd": format(found.record_usd, "f"), "cost_basis": found.basis}
+    except Exception:  # noqa: BLE001
+        return {"cost_of_record_usd": None, "cost_basis": None}
+
+
+def record_text(found):
+    """The figure and its basis as one short text, "not known" for none."""
+    try:
+        if found is None or found.record_usd is None:
+            return "not known"
+        return "%s (%s)" % (dollars(found.record_usd), cost_ledger.basis_text(found))
+    except Exception:  # noqa: BLE001
+        return "not known"
+
+
 def charge_flags(by_model):
     """The flag lines for the models whose two totals differ too much (whole figures only)."""
     lines = []
@@ -235,6 +349,13 @@ def finish(report, stopped):
     }
     if report.get("executor_model"):
         report["totals"]["cost_by_role"] = cost_by_role(rows)
+    # The cost of record beside Keeplane's estimate, from the same sums.
+    found = record_of_tasks(rows)
+    report["totals"].update(record_fields(found))
+    report["totals"]["cost_of_record_per_finished_usd"] = per_finished(found, finished)
+    records = records_by_model(rows)
+    for name, entry in report["totals"]["by_model"].items():
+        entry.update(record_fields(records.get(name)))
 
 
 def write_json(path, report):
@@ -276,6 +397,35 @@ def charge_lines(totals):
         ours = "n/a" if e.get("keeplane_usd") is None else dollars(e["keeplane_usd"])
         lines.append("- %s: Keeplane's estimate %s, provider's charge %s (%d of %d requests charged)."
                      % (plain(name), ours, shown, e.get("charged_requests", 0), e.get("requests", 0)))
+    return lines
+
+
+def per_finished(found, finished):
+    """The cost of record over the finished tasks only, as a text; None when not known."""
+    try:
+        if found is None or found.record_usd is None or not finished:
+            return None
+        return format(found.record_usd / finished, "f")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def record_lines(report):
+    """The cost of record: the total, then each model's, worked out from the tasks."""
+    totals, rows = report["totals"], report["tasks"]
+    found = record_of_tasks(rows)
+    text = record_text(found)
+    each = per_finished(found, totals.get("finished"))
+    try:
+        if each is not None:
+            text = "%s in all, %s per finished task (%s)" % (
+                dollars(found.record_usd), dollars(each), cost_ledger.basis_text(found))
+    except Exception:  # noqa: BLE001
+        text = "not known"
+    lines = ["Cost of record: %s." % text]
+    by_model = records_by_model(rows)
+    for name in sorted(set(totals.get("by_model") or {}) | set(by_model)):
+        lines.append("- %s: cost of record %s." % (plain(name), record_text(by_model.get(name))))
     return lines
 
 
@@ -344,6 +494,7 @@ def markdown(report):
                 if totals.get("cost_by_role") else []),
               *charge_lines(totals),
               *totals.get("charge_flags", []),
+              *record_lines(report),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
     if report["stopped"]:

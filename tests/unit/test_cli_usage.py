@@ -498,13 +498,20 @@ unpriced: 1 request didn't report tokens, so its totals may be low.
 """
 
 
+def before_record(text, data):
+    """The table without the cost of record lines added after every other line."""
+    block = "\n\n" + "\n".join(usage.record_lines(data)) + "\n"
+    assert text.endswith(block)
+    return text[: -len(block)] + "\n"
+
+
 # USE-06 `keeplane usage` shows each model's tokens and cost for today and
 # this month: an estimate in dollars with the label and the list's date, "—"
 # for a local model and "no list price" for a cloud model with no price.
 def test_use_06_usage_table(server, monkeypatch, capsys):
     monkeypatch.setenv("TZ", "Europe/Berlin")
     assert keeplane_usage(monkeypatch, server) == 0
-    assert capsys.readouterr().out == TABLE
+    assert before_record(capsys.readouterr().out, ANSWER) == TABLE
     assert server.calls == [("GET", "/api/runtime/usage?tz=Europe%2FBerlin", None)]
 
 
@@ -568,7 +575,9 @@ def test_use_08_notes_and_empty_state():
     partial["models"] = partial["models"][:1]
     partial["models"][0]["today"]["cost_partial"] = True
     text = usage.table(partial)
-    assert text.endswith(
+    block = "\n\n" + "\n".join(usage.record_lines(partial))
+    assert text.endswith(block)
+    assert text[: -len(block)].endswith(
         "cloud: some of its tokens couldn't be priced, so its cost may be low."
     )
     local_only = json.loads(json.dumps(ANSWER))
@@ -1284,6 +1293,19 @@ def test_use_14_json_output(server, monkeypatch, capsys):
             row[period].update(
                 requests_estimated=0, provider_charge_usd=None,
                 provider_charge_requests=None, provider_charge_complete=False)
+    # The cost of record is added to each period and over all models, nothing else.
+    record = {
+        ("cloud", "today"): ("0.003500", "estimated"),
+        ("cloud", "this_month"): ("4.567890", "estimated"),
+    }
+    for row in expected["models"]:
+        for period in ("today", "this_month"):
+            row[period]["cost_of_record_usd"], row[period]["cost_basis"] = record.get(
+                (row["model"], period), (None, None))
+    expected["totals"] = {
+        name: {"cost_of_record_usd": None, "cost_basis": None}
+        for name in ("today", "this_month")
+    }
     assert json.loads(out) == expected
     assert list(json.loads(out)) == [
         "time_zone",
@@ -1293,6 +1315,7 @@ def test_use_14_json_output(server, monkeypatch, capsys):
         "models",
         "savings",
         "kinds_reported",
+        "totals",
     ]
     assert server.headers == ["1"]
     # A server that doesn't know the zone: UTC, still with the header.

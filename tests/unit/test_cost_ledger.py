@@ -282,7 +282,7 @@ def test_led_11_properties():
     assert len({cost(list(p)) for p in itertools.permutations(rows)}) == 1
 
 
-# LED-12 One file, carried twice; nothing in the product uses it yet.
+# LED-12 One file, carried twice; only the three reports use it.
 def test_led_12_the_two_copies_are_the_same_file():
     cli = ROOT / "components/cli/cost_ledger.py"
     server = ROOT / "components/control-plane/common/cost_ledger.py"
@@ -290,14 +290,21 @@ def test_led_12_the_two_copies_are_the_same_file():
     assert vars(server_ledger.cost([])) == vars(ledger.cost([]))
 
 
-def test_led_12_no_product_module_imports_the_ledger():
+REPORTS_THAT_MAY_IMPORT = [
+    "components/cli/benchmark_report.py",
+    "components/cli/knowledge_backtest.py",
+    "components/cli/usage.py",
+]
+
+
+def test_led_12_only_the_three_reports_import_the_ledger():
     pattern = re.compile(r"^\s*(?:from|import)\s+[^\n#]*\bcost_ledger\b", re.M)
     found = [
         str(path.relative_to(ROOT))
         for path in (ROOT / "components").rglob("*.py")
         if path.name != "cost_ledger.py" and pattern.search(path.read_text())
     ]
-    assert found == []
+    assert sorted(found) == REPORTS_THAT_MAY_IMPORT
 
 
 def test_led_12_uses_only_the_standard_library():

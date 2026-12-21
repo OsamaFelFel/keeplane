@@ -885,6 +885,12 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None):
             after = None
         delta = usage_delta(before, after)
         record["_delta"] = delta
+        if before is not None and after is not None:
+            # Every request the task sent, for every model, whether or not its tokens
+            # changed (``usage_delta`` leaves out a model whose tokens did not).
+            record["sent_requests"] = sum(
+                v["requests"] - (before.get(m) or {}).get("requests", 0)
+                for m, v in after.items())
         if delta is None:
             record["cost_note"] = "tokens unavailable"
         else:

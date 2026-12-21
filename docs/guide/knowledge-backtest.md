@@ -106,6 +106,10 @@ figures, only when every counted request carried a charge. The spending limit co
 each case, the larger of Keeplane's figure and the provider's, a floor included. Every
 request counts, including a knowledge base build answer that was refused for its shape.
 
+## The cost of record
+
+Beside Keeplane's real cost the report shows the cost of record with its basis (charged by the provider, partly charged, or an estimate from the price list) for each condition and for the knowledge base build, and `results.json` has `cost_of_record_usd` and `cost_basis` for each case, each condition (`condition_costs`) and the build. The verdict is unchanged and still rests on Keeplane's figures. The condition lines and `condition_costs` cover the same cases: those that ran, and, when both halves were run, only those that ran in both. After a verdict (not after a "no verdict" sentence) one line follows. It has one of five wordings: "On the cost of record the knowledge base cost N.N% more" (or "less", or "the same") when both halves have the same basis; "The two halves have different cost bases (a; b), so their costs of record are not compared."; "The cost of record is not known for one half, so the costs of record are not compared."; and "The cost of record is not known for both halves, so the costs of record are not compared." A cost of record is not known when any case behind it has no request count, was priced by a stand-in or from other cases' cost per request (unless every one of its requests carried a charge), or has an unreadable value. The results file is written whenever it was written before; when the cost of record cannot be added to it, it is written as before, without the new keys. A request that was sent and never answered counts as a request without a charge. Results written before this change have no such keys; the report works the figure out from their sums.
+
 ## A case the provider refused
 
 When the last answer the gateway gave for a case was a refusal (HTTP 401, 402, 403 or
