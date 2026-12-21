@@ -37,6 +37,33 @@ def gateway_tls_context():
     return context
 
 
+LISTINGS = ("/api/config/resources", "/api/config/resources/llm.model")
+
+
+def stored_rows(path, method, status, body):
+    """The resource listings as the app has always read them: stored rows only.
+
+    From gateway 1.7 a listing also names what the gateway's configuration file
+    defines, each row marked `"source": "file"` and with no revision. The app
+    keeps what the file owns apart (it reads it from the loaded configuration),
+    so those rows are left out here, and a row without that mark is unchanged.
+    """
+    if (
+        method == "GET"
+        and path in LISTINGS
+        and status == 200
+        and isinstance(body, dict)
+        and isinstance(body.get("resources"), list)
+    ):
+        rows = [
+            row
+            for row in body["resources"]
+            if not (isinstance(row, dict) and row.get("source") == "file")
+        ]
+        return dict(body, resources=rows)
+    return body
+
+
 class AgentgatewayModelAdapter:
     def __init__(self, base_url, runtime_key_file, admin_key_file):
         self.base_url = base_url.rstrip("/")
@@ -44,6 +71,11 @@ class AgentgatewayModelAdapter:
         self.admin_key_file = admin_key_file
 
     def request(self, path, body=None, method=None, connection_retries=0, timeout=120):
+        status, result = self._request(path, body, method, connection_retries, timeout)
+        verb = method or ("POST" if body is not None else "GET")
+        return status, stored_rows(path, verb, status, result)
+
+    def _request(self, path, body=None, method=None, connection_retries=0, timeout=120):
         key_file = (
             self.admin_key_file if path.startswith("/api/") else self.runtime_key_file
         )
@@ -80,7 +112,7 @@ class AgentgatewayModelAdapter:
         except URLError as error:
             if connection_retries and isinstance(error.reason, ConnectionRefusedError):
                 time.sleep(0.25)
-                return self.request(path, body, method, connection_retries - 1, timeout)
+                return self._request(path, body, method, connection_retries - 1, timeout)
             return 503, {"error": "Gateway unavailable"}
         except TimeoutError:
             return 503, {"error": "Gateway unavailable"}

@@ -509,3 +509,30 @@ def test_old_signature_denies_until_explicit_reenrollment(health_snapshot):
     assert send(f).status_code == 503
     f.enroll()
     assert send(f).status_code == 200
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_digest_stored_for_the_earlier_gateway_denies_until_enrolled_again(
+    installed, selected
+):
+    """After the gateway is upgraded (1.6.0 to 1.8.1) the stored applied digest no
+    longer matches what the gateway serves: every protected call is refused, not
+    served with an unverified guard, until the models are enrolled again."""
+    from pathlib import Path
+
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "gateway-dump"
+    served = json.loads((fixtures / "dump-1.8.1.json").read_text())
+    earlier = deepcopy(served)
+    earlier["version"]["version"] = "1.6.0"
+    earlier["binds"] = json.loads(json.dumps(earlier["binds"]).replace('"apiKey"', '"aPIKey"'))
+    assert applied_fingerprint(earlier) != applied_fingerprint(served)
+    f = installed
+    f.applied = earlier
+    f.enroll()
+    assert send(f, selected).status_code == 200
+    f.applied = served
+    refused = send(f, selected)
+    assert refused.status_code == 503
+    assert refused.json() == {"error": "Gateway authorization is unavailable"}
+    f.enroll()
+    assert send(f, selected).status_code == 200

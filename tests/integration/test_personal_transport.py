@@ -237,3 +237,24 @@ def test_database_failure_does_not_disclose_credentials(transport, monkeypatch):
     response = send(transport)
     assert response.status_code == 503
     private_error(transport, response)
+
+
+@pytest.mark.parametrize("field", ["project_id", "subject_token", "gateway_copy"])
+def test_a_field_sent_twice_is_refused_whatever_the_second_value(transport, field):
+    """A header sent twice may reach the form as two fields (gateway 1.7 on)."""
+    for second in (fields(transport).get(field, "x"), "another-value"):
+        body = list(fields(transport).items()) + [(field, second)]
+        response = send(transport, body)
+        assert response.status_code == 400 and not transport.dispatch.reads
+        private_error(transport, response)
+
+
+@pytest.mark.parametrize("field", ["project_id", "subject_token"])
+@pytest.mark.parametrize("joined", ["{a}, {b}", "{a},{b}", "{a} {b}", "[{a!r}, {b!r}]"])
+def test_two_values_joined_into_one_cannot_stand_for_either(transport, field, joined):
+    first = fields(transport)[field]
+    body = {**fields(transport), field: joined.format(a=first, b="another-value")}
+    response = send(transport, body)
+    assert response.status_code == 400
+    assert not transport.dispatch.reads
+    private_error(transport, response)

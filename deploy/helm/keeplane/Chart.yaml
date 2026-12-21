@@ -8,6 +8,6 @@ version: 0.1.2
 appVersion: "0.1.2"
 dependencies:
   - name: agentgateway-standalone
-    version: v1.6.0
+    version: v1.8.1
     repository: oci://cr.agentgateway.dev/charts
     condition: gateway.install

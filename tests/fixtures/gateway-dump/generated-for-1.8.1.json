@@ -1,0 +1,502 @@
+{
+ "binds": [
+  {
+   "listeners": [
+    {
+     "name": "keeplane-runtime",
+     "policies": {
+      "transformations": {
+       "request": {
+        "set": {
+         "x-keeplane-installed-runtime": "\"1\""
+        }
+       }
+      }
+     },
+     "protocol": "HTTP",
+     "routes": [
+      {
+       "backends": [
+        {
+         "backend": "llm:router"
+        }
+       ],
+       "matches": [
+        {
+         "method": "POST",
+         "path": {
+          "exact": "/v1/chat/completions"
+         }
+        }
+       ],
+       "name": "keeplane-chat",
+       "policies": {
+        "extAuthz": {
+         "failureMode": "deny",
+         "host": "app:3000",
+         "includeRequestHeaders": [
+          "authorization",
+          "x-keeplane-installed-runtime"
+         ],
+         "policies": {
+          "backendAuth": {
+           "key": {
+            "location": {
+             "header": {
+              "name": "x-keeplane-gateway-credential",
+              "prefix": ""
+             }
+            },
+            "value": {
+             "file": "/installed/callback-key"
+            }
+           }
+          }
+         },
+         "protocol": {
+          "http": {
+           "addRequestHeaders": {
+            ":method": "\"POST\"",
+            "content-type": "\"application/json\""
+           },
+           "body": "{\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": json(request.body).model, \"prompt_cache\": string(request.body).contains(\"prompt_cache_breakpoint\") || string(request.body).contains(\"\\\\u004\") || string(request.body).contains(\"\\\\u005\") || string(request.body).contains(\"\\\\u006\") || string(request.body).contains(\"\\\\u007\")}",
+           "path": "\"/internal/runtime/installed/entry\""
+          }
+         }
+        },
+        "retry": {
+         "attempts": 2,
+         "backoff": "500ms",
+         "codes": [
+          429,
+          500,
+          501,
+          502,
+          503,
+          504,
+          505,
+          506,
+          507,
+          508,
+          509,
+          510,
+          511,
+          512,
+          513,
+          514,
+          515,
+          516,
+          517,
+          518,
+          519,
+          520,
+          521,
+          522,
+          523,
+          524,
+          525,
+          526,
+          527,
+          528,
+          529,
+          530,
+          531,
+          532,
+          533,
+          534,
+          535,
+          536,
+          537,
+          538,
+          539,
+          540,
+          541,
+          542,
+          543,
+          544,
+          545,
+          546,
+          547,
+          548,
+          549,
+          550,
+          551,
+          552,
+          553,
+          554,
+          555,
+          556,
+          557,
+          558,
+          559,
+          560,
+          561,
+          562,
+          563,
+          564,
+          565,
+          566,
+          567,
+          568,
+          569,
+          570,
+          571,
+          572,
+          573,
+          574,
+          575,
+          576,
+          577,
+          578,
+          579,
+          580,
+          581,
+          582,
+          583,
+          584,
+          585,
+          586,
+          587,
+          588,
+          589,
+          590,
+          591,
+          592,
+          593,
+          594,
+          595,
+          596,
+          597,
+          598,
+          599
+         ]
+        },
+        "timeout": {
+         "backendRequestTimeout": "60s"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "port": 5000
+  }
+ ],
+ "config": {
+  "adminAddr": "0.0.0.0:15000",
+  "database": {
+   "url": "sqlite:///data/agentgateway.db"
+  },
+  "sensitiveHeaders": [
+   "authorization",
+   "x-keeplane-gateway-credential"
+  ],
+  "storage": {
+   "mode": "hybrid"
+  }
+ },
+ "gateways": {
+  "default": {
+   "port": 4000,
+   "transformations": {
+    "request": {
+     "set": {
+      "x-keeplane-installed-runtime": "\"operator\""
+     }
+    }
+   }
+  }
+ },
+ "llm": {
+  "models": [
+   {
+    "name": "local-fixture",
+    "params": {
+     "baseUrl": "http://model:18080/v1",
+     "model": "mock-local"
+    },
+    "provider": {
+     "custom": {
+      "formats": [
+       {
+        "type": "completions"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "policies": {
+   "apiKey": {
+    "keys": [
+     {
+      "keyHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+     }
+    ],
+    "mode": "strict"
+   }
+  }
+ },
+ "policies": [
+  {
+   "name": {
+    "name": "keeplane-auth-b62b53b99b989f0d2e44ca690655accf",
+    "namespace": ""
+   },
+   "policy": {
+    "extAuthz": {
+     "failureMode": "deny",
+     "host": "app:3000",
+     "includeRequestHeaders": [
+      "authorization",
+      "x-keeplane-installed-runtime"
+     ],
+     "policies": {
+      "backendAuth": {
+       "key": {
+        "location": {
+         "header": {
+          "name": "x-keeplane-gateway-credential",
+          "prefix": ""
+         }
+        },
+        "value": {
+         "file": "/installed/callback-key"
+        }
+       }
+      }
+     },
+     "protocol": {
+      "http": {
+       "addRequestHeaders": {
+        ":method": "\"POST\"",
+        "authorization": "request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"Bearer \" + apiKey.key.unredacted() : request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? request.headers[\"authorization\"] : \"\"",
+        "content-type": "\"application/json\""
+       },
+       "body": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? {\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": \"oa-gpt4o\", \"definition_fingerprint\": \"fp-oa-gpt4o\"} : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? {\"model_id\": \"oa-gpt4o\", \"definition_fingerprint\": \"fp-oa-gpt4o\"} : null",
+       "path": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? \"/internal/runtime/installed/selected\" : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"/internal/runtime/installed/operator-validation\" : \"/internal/runtime/installed/invalid\""
+      }
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:oa-gpt4o",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "name": {
+    "name": "keeplane-strip-b62b53b99b989f0d2e44ca690655accf",
+    "namespace": ""
+   },
+   "policy": {
+    "transformations": {
+     "request": {
+      "replace": "{\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"]}"
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:oa-gpt4o",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "name": {
+    "name": "keeplane-auth-352f5d4cb786ab145978766a55e9e4f7",
+    "namespace": ""
+   },
+   "policy": {
+    "extAuthz": {
+     "failureMode": "deny",
+     "host": "app:3000",
+     "includeRequestHeaders": [
+      "authorization",
+      "x-keeplane-installed-runtime"
+     ],
+     "policies": {
+      "backendAuth": {
+       "key": {
+        "location": {
+         "header": {
+          "name": "x-keeplane-gateway-credential",
+          "prefix": ""
+         }
+        },
+        "value": {
+         "file": "/installed/callback-key"
+        }
+       }
+      }
+     },
+     "protocol": {
+      "http": {
+       "addRequestHeaders": {
+        ":method": "\"POST\"",
+        "authorization": "request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"Bearer \" + apiKey.key.unredacted() : request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? request.headers[\"authorization\"] : \"\"",
+        "content-type": "\"application/json\""
+       },
+       "body": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? {\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": \"an-haiku\", \"definition_fingerprint\": \"fp-an-haiku\"} : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? {\"model_id\": \"an-haiku\", \"definition_fingerprint\": \"fp-an-haiku\"} : null",
+       "path": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? \"/internal/runtime/installed/selected\" : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"/internal/runtime/installed/operator-validation\" : \"/internal/runtime/installed/invalid\""
+      }
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:an-haiku",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "name": {
+    "name": "keeplane-strip-352f5d4cb786ab145978766a55e9e4f7",
+    "namespace": ""
+   },
+   "policy": {
+    "transformations": {
+     "request": {
+      "replace": "{\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"]}"
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:an-haiku",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "name": {
+    "name": "keeplane-auth-c519746ef910bfbb3dd5cb5273420a90",
+    "namespace": ""
+   },
+   "policy": {
+    "extAuthz": {
+     "failureMode": "deny",
+     "host": "app:3000",
+     "includeRequestHeaders": [
+      "authorization",
+      "x-keeplane-installed-runtime"
+     ],
+     "policies": {
+      "backendAuth": {
+       "key": {
+        "location": {
+         "header": {
+          "name": "x-keeplane-gateway-credential",
+          "prefix": ""
+         }
+        },
+        "value": {
+         "file": "/installed/callback-key"
+        }
+       }
+      }
+     },
+     "protocol": {
+      "http": {
+       "addRequestHeaders": {
+        ":method": "\"POST\"",
+        "authorization": "request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"Bearer \" + apiKey.key.unredacted() : request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? request.headers[\"authorization\"] : \"\"",
+        "content-type": "\"application/json\""
+       },
+       "body": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? {\"project_id\": request.headers[\"x-keeplane-project-id\"], \"model_id\": \"cu-mock\", \"definition_fingerprint\": \"fp-cu-mock\"} : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? {\"model_id\": \"cu-mock\", \"definition_fingerprint\": \"fp-cu-mock\"} : null",
+       "path": "request.headers[\"x-keeplane-installed-runtime\"] == \"1\" ? \"/internal/runtime/installed/selected\" : request.headers[\"x-keeplane-installed-runtime\"] == \"operator\" ? \"/internal/runtime/installed/operator-validation\" : \"/internal/runtime/installed/invalid\""
+      }
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:cu-mock",
+      "namespace": ""
+     }
+    }
+   }
+  },
+  {
+   "name": {
+    "name": "keeplane-strip-c519746ef910bfbb3dd5cb5273420a90",
+    "namespace": ""
+   },
+   "policy": {
+    "transformations": {
+     "request": {
+      "replace": "\"x-keeplane-session\" in request.headers ? {\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"], \"x-keeplane-session\": request.headers[\"x-keeplane-session\"]} : {\"content-type\": \"application/json\", \"authorization\": request.headers[\"authorization\"]}"
+     }
+    }
+   },
+   "target": {
+    "backend": {
+     "backend": {
+      "name": "llm:model:cu-mock",
+      "namespace": ""
+     }
+    }
+   }
+  }
+ ],
+ "routes": [
+  {
+   "backends": [
+    {
+     "host": "127.0.0.1:15000"
+    }
+   ],
+   "gateways": "default",
+   "matches": [
+    {
+     "method": "GET",
+     "path": {
+      "exact": "/internal/keeplane/applied"
+     }
+    }
+   ],
+   "name": "keeplane-applied-state",
+   "policies": {
+    "apiKey": {
+     "keys": [
+      {
+       "keyHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
+     ],
+     "mode": "strict"
+    },
+    "urlRewrite": {
+     "path": {
+      "full": "/config_dump"
+     }
+    }
+   }
+  }
+ ],
+ "ui": {
+  "gateways": "default",
+  "policies": {
+   "apiKey": {
+    "keys": [
+     {
+      "keyHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+     }
+    ],
+    "mode": "strict"
+   }
+  }
+ }
+}

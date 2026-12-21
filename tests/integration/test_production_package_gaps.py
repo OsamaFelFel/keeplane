@@ -49,7 +49,7 @@ def run_cases():
     )
     report = {
         "suite": "production packaging diagnostic",
-        "chart_dependency": "agentgateway-standalone-v1.6.0",
+        "chart_dependency": "agentgateway-standalone-v1.8.1",
         "cases": [
             {
                 "case": "PKG-GAP-01",

@@ -1,6 +1,6 @@
 # Gateway PostgreSQL Secret binding cases
 
-Run `.venv/bin/python -m pytest tests/e2e/test_gateway_secret_binding.py -m live` from the repo root. The test creates a private, disposable Docker network with the exact pinned agentgateway 1.6.0 and PostgreSQL fixture images, then removes it. It uses the non-production password `fixture-only`; output records no URL or password. The [gateway config](../fixtures/gateway-secret/config.yaml) and [Helm overlay](../fixtures/gateway-secret/values.yaml) contain the `${TRIAL_DB_PASSWORD}` placeholder, not a credential.
+Run `.venv/bin/python -m pytest tests/e2e/test_gateway_secret_binding.py -m live` from the repo root. The test creates a private, disposable Docker network with the exact pinned agentgateway 1.8.1 and PostgreSQL fixture images, then removes it. It uses the non-production password `fixture-only`; output records no URL or password. The [gateway config](../fixtures/gateway-secret/config.yaml) and [Helm overlay](../fixtures/gateway-secret/values.yaml) contain the `${TRIAL_DB_PASSWORD}` placeholder, not a credential.
 
 | ID | Plain-English action | Expected result |
 | --- | --- | --- |

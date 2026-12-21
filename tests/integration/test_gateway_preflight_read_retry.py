@@ -7,7 +7,7 @@ from unittest.mock import patch
 from integrations.gateway import preflight
 
 
-RUNTIME = (200, {"build": {"version": "1.6.0"}})
+RUNTIME = (200, {"build": {"version": "1.8.1"}})
 MODELS = (200, {"data": []})
 MANAGEMENT = (200, {"resources": []})
 
@@ -26,7 +26,7 @@ def scenario(model_reads, management_reads):
 
     with (
         patch.object(preflight, "URL", "http://fixture"),
-        patch.object(preflight, "EXPECTED_VERSION", "1.6.0"),
+        patch.object(preflight, "EXPECTED_VERSION", "1.8.1"),
         patch.object(preflight, "MODEL", ""),
         patch.object(preflight, "fetch", side_effect=respond),
         patch.object(preflight.time, "sleep") as sleep,

@@ -27,16 +27,16 @@
     "release_selected": false,
     "note": "The current agentgateway preview is not a release choice. The release gateway is still being selected.",
     "product": "agentgateway",
-    "runtime_version": "1.6.0",
+    "runtime_version": "1.8.1",
     "chart": {
       "name": "agentgateway-standalone",
-      "version": "v1.6.0",
+      "version": "v1.8.1",
       "repository": "oci://cr.agentgateway.dev/charts",
-      "archive": "deploy/helm/keeplane/charts/agentgateway-standalone-v1.6.0.tgz",
-      "archive_sha256": "2ea5a86c46e8e53693bda892ae7bea7040a83e4cdb41ee7398c2ac7b9740b715",
-      "lock_digest": "sha256:787d85989073cb626dd11b638c87279aa86ae87daf35574e95d8801684a6caeb"
+      "archive": "deploy/helm/keeplane/charts/agentgateway-standalone-v1.8.1.tgz",
+      "archive_sha256": "8ed6ef3b65c8e44dd923508f323e56393e5ad46a58914c15ebf4448dab4133f4",
+      "lock_digest": "sha256:4f34dda35d5bf1d54a8d34a5f35dd67812e241e3beb095716f55506468be2894"
     },
-    "image": "cr.agentgateway.dev/agentgateway@sha256:9d3e6044ddcdc0878b1787f77bd401252b95e22684203fb5e874c4c42d2ed90c"
+    "image": "cr.agentgateway.dev/agentgateway@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695"
   },
   "components": {
     "control_plane": {
@@ -142,12 +142,12 @@
     "tested_versions": [
       {
         "product": "agentgateway",
-        "version": "1.6.0",
-        "image": "cr.agentgateway.dev/agentgateway@sha256:9d3e6044ddcdc0878b1787f77bd401252b95e22684203fb5e874c4c42d2ed90c",
+        "version": "1.8.1",
+        "image": "cr.agentgateway.dev/agentgateway@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695",
         "where": "Local kind trial: a separately installed gateway in another namespace (deploy/local/supplied-gateway-values.yaml)."
       }
     ],
-    "preflight_expected_version": "1.6.0",
+    "preflight_expected_version": "1.8.1",
     "note": "No customer-run gateway version is supported yet. The preflight accepts only the exact expected version."
   },
   "upgrade_paths": {

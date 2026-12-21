@@ -304,7 +304,7 @@ def test_co_08_preflight_names_an_untrusted_gateway_certificate(pki, monkeypatch
     with tls_server(cert, key) as server:
         url = f"https://localhost:{server.port}"
         with patch.object(preflight, "URL", url), patch.object(preflight, "CA_FILE", ""), \
-                patch.object(preflight, "EXPECTED_VERSION", "1.6.0"), \
+                patch.object(preflight, "EXPECTED_VERSION", "1.8.1"), \
                 patch.object(preflight.time, "sleep"):
             passed, message = preflight.check()
             assert passed is False

@@ -62,9 +62,9 @@ def outage_retry():
 
 
 # D108 (11 December 2026): Keeplane adds explicit cache breakpoints to the
-# request (the CLI's relay, per project data class), and the pinned gateway
-# (agentgateway 1.6.0) turns them into Anthropic cache markers. Its own
-# `promptCaching` policy reaches only Bedrock, so it is not used. The entry
+# request (the CLI's relay, per project data class), and the gateway (checked
+# on agentgateway 1.6.0, not again on 1.8.1) turns them into Anthropic cache
+# markers. Its own `promptCaching` policy reaches only Bedrock, so it is not used. The entry
 # check tells the app whether the request may carry a breakpoint, and the app
 # refuses one for a class that turned caching off.
 #

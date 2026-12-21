@@ -128,7 +128,7 @@ def run_cases():
         "LOCAL-08",
         gateway_status == 200
         and identity.get("gateway", {}).get("name") == "agentgateway"
-        and identity.get("gateway", {}).get("version") == "1.6.0"
+        and identity.get("gateway", {}).get("version") == "1.8.1"
         and fixture.get("kind") == "fixture",
         {"gateway": identity.get("gateway"), "fixture": fixture},
     )

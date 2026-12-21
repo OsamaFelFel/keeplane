@@ -35,6 +35,7 @@ native policy. The returned metadata contains no key, filename or fingerprint.
 | Project class changes or the developer signs out | Apply the new policy on the next request. |
 | Client adds prompt, authority fields or a forged fingerprint header | Refuse unexpected metadata; ignore the header. |
 | The manifest uses the old applied signature | Deny until the operator explicitly reenrolls. |
+| The stored applied digest is that of the earlier gateway version (1.6.0), and the gateway now serves the 1.8.1 shape | Deny every check with "Gateway authorization is unavailable" until the models are enrolled again (`test_digest_stored_for_the_earlier_gateway_denies_until_enrolled_again`). |
 
 The mode-0 case needs a non-root user, because root reads a file whatever its
 mode; under root it is reported as skipped with a reason that names root. The

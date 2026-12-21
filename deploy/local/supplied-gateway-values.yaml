@@ -2,7 +2,7 @@
 # This upstream chart is installed independently of Keeplane in its own namespace.
 mode: database
 replicaCount: 1
-image: cr.agentgateway.dev/agentgateway@sha256:9d3e6044ddcdc0878b1787f77bd401252b95e22684203fb5e874c4c42d2ed90c
+image: cr.agentgateway.dev/agentgateway@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
 extraEnv:
   - name: KEEPLANE_DB_PASSWORD
     valueFrom:
