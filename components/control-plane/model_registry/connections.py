@@ -26,6 +26,7 @@ from integrations.gateway.keys import (
     save as save_provider_key,
 )
 from model_registry.copy_messages import key_not_changed
+from model_registry.cost_key_usage import setting_refusal
 from model_registry.models import ConnectionKind, ModelApproval, ProviderConnection
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}")
@@ -213,6 +214,7 @@ def public(row, models):
         "kind": row["kind"],
         "base_url": row["base_url"],
         "has_key": bool(row["key_name"]),
+        "usage_reading": row.get("usage_reading"),
         "models": sorted(models),
     }
 
@@ -225,6 +227,7 @@ def _row(record):
         "base_url": record.base_url,
         "key_name": record.key_name,
         "key_fingerprint": record.key_fingerprint,
+        "usage_reading": record.usage_reading,
     }
 
 
@@ -270,7 +273,9 @@ class DjangoConnections:
             connection_id=connection_id, provider_model=provider_model
         ).exists()
 
-    def create(self, name, kind, base_url, key_name, fingerprint, actor):
+    def create(
+        self, name, kind, base_url, key_name, fingerprint, actor, usage_reading=None
+    ):
         with settings_change():
             if ProviderConnection.objects.filter(name__iexact=name).exists():
                 raise ConnectionRefused(
@@ -282,16 +287,19 @@ class DjangoConnections:
                 base_url=base_url,
                 key_name=key_name,
                 key_fingerprint=fingerprint,
+                usage_reading=usage_reading,
             )
             self._audit(
                 actor,
                 f"Added connection {name}; kind: {kind}; "
-                f"key: {'yes' if key_name else 'no'}",
+                f"key: {'yes' if key_name else 'no'}"
+                + ("; usage reading: on" if usage_reading else ""),
             )
         return _row(record)
 
-    def update(self, connection_id, actor, base_url=None, key=None):
-        """Change the address and/or the key (file name and fingerprint)."""
+    def update(self, connection_id, actor, base_url=None, key=None, **options):
+        """Change the address and/or the key (file name and fingerprint), or, alone,
+        the usage reading (``usage_reading=`` a setting, or None to turn it off)."""
         with settings_change():
             record = ProviderConnection.objects.select_for_update().get(
                 pk=connection_id
@@ -303,6 +311,11 @@ class DjangoConnections:
             if key is not None:
                 record.key_name, record.key_fingerprint = key
                 changes.append("replaced the key")
+            if "usage_reading" in options:
+                record.usage_reading = options["usage_reading"]
+                changes.append(
+                    "usage reading: " + ("on" if record.usage_reading else "off")
+                )
             record.save()
             if changes:
                 self._audit(
@@ -360,7 +373,7 @@ class ConnectionManagement:
 
     def add(self, body):
         try:
-            if set(body) - {"name", "kind", "base_url", "key"}:
+            if set(body) - {"name", "kind", "base_url", "key", "usage_reading"}:
                 raise ConnectionRefused(
                     400, "Send a name, kind, address and optional key"
                 )
@@ -381,6 +394,10 @@ class ConnectionManagement:
                 self.refuse_key_on_customer_gateway()
                 key = key_text(key)
             address = check_address(body.get("base_url"), keyed, self.mgmt.runner_urls)
+            reading = body.get("usage_reading")
+            refusal = setting_refusal(reading, keyed, address, kind)
+            if refusal:
+                raise ConnectionRefused(400, refusal)
             key_name = fingerprint = ""
             if keyed:
                 try:
@@ -392,7 +409,13 @@ class ConnectionManagement:
                 key_name, fingerprint = Path(saved).name, key_fingerprint(key)
             try:
                 row = self.store.create(
-                    name, kind, address, key_name, fingerprint, self.mgmt.actor()
+                    name,
+                    kind,
+                    address,
+                    key_name,
+                    fingerprint,
+                    self.mgmt.actor(),
+                    usage_reading=reading,
                 )
             except BaseException:
                 if key_name:
@@ -463,11 +486,38 @@ class ConnectionManagement:
             models.append((model_id, approval, resource))
         return models
 
+    def _change_reading(self, connection, body):
+        """Turn the usage reading on, change it or turn it off: it touches no gateway."""
+        if set(body) != {"usage_reading"}:
+            raise ConnectionRefused(
+                400, "Change the usage reading on its own, in a request of its own"
+            )
+        reading = body["usage_reading"]
+        refusal = setting_refusal(
+            reading,
+            bool(connection["key_name"]),
+            connection["base_url"],
+            connection["kind"],
+        )
+        if refusal:
+            raise ConnectionRefused(400, refusal)
+        if reading == connection["usage_reading"]:
+            return 200, public(connection, self.store.models_of(connection["id"]))
+        with settings_change():
+            if self.store.get(connection["id"]) != connection:
+                raise ConnectionRefused(409, "The connection changed meanwhile.")
+            row = self.store.update(
+                connection["id"], self.mgmt.actor(), usage_reading=reading
+            )
+        return 200, public(row, self.store.models_of(row["id"]))
+
     def _change(self, connection_id, body):
         mgmt = self.mgmt
         connection = self.store.get(connection_id)
         if connection is None:
             raise ConnectionRefused(404, "Connection not found")
+        if "usage_reading" in body:
+            return self._change_reading(connection, body)
         if (
             not body
             or set(body) - {"base_url", "key", "test_model"}

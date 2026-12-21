@@ -43,6 +43,9 @@ class ProviderConnection(models.Model):
     # The key itself is never stored in the database or returned by any route.
     key_name = models.CharField(max_length=36, default="", blank=True)
     key_fingerprint = models.CharField(max_length=64, default="", blank=True)
+    # Off (null) unless an admin turns on reading the key's own usage from the
+    # provider: {"path", "usage_field", "limit_field"}; see cost_key_usage.
+    usage_reading = models.JSONField(null=True, blank=True, default=None)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

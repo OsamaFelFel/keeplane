@@ -223,6 +223,16 @@ CALL_SITES = {
         {"model-providers"},
         "The provider-key worker; never through a proxy, no redirects",
     ),
+    "model_registry/cost_key_usage.py": (
+        {"subprocess"},
+        {"model-providers"},
+        "Starts the key-usage worker with the address of a connection that has the usage reading turned on",
+    ),
+    "model_registry/key_usage_http.py": (
+        {"http.client", "ssl"},
+        {"model-providers"},
+        "The key-usage worker: one GET on the connection's own address, HTTPS only, never through a proxy, no redirects",
+    ),
     "model_registry/provider_probe.py": (
         {"subprocess"},
         {"model-providers"},
@@ -295,6 +305,10 @@ CALL_SITE_USERS = {
     "integrations/gateway/copies.py": {"integrations/gateway/adapter.py"},
     "integrations/gateway/runtime_binding.py": {"integrations/gateway/applied.py"},
     "integrations/gateway/runtime_config.py": {"integrations/gateway/applied.py"},
+    "common/cost_sources.py": {"model_registry/cost_key_usage.py"},
+    "model_registry/connections.py": {"model_registry/cost_key_usage.py"},
+    "model_registry/cost_key_usage.py": {"model_registry/key_usage_http.py"},
+    "usage/reading_views.py": {"model_registry/cost_key_usage.py"},
     "model_registry/developer_keys.py": {"model_registry/key_validation.py"},
     "model_registry/installed_runtime.py": {"integrations/gateway/applied.py"},
     "model_registry/management/commands/install_runtime_guard.py": {

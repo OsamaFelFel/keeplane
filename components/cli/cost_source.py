@@ -28,10 +28,10 @@ without any text from the error.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Iterable, Mapping, Optional, Protocol
+from typing import Callable, Iterable, Mapping, Optional, Protocol
 
 GROUP = "keeplane.cost_sources"
 MAX_SOURCES = 8
@@ -85,11 +85,19 @@ class Connection:
     ``origin`` is ``"cloud"``, ``"local"`` or ``""`` (not recorded); ``provider`` is the
     provider Keeplane recorded for a cloud model; ``registered`` is the rates the admin
     registered for the model on the connection, if any.
+
+    A reading (question 2) also needs ``base_url`` (the connection's address),
+    ``usage_reading`` (the admin's setting for it, or None when it is off) and ``key``,
+    a function that returns the connection's key object when called. ``key`` is left
+    out of ``repr``, ``str`` and equality, so that the key can not leak through them.
     """
 
     origin: str = ""
     provider: Optional[str] = None
     registered: Optional[Rates] = None
+    base_url: Optional[str] = None
+    usage_reading: Optional[Mapping] = None
+    key: Optional[Callable] = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -99,7 +107,7 @@ class Reading:
     usage_usd: Decimal
     limit_usd: Optional[Decimal]
     taken_at: datetime
-    lag_seconds: Optional[int]
+    lag_seconds: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -162,7 +170,9 @@ class Source:
 
 # The ids of the shipped sources. Each side reserves all of them, so an installed source
 # cannot take the place of a built-in one on either side.
-RESERVED = frozenset({"standard-usage", "usage-cost-field", "price-list"})
+RESERVED = frozenset(
+    {"standard-usage", "usage-cost-field", "price-list", "key-usage-endpoint"}
+)
 
 MILLION = Decimal(1_000_000)
 

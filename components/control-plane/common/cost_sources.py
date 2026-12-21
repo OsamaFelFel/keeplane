@@ -19,9 +19,12 @@ def warn(message):
 
 
 def built_in():
-    from model_registry import cost_price_list
+    from model_registry import cost_key_usage, cost_price_list
 
-    return (("price-list", cost_price_list.PriceList),)
+    return (
+        ("price-list", cost_price_list.PriceList),
+        ("key-usage-endpoint", cost_key_usage.KeyUsageEndpoint),
+    )
 
 
 def reset():
