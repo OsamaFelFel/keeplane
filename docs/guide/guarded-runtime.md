@@ -88,7 +88,11 @@ gateway verifies it. Personal key changes apply to the next request.
 Normal provider failures can recover on the next request; endpoint eviction or
 wiring changes still require fresh enrollment.
 After upgrading to the new health signature, rerun the launcher once to enroll
-a fresh gateway. Existing manifests are not accepted automatically.
+a fresh gateway. Existing manifests are not accepted automatically. The same
+holds after the pinned gateway version changes (1.6.0 to 1.8.1): the stored
+record of the applied configuration no longer matches the new gateway, every
+protected call is refused, and the launcher must be run again (publish again)
+before developers can use their models.
 
 The protected route retries a model that is down twice before returning the
 error, and never switches the model ([how it works](../architecture/runtime-authorization.md#a-model-that-is-down-or-too-small)).

@@ -68,7 +68,7 @@ class Gateway:
                 if not supplied.startswith("Bearer ") or key_hash(supplied[7:]) not in accepted:
                     return self.answer(401, {"error": "authentication failure"})
                 if self.path == "/api/runtime":
-                    return self.answer(200, {"build": {"version": "1.6.0"}})
+                    return self.answer(200, {"build": {"version": "1.8.1"}})
                 if self.path == "/api/config/resources/llm.model":
                     return self.answer(200, {"resources": json.loads(json.dumps(gateway.store))})
                 if self.path == "/v1/models":

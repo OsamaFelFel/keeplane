@@ -78,7 +78,7 @@ def run_cases():
         "120s",
     )
     good_code, good = (
-        probe("1.6.0", "customer-fixture") if install.returncode == 0 else (1, {})
+        probe("1.8.1", "customer-fixture") if install.returncode == 0 else (1, {})
     )
     results.append(
         record(
@@ -104,7 +104,7 @@ def run_cases():
         )
     )
     missing_code, missing = (
-        probe("1.6.0", "missing-preflight-model")
+        probe("1.8.1", "missing-preflight-model")
         if install.returncode == 0
         else (1, {})
     )

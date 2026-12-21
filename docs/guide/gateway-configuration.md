@@ -622,7 +622,7 @@ checks (`X-Keeplane-Gateway-Credential`) is configured outside this chart.
 
 ## Release configuration plan
 
-The release gateway has not been selected. The agentgateway v1.6.0 chart is
+The release gateway has not been selected. The agentgateway v1.8.1 chart is
 only the current integration trial. Before exposing the two modes as a release
 contract, we need to:
 

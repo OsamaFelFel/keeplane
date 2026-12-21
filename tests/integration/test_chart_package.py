@@ -341,7 +341,7 @@ def run_cases():
     supplied = run(
         "template",
         "supplied-gateway",
-        "deploy/helm/keeplane/charts/agentgateway-standalone-v1.6.0.tgz",
+        "deploy/helm/keeplane/charts/agentgateway-standalone-v1.8.1.tgz",
         "-f",
         "deploy/local/supplied-gateway-values.yaml",
     )

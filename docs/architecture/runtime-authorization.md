@@ -605,9 +605,14 @@ contacted (ADR 018 final destination). The per-attempt timeout covers the time
 up to the provider's response headers; it never cuts a stream that has started.
 A status decides the retry before any byte reaches the client, so a stream that
 has started is never retried. A context-length refusal is a 4xx other than 429
-and is returned at once. The native gateway buffers a request body to retry it
-and disables retries above its own size limit; such a request fails on its first
-error. The installer's readback requires exactly one entry check, one retry and
+and is returned at once. The native gateway buffers a request body to retry it.
+Up to gateway 1.6 it disabled retries for a body over 64 KiB. From 1.8 the limit
+is the gateway's request buffer size (2 MiB, or 32 MiB once the request is
+handled as a model call; Keeplane does not change it), so a large request is
+retried like a small one: the provider can receive it up to three times and
+each try passes the selected-model check, which writes one "Model answers"
+record per try. The answer, and so the usage the CLI relays, is that of the one
+try whose answer reached the developer. The installer's readback requires exactly one entry check, one retry and
 one timeout on that route, and compares them with what it generated: the same
 attempts, the same set of codes, the same backoff and the same per-attempt
 timeout, with no other timeout set. It normalises only the native spelling:

@@ -32,7 +32,7 @@ PROTECTED=${KEEPLANE_KIND_PROTECTED:-off}
 HELM_BIN=${KEEPLANE_HELM_BIN:-helm}
 PYTHON_IMAGE=python@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a
 POSTGRES_IMAGE=postgres@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
-GATEWAY_IMAGE=cr.agentgateway.dev/agentgateway@sha256:9d3e6044ddcdc0878b1787f77bd401252b95e22684203fb5e874c4c42d2ed90c
+GATEWAY_IMAGE=cr.agentgateway.dev/agentgateway@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
 QWEN_MODEL=models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf
 QWEN_SHA256=1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32
 RUNTIME_DIR=${KEEPLANE_RUNTIME_DIR:-$DEFAULT_RUNTIME_DIR}
@@ -290,7 +290,7 @@ kubectl --kubeconfig "$KUBECONFIG_PATH" -n keeplane rollout status deployment/ke
 kubectl --kubeconfig "$KUBECONFIG_PATH" -n keeplane rollout status statefulset/keeplane-gateway --timeout=180s
 
 "$HELM_BIN" upgrade --install supplied-gateway \
-  deploy/helm/keeplane/charts/agentgateway-standalone-v1.6.0.tgz \
+  deploy/helm/keeplane/charts/agentgateway-standalone-v1.8.1.tgz \
   --kubeconfig "$KUBECONFIG_PATH" --namespace supplied-gateway \
   -f deploy/local/supplied-gateway-values.yaml --wait --timeout 180s
 

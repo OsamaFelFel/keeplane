@@ -56,7 +56,7 @@ The stamped copy is a build result. It is never committed.
   (`"release_selected": false`). The release gateway has not been chosen.
 - The app image is a local preview tag (`keeplane-preview:local`) and is marked
   `"pinned": false`. No registry image is published.
-- Customer-run gateway support is empty. Agentgateway 1.6.0 has run only as a
+- Customer-run gateway support is empty. Agentgateway 1.8.1 has run only as a
   separately installed gateway in the local kind trial. The preflight accepts
   that one exact version.
 - No PostgreSQL server version is declared supported. Tests use the fixture

@@ -175,7 +175,7 @@ def run_cases():
                 KUBECONFIG,
                 "install",
                 "customer-gateway",
-                "deploy/helm/keeplane/charts/agentgateway-standalone-v1.6.0.tgz",
+                "deploy/helm/keeplane/charts/agentgateway-standalone-v1.8.1.tgz",
                 "--namespace",
                 GATEWAY_NS,
                 "-f",
