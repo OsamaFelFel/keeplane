@@ -173,6 +173,13 @@ def callback_metadata(
                 {"error": "Authorization metadata is too large"}, status=413
             )
         return Response({"error": "Send valid JSON metadata"}, status=400)
+    # The project is read from a request header by the gateway. From gateway
+    # 1.7 a header sent more than once arrives as a list: one value is that
+    # value, two or more are refused below (never "the first wins").
+    if with_project and isinstance(body, dict):
+        project = body.get("project_id")
+        if isinstance(project, list) and len(project) == 1:
+            body["project_id"] = project[0]
     # A request check may carry the request's messages for personal-data
     # detection (Spec 005 ST20); metadata alone keeps its 4 KiB limit.
     messages = MISSING
