@@ -207,6 +207,14 @@ class Cli:
         try:
             announcement = process.stdout.readline().strip()
             prefix = "Open " + self.server + "/oauth/confirm-device/ and enter code "
+            if not announcement:
+                process.poll()
+                tail = ""
+                if process.returncode is not None:
+                    tail = process.stderr.read().strip()[-300:]
+                raise AssertionError(
+                    f"no device announcement (exit {process.returncode}): {tail}"
+                )
             assert announcement.startswith(prefix) and announcement.endswith(".")
             approved = self.approve_device(announcement[len(prefix) : -1])
             out, err = process.communicate(timeout=60)
