@@ -1,4 +1,4 @@
-"""Ask the server for the usage reading of the key behind a model (nothing uses it yet).
+"""Ask the server for the usage reading of the key behind a model (a run counts it).
 
 ``read`` asks ``GET /api/runtime/usage/reading`` the way the CLI asks its other runtime
 routes. It answers a ``RunReading`` or None, and never raises: a refusal, an outage, a
@@ -66,9 +66,10 @@ def parse(body):
     return RunReading(key_id, Reading(usage, limit, when, None))
 
 
-def read(session, model, project_id):
-    """The reading for ``model`` in ``project_id``, or None. ``session`` has ``issuer``
-    (the server's address) and ``access_token`` (the runtime bearer)."""
+def lookup(session, model, project_id):
+    """``(reading or None, off)``: ``off`` is True when the server answered that there is
+    no reading for this model (its one 404: the setting is off or not for runs, no such
+    model, none offered), so a run need not ask again. One request, the reading GET."""
     try:
         body = server_connection.request(
             session.issuer,
@@ -76,6 +77,14 @@ def read(session, model, project_id):
             session.access_token,
             query={"model": model, "project_id": project_id},
         )
-        return parse(body)
+        return parse(body), False
+    except server_connection.ConnectionError as error:
+        return None, getattr(error, "status", None) == 404
     except Exception:  # noqa: BLE001 - no reading, whatever the reason
-        return None
+        return None, False
+
+
+def read(session, model, project_id):
+    """The reading for ``model`` in ``project_id``, or None. ``session`` has ``issuer``
+    (the server's address) and ``access_token`` (the runtime bearer)."""
+    return lookup(session, model, project_id)[0]

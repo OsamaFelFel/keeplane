@@ -42,7 +42,7 @@ see below). Question 3 has no shipped source yet.
 
 A provider can say what a key has spent: one `GET` on its own address answers a usage
 figure and sometimes a limit. This source reads it. It is off for every connection until
-an admin turns it on. Nothing uses the reading yet: no limit, report or run changes.
+an admin turns it on. A run can count it against its total limit (see below).
 
 Turn it on for a connection with a key and an `https://` address (kinds `openai` and
 `openai_compatible`, which send the key as `Authorization: Bearer`; `anthropic` sends it
@@ -105,8 +105,13 @@ The 5-second window above counts per connection across both routes: a run and an
 asking together make at most one fetch per window in a server process. A failed fetch counts
 toward the window.
 
-Nothing uses this yet: no limit, report or run changes. The command line has a function to
-ask for it (`components/cli/cost_reading.py`), and nothing calls it.
+`keeplane benchmark run` and the knowledge backtest ask for it, through the hidden command
+`keeplane benchmark reading --model <id>`, which prints the route's own four fields (after `project_id=<uuid>` when it had to record the folder's project, which only a run's first ask does; with `--project` it makes the one reading request) and exits 1 when there is no reading, 3 when the server says there is none for the model.
+What they do with it is in "The key's own usage" in the benchmark guide and in the backtest guide.
+The real-task workflows turn the reading on, shown to runs, for the keyed connection they add
+(path: the connection's address path plus `/key`; usage field `data.usage`, limit field
+`data.limit`), in a request of its own after the models are added; if that fails the run goes
+on without a reading.
 
 What core still does. Which connections ask for the charge is not a source's choice
 (today every connection to an OpenAI-compatible provider does). A server that answers

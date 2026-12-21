@@ -9,9 +9,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 if __package__:
-    from . import cost_ledger, provider_charge
+    from . import cost_ledger, key_movement, provider_charge
 else:
     import cost_ledger
+    import key_movement
     import provider_charge
 
 REPORT_FORMAT = 1
@@ -238,6 +239,43 @@ def record_of_tasks(rows):
         return record_of_rows([task_sums(r) for r in rows])
     except Exception:  # noqa: BLE001
         return None
+
+
+def key_senders(report):
+    """The senders of a benchmark run for ``key_movement.compare``: each model that sent
+    requests, with the cost of record from the tasks' stored sums and its own start and end
+    readings from the run's key block. A run whose tasks are not all fully known has an
+    unknown sender, so it is never compared."""
+    try:
+        rows = report.get("tasks") or []
+        block = report.get("key_usage")
+        models = block.get("by_model") if isinstance(block, dict) else None
+        models = models if isinstance(models, dict) else {}
+        costs = records_by_model(rows)
+        senders = []
+        for name in sorted(costs):
+            found = costs[name]
+            counts = [(r.get("charge_detail") or {}).get(name) for r in rows]
+            counts = [c.get("requests") if isinstance(c, dict) else None for c in counts
+                      if c is not None]
+            requests = sum(counts) if all(whole_count(c) for c in counts) else None
+            read = models.get(name)
+            start, end = ({}, {}) if not isinstance(read, dict) else (
+                key_movement.readings_of(read.get("start")),
+                key_movement.readings_of(read.get("end")))
+            senders.append(key_movement.Sender(
+                "the model %s" % plain(name),
+                None if found is None else found.record_usd, requests, start, end))
+        if rows and (not senders or any(task_sums(r) is None for r in rows)):
+            senders.append(key_movement.Sender("the run's requests", None, None, {}, {}))
+        return senders
+    except Exception:  # noqa: BLE001 - nothing is compared from what cannot be read
+        return [key_movement.Sender("the run's requests", None, None, {}, {})]
+
+
+def key_comparison(report):
+    """The key's movement against this run's requests: the one ``key_movement.compare``."""
+    return key_movement.compare(key_senders(report))
 
 
 def records_by_model(rows):
@@ -495,6 +533,7 @@ def markdown(report):
               *charge_lines(totals),
               *totals.get("charge_flags", []),
               *record_lines(report),
+              *key_movement.lines(report.get("key_usage"), key_comparison(report), dollars),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
     if report["stopped"]:

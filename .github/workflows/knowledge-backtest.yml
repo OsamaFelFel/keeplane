@@ -36,7 +36,12 @@ name: Knowledge base backtest
 # key's own usage and limit (numbers only): key-before before the first job that can send a model
 # request, key-after once the case jobs are done, with the difference in the run summary and the
 # numbers in a small artifact, so a gap between Keeplane's count and the key can be tied to this run. The spending limit (max_total_usd, at
-# most 25) is the same one rule for every provider.
+# most 25) is the same one rule for every provider. Where the server can read the key's usage
+# (the setup turns the reading on for the connection it adds), each half also counts the key's own
+# movement since its own start against its share of that limit. The two halves share one key and run
+# at once, so each half also sees the other's spending: a run can stop earlier than its own figures
+# say, never later. The report job shows the movement of the whole key from the earliest start to the
+# latest end.
 
 on:
   workflow_dispatch:
@@ -815,6 +820,12 @@ jobs:
                   --keeplane "python /opt/cli/keeplane.py" \
                   --developer-home "$DEVELOPER_HOME" --sandbox-users
               }
+              # The key reading before the build: the start of this half window, so the
+              # build lies inside it. With no reading nothing is written and nothing fails.
+              (cd /work/repo && python /opt/cli/knowledge_backtest.py \
+                --key-reading /root/inputs/key-start.txt --model "$MODEL" \
+                --keeplane "python /opt/cli/keeplane.py" \
+                --developer-home "$DEVELOPER_HOME" --sandbox-users) || true
               snapshot /root/inputs/build-usage-before.json
               cd /work/repo
               timeout 1500 python -c "import os, sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])" \
@@ -876,7 +887,16 @@ jobs:
               chmod -R a+rX,go-w /opt/cli
               mkdir -p "$DEVELOPER_HOME/bin"
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
-              python /opt/cli/knowledge_backtest.py \
+              # Only the first line of the file, and only if the whole line is an id, an
+              # equals sign and a number; it is passed as one quoted word.
+              set --
+              if [ -s /root/inputs/key-start.txt ]; then
+                first="$(head -n 1 /root/inputs/key-start.txt)"
+                if printf "%s\n" "$first" | grep -Exq "[0-9a-f]{16}=[0-9]+(\.[0-9]+)?"; then
+                  set -- --key-start "$first" --start-before-build
+                fi
+              fi
+              python /opt/cli/knowledge_backtest.py "$@" \
                 --cases /root/inputs/cases.md \
                 --knowledge /root/inputs/knowledge --index /root/inputs/index \
                 --repo /root/target --model "$MODEL" --condition "$CONDITION" \
