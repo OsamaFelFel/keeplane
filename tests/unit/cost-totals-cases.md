@@ -31,7 +31,9 @@ The guide is [`cost-sources.md`](../../docs/guide/cost-sources.md#the-estimate-a
 | CT-23 Read only | Reading runs only SELECT statements. |
 | CT-24 Outside the period | Report days outside the period are not in it. |
 | CT-25 Known model, report, no usage | The row lists the model; only a report line no model matches has no models. |
+| CT-26 No provider model | A model with no recorded provider model is a row of its own and is never matched to a report line, even one named like its ID. |
 | CT-27 Priced, unpriced hours, beside an unpriced model | `no_price` is false; the estimate is the priced sum (0) and partial, equal to the developer's own. |
 | CT-28 First priced hour | Usage in the first priced hour is priced; the hour before is not. |
 | CT-29 Not final, no usage | Such report days do not change the status. |
 | CT-30 All days | A day confirmed by answers beside an unconfirmed day is partly confirmed. |
+| CT-31 No price, days with and without requests | Only days with unpriced usage are left out of the comparison; a final report day with no requests is compared with an estimate of 0 (a cent is not a difference, more is). |
