@@ -42,3 +42,9 @@ export function definiteRefusal(cause: unknown): cause is ApiError {
 export function action<T>(path: string, method: 'POST' | 'PUT', payload: object, signal?: AbortSignal): Promise<T> {
   return api<T>(path, { method, signal, headers: { 'Content-Type': 'application/json', 'X-Keeplane-Action': '1' }, body: JSON.stringify(payload) })
 }
+
+// The server accepts a change only as JSON with the action header, so a removal
+// sends an empty JSON object rather than no body.
+export function sendRemoval<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return api<T>(path, { method: 'DELETE', signal, headers: { 'Content-Type': 'application/json', 'X-Keeplane-Action': '1' }, body: '{}' })
+}

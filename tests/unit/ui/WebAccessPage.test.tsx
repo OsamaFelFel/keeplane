@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { WebAccessPage } from '../../../components/admin-ui/src/features/web-access/WebAccessPage'
 
-type Call = { method: string; path: string; body?: Record<string, unknown> }
+type Call = { method: string; path: string; body?: Record<string, unknown>; type?: string | null; action?: string | null }
 
 const entry = (id: number, label: string, internal = false) => ({ id, host: label, wildcard: label.startsWith('*.'), path_prefix: '', internal, label, created_by: 'admin', created_at: '2026-05-01T00:00:00Z' })
 
@@ -12,7 +12,8 @@ function serve(list = [entry(1, 'docs.python.org')], rows: unknown[] = [], count
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
     if (path === '/api/auth-options') return { ok: true, status: 200, json: async () => ({ csrf_token: 't' }) }
-    calls.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : undefined })
+    const sent = new Headers(init.headers)
+    calls.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : undefined, type: sent.get('Content-Type'), action: sent.get('X-Keeplane-Action') })
     const body = path.startsWith('/api/web/destinations') ? (method === 'GET' ? { destinations: list } : {})
       : { count, page: 1, page_size: 25, results: rows }
     return { ok: true, status: 200, json: async () => body }
@@ -66,7 +67,7 @@ test('WEB-UI-04: removing a destination asks first, then deletes it', async () =
   expect(within(dialog).getByText(/It is the last one, so web access turns off/)).toBeTruthy()
   await user.click(within(dialog).getByRole('button', { name: 'Remove destination' }))
   await screen.findByText('Removed docs.python.org.')
-  expect(calls.some(call => call.method === 'DELETE' && call.path === '/api/web/destinations/1')).toBe(true)
+  expect(calls.filter(call => call.method === 'DELETE')).toEqual([{ method: 'DELETE', path: '/api/web/destinations/1', body: {}, type: 'application/json', action: '1' }])
 })
 
 test('WEB-UI-05: the log shows each request and filters by since, project and user', async () => {

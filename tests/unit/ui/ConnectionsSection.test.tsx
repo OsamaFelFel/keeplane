@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ModelsPage } from '../../../components/admin-ui/src/features/models/ModelsPage'
 
-type Call = { method: string; path: string; body?: Record<string, unknown> }
+type Call = { method: string; path: string; body?: Record<string, unknown>; type?: string | null; action?: string | null }
 
 const connections = [
   { id: 'c1', name: 'OpenRouter', kind: 'openai_compatible', base_url: 'https://openrouter.ai/api/v1', has_key: true, models: ['ergo'] },
@@ -14,7 +14,8 @@ function serve(overrides: Record<string, (call: Call) => { status?: number; body
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
-    const call: Call = { method, path, body: init.body ? JSON.parse(String(init.body)) : undefined }
+    const sent = new Headers(init.headers)
+    const call: Call = { method, path, body: init.body ? JSON.parse(String(init.body)) : undefined, type: sent.get('Content-Type'), action: sent.get('X-Keeplane-Action') }
     if (path === '/api/auth-options') return { ok: true, status: 200, json: async () => ({ csrf_token: 't' }) }
     calls.push(call)
     const answer = overrides[`${method} ${path}`]?.(call)
@@ -174,4 +175,14 @@ test('CONN-UI-11: a failed remove reloads the list', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Remove connection' }))
   expect(await within(dialog).findByText(/key file needs cleanup/)).toBeTruthy()
   await vi.waitFor(() => expect(calls.filter(call => call.path === '/api/connections' && call.method === 'GET').length).toBeGreaterThan(before))
+})
+
+test('CONN-UI-12: removing a connection sends JSON with the action header and says it was removed', async () => {
+  const user = userEvent.setup()
+  const calls = serve()
+  render(<ModelsPage />)
+  await user.click(await screen.findByRole('button', { name: 'Remove Spare' }))
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove connection' }))
+  expect(await screen.findByText('Removed Spare.')).toBeTruthy()
+  expect(calls.filter(call => call.method === 'DELETE')).toEqual([{ method: 'DELETE', path: '/api/connections/c2', body: {}, type: 'application/json', action: '1' }])
 })

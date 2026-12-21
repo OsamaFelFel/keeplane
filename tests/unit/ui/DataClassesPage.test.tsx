@@ -9,14 +9,14 @@ type Row = { id: string; name: string; approved_model_ids: string[]; project_cou
 
 // A small Keeplane that keeps class rows and answers like the data-class API.
 function server(rows: Row[]) {
-  const writes: { method: string; path: string; body?: object; action: string | null }[] = []
+  const writes: { method: string; path: string; body?: object; action: string | null; type?: string | null }[] = []
   const request = vi.fn(async (path: string, init: RequestInit = {}) => {
     const method = (init.method || 'GET').toUpperCase()
     if (path === '/api/auth-options') return response({ csrf_token: 'token' })
     if (path === '/api/models') return response({ models: [{ id: 'coder', approved: true }, { id: 'reviewer', approved: true }, { id: 'gateway-only', approved: false }] })
     if (method === 'GET') return response({ enabled: true, classes: rows.map(row => ({ ...row })), detection: { enabled: false, class_id: 'confidential', available: true } })
     const body = init.body ? JSON.parse(String(init.body)) : undefined
-    writes.push({ method, path, body, action: new Headers(init.headers).get('X-Keeplane-Action') })
+    writes.push({ method, path, body, action: new Headers(init.headers).get('X-Keeplane-Action'), ...(method === 'DELETE' ? { type: new Headers(init.headers).get('Content-Type') } : {}) })
     const id = decodeURIComponent(path.split('/').pop() ?? '')
     if (method === 'POST') { const row = { id: 'restricted', ...body, project_count: 0 }; rows.push(row); return response(row, 201) }
     const row = rows.find(item => item.id === id)!
@@ -93,7 +93,7 @@ test('removing a class a project uses keeps it and says why', async () => {
   const confirm = await screen.findByRole('dialog', { name: 'Remove class?' })
   await user.click(within(confirm).getByRole('button', { name: 'Remove class' }))
   expect(await within(confirm).findByRole('alert')).toHaveProperty('textContent', 'Projects still use this class')
-  expect(writes).toEqual([{ method: 'DELETE', path: '/api/data-classes/confidential', body: undefined, action: '1' }])
+  expect(writes).toEqual([{ method: 'DELETE', path: '/api/data-classes/confidential', body: {}, action: '1', type: 'application/json' }])
   await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove class?' })).toBeNull())
   await user.click(within(screen.getByRole('dialog', { name: 'Edit Confidential' })).getByRole('button', { name: 'Cancel' }))

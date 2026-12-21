@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, action, ApiError } from '@/app/api'
+import { api, action, sendRemoval, ApiError } from '@/app/api'
 import { Button } from '@/components/ui/button'
 import { FailureAlert } from '@/components/FailureAlert'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -223,9 +223,7 @@ export function ModelsPage() {
     if (!editing) return
     setBusy(true); setDialogError('')
     try {
-      const result = await api<{ gateway_model_preserved: boolean }>(`/api/models/${encodeURIComponent(editing.id)}/setup`, {
-        method: 'DELETE', headers: { 'X-Keeplane-Action': '1' },
-      })
+      const result = await sendRemoval<{ gateway_model_preserved: boolean }>(`/api/models/${encodeURIComponent(editing.id)}/setup`)
       setNotice(result.gateway_model_preserved ? `Removed Keeplane setup for ${editing.id}. The gateway model remains.` :
         `Removed ${editing.id} from Keeplane and the gateway.`)
       setRemoving(false); setEditing(null)

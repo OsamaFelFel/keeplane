@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, action } from '@/app/api'
+import { api, action, sendRemoval } from '@/app/api'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -91,9 +91,7 @@ export function DataClassesPage() {
     if (!removing) return
     setBusy(true); setDialogError('')
     try {
-      await api(`/api/data-classes/${encodeURIComponent(removing.id)}`, {
-        method: 'DELETE', headers: { 'X-Keeplane-Action': '1' },
-      })
+      await sendRemoval(`/api/data-classes/${encodeURIComponent(removing.id)}`)
       setNotice(`Removed ${removing.name}.`); setRemoving(null); setEditing(null)
       await refresh()
     } catch (cause) { setDialogError((cause as Error).message) }

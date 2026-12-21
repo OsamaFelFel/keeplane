@@ -131,3 +131,20 @@ test("PR-UI-07: no rules, a rule whose model isn't set up, and no set-up model",
   await screen.findByText('No persona rules yet')
   expect((screen.getByRole('button', { name: 'Add rule' }) as HTMLButtonElement).disabled).toBe(true)
 })
+
+test('PR-UI-08: removing a model sends JSON with the action header and an empty object, and says it was removed', async () => {
+  const sent: { method?: string; path: string; type: string | null; action: string | null; body: unknown }[] = []
+  fixture((path, options) => {
+    const headers = new Headers(options.headers)
+    sent.push({ method: options.method, path, type: headers.get('Content-Type'), action: headers.get('X-Keeplane-Action'), body: JSON.parse(options.body as string) })
+    return response({ gateway_model_preserved: false })
+  }, { ...listing, persona_rules: [] , levels: [] })
+  render(<ModelsPage />)
+  const user = userEvent.setup()
+  await user.click(within(await screen.findByRole('row', { name: /^small/ })).getByRole('button', { name: 'Edit' }))
+  await user.click(await screen.findByRole('button', { name: 'Remove model' }))
+  const confirm = await screen.findByRole('dialog', { name: 'Remove small?' })
+  await user.click(within(confirm).getByRole('button', { name: 'Remove model' }))
+  expect(await screen.findByText('Removed small from Keeplane and the gateway.')).toBeTruthy()
+  expect(sent).toEqual([{ method: 'DELETE', path: '/api/models/small/setup', type: 'application/json', action: '1', body: {} }])
+})
