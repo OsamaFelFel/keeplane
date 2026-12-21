@@ -131,6 +131,12 @@ def pricing(origin, listed):
     return NO_LIST_PRICE, None
 
 
+def tokens_cost(price, tokens):
+    """The estimated cost of ``tokens`` (all input, cache write, cache read, output)."""
+    input_tokens, write, read, output_tokens = tokens
+    return price.cost(input_tokens - write - read, output_tokens, write, read)
+
+
 def add_estimates(user_id, usage, day_start, month_start):
     """Add the price list's date and each model's estimated cost to ``usage``."""
     listed = price_list()
@@ -166,10 +172,8 @@ def add_estimates(user_id, usage, day_start, month_start):
         )
         for period, tokens in zip(("today", "this_month"), priced, strict=True):
             counts = item[period]
-            input_tokens, write, read, output_tokens = tokens
-            counts["estimated_cost"] = str(
-                price.cost(input_tokens - write - read, output_tokens, write, read)
-            )
+            read = tokens[2]
+            counts["estimated_cost"] = str(tokens_cost(price, tokens))
             # Some of this period's tokens predate the recorded origin, so the
             # cost leaves them out.
             counts["cost_partial"] = tokens != tuple(counts[name] for name in KINDS)
