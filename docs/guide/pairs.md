@@ -119,4 +119,4 @@ reports the cost of each role. The price limit applies to both models together.
 The relay counts the tokens of each model's answers, so the advisor's usage is reported
 like any model's. The turn report shows the executor and the advisor on their own lines,
 each with its role, and [`keeplane usage`](cli-usage.md) lists them as two models, with
-tokens and estimated cost apart.
+tokens and Estimate (with Confirmed where the provider states it) apart.

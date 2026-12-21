@@ -1340,3 +1340,19 @@ def test_benchmark_task_requests_is_null_when_the_count_is_missing():
     assert benchmark_report.task_requests({}) is None
     assert benchmark_report.task_requests({"counted_requests": None, "sent_requests": 3}) is None
     assert benchmark_report.task_requests({"counted_requests": 2}) == 2
+
+
+def test_backtest_a_stand_in_only_in_the_without_half_changes_the_verdict_words():
+    with_, without = backtest(CHARGED_RUNS, CHARGED_RUNS)
+    standin = without["runs"][1]
+    standin.update(cost_usd="3", charged=True, timed_out=True, priced_as=kb.PRICED_DEAREST)
+    passed, sentence = kb.pass_mark(with_["runs"], without["runs"], 2)
+    assert "the cost counted for the limit $2.0000 with, $4.0000 without" in sentence
+    assert "estimate $" not in sentence and passed is True
+
+
+def test_backtest_the_equal_cost_sentence_with_a_stand_in_says_the_same_cost_counted_for_the_limit():
+    with_, without = stand_in_documents("1")  # 1 + 1 = 2 with; 2 without
+    passed, sentence = kb.pass_mark(with_["runs"], without["runs"], 2)
+    assert "the same cost counted for the limit, $2.0000" in sentence
+    assert "the same estimate" not in sentence and passed is False
