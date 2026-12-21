@@ -208,8 +208,13 @@ apart with no totals. The report shows new input, cache write and cache read
 apart, per case and in the totals, with the rate used for each.
 
 Before any case is spent, the job starts the tool server with the flags a case's
-turn uses in this run (they depend on trimming and the result cache), lists the tool names it got, and refuses to start
-when the `knowledge_layers` setting is off. Each case with the knowledge base runs
+turn uses in this run (they depend on trimming and the result cache) and lists the
+tool names it got. It also reads the `knowledge_layers` setting of the target clone
+with `keeplane caching show`: when it can read the setting and it is off, the job
+stops before any request; when it cannot read it, it prints "The knowledge layers
+setting could not be read before the run; each case checks it before anything is
+sent", and the first case with the knowledge base refuses (through
+`--require-knowledge-tools`) before a request is sent. Each case with the knowledge base runs
 with `--require-knowledge-tools`: the first request the model gets carries the
 tools, or, if they do not come within 20 seconds, the turn stops with "the knowledge
 tools were not offered to the model" and so does the job. The report says

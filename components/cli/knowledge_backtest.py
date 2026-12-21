@@ -92,6 +92,10 @@ KNOWLEDGE_LAYERS_OFF = (
     "The knowledge base is switched off by the knowledge_layers setting, so the with "
     "condition would run without it. Nothing was sent."
 )
+LAYERS_UNREADABLE = (
+    "The knowledge layers setting could not be read before the run; each case checks it "
+    "before anything is sent."
+)
 TOOLS_NOT_OFFERED = "the knowledge tools were not offered to the model"
 OFFERED = re.compile(r"^Knowledge tools offered to the model: (\d+)", re.M)
 MIN_MEAN_F1 = Decimal("0.10")  # below this for both conditions, there is no verdict
@@ -1557,7 +1561,10 @@ class Runner:
             Path.cwd(), self.env, 60, self.drop,
         )
         if timed_out or code != 0:
-            return  # each case's own --require-knowledge-tools still stops it
+            # Best effort: the clone may belong to no registered project. The first case
+            # with the knowledge base refuses (--require-knowledge-tools) before a request.
+            print(LAYERS_UNREADABLE, flush=True)
+            return
         if knowledge_layers_off(out):
             raise BacktestError(KNOWLEDGE_LAYERS_OFF)
 

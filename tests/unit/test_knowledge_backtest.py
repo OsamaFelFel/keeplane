@@ -5463,3 +5463,55 @@ class KnowledgeLayersRowTests(unittest.TestCase):
         self.assertTrue(kb.knowledge_layers_off(off))
         self.assertTrue(kb.knowledge_layers_off(no))
         self.assertFalse(kb.knowledge_layers_off(""))
+
+
+class PreflightUnitTests(unittest.TestCase):
+    """The preflight's own steps, with stand-ins for the processes and the sandbox."""
+
+    def runner(self, drop=False):
+        import types
+
+        options = types.SimpleNamespace(
+            keeplane=["keeplane"], trimming="on", result_cache="off", repo=".")
+        runner = kb.Runner.__new__(kb.Runner)
+        runner.options, runner.knowledge, runner.index = options, "/k", "/i"
+        runner.env, runner.drop, runner.profile = {}, drop, []
+        return runner
+
+    def preflight(self, runner, caching, calls=None):
+        def process(command, *args, **kw):
+            if "caching" in command:
+                return caching
+            return 0, "--knowledge --index", False
+
+        def tools(refused, repo, results, cache_answers=True):
+            if calls is not None:
+                calls.append("tools")
+            return types_ns(names=("recall",))
+
+        types_ns = __import__("types").SimpleNamespace
+        with unittest.mock.patch.object(kb, "run_process", process), \
+                unittest.mock.patch.object(kb.result_tools, "Tools", tools), \
+                unittest.mock.patch.object(kb, "hand_over", lambda *a: calls is None or calls.append("hand_over")), \
+                unittest.mock.patch.object(kb, "serve_check", lambda *a, **k: ["kb_locate", "recall"]), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            runner.preflight()
+        return printed.getvalue()
+
+    def test_the_names_are_worked_out_before_the_folder_is_handed_over(self):
+        calls = []
+        self.preflight(self.runner(drop=True), (0, "knowledge layers   yes   on   default", False), calls)
+        self.assertEqual(calls, ["tools", "hand_over"])
+
+    def test_a_readable_off_setting_refuses(self):
+        row = "knowledge layers              yes           off    project file"
+        with self.assertRaises(kb.BacktestError) as raised:
+            self.preflight(self.runner(), (0, row, False))
+        self.assertIn("knowledge_layers", str(raised.exception))
+
+    def test_an_unreadable_setting_prints_one_line_and_goes_on(self):
+        for caching in ((1, "", False), (None, "", True)):
+            printed = self.preflight(self.runner(), caching)
+            self.assertEqual(printed.count(kb.LAYERS_UNREADABLE), 1)
+        printed = self.preflight(self.runner(), (0, "knowledge layers   yes   on   default", False))
+        self.assertNotIn(kb.LAYERS_UNREADABLE, printed)
