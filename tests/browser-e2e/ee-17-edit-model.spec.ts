@@ -18,7 +18,7 @@ test("EE-17: an admin edits a model's approved classes and the shared key is kep
   try {
     // Given: data classes are on and a cloud model has a shared key and one class.
     mode = await setClassMode(admin, true)
-    await addCloudModel(admin, name, { key_choice: 'shared', shared_key: key, approved_classes: ['Public'] })
+    await addCloudModel(admin, name, { key_choice: 'shared', shared_key: key, approved_classes: ['Internal'] })
     await signInAtScreen(page)
     await page.goto('/app/models')
     await expect(modelRow(page, name).getByRole('cell').nth(4)).toHaveText('Public')

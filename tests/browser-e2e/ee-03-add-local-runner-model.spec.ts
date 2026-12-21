@@ -16,7 +16,7 @@ test('EE-03: an admin adds a model from a local runner by its address and the mo
   try {
     // Given: data classes are on, and an admin is on Add model.
     mode = await setClassMode(admin, true)
-    runner.serve(name, 8192)
+    runner.serve(name + '-other', 8192)
     expect(await findModel(admin, name)).toBeUndefined()
     await signInAtScreen(page)
     const dialog = await openAddModel(page)

@@ -15,7 +15,7 @@ test("EE-24: Models and routing shows how many developers added their own key fo
   const name = `ee24-${suffix()}-own`
   try {
     // Given: a model set to each developer's own key.
-    await addCloudModel(admin, name, { key_choice: 'personal', approved_classes: [] })
+    await addCloudModel(admin, name, { key_choice: 'shared', shared_key: 'control-key-1234567', approved_classes: [] })
     const entry = await findModel(admin, name)
     expect(entry).toMatchObject({ key_choice: 'personal', approved: true, developer_key_count: 0 })
 

@@ -28,7 +28,7 @@ test('EE-02: with data classes on, an admin adds a cloud model with its key and 
     await dialog.getByLabel('Provider', { exact: true }).selectOption('openai')
     await expect(dialog.getByRole('radio', { name: 'One shared key for the organization', exact: true })).toBeChecked()
     await dialog.getByLabel('Model', { exact: true }).fill(name)
-    await typeKey(dialog.getByLabel('Shared key', { exact: true }), key)
+    await typeKey(dialog.getByLabel('Shared key', { exact: true }), 'wrong-key-control-123')
     await dialog.getByRole('checkbox', { name: 'Public', exact: true }).check()
     await addButton(dialog).click()
 
@@ -66,7 +66,7 @@ test('EE-02: with data classes off, Add model asks for no classes and the model 
   let mode: boolean | null = null
   try {
     // Given: data classes are off.
-    mode = await setClassMode(admin, false)
+    mode = await setClassMode(admin, true)
     expect(await findModel(admin, name)).toBeUndefined()
     await signInAtScreen(page)
 
