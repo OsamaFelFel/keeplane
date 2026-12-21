@@ -1,12 +1,14 @@
-import { expect, test, type Page, type Route } from '@playwright/test'
-import { adminApi, removeUsers, signInAtScreen, suffix, usersMatching } from './support/keeplane'
-import { pauseApp, resumeApp } from './support/compose'
+import { chromium, expect, test, type Page, type Route } from '@playwright/test'
+import { adminApi, base, removeUsers, signInAtScreen, suffix, usersMatching } from './support/keeplane'
+import { HoldingProxy } from './support/holding-proxy'
 
 // EE-01 (E2E-01), Spec 003 ST8: "No answer", "Check finds the user",
-// "Check doesn't find the user", "Sent twice". The fault is real: in case A the
-// app is frozen, so the request waits in its socket and is served on resume; in
-// case B the request is held in the browser and dropped, so the server never
-// gets it. Nothing answers for Keeplane.
+// "Check doesn't find the user", "Sent twice". The fault is real and nothing
+// answers for Keeplane. Case A: Keeplane's answer is held back past 10 seconds
+// (a forwarding proxy), so the request was served but the dialog got nothing.
+// Case B: the request is held in the browser and dropped, so the server never
+// gets it. (Freezing the app does not do case A: the browser's give-up at 10
+// seconds resets the connection, and the frozen app never serves the request.)
 
 const password = 'ee01-disposable-password-1'
 
@@ -25,46 +27,35 @@ async function usersShows(page: Page, username: string) {
   await expect(page.getByRole('row')).toHaveCount(2)
 }
 
-test('EE-01: case A, the app is paused past 10 seconds; Check finds the user and it exists once', async ({ page }) => {
+test('EE-01: case A, no answer for over 10 seconds but the request was served; Check finds the user and it exists once', async () => {
   const admin = await adminApi()
   const username = 'ee01a-' + suffix()
-  let paused = false
+  // The browser goes through a proxy that holds Keeplane's answer to the create
+  // request for 13 seconds. Keeplane serves the request at once; the answer
+  // reaches the browser only after the dialog gave up at 10 seconds.
+  const proxy = await HoldingProxy.start(base, ({ method, path }) => method === 'POST' && path === '/api/users', 13_000)
+  const browser = await chromium.launch({ proxy: { server: `http://127.0.0.1:${proxy.port}`, bypass: '<-loopback>' } })
   try {
+    const page = await (await browser.newContext({ baseURL: base })).newPage()
     await signInAtScreen(page)
-    // Freeze the app just before the create request leaves the browser, so the
-    // request reaches the app's socket and waits there.
-    await page.route(url => url.pathname === '/api/users', async (route: Route) => {
-      if (route.request().method() !== 'POST') return route.fallback()
-      await pauseApp()
-      paused = true
-      await route.continue()
-    })
     const dialog = await fillCreateUser(page, username)
     const pressed = Date.now()
     await dialog.getByRole('button', { name: 'Create user' }).click()
 
     await expect(dialog.getByText(`It isn't clear whether ${username} was created`)).toBeVisible({ timeout: 30_000 })
-    const waited = Date.now() - pressed
-    expect(waited, 'the dialog waited for the 10 second limit').toBeGreaterThanOrEqual(9_500)
+    expect(Date.now() - pressed, 'the dialog waited for the 10 second limit').toBeGreaterThanOrEqual(9_500)
     await expect(dialog.getByRole('button', { name: 'Check' })).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible()
-
-    await resumeApp()
-    paused = false
-    // The request was in the socket before the app froze; it is served now.
-    // Wait for that so Check does not race it. If the user never appears, the
-    // frozen app did not serve a request the browser had given up on.
-    await expect.poll(async () => (await usersMatching(admin, username)).length, {
-      timeout: 60_000,
-      message: 'the app did not serve the held create request after it resumed',
-    }).toBe(1)
+    expect(proxy.held, 'the create answer was held').toBe(1)
+    expect(await usersMatching(admin, username), 'the request was served although the dialog got no answer').toHaveLength(1)
 
     await dialog.getByRole('button', { name: 'Check' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await usersShows(page, username)
     expect(await usersMatching(admin, username), 'the user exists once').toHaveLength(1)
   } finally {
-    if (paused) await resumeApp()
+    await browser.close()
+    await proxy.stop()
     await removeUsers(admin, username)
     await admin.dispose()
   }

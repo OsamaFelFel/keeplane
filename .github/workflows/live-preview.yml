@@ -294,7 +294,7 @@ jobs:
           echo "EE-10 control exit: $?"; tail -n 12 "$RESULTS/control-ee10.txt"
           grep -q "no model is set up before this test" "$RESULTS/control-ee10.txt" || { echo "CONTROL EE-10: did not fail on its Given"; exit 1; }
           echo "CONTROLS EE-09 and EE-10: both failed on the broken Given, as intended"
-      - name: Control, the fault is not injected, so EE-01 case A must fail
+      - name: Control, the answer is not held, so EE-01 case A must fail
         if: ${{ !cancelled() }}
         continue-on-error: true
         working-directory: tests/browser-e2e
@@ -308,7 +308,7 @@ jobs:
           admin.login("first-admin", (RUNTIME / "first-admin-password").read_text().strip())
           print("control model removed:", admin.fetch("/api/models/ee-control-cloud/setup", {}, method="DELETE")[0])
           PY
-          sed '/await pauseApp()/d;/paused = true/d' ee-01-users-no-answer.spec.ts > ee-01-control.spec.ts
+          sed 's/, 13_000)/, 0)/' ee-01-users-no-answer.spec.ts > ee-01-control.spec.ts
           sed -i "s/^test('EE-01: case B.*/test.skip('EE-01: skipped copy', async () => {/" ee-01-control.spec.ts
           set +e
           PLAYWRIGHT_JSON_OUTPUT_FILE="$RESULTS/control-ee01.json" npx playwright test ee-01-control --reporter=list > "$RESULTS/control-ee01.txt" 2>&1
@@ -316,13 +316,6 @@ jobs:
           rm -f ee-01-control.spec.ts
           grep -q "isn't clear whether" "$RESULTS/control-ee01.txt" && grep -q "1 failed" "$RESULTS/control-ee01.txt" || { echo "CONTROL EE-01: did not fail as intended"; exit 1; }
           echo "CONTROL EE-01: failed with no fault injected, as intended"
-      - name: Resume the app if a test left it paused
-        if: always()
-        run: |
-          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
-            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
-              --profile runtime unpause app || true
-          fi
       - name: Collect container diagnostics
         if: failure()
         run: |
@@ -388,10 +381,6 @@ jobs:
         run: |
           set -o pipefail
           python3 deploy/local/up.py | tee "$RESULTS/startup.log"
-      - name: Install Python test dependencies
-        run: |
-          python3 -m venv .venv
-          .venv/bin/pip install -r tests/requirements.txt
       - name: Download and check the pinned coding runtime
         run: |
           curl --fail --location --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
@@ -406,13 +395,8 @@ jobs:
             docker inspect --format 'app image: {{.Config.Image}}' "$(docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml --profile runtime ps -q app)"
             docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml --profile runtime \
               exec -T app sh -c 'echo "KEEPLANE_PERSONAL_DATA_DETECTION=$KEEPLANE_PERSONAL_DATA_DETECTION"'
-            .venv/bin/python - <<'EOF'
-          import json
-          from tests.support.client import RUNTIME, Browser
-          admin = Browser()
-          admin.login("first-admin", (RUNTIME / "first-admin-password").read_text().strip())
-          print("data classes detection:", json.dumps(admin.fetch("/api/data-classes")[1].get("detection")))
-          EOF
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml --profile runtime \
+              exec -T app python -c "import importlib.util as u; print('detector installed in the app image:', u.find_spec('presidio_analyzer') is not None and u.find_spec('spacy') is not None)"
           } | tee "$RESULTS/detection-proof.txt"
       # First: EE-09 needs an install with no models (the order rule in
       # tests/e2e/user-story-cases.md). The runtime is built for musl, so the
@@ -456,13 +440,6 @@ jobs:
         run: |
           python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run.txt \
             --junit "$RESULTS/command-junit.xml" --playwright "$RESULTS/browser-results.json"
-      - name: Resume the app if a test left it paused
-        if: always()
-        run: |
-          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
-            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
-              --profile runtime unpause app || true
-          fi
       - name: Collect container diagnostics
         if: failure()
         run: |
