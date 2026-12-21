@@ -13,6 +13,12 @@ name: Live preview gateway checks
 # A second job, in parallel, builds the `detection` app image and runs Spec 005
 # ST20 personal-data detection and Spec 006 ST21 held-back request records
 # through the same guarded endpoint (tasks 005-03 and 006-02).
+# A third job, live-e2e, runs the user-story tests of tests/e2e/user-story-cases.md
+# on a fresh preview with no secret: the command-started tests in the pinned-
+# runtime container, then the screen-started tests in Chromium on the runner,
+# then a check that every case in tests/e2e/user-story-must-run.txt ran and
+# passed. live-e2e-detection repeats it on a preview started with the detection
+# image and detection switched on, and may fail without failing the workflow.
 # An unrun case is not a pass: each job fails if any case is skipped or missing.
 
 on:
@@ -164,6 +170,319 @@ jobs:
         with:
           name: live-preview-${{ github.sha }}
           path: test-results/live-preview/
+          retention-days: 30
+      - name: Stop the disposable application
+        if: always()
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile qwen --profile runtime down
+          fi
+
+  live-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+      RESULTS: ${{ github.workspace }}/test-results/live-e2e
+      # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
+      # V2 2.0.27, linux x64 baseline musl build, from npm.
+      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
+      RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
+      RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: |
+            components/admin-ui/package-lock.json
+            tests/browser-e2e/package-lock.json
+      - name: Start the Docker preview with the documented command
+        run: |
+          set -o pipefail
+          mkdir -p "$RESULTS"
+          python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+      - name: Download and check the pinned coding runtime
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
+          echo "$RUNTIME_ARCHIVE_SHA256  $RUNNER_TEMP/runtime.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/runtime"
+          tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
+          echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
+      # First: EE-09 needs an install with no models (the order rule in
+      # tests/e2e/user-story-cases.md). The runtime is built for musl, so the
+      # command-started tests run in Alpine, as in live-gateway.
+      - name: Command-started user-story tests, pinned runtime container
+        env:
+          KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-e2e/command-cases
+        run: |
+          docker run --rm --network host \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
+            -e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode \
+            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS \
+            python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
+            sh -euc '
+              apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
+              python -m venv /tmp/venv
+              /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
+              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m live \
+                -p no:cacheprovider -s -rs --junitxml="$RESULTS/command-junit.xml"
+            '
+      - name: Install Chromium on the runner for the screen-started tests
+        if: ${{ !cancelled() }}
+        working-directory: tests/browser-e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium --only-shell
+      - name: Screen-started user-story tests, Chromium on the runner host
+        if: ${{ !cancelled() }}
+        working-directory: tests/browser-e2e
+        env:
+          KEEPLANE_BASE_URL: http://127.0.0.1:3000
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/live-e2e/browser-results.json
+        run: |
+          echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME"), Playwright $(npx playwright --version)"
+          npx playwright test --reporter=list,json
+      - name: Fail if a user-story case was skipped, did not pass or did not run
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run.txt \
+            --junit "$RESULTS/command-junit.xml" --playwright "$RESULTS/browser-results.json"
+      # TEMPORARY CONTROLS (removed before merge): each breaks a Given and must
+      # make its test fail, to show the test can fail.
+      - name: Control, a model is registered, so EE-09 and EE-10 must fail on their Given
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: tests/browser-e2e
+        env:
+          KEEPLANE_BASE_URL: http://127.0.0.1:3000
+        run: |
+          PYTHONPATH="$GITHUB_WORKSPACE" python3 - <<'PY'
+          from tests.support.client import RUNTIME, Browser
+          admin = Browser()
+          assert admin.login("first-admin", (RUNTIME / "first-admin-password").read_text().strip())[0] == 200
+          key = (RUNTIME / "cloud-provider-key").read_text().strip()
+          status, body, _ = admin.fetch("/api/models", {"name": "ee-control-cloud", "model": "gpt-5-mini", "source": "openai",
+              "key_choice": "shared", "shared_key": key, "approved_classes": []}, method="POST")
+          print("control model added:", status)
+          assert status == 200
+          PY
+          set +e
+          docker run --rm --network host \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
+            -e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode \
+            -e KEEPLANE_RUNTIME_DIR -e RESULTS \
+            python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
+            sh -euc '
+              apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
+              python -m venv /tmp/venv
+              /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
+              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_ee_09_no_models.py -m live \
+                -p no:cacheprovider -rs --tb=line
+            ' > "$RESULTS/control-ee09.txt" 2>&1
+          echo "EE-09 control exit: $?"; tail -n 8 "$RESULTS/control-ee09.txt"
+          grep -q "A model is already set up" "$RESULTS/control-ee09.txt" || { echo "CONTROL EE-09: did not fail on its Given"; exit 1; }
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RESULTS/control-ee10.json" npx playwright test ee-10 --reporter=list > "$RESULTS/control-ee10.txt" 2>&1
+          echo "EE-10 control exit: $?"; tail -n 12 "$RESULTS/control-ee10.txt"
+          grep -q "no model is set up before this test" "$RESULTS/control-ee10.txt" || { echo "CONTROL EE-10: did not fail on its Given"; exit 1; }
+          echo "CONTROLS EE-09 and EE-10: both failed on the broken Given, as intended"
+      - name: Control, the fault is not injected, so EE-01 case A must fail
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: tests/browser-e2e
+        env:
+          KEEPLANE_BASE_URL: http://127.0.0.1:3000
+        run: |
+          # Remove the model the previous control added.
+          PYTHONPATH="$GITHUB_WORKSPACE" python3 - <<'PY'
+          from tests.support.client import RUNTIME, Browser
+          admin = Browser()
+          admin.login("first-admin", (RUNTIME / "first-admin-password").read_text().strip())
+          print("control model removed:", admin.fetch("/api/models/ee-control-cloud/setup", {}, method="DELETE")[0])
+          PY
+          sed '/await pauseApp()/d;/paused = true/d' ee-01-users-no-answer.spec.ts > ee-01-control.spec.ts
+          sed -i "s/^test('EE-01: case B.*/test.skip('EE-01: skipped copy', async () => {/" ee-01-control.spec.ts
+          set +e
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RESULTS/control-ee01.json" npx playwright test ee-01-control --reporter=list > "$RESULTS/control-ee01.txt" 2>&1
+          echo "EE-01 control exit: $?"; tail -n 12 "$RESULTS/control-ee01.txt"
+          rm -f ee-01-control.spec.ts
+          grep -q "isn't clear whether" "$RESULTS/control-ee01.txt" && grep -q "1 failed" "$RESULTS/control-ee01.txt" || { echo "CONTROL EE-01: did not fail as intended"; exit 1; }
+          echo "CONTROL EE-01: failed with no fault injected, as intended"
+      - name: Resume the app if a test left it paused
+        if: always()
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile runtime unpause app || true
+          fi
+      - name: Collect container diagnostics
+        if: failure()
+        run: |
+          docker ps --all > "$RESULTS/containers.txt" 2>&1 || true
+          docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+            --profile qwen --profile runtime logs --no-color > "$RESULTS/containers.log" 2>&1 || true
+          # The disposable preview's own messages, so a failure can be read from the job log.
+          for service in model-enroller gateway app; do
+            echo "::group::$service (last 150 lines)"
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: live-e2e-${{ github.sha }}
+          path: |
+            test-results/live-e2e/
+            test-results/browser-e2e/
+          retention-days: 30
+      - name: Stop the disposable application
+        if: always()
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile qwen --profile runtime down
+          fi
+
+  live-e2e-detection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Finding only: whether the user-story tests also pass on a preview started
+    # with personal-data detection installed and switched on. It never fails the workflow.
+    continue-on-error: true
+    env:
+      KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+      RESULTS: ${{ github.workspace }}/test-results/live-e2e-detection
+      KEEPLANE_PREVIEW_DETECTION_IMAGE: keeplane-preview:detection-local
+      KEEPLANE_RUNTIME_APP_IMAGE: keeplane-preview:detection-local
+      KEEPLANE_PERSONAL_DATA_DETECTION: "1"
+      # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
+      # V2 2.0.27, linux x64 baseline musl build, from npm.
+      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
+      RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
+      RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: |
+            components/admin-ui/package-lock.json
+            tests/browser-e2e/package-lock.json
+      - name: Build the app image with personal-data detection
+        run: |
+          mkdir -p "$RESULTS"
+          docker build --target detection -t "$KEEPLANE_PREVIEW_DETECTION_IMAGE" -f components/control-plane/Dockerfile .
+      - name: Start the Docker preview with the documented command and detection installed
+        run: |
+          set -o pipefail
+          python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r tests/requirements.txt
+      - name: Download and check the pinned coding runtime
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
+          echo "$RUNTIME_ARCHIVE_SHA256  $RUNNER_TEMP/runtime.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/runtime"
+          tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
+          echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
+      - name: Show that the preview runs the detection image with detection on
+        run: |
+          set -o pipefail
+          {
+            docker inspect --format 'app image: {{.Config.Image}}' "$(docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml --profile runtime ps -q app)"
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml --profile runtime \
+              exec -T app sh -c 'echo "KEEPLANE_PERSONAL_DATA_DETECTION=$KEEPLANE_PERSONAL_DATA_DETECTION"'
+            .venv/bin/python - <<'EOF'
+          import json
+          from tests.support.client import RUNTIME, Browser
+          admin = Browser()
+          admin.login("first-admin", (RUNTIME / "first-admin-password").read_text().strip())
+          print("data classes detection:", json.dumps(admin.fetch("/api/data-classes")[1].get("detection")))
+          EOF
+          } | tee "$RESULTS/detection-proof.txt"
+      # First: EE-09 needs an install with no models (the order rule in
+      # tests/e2e/user-story-cases.md). The runtime is built for musl, so the
+      # command-started tests run in Alpine, as in live-gateway.
+      - name: Command-started user-story tests, pinned runtime container
+        env:
+          KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-e2e-detection/command-cases
+        run: |
+          docker run --rm --network host \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
+            -e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode \
+            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS \
+            -e KEEPLANE_RUNTIME_APP_IMAGE -e KEEPLANE_PERSONAL_DATA_DETECTION \
+            python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
+            sh -euc '
+              apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
+              python -m venv /tmp/venv
+              /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
+              /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m live \
+                -p no:cacheprovider -s -rs --junitxml="$RESULTS/command-junit.xml"
+            '
+      - name: Install Chromium on the runner for the screen-started tests
+        if: ${{ !cancelled() }}
+        working-directory: tests/browser-e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium --only-shell
+      - name: Screen-started user-story tests, Chromium on the runner host
+        if: ${{ !cancelled() }}
+        working-directory: tests/browser-e2e
+        env:
+          KEEPLANE_BASE_URL: http://127.0.0.1:3000
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/live-e2e-detection/browser-results.json
+        run: |
+          echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME"), Playwright $(npx playwright --version)"
+          npx playwright test --reporter=list,json
+      - name: Fail if a user-story case was skipped, did not pass or did not run
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run.txt \
+            --junit "$RESULTS/command-junit.xml" --playwright "$RESULTS/browser-results.json"
+      - name: Resume the app if a test left it paused
+        if: always()
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile runtime unpause app || true
+          fi
+      - name: Collect container diagnostics
+        if: failure()
+        run: |
+          docker ps --all > "$RESULTS/containers.txt" 2>&1 || true
+          docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+            --profile qwen --profile runtime logs --no-color > "$RESULTS/containers.log" 2>&1 || true
+          # The disposable preview's own messages, so a failure can be read from the job log.
+          for service in model-enroller gateway app; do
+            echo "::group::$service (last 150 lines)"
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: live-e2e-detection-${{ github.sha }}
+          path: |
+            test-results/live-e2e-detection/
+            test-results/browser-e2e/
           retention-days: 30
       - name: Stop the disposable application
         if: always()

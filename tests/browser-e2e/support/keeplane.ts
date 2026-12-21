@@ -1,0 +1,76 @@
+import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, request, type APIRequestContext, type Page } from '@playwright/test'
+
+// Shared helpers for the user-story tests. A test starts at the real screen
+// (signInAtScreen) and does its When there. The Given may be set up through the
+// admin API (adminApi, change), and the Then may be confirmed through it too.
+// Nothing here answers a request on Keeplane's behalf.
+
+export const base = (process.env.KEEPLANE_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '')
+
+export const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
+
+export function runtimeDirectory() {
+  const legacy = '/private/tmp/keeplane-accounts-trial'
+  return process.env.KEEPLANE_RUNTIME_DIR ?? (existsSync(legacy) ? legacy : join(repoRoot, '.keeplane/local'))
+}
+
+export function firstAdminPassword() {
+  return readFileSync(join(runtimeDirectory(), 'first-admin-password'), 'utf8').trim()
+}
+
+export function suffix() {
+  return randomBytes(3).toString('hex')
+}
+
+/** A signed-in API client for the first admin. A missing or unready service fails the test. */
+export async function adminApi(): Promise<APIRequestContext> {
+  const api = await request.newContext({ baseURL: base, extraHTTPHeaders: { Origin: base } })
+  const options = await api.get('/api/auth-options')
+  expect(options.status(), 'Keeplane did not answer at ' + base + '; start the preview with deploy/local/up.py').toBe(200)
+  const response = await api.post('/api/session', {
+    data: { username: 'first-admin', password: firstAdminPassword() },
+    headers: { 'X-CSRFToken': (await options.json()).csrf_token, 'X-Keeplane-Action': '1' },
+  })
+  expect(response.status(), 'first-admin could not sign in').toBe(200)
+  return api
+}
+
+export async function change(api: APIRequestContext, method: 'POST' | 'PUT' | 'DELETE', path: string, data: object = {}) {
+  const token = (await (await api.get('/api/auth-options')).json()).csrf_token
+  return api.fetch(path, { method, data, headers: { 'X-CSRFToken': token, 'X-Keeplane-Action': '1' } })
+}
+
+/** GET a JSON path that must answer 200. A 503 or any other answer fails the test. */
+export async function readJson(api: APIRequestContext, path: string) {
+  const response = await api.get(path)
+  expect(response.status(), `GET ${path}`).toBe(200)
+  return response.json()
+}
+
+/** The users whose name matches `search`, as the Users screen's own list reads them. */
+export async function usersMatching(api: APIRequestContext, search: string) {
+  const listing = await readJson(api, '/api/users?' + new URLSearchParams({ page: '1', page_size: '25', search }))
+  return (listing.users as { id: string; username: string }[]).filter(user => user.username === search)
+}
+
+/** Remove every user with this exact name, then check none is left. */
+export async function removeUsers(api: APIRequestContext, username: string) {
+  for (const user of await usersMatching(api, username)) {
+    const removed = await change(api, 'DELETE', `/api/users/${user.id}`)
+    expect(removed.status(), `removing ${username}`).toBe(200)
+  }
+  expect(await usersMatching(api, username), `${username} is gone after cleanup`).toHaveLength(0)
+}
+
+/** Sign in as the first admin at the real sign-in page; the person's own first step. */
+export async function signInAtScreen(page: Page) {
+  await page.goto('/app/')
+  await page.getByLabel('Username').fill('first-admin')
+  await page.getByLabel('Password').fill(firstAdminPassword())
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible()
+}

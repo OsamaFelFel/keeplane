@@ -90,6 +90,33 @@ KEEPLANE_RUNTIME_POSTGRES_IMAGE=keeplane-preview:postgres-local \
 The PostgreSQL variant also imports its native driver and checks retained source
 archives. This check does not connect to a PostgreSQL server.
 
+## User-story tests from the screen and the command
+
+A separate set of end-to-end tests starts where a person starts: the real admin
+screen in a browser, or the real `keeplane` command. They run against a running
+preview with no made-up answers from Keeplane's own API. A stand-in model
+provider is allowed, and so is a fault such as pausing the app or holding a
+request and dropping it. The cases are listed in
+`tests/e2e/user-story-cases.md`, with the order rule and how to add one.
+
+Start the preview, then run the command side first (it needs an install with no
+models) and the screen side after it:
+
+```sh
+python3 deploy/local/up.py
+KEEPLANE_OPENCODE_V2_BIN=/path/to/opencode \
+  .venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m live
+cd tests/browser-e2e && npm ci && npx playwright install chromium && npx playwright test
+```
+
+The command side needs the pinned coding runtime, as the developer journey does
+(see `tests/e2e/developer-journey-cases.md`), and host port 14424 free. The
+screen side keeps its own folder, `tests/browser-e2e`, so the browser behavior
+checks above never run it. A missing service or runtime fails a test; nothing
+is skipped. In CI the `live-e2e` job of the live preview workflow runs both
+sides and then `tests/e2e/check_user_story_run.py`, which fails unless every case
+in `tests/e2e/user-story-must-run.txt` ran and passed.
+
 ## CI and evidence
 
 PRs and updates to `main` run frontend checks, pytest unit/integration checks, documented Docker
