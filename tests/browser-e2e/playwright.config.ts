@@ -18,7 +18,10 @@ export default defineConfig({
   use: {
     baseURL: process.env.KEEPLANE_BASE_URL ?? 'http://127.0.0.1:3000',
     ...devices['Desktop Chrome'],
-    trace: 'retain-on-failure',
+    // Off for every test, so nothing typed into a field or sent by a test's API
+    // client is kept in a recording. A failure's page snapshot is turned off in
+    // the job (PLAYWRIGHT_NO_COPY_PROMPT).
+    trace: 'off',
   },
   reporter: [
     ['list'],

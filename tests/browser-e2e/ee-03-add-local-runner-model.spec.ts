@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { adminApi, change, signInAtScreen, suffix } from './support/keeplane'
-import { addButton, findModel, modelRow, openAddModel, RUNNER_ADDRESS, restore, setClassMode } from './support/models'
+import { addButton, classMode, findModel, finish, modelRow, openAddModel, RUNNER_ADDRESS, setClassMode } from './support/models'
 import { StandInRunner } from './support/runner'
 
 // EE-03 (E2E-03), Spec 004 ST10: "Add a model from a local runner". The admin
@@ -12,10 +12,11 @@ test('EE-03: an admin adds a model from a local runner by its address and the mo
   const admin = await adminApi()
   const name = `ee03-${suffix()}-a`
   const runner = await StandInRunner.start()
-  let mode: boolean | null = null
+  const mode = await classMode(admin)
+  let passed = false
   try {
     // Given: data classes are on, and an admin is on Add model.
-    mode = await setClassMode(admin, true)
+    await setClassMode(admin, true)
     runner.serve(name, 8192)
     expect(await findModel(admin, name)).toBeUndefined()
     await signInAtScreen(page)
@@ -56,10 +57,9 @@ test('EE-03: an admin adds a model from a local runner by its address and the mo
     expect(runner.completions, 'the runner was asked to answer').toBeGreaterThan(0)
     const asked = await change(admin, 'POST', '/api/ask', { model: name, prompt: 'Say hello' })
     expect(asked.status(), 'asking the new model').toBe(200)
+    passed = true
   } finally {
-    const failures = await restore(admin, [name], mode)
     await runner.stop()
-    await admin.dispose()
-    expect(failures, 'restore').toEqual([])
+    await finish(admin, [name], mode, passed)
   }
 })

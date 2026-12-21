@@ -83,6 +83,25 @@ def test_use_02_spec_titles_cite_no_id_that_ci_drops():
         assert re.match(r"EE-\d{2}: ", title), f"A title starts with EE-NN: {title}"
 
 
+def test_use_02b_no_recording_is_kept_of_what_a_test_types():
+    """Recordings are off for the whole project and no spec turns them on."""
+    config = (SCREEN / "playwright.config.ts").read_text()
+    assert re.search(r"^\s*trace:\s*'off',", config, re.MULTILINE)
+    assert not re.search(r"\b(?:video|screenshot):", config)
+    for path in screen_files():
+        if path.name == "playwright.config.ts":
+            continue
+        text = path.read_text()
+        assert not re.search(r"\btrace\b|\bvideo\b|\.tracing\b", text), path.name
+        assert "test.use(" not in text, f"{path.name} changes an option for the file"
+    workflow = (ROOT / ".github/workflows/live-preview.yml").read_text()
+    assert workflow.count('PLAYWRIGHT_NO_COPY_PROMPT: "1"') == workflow.count(
+        "npx playwright test"
+    )
+    assert workflow.count("!test-results/browser-e2e/**/trace.zip") == 2
+    assert workflow.count("!test-results/browser-e2e/**/error-context.md") == 2
+
+
 def test_use_03_other_browser_runs_cannot_pick_up_these_specs():
     config = (TESTS / "browser/playwright.config.ts").read_text()
     assert "testDir: '.'" in config

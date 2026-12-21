@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { adminApi, change, signInAtScreen, suffix } from './support/keeplane'
-import { addCloudModel, cloudProviderKey, findModel, modelRow, restore, setClassMode } from './support/models'
+import { addCloudModel, classMode, cloudProviderKey, finish, findModel, modelRow, setClassMode } from './support/models'
 
 // EE-17 (E2E-17), Spec 004 ST23: "Edit a model" and "Keep the shared key". An
 // admin edits a cloud model's approved classes at Edit model and leaves
@@ -14,10 +14,11 @@ test("EE-17: an admin edits a model's approved classes and the shared key is kep
   const admin = await adminApi()
   const name = `ee17-${suffix()}-edit`
   const key = cloudProviderKey()
-  let mode: boolean | null = null
+  const mode = await classMode(admin)
+  let passed = false
   try {
     // Given: data classes are on and a cloud model has a shared key and one class.
-    mode = await setClassMode(admin, true)
+    await setClassMode(admin, true)
     await addCloudModel(admin, name, { key_choice: 'shared', shared_key: key, approved_classes: ['Public'] })
     await signInAtScreen(page)
     await page.goto('/app/models')
@@ -47,9 +48,8 @@ test("EE-17: an admin edits a model's approved classes and the shared key is kep
     const asked = await change(admin, 'POST', '/api/ask', { model: name, prompt: 'Say hello' })
     expect(asked.status(), 'asking the edited model').toBe(200)
     expect((await asked.json()).answer).toBe('mock cloud answer')
+    passed = true
   } finally {
-    const failures = await restore(admin, [name], mode)
-    await admin.dispose()
-    expect(failures, 'restore').toEqual([])
+    await finish(admin, [name], mode, passed)
   }
 })

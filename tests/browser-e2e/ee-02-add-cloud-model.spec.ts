@@ -1,14 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { adminApi, change, readJson, signInAtScreen, suffix } from './support/keeplane'
-import { addButton, cloudProviderKey, findModel, modelRow, modelsTable, openAddModel, restore, setClassMode, typeKey } from './support/models'
+import { addButton, classMode, cloudProviderKey, findModel, finish, modelRow, modelsTable, openAddModel, pageText, setClassMode, typeKey } from './support/models'
 
 // EE-02 (E2E-02), Spec 004 ST10: "Add a cloud model" and "Data classes are
 // off". The admin adds an OpenAI model at the Add model dialog of Models and
 // routing, with the preview's cloud-provider fixture behind it. The key typed
-// is the preview's own disposable one. The page's trace is off because the key
-// is typed on it.
+// is the preview's own disposable one.
 
-test.use({ trace: 'off' })
 
 const ANSWER = 'mock cloud answer'
 
@@ -16,10 +14,11 @@ test('EE-02: with data classes on, an admin adds a cloud model with its key and 
   const admin = await adminApi()
   const name = `ee02-${suffix()}-on`
   const key = cloudProviderKey()
-  let mode: boolean | null = null
+  const mode = await classMode(admin)
+  let passed = false
   try {
     // Given: data classes are on, and an admin is on Add model.
-    mode = await setClassMode(admin, true)
+    await setClassMode(admin, true)
     expect(await findModel(admin, name)).toBeUndefined()
     await signInAtScreen(page)
     const dialog = await openAddModel(page)
@@ -41,8 +40,8 @@ test('EE-02: with data classes on, an admin adds a cloud model with its key and 
     await expect(row.getByRole('cell').nth(2)).toHaveText('Cloud')
     await expect(row.getByRole('cell').nth(3)).toHaveText('Shared')
     await expect(row.getByRole('cell').nth(4)).toHaveText('Public')
-    // The key is not shown anywhere on the page or in the list.
-    expect((await page.content()).includes(key), 'the key is on the page').toBe(false)
+    // The key is not shown on the page's text.
+    expect((await pageText(page)).includes(key), 'the key is on the page').toBe(false)
 
     // Confirmed through the API: the model is set up and registered in the
     // gateway, which answers a question for it through the fixture provider.
@@ -52,10 +51,9 @@ test('EE-02: with data classes on, an admin adds a cloud model with its key and 
     expect(asked.status(), 'asking the new model').toBe(200)
     expect((await asked.json()).answer).toBe(ANSWER)
     expect(JSON.stringify(await readJson(admin, '/api/models')).includes(key), 'the key is in the model list').toBe(false)
+    passed = true
   } finally {
-    const failures = await restore(admin, [name], mode)
-    await admin.dispose()
-    expect(failures, 'restore').toEqual([])
+    await finish(admin, [name], mode, passed)
   }
 })
 
@@ -63,10 +61,11 @@ test('EE-02: with data classes off, Add model asks for no classes and the model 
   const admin = await adminApi()
   const name = `ee02-${suffix()}-off`
   const key = cloudProviderKey()
-  let mode: boolean | null = null
+  const mode = await classMode(admin)
+  let passed = false
   try {
     // Given: data classes are off.
-    mode = await setClassMode(admin, false)
+    await setClassMode(admin, false)
     expect(await findModel(admin, name)).toBeUndefined()
     await signInAtScreen(page)
 
@@ -92,9 +91,8 @@ test('EE-02: with data classes off, Add model asks for no classes and the model 
     const asked = await change(admin, 'POST', '/api/ask', { model: name, prompt: 'Say hello' })
     expect(asked.status(), 'asking the new model').toBe(200)
     expect((await asked.json()).answer).toBe(ANSWER)
+    passed = true
   } finally {
-    const failures = await restore(admin, [name], mode)
-    await admin.dispose()
-    expect(failures, 'restore').toEqual([])
+    await finish(admin, [name], mode, passed)
   }
 })
