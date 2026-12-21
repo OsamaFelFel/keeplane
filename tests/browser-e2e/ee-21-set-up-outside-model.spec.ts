@@ -74,8 +74,11 @@ for (const on of [true, false]) {
       expect(runner.completions, 'the runner answered one question').toBe(asked + 1)
       passed = true
     } finally {
-      await runner.stop()
-      await finishRouting(admin, { outside: [name], mode, passed })
+      try {
+        await runner.stop()
+      } finally {
+        await finishRouting(admin, { outside: [name], mode, passed })
+      }
     }
   })
 }

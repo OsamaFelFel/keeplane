@@ -2,7 +2,7 @@ import { chromium, expect, test } from '@playwright/test'
 import { adminApi, base, signInAtScreen, suffix } from './support/keeplane'
 import { HoldingProxy } from './support/holding-proxy'
 import { addCloudModel, cloudProviderKey, modelRow, modelsTable, pageText } from './support/models'
-import { askModel, finishRouting, gatewayBack, modelsAnswer, pauseGateway } from './support/routing'
+import { askModel, finishRouting, gatewayBack, modelsAnswer, pauseGateway, unpauseGateway } from './support/routing'
 
 // EE-22 (E2E-22), Spec 004 ST25: "Loading", "The gateway isn't answering" and
 // "No gateway name". Both faults are real and nothing answers for Keeplane.
@@ -13,6 +13,13 @@ import { askModel, finishRouting, gatewayBack, modelsAnswer, pauseGateway } from
 // unpaused after the checks. These tests pause a service, so they run one at a
 // time in the order the cases file gives. Not covered: "Edit can't be used" on
 // a row that was already listed (see the second test).
+
+// Set while this spec has the gateway paused; the hook below puts it back even
+// after a test timeout.
+let pausedHere = false
+test.afterAll(async () => {
+  if (pausedHere) await unpauseGateway().catch(() => undefined)
+})
 
 const NAMES = /agentgateway|agent gateway|litellm|portkey|envoy|kong/i
 
@@ -47,9 +54,12 @@ test('EE-22: while the models are loading, each table shows Loading models… in
     expect(proxy.held, 'the model list answer was held').toBeGreaterThanOrEqual(1)
     passed = true
   } finally {
-    await browser.close()
-    await proxy.stop()
-    await finishRouting(admin, { models: [name], passed })
+    try {
+      await browser.close()
+      await proxy.stop()
+    } finally {
+      await finishRouting(admin, { models: [name], passed })
+    }
   }
 })
 
@@ -70,6 +80,7 @@ test("EE-22: when the gateway isn't answering a notice says so, Add model can't 
 
     // The fault: the gateway container is paused, and Keeplane's own model list stops answering 200.
     paused = true
+    pausedHere = true
     await pauseGateway()
     expect(await modelsAnswer(admin), 'the model list answers while the gateway is paused').toBe(false)
 
@@ -77,8 +88,9 @@ test("EE-22: when the gateway isn't answering a notice says so, Add model can't 
     await page.goto('/app/models')
 
     // Then: a notice at the top says the gateway isn't answering, and Add model and Edit can't be used.
-    const notice = page.getByRole('alert').filter({ hasText: "The model gateway isn't answering" })
+    const notice = page.getByRole('alert').filter({ hasText: "The model gateway isn't answering." })
     await expect(notice).toBeVisible({ timeout: 60_000 })
+    await expect(notice).toContainText("The model gateway isn't answering.")
     await expect(notice).toContainText("Developers' tasks can't reach any model, and models can't be added or changed, until it answers again.")
     await expect(page.getByRole('button', { name: 'Add model', exact: true })).toBeDisabled()
     await expect(modelsTable(page).getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
@@ -95,8 +107,9 @@ test("EE-22: when the gateway isn't answering a notice says so, Add model can't 
     // The gateway is put back, and Try again then clears the notice and lists the model.
     expect(await gatewayBack(admin), 'the gateway answers again').toBe(true)
     paused = false
+    pausedHere = false
     await notice.getByRole('button', { name: 'Try again', exact: true }).click()
-    await expect(page.getByRole('alert').filter({ hasText: "The model gateway isn't answering" })).toHaveCount(0, { timeout: 60_000 })
+    await expect(page.getByRole('alert').filter({ hasText: "The model gateway isn't answering." })).toHaveCount(0, { timeout: 60_000 })
     await expect(modelRow(page, name)).toBeVisible()
     await expect(modelRow(page, name).getByRole('button', { name: 'Edit', exact: true })).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Add model', exact: true })).toBeEnabled()
@@ -105,7 +118,15 @@ test("EE-22: when the gateway isn't answering a notice says so, Add model can't 
     passed = true
   } finally {
     const more: string[] = []
-    if (paused && !(await gatewayBack(admin))) more.push('the gateway was not put back')
+    if (paused) {
+      try {
+        await unpauseGateway()
+      } catch {
+        more.push('the gateway could not be unpaused')
+      }
+      if (!(await gatewayBack(admin))) more.push('the gateway was not put back')
+      pausedHere = false
+    }
     await finishRouting(admin, { models: [name], passed, more })
   }
 })

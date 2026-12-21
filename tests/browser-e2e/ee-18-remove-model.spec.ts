@@ -62,8 +62,11 @@ test('EE-18: an admin removes a model no routing uses, and Keeplane stops sendin
     expect(runner.completions, 'the runner got no work').toBe(before)
     passed = true
   } finally {
-    await runner.stop()
-    await finishRouting(admin, { models: [name], passed })
+    try {
+      await runner.stop()
+    } finally {
+      await finishRouting(admin, { models: [name], passed })
+    }
   }
 })
 
@@ -81,7 +84,9 @@ test("EE-18: removing the model a level's own pick uses makes Keeplane pick anot
     await addRunnerModel(admin, runner, small, 8192)
     await addRunnerModel(admin, runner, big, 32768)
     expect(picks.Complex).toBe(big)
-    expect((await routing(admin)).levels.some(level => level.changed_by_admin)).toBe(false)
+    const start = await routing(admin)
+    expect(start.rules).toEqual([])
+    expect(start.levels.some(level => level.changed_by_admin)).toBe(false)
     await signInAtScreen(page)
     await page.goto('/app/models')
     await expect(levelRow(page, 'Complex')).toHaveText(new RegExp(`^Complex\\s*${big}\\s*·\\s*Keeplane's pick`))
@@ -102,8 +107,11 @@ test("EE-18: removing the model a level's own pick uses makes Keeplane pick anot
     expect(levels.some(level => level.changed_by_admin)).toBe(false)
     passed = true
   } finally {
-    await runner.stop()
-    await finishRouting(admin, { models: [big, small], passed })
+    try {
+      await runner.stop()
+    } finally {
+      await finishRouting(admin, { models: [big, small], passed })
+    }
   }
 })
 
@@ -150,7 +158,10 @@ test('EE-18: removing the setup of a model added outside Keeplane keeps it in th
     expect(runner.completions, 'the runner got no work').toBe(before)
     passed = true
   } finally {
-    await runner.stop()
-    await finishRouting(admin, { outside: [name], passed })
+    try {
+      await runner.stop()
+    } finally {
+      await finishRouting(admin, { outside: [name], passed })
+    }
   }
 })

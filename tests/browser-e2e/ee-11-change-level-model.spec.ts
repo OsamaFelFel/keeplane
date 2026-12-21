@@ -71,9 +71,14 @@ test("EE-11: an admin changes a level's model, marked as changed by an admin, an
     await expect(levelRow(page, 'Standard')).toHaveText(new RegExp(`^Standard\\s*${id('b')}\\s*·\\s*Keeplane's pick`))
     const back = (await routing(admin)).levels
     expect(back.find(level => level.level === 'standard')).toMatchObject({ model_id: id('b'), changed_by_admin: false, admin_model_id: null })
+    expect(back.filter(level => level.changed_by_admin), 'no level is changed by an admin').toEqual([])
+    expect(back.map(level => level.model_id)).toEqual([id('d'), id('b'), id('a')])
     passed = true
   } finally {
-    await runner.stop()
-    await finishRouting(admin, { models: names, passed })
+    try {
+      await runner.stop()
+    } finally {
+      await finishRouting(admin, { models: names, passed })
+    }
   }
 })

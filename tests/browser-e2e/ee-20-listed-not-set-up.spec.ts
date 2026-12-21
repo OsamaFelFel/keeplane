@@ -58,7 +58,10 @@ test('EE-20: a model already in the gateway is listed as added outside Keeplane,
     expect(runner.completions, 'the runner got no work').toBe(0)
     passed = true
   } finally {
-    await runner.stop()
-    await finishRouting(admin, { outside: [name], mode, passed })
+    try {
+      await runner.stop()
+    } finally {
+      await finishRouting(admin, { outside: [name], mode, passed })
+    }
   }
 })
