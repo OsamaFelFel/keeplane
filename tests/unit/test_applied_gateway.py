@@ -123,6 +123,58 @@ def test_definition_eviction_policy_and_unknown_fields_remain_bound(field):
     assert applied_fingerprint(before) != applied_fingerprint(after)
 
 
+def routed(*created):
+    """A dump with the router's models, each with its `created` value."""
+    value = dump()
+    models = [
+        {"name": "model-" + str(index), "created": row}
+        for index, row in enumerate(created)
+    ]
+    value["backends"].append(
+        {"backend": {"llmRouter": {"name": "llm:router", "target": {"models": models}}}}
+    )
+    return value
+
+
+def test_a_routed_models_start_time_is_left_out():
+    before = routed(1797840621, 1797840621)
+    after = routed(1797840702, 1797840702)
+    assert applied_fingerprint(before) == applied_fingerprint(after)
+    assert before == routed(1797840621, 1797840621)
+    changed = routed(1797840621, 1797840621)
+    changed["backends"][1]["backend"]["llmRouter"]["target"]["models"][0]["name"] = "x"
+    assert applied_fingerprint(before) != applied_fingerprint(changed)
+
+
+@pytest.mark.parametrize(
+    "created", [None, True, 1797840621.0, "1797840621", [1797840621], {}, "absent"]
+)
+def test_a_start_time_that_is_not_a_whole_number_is_refused(created):
+    value = routed(created)
+    if created == "absent":
+        del value["backends"][1]["backend"]["llmRouter"]["target"]["models"][0][
+            "created"
+        ]
+    with pytest.raises(AppliedStateUnavailable):
+        applied_fingerprint(value)
+
+
+@pytest.mark.parametrize("place", ["router", "target", "policies", "virtualModels"])
+def test_a_start_time_anywhere_else_in_the_router_stays_bound(place):
+    before = routed(1797840621)
+    after = deepcopy(before)
+    router = after["backends"][1]["backend"]["llmRouter"]
+    if place == "router":
+        router["created"] = 1
+    elif place == "target":
+        router["target"]["created"] = 1
+    elif place == "policies":
+        router["target"]["models"][0]["policies"] = {"created": 1}
+    else:
+        router["target"]["virtualModels"] = [{"created": 1}]
+    assert applied_fingerprint(before) != applied_fingerprint(after)
+
+
 @pytest.mark.parametrize("location", ["policy", "config", "endpoint", "unknown"])
 def test_same_named_measurements_outside_exact_info_path_are_not_removed(location):
     before = dump()

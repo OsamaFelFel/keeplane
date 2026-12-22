@@ -8,6 +8,10 @@ Run `pytest tests/unit/test_runtime_config.py`. The cases check unchanged custom
 configuration, stable native targets, and rejection of ambiguous, conditional,
 virtual, indexed or missing targets and a conflicting listener.
 
+The gateway reads its sensitive headers only at start, so the trusted base lists
+them and enrolment does not write them: a base without `authorization`,
+`x-api-key` and `x-keeplane-gateway-credential` is refused.
+
 The protected route also carries the outage retry of Spec 004 ST16. Run
 `pytest tests/unit/test_outage_retry.py`.
 

@@ -20,7 +20,13 @@ MODELS = {"demo": {"fingerprint": "a" * 64, "key_choice": "none"}}
 
 def generated(**options):
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {
             "models": [],
@@ -131,7 +137,13 @@ def test_pc_23_by_default_and_for_a_named_copy_the_config_is_unchanged():
 
 def overlay_without_the_option():
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {
             "models": [],

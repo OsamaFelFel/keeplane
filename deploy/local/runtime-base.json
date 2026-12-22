@@ -1,6 +1,7 @@
 {
   "config": {
     "adminAddr": "127.0.0.1:15000",
+    "sensitiveHeaders": ["authorization", "x-api-key", "x-keeplane-gateway-credential"],
     "storage": {"mode": "hybrid"},
     "database": {"url": "sqlite:///data/agentgateway.db"}
   },

@@ -395,7 +395,13 @@ def test_pch_16_the_gateway_configuration_changes_requests_only():
     from tests.unit.test_runtime_config import applied
 
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "x"}]}}},
     }

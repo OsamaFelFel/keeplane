@@ -1,9 +1,12 @@
 """Use actual applied native model references without changing raw resources."""
 
+import json
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from integrations.gateway.agentgateway.runtime_config import (
+    SENSITIVE_HEADERS,
     RuntimeInstallationUnavailable,
     model_backends,
     overlay,
@@ -25,6 +28,7 @@ def applied():
                             "models": [
                                 {
                                     "name": "demo",
+                                    "created": 1797840621,
                                     "backend": {"backend": "/llm:model:demo"},
                                     "headerMatches": [],
                                 }
@@ -40,7 +44,13 @@ def applied():
 
 def test_stable_models_keep_raw_configuration_and_existing_operator_auth():
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "ui": {"gateways": "default"},
         "llm": {"models": [{"name": "customer-owned"}]},
@@ -64,7 +74,13 @@ def test_stable_models_keep_raw_configuration_and_existing_operator_auth():
 
 def checks(send_messages=None):
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "x"}]}}},
     }
@@ -135,6 +151,7 @@ def test_an_existing_listener_is_not_overwritten():
     with pytest.raises(RuntimeInstallationUnavailable, match="already configured"):
         overlay(
             {
+                "config": {"sensitiveHeaders": list(SENSITIVE_HEADERS)},
                 "gateways": {"default": {"port": 4000}},
                 "binds": [{"port": 5000}],
                 "llm": {
@@ -153,6 +170,13 @@ def test_an_existing_listener_is_not_overwritten():
 
 def test_adding_personal_policy_preserves_existing_operator_and_shared_guards():
     base = {
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "a"}]}}},
     }
@@ -177,6 +201,13 @@ def test_personal_provider_auth_location_matches_the_validated_raw_provider(
     provider, header
 ):
     base = {
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "a"}]}}},
     }
@@ -197,10 +228,8 @@ def test_personal_provider_auth_location_matches_the_validated_raw_provider(
     )
     assert location["header"]["name"] == header
     if provider == "anthropic":
-        assert (
-            location["header"]["prefix"] == ""
-            and header in result["config"]["sensitiveHeaders"]
-        )
+        assert location["header"]["prefix"] == ""
+    assert header in result["config"]["sensitiveHeaders"]
     strip = next(
         row["policy"]["transformations"]["request"]["replace"]
         for row in result["policies"]
@@ -240,6 +269,13 @@ def strips(result):
 @pytest.mark.parametrize("key_choice", ["none", "shared"])
 def test_a_custom_route_carries_the_session_header_and_cloud_routes_do_not(key_choice):
     base = {
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "a"}]}}},
     }
@@ -259,3 +295,41 @@ def test_a_custom_route_carries_the_session_header_and_cloud_routes_do_not(key_c
     assert 'request.headers["x-keeplane-session"]' in changed[0]
     assert changed[0].endswith(" : " + old[0] if old[0] in changed[0] else " : " + old[1])
     assert sum("x-keeplane-session" in row for row in new) == 1
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        None,
+        "authorization",
+        [],
+        ["authorization", "x-keeplane-gateway-credential"],
+        ["x-api-key", "x-keeplane-gateway-credential"],
+        ["authorization", "x-api-key"],
+    ],
+)
+def test_a_base_that_does_not_list_the_sensitive_headers_is_refused(listed):
+    base = {
+        "config": {} if listed is None else {"sensitiveHeaders": listed},
+        "gateways": {"default": {"port": 4000}},
+        "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "a"}]}}},
+    }
+    with pytest.raises(RuntimeInstallationUnavailable, match="sensitive headers"):
+        overlay(
+            base,
+            {"demo": {"fingerprint": "a" * 64, "key_choice": "none"}},
+            {"demo": "llm:model:demo"},
+        )
+
+
+def test_the_docker_trusted_base_lists_them_and_enrolment_leaves_the_list_alone():
+    template = Path(__file__).resolve().parents[2] / "deploy/local/runtime-base.json"
+    base = json.loads(template.read_text())
+    listed = base["config"]["sensitiveHeaders"]
+    assert sorted(listed) == sorted(SENSITIVE_HEADERS)
+    result = overlay(
+        base,
+        {"demo": {"fingerprint": "a" * 64, "key_choice": "none"}},
+        {"demo": "llm:model:demo"},
+    )
+    assert result["config"] == base["config"]

@@ -24,7 +24,13 @@ from model_registry.installed_runtime import ModelPolicyUnavailable, digest
 from model_registry.models import ModelApproval
 
 BASE = {
-    "config": {},
+    "config": {
+        "sensitiveHeaders": [
+            "authorization",
+            "x-api-key",
+            "x-keeplane-gateway-credential",
+        ]
+    },
     "gateways": {"default": {"port": 4000}},
     "llm": {
         "models": [],
@@ -121,6 +127,7 @@ def gateway(db, tmp_path, monkeypatch):
                                 "models": [
                                     {
                                         "name": row["id"],
+                                        "created": 1797840621,
                                         "backend": {
                                             "backend": "/llm:model:" + row["id"]
                                         },

@@ -10,6 +10,10 @@ from .applied import private_applied_route
 MARKER = "x-keeplane-installed-runtime"
 PROTECTED = f'request.headers["{MARKER}"] == "1"'
 OPERATOR = f'request.headers["{MARKER}"] == "operator"'
+# The request headers the gateway must never log in the clear. The gateway reads
+# this list only when it starts, so the trusted base carries it: written after
+# start, it would apply, and change the applied state, only on the next restart.
+SENSITIVE_HEADERS = ("authorization", "x-api-key", "x-keeplane-gateway-credential")
 # Spec 005 ST20, only for an install set up for personal-data detection: the
 # request's messages go to Keeplane's own check. A body over 1 MiB sends null,
 # which the check holds as not inspected, so no size limit can refuse traffic.
@@ -308,17 +312,19 @@ def overlay(
         raise RuntimeInstallationUnavailable(
             "Private operator authentication is required"
         )
+    sensitive = (result.get("config") or {}).get("sensitiveHeaders")
+    if not isinstance(sensitive, list) or not all(
+        name in sensitive for name in SENSITIVE_HEADERS
+    ):
+        raise RuntimeInstallationUnavailable(
+            "The trusted base must list Keeplane's sensitive headers"
+        )
     gateway["transformations"] = {"request": {"set": {MARKER: '"operator"'}}}
     result.setdefault("routes", []).append(private_applied_route(api_key))
     if any(row.get("port") == port for row in result.get("binds", [])):
         raise RuntimeInstallationUnavailable("The protected port is already configured")
     config = result.setdefault("config", {})
     config["adminAddr"] = "127.0.0.1:15000"
-    config["sensitiveHeaders"] = sorted(
-        set(config.get("sensitiveHeaders", []))
-        | {"authorization", "x-keeplane-gateway-credential"}
-        | ({"x-api-key"} if "anthropic" in personal_providers.values() else set())
-    )
     result.setdefault("binds", []).append(
         {
             "port": port,

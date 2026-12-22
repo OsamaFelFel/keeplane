@@ -100,8 +100,23 @@ def unique_pairs(pairs):
     return value
 
 
+def drop_start_times(backend):
+    """Each routed model's `created` is the second the gateway started (1.8.1).
+
+    Left in, a plain restart would look like a changed gateway. Only a whole
+    number at this one place is left out; any other form is refused.
+    """
+    router = backend.get("backend", {}).get("llmRouter")
+    if router is None:
+        return
+    for model in router["target"]["models"]:
+        if type(model["created"]) is not int:
+            raise ValueError()
+        del model["created"]
+
+
 def applied_fingerprint(value):
-    """Bind the complete dump, except validated request measurements."""
+    """Bind the complete dump, except request measurements and start times."""
     try:
         if not isinstance(value, dict) or set(value) != {
             "workloads",
@@ -117,6 +132,7 @@ def applied_fingerprint(value):
             raise ValueError()
         result = deepcopy(value)
         for backend in result["backends"]:
+            drop_start_times(backend)
             ai = backend.get("backend", {}).get("ai")
             if ai is None:
                 continue

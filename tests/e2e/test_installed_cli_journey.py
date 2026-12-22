@@ -83,6 +83,11 @@ def installed_trial(tmp_path, *, cancellation=False):
             "adminAddr": "127.0.0.1:15000",
             "storage": {"mode": "hybrid"},
             "database": {"url": "sqlite:///data/gateway.db"},
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ],
         },
         "gateways": {"default": {"port": 4000}},
         "ui": {"gateways": "default", "policies": {}},
