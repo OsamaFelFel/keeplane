@@ -5,13 +5,14 @@ from pathlib import Path
 
 from common.errors import StorageUnavailable
 from django.db import DatabaseError, transaction
-from integrations.gateway.agentgateway.keys import KEY_NAME
+from integrations.gateway.selection import configured_gateway
 
 from .models import DeveloperProviderKey, PendingProviderKeyDeletion
 
 
 def unlink_managed(directory, name):
-    if not Path(directory).is_absolute() or not KEY_NAME.fullmatch(name):
+    gateway = configured_gateway()
+    if not Path(directory).is_absolute() or not gateway.names_provider_key(name):
         return False
     try:
         root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -70,7 +71,8 @@ def retire_owner_keys(owner):
         raise StorageUnavailable(
             "Provider key storage must be configured before removing this account"
         )
-    if any(not KEY_NAME.fullmatch(name) for name in names):
+    gateway = configured_gateway()
+    if any(not gateway.names_provider_key(name) for name in names):
         raise StorageUnavailable("Provider key ownership metadata is unavailable")
     ids = [
         PendingProviderKeyDeletion.objects.create(directory=directory, key_name=name).pk

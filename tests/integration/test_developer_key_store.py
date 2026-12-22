@@ -3,11 +3,11 @@
 import json
 
 from django.db import DatabaseError, transaction
+from integrations.gateway.agentgateway import keys as gateway_keys
 import pytest
 
 from accounts.models import User
 from common.errors import StorageUnavailable
-from model_registry import developer_keys
 from model_registry.developer_keys import DeveloperKeyError, DjangoDeveloperKeyStore
 from model_registry.models import DeveloperProviderKey
 from model_registry.key_validation import VerifiedProviderKey
@@ -89,7 +89,7 @@ def test_cleanup_failure_retains_reference_and_can_be_retried(stores, monkeypatc
     (alice, _), root = stores
     alice.put("model", KEY)
     with monkeypatch.context() as patch:
-        patch.setattr(developer_keys, "remove", lambda *args: False)
+        patch.setattr(gateway_keys, "remove", lambda *args: False)
         result = alice.put("model", REPLACEMENT)
         assert result["status"] == "added" and result["cleanup_pending"]
         assert len(list(root.iterdir())) == 2
@@ -103,7 +103,7 @@ def test_failed_delete_cleanup_withdraws_active_reference(stores, monkeypatch):
     (alice, _), root = stores
     alice.put("model", KEY)
     with monkeypatch.context() as patch:
-        patch.setattr(developer_keys, "remove", lambda *args: False)
+        patch.setattr(gateway_keys, "remove", lambda *args: False)
         assert alice.remove("model") == {"model_id": "model", "status": "missing", "cleanup_pending": True}
         assert DeveloperProviderKey.objects.get(owner_id=alice.owner_id).key_name == ""
         assert list(root.iterdir())
@@ -115,7 +115,7 @@ def test_storage_outage_and_inactive_owner_fail_without_replacing_key(stores, mo
     (alice, _), root = stores
     alice.put("model", KEY)
     with monkeypatch.context() as patch:
-        patch.setattr(developer_keys, "save", lambda *args: (_ for _ in ()).throw(OSError("synthetic storage failure")))
+        patch.setattr(gateway_keys, "save", lambda *args: (_ for _ in ()).throw(OSError("synthetic storage failure")))
         with pytest.raises(StorageUnavailable):
             alice.put("model", REPLACEMENT)
     User.objects.filter(pk=alice.owner_id).update(is_active=False)
@@ -136,7 +136,7 @@ def test_pending_cleanup_is_retryable_after_transaction_rollback(stores, monkeyp
     (alice, _), root = stores
     alice.put("model", KEY)
     with monkeypatch.context() as patch:
-        patch.setattr(developer_keys, "remove", lambda *args: False)
+        patch.setattr(gateway_keys, "remove", lambda *args: False)
         alice.put("model", REPLACEMENT)
     from django.db import connection
     with monkeypatch.context() as patch:
@@ -172,7 +172,7 @@ def test_rollback_and_unlink_failure_explicitly_report_unreferenced_file(stores,
     from django.db import connection
     with monkeypatch.context() as patch:
         patch.setattr(connection, "commit", lambda: (_ for _ in ()).throw(DatabaseError("rollback")))
-        patch.setattr(developer_keys, "remove", lambda *args: False)
+        patch.setattr(gateway_keys, "remove", lambda *args: False)
         with pytest.raises(StorageUnavailable, match="not saved; temporary-key cleanup failed"):
             alice.put("model", KEY)
     assert alice.status("model")["status"] == "missing"

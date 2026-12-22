@@ -11,8 +11,9 @@ from unittest.mock import patch
 
 import pytest
 from django.test import Client
+from integrations.gateway.agentgateway import keys
+from integrations.gateway.agentgateway.strategy import AgentgatewayFeatures
 
-from model_registry import registration
 from model_registry.registration import ModelManagement
 from tests.integration import test_audit_persistence as persistence
 from audit.models import AuditRecord
@@ -223,12 +224,14 @@ def management(domain_services, tmp_path, monkeypatch):
         saved.append(str(path))
         return str(path)
 
-    monkeypatch.setattr(registration, "save_provider_key", save)
+    monkeypatch.setattr(keys, "save", save)
     # Key file ownership has its own cases; these cases check what Audit keeps.
-    monkeypatch.setattr(registration, "managed_provider_key", lambda *_: True)
     monkeypatch.setattr(
-        registration,
-        "remove_provider_key",
+        AgentgatewayFeatures, "manages_provider_key", lambda *_: True
+    )
+    monkeypatch.setattr(
+        keys,
+        "remove",
         lambda _directory, path: Path(path).unlink() is None,
     )
     domain_services.classes.set_enabled(True)

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from model_registry import registration
+from integrations.gateway.agentgateway import keys
 from model_registry.fingerprints import fingerprint
 from model_registry.registration import ModelManagement
 
@@ -82,7 +82,7 @@ def registrar(tmp_path, monkeypatch):
         path.chmod(0o600)
         return str(path)
 
-    monkeypatch.setattr(registration, "save_provider_key", save)
+    monkeypatch.setattr(keys, "save", save)
     gateway, catalog = Gateway(), Catalog()
     result = ModelManagement(
         catalog,

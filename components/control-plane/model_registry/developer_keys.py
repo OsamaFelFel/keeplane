@@ -6,7 +6,7 @@ from accounts.models import User
 from common.errors import StorageUnavailable
 from common.storage import storage_service
 from django.db import DatabaseError, transaction
-from integrations.gateway.agentgateway.keys import KEY_NAME, remove, save
+from integrations.gateway.selection import configured_gateway
 
 from .key_validation import ProviderKeyRefused, VerifiedProviderKey
 from .models import DeveloperProviderKey
@@ -47,6 +47,7 @@ class DjangoDeveloperKeyStore:
         self.reauthenticate = reauthenticate
         self.owner_id, self.directory = owner_id, directory
         self.validate_key = validate_key
+        self.gateway = configured_gateway()
 
     def _owner(self, lock=False, active=True):
         owners = User.objects.select_for_update() if lock else User.objects
@@ -64,14 +65,17 @@ class DjangoDeveloperKeyStore:
         return model_id
 
     def _path(self, name):
-        if not KEY_NAME.fullmatch(name):
+        if not self.gateway.names_provider_key(name):
             raise StorageUnavailable("Provider key metadata is unavailable")
         return str(Path(self.directory) / name)
 
     def _remove(self, name):
         path = self._path(name)
         try:
-            return remove(self.directory, path) or not Path(path).exists()
+            return (
+                self.gateway.remove_provider_key(self.directory, path)
+                or not Path(path).exists()
+            )
         except OSError:
             return False
 
@@ -229,7 +233,8 @@ class DjangoDeveloperKeyStore:
                 row, _ = DeveloperProviderKey.objects.get_or_create(owner=owner, model_id=model_id)
                 if not self._drain(row):
                     raise StorageUnavailable("Previous provider key cleanup is pending")
-                new_name = Path(save(self.directory, value)).name
+                saved = self.gateway.save_provider_key(self.directory, value)
+                new_name = Path(saved).name
                 row.pending_key_name, row.key_name = row.key_name, new_name
                 row.validation_fingerprint = accepted.definition_fingerprint
                 row.refused = False

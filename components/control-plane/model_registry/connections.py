@@ -20,11 +20,6 @@ from common.errors import StorageUnavailable
 from common.storage import settings_change, storage_service
 from django.db.models import ProtectedError
 
-from integrations.gateway.agentgateway.keys import (
-    is_managed as managed_provider_key,
-    remove as remove_provider_key,
-    save as save_provider_key,
-)
 from model_registry.copy_messages import key_not_changed
 from model_registry.cost_key_usage import setting_refusal, shown_to
 from model_registry.models import ConnectionKind, ModelApproval, ProviderConnection
@@ -419,7 +414,9 @@ class ConnectionManagement:
             key_name = fingerprint = ""
             if keyed:
                 try:
-                    saved = save_provider_key(self.mgmt.provider_key_dir, key)
+                    saved = self.mgmt.facade.save_provider_key(
+                        self.mgmt.provider_key_dir, key
+                    )
                 except OSError:
                     raise ConnectionRefused(
                         503, "Provider key storage is unavailable"
@@ -437,7 +434,7 @@ class ConnectionManagement:
                 )
             except BaseException:
                 if key_name:
-                    remove_provider_key(
+                    self.mgmt.facade.remove_provider_key(
                         self.mgmt.provider_key_dir,
                         key_path(self.mgmt.provider_key_dir, key_name),
                     )
@@ -457,7 +454,7 @@ class ConnectionManagement:
             return error.status, {"error": error.message}
         except StorageUnavailable:
             return 503, {"error": "Keeplane settings storage is unavailable"}
-        if row["key_name"] and not remove_provider_key(
+        if row["key_name"] and not self.mgmt.facade.remove_provider_key(
             self.mgmt.provider_key_dir,
             key_path(self.mgmt.provider_key_dir, row["key_name"]),
         ):
@@ -587,7 +584,7 @@ class ConnectionManagement:
             raise ConnectionRefused(422, KEYED_ON_CUSTOMER_GATEWAY)
         directory = mgmt.provider_key_dir
         old_name = connection["key_name"]
-        if old_name and not managed_provider_key(
+        if old_name and not mgmt.facade.manages_provider_key(
             directory, key_path(directory, old_name)
         ):
             raise ConnectionRefused(
@@ -598,7 +595,7 @@ class ConnectionManagement:
         new_name = new_path = None
         if replacement is not None:
             try:
-                new_path = save_provider_key(directory, replacement)
+                new_path = mgmt.facade.save_provider_key(directory, replacement)
             except OSError:
                 raise ConnectionRefused(
                     503, "Provider key storage is unavailable"
@@ -608,7 +605,7 @@ class ConnectionManagement:
 
         def drop_new_file():
             if new_path:
-                remove_provider_key(directory, new_path)
+                mgmt.facade.remove_provider_key(directory, new_path)
 
         updated = []
         for model_id, _, resource in models:
@@ -739,7 +736,9 @@ class ConnectionManagement:
         except (ValueError, StorageUnavailable):
             raise failed("Keeplane couldn't save the change.") from None
         if new_name and old_name:
-            if not remove_provider_key(directory, key_path(directory, old_name)):
+            if not mgmt.facade.remove_provider_key(
+                directory, key_path(directory, old_name)
+            ):
                 return 503, {
                     "error": "New key saved, but the previous key file needs cleanup"
                 }

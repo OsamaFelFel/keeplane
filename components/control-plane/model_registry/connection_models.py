@@ -3,7 +3,6 @@
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
 from common.storage import settings_change
-from integrations.gateway.agentgateway.keys import is_managed as managed_provider_key
 
 from model_registry.connections import (
     KEYED_ON_CUSTOMER_GATEWAY,
@@ -67,7 +66,7 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
         if mgmt.gateway_mode == "existing":
             raise ConnectionRefused(422, KEYED_ON_CUSTOMER_GATEWAY)
         path = key_path(mgmt.provider_key_dir, connection["key_name"])
-        if not managed_provider_key(mgmt.provider_key_dir, path):
+        if not mgmt.facade.manages_provider_key(mgmt.provider_key_dir, path):
             raise ConnectionRefused(
                 400, "This connection's key is not managed by Keeplane"
             )

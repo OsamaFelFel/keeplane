@@ -12,6 +12,7 @@ import pytest
 from accounts.models import User
 from common.errors import StorageUnavailable
 from django.db import DatabaseError, connection, connections
+from integrations.gateway.agentgateway import keys as gateway_keys
 from model_registry import developer_keys, resolved_keys
 from model_registry.developer_keys import DeveloperKeyMissing, DjangoDeveloperKeyStore
 from model_registry.fingerprints import fingerprint
@@ -87,7 +88,7 @@ def test_owner_isolation_redacted_result_and_next_reads_after_replace_remove(
     assert resolve(owned.a, owned.digest).for_provider() == NEXT
     assert value.for_provider() == KEY  # Returned memory is not a revocable lease.
     with monkeypatch.context() as patch:
-        patch.setattr(developer_keys, "remove", lambda *args: False)
+        patch.setattr(gateway_keys, "remove", lambda *args: False)
         assert owned.a.remove("model")["cleanup_pending"]
     with pytest.raises(StorageUnavailable):
         resolve(owned.a, owned.digest)  # Pending old files are never selected.

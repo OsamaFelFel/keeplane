@@ -7,18 +7,6 @@ import uuid
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
 from common.outbound.preview import healthy
-from integrations.gateway.agentgateway.keys import (
-    from_resource as provider_key_file,
-)
-from integrations.gateway.agentgateway.keys import (
-    is_managed as managed_provider_key,
-)
-from integrations.gateway.agentgateway.keys import (
-    remove as remove_provider_key,
-)
-from integrations.gateway.agentgateway.keys import (
-    save as save_provider_key,
-)
 from integrations.gateway.selection import as_gateway
 from integrations.runners import active_context, local_runner
 
@@ -332,13 +320,13 @@ class ModelManagement:
                     "error": "This trial can replace keys only for cloud models Keeplane added"
                 },
             )
-        old_path = provider_key_file(resource)
-        if not managed_provider_key(self.provider_key_dir, old_path):
+        old_path = self.facade.provider_key_file(resource)
+        if not self.facade.manages_provider_key(self.provider_key_dir, old_path):
             return self.reply(
                 400, {"error": "This model's shared key is not managed by Keeplane"}
             )
         try:
-            new_path = save_provider_key(self.provider_key_dir, replacement)
+            new_path = self.facade.save_provider_key(self.provider_key_dir, replacement)
         except OSError:
             return self.reply(
                 503, {"error": "Shared provider key storage is unavailable"}
@@ -361,7 +349,7 @@ class ModelManagement:
         check_removed = self.undo_cloud_model(check_name, check_resource)
         if checked is None or not check_removed:
             if check_removed:
-                remove_provider_key(self.provider_key_dir, new_path)
+                self.facade.remove_provider_key(self.provider_key_dir, new_path)
             return self.reply(
                 503,
                 {
@@ -410,7 +398,7 @@ class ModelManagement:
                 )
             except (ValueError, IdentityError, StorageUnavailable):
                 return False
-            return remove_provider_key(self.provider_key_dir, new_path)
+            return self.facade.remove_provider_key(self.provider_key_dir, new_path)
 
         status, _ = self.facade.change_model(model_id, updated)
         revision, _ = (
@@ -458,7 +446,7 @@ class ModelManagement:
                     )
                 },
             )
-        if not remove_provider_key(self.provider_key_dir, old_path):
+        if not self.facade.remove_provider_key(self.provider_key_dir, old_path):
             return self.reply(
                 503, {"error": "New key saved, but the previous key file needs cleanup"}
             )
@@ -510,7 +498,7 @@ class ModelManagement:
         key_path = None
         if key_choice == "shared":
             try:
-                key_path = save_provider_key(self.provider_key_dir, shared_key)
+                key_path = self.facade.save_provider_key(self.provider_key_dir, shared_key)
             except OSError:
                 return self.reply(
                     503, {"error": "Shared provider key storage is unavailable"}
@@ -525,7 +513,7 @@ class ModelManagement:
         if status != 200:
             removed = self.undo_cloud_model(name, resource)
             if key_path and removed:
-                remove_provider_key(self.provider_key_dir, key_path)
+                self.facade.remove_provider_key(self.provider_key_dir, key_path)
             return self.reply(
                 503,
                 {
@@ -541,7 +529,7 @@ class ModelManagement:
         if revision is None:
             removed = self.undo_cloud_model(name, resource)
             if key_path and removed:
-                remove_provider_key(self.provider_key_dir, key_path)
+                self.facade.remove_provider_key(self.provider_key_dir, key_path)
             suffix = " " + ("Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY)
             if reason.startswith(REFUSED_KEY):
                 reason = (
@@ -557,7 +545,7 @@ class ModelManagement:
         if not readback.complete:
             removed = self.undo_cloud_model(name, resource)
             if key_path and removed:
-                remove_provider_key(self.provider_key_dir, key_path)
+                self.facade.remove_provider_key(self.provider_key_dir, key_path)
             return self.reply(503, not_added(name, readback, removed))
         try:
             approval = self.catalog.approve(
@@ -573,7 +561,7 @@ class ModelManagement:
         except (ValueError, IdentityError, StorageUnavailable):
             removed = self.undo_cloud_model(name, resource)
             if key_path and removed:
-                remove_provider_key(self.provider_key_dir, key_path)
+                self.facade.remove_provider_key(self.provider_key_dir, key_path)
             return self.reply(503, approval_not_saved(removed))
         return self.reply(
             200,
@@ -679,8 +667,8 @@ class ModelManagement:
             return self.reply(
                 400, {"error": "This model has a provider key in the gateway"}
             )
-        if choice == "shared" and not managed_provider_key(
-            self.provider_key_dir, provider_key_file(resource)
+        if choice == "shared" and not self.facade.manages_provider_key(
+            self.provider_key_dir, self.facade.provider_key_file(resource)
         ):
             return self.reply(
                 400, {"error": "This model's shared key is not managed by Keeplane"}

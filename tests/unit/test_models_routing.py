@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 from common.errors import StorageUnavailable
+from integrations.gateway.agentgateway import keys
+from integrations.gateway.agentgateway.strategy import AgentgatewayFeatures
 from integrations.runners import local_runner
 from model_registry import registration
 from model_registry.fingerprints import fingerprint
@@ -98,12 +100,12 @@ def management(gateway, catalog, tmp_path, monkeypatch, *, classes_on, mode="man
         Path(path).unlink(missing_ok=True)
         return True
 
-    monkeypatch.setattr(registration, "save_provider_key", save)
-    monkeypatch.setattr(registration, "remove_provider_key", remove)
+    monkeypatch.setattr(keys, "save", save)
+    monkeypatch.setattr(keys, "remove", remove)
     monkeypatch.setattr(
-        registration,
-        "managed_provider_key",
-        lambda directory, path: bool(path) and Path(path).parent == Path(directory),
+        AgentgatewayFeatures,
+        "manages_provider_key",
+        lambda _, directory, path: bool(path) and Path(path).parent == Path(directory),
     )
     monkeypatch.setattr(registration.time, "sleep", lambda _: None)
     return ModelManagement(
