@@ -13,7 +13,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "components/control-plane")
 )
 
-from integrations.gateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 from model_registry.fingerprints import fingerprint
 from model_registry.listing import list_models
 
@@ -134,7 +134,7 @@ class ModelListingTests(unittest.TestCase):
             admin = Path(directory) / "admin"
             runtime.write_text("runtime-fixture")
             admin.write_text("admin-fixture")
-            with patch("integrations.gateway.adapter.urlopen", read):
+            with patch("integrations.gateway.agentgateway.adapter.urlopen", read):
                 reader = AgentgatewayModelAdapter("http://127.0.0.1", runtime, admin)
                 self.assertEqual(reader.models()[0], 200)
                 self.assertEqual(reader.resources()[0], 200)

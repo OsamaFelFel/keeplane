@@ -22,7 +22,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture(params=["openAI", "anthropic"])
 def saved(request, provider, tmp_path, monkeypatch):
     validator, gateway = setup(provider, request.param)
-    monkeypatch.setattr("integrations.gateway.keys.os.fchown", lambda *args: None)
+    monkeypatch.setattr("integrations.gateway.agentgateway.keys.os.fchown", lambda *args: None)
     owner = User.objects.create(username="saved-key-owner", role="developer")
     directory = tmp_path / "keys"
     store = DjangoDeveloperKeyStore(owner.pk, str(directory), validate_key=validator)

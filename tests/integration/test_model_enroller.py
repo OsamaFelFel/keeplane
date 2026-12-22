@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from integrations.gateway.runtime_config import RuntimeInstallationUnavailable
+from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
 from model_registry import installed_runtime, model_enroller, runtime_installation
 from model_registry.fingerprints import fingerprint
 from model_registry.installed_runtime import ModelPolicyUnavailable, digest

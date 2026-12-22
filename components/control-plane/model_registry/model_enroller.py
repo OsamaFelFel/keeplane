@@ -46,7 +46,7 @@ import time
 from dataclasses import dataclass
 
 from common.storage import storage_service
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     ATTEMPT_TIMEOUT,
     RETRY_ATTEMPTS,
     RETRY_BACKOFF,

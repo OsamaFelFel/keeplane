@@ -6,7 +6,7 @@ import stat
 from pathlib import Path
 
 from common.storage import storage_service
-from integrations.gateway.keys import is_managed
+from integrations.gateway.agentgateway.keys import is_managed
 
 from .fingerprints import fingerprint
 from .models import ModelApproval

@@ -18,7 +18,7 @@ from django.core.management.base import CommandError
 from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
     callback_copies,
 )

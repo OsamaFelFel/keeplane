@@ -36,7 +36,7 @@ def personal(installed, monkeypatch):
 
         require_current = current.require_current
 
-    monkeypatch.setattr("integrations.gateway.keys.os.fchown", lambda *args: None)
+    monkeypatch.setattr("integrations.gateway.agentgateway.keys.os.fchown", lambda *args: None)
     f.store = DjangoDeveloperKeyStore(
         f.actor["id"], str(f.key_directory), validate_key=SyntheticVerification()
     )

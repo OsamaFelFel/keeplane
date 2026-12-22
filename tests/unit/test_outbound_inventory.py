@@ -285,15 +285,15 @@ def test_egr_01_importing_a_call_site_is_a_call_site():
     tree = ast.parse("from collect_runtime_sources import download")
     assert call_site_users(tree, "", "new.py") == {"collect_runtime_sources.py"}
     tree = ast.parse("from .adapter import AgentgatewayModelAdapter")
-    assert call_site_users(tree, "integrations.gateway", "x.py") == {
-        "integrations/gateway/adapter.py"
+    assert call_site_users(tree, "integrations.gateway.agentgateway", "x.py") == {
+        "integrations/gateway/agentgateway/adapter.py"
     }
     tree = ast.parse("from ..runners import local_runner")
     assert call_site_users(tree, "integrations.gateway", "x.py") == {
         "integrations/runners.py"
     }
-    tree = ast.parse("import integrations.gateway.applied")
-    assert call_site_users(tree, "", "x.py") == {"integrations/gateway/applied.py"}
+    tree = ast.parse("import integrations.gateway.agentgateway.applied")
+    assert call_site_users(tree, "", "x.py") == {"integrations/gateway/agentgateway/applied.py"}
 
 
 # EGR-02 Every full address written in server code is declared, with the

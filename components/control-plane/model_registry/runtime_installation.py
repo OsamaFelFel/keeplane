@@ -14,17 +14,17 @@ from urllib.request import ProxyHandler, build_opener
 
 from common.storage import storage_service
 from django.conf import settings
-from integrations.gateway.applied import (
+from integrations.gateway.agentgateway.applied import (
     MAX_APPLIED_BYTES,
     NoRedirect,
     applied_fingerprint,
 )
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
     model_backends,
     overlay,
 )
-from integrations.gateway.runtime_readback import (
+from integrations.gateway.agentgateway.runtime_readback import (
     require_applied_models,
     require_applied_overlay,
 )

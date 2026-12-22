@@ -6,7 +6,7 @@ from accounts.models import User
 from common.errors import StorageUnavailable
 from common.storage import storage_service
 from django.db import DatabaseError, transaction
-from integrations.gateway.keys import KEY_NAME, remove, save
+from integrations.gateway.agentgateway.keys import KEY_NAME, remove, save
 
 from .key_validation import ProviderKeyRefused, VerifiedProviderKey
 from .models import DeveloperProviderKey

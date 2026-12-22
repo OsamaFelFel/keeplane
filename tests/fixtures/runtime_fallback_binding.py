@@ -58,7 +58,7 @@ def configure(definitions, state):
 def stale_adapter():
     import os
 
-    from integrations.gateway.adapter import AgentgatewayModelAdapter
+    from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 
     key = os.environ["GATEWAY_ADMIN_KEY_FILE"]
     return AgentgatewayModelAdapter("http://127.0.0.1:4001", key, key)
@@ -76,7 +76,7 @@ def write_model(gateway, definition, *, create=False):
 def wait_alias(port, nonce, model):
     import os
 
-    from integrations.gateway.adapter import AgentgatewayModelAdapter
+    from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 
     key = os.environ["GATEWAY_ADMIN_KEY_FILE"]
     admin = AgentgatewayModelAdapter(f"http://127.0.0.1:{port}", key, key)

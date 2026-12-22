@@ -7,19 +7,19 @@ import uuid
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
 from common.outbound.preview import healthy
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     from_resource as provider_key_file,
 )
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     is_managed as managed_provider_key,
 )
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     remove as remove_provider_key,
 )
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     save as save_provider_key,
 )
-from integrations.gateway.copies import GatewayCopies
+from integrations.gateway.agentgateway.copies import GatewayCopies
 from integrations.runners import active_context, local_runner
 
 from model_registry.connection_models import add_connection_model

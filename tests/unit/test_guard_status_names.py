@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
     callback_copies,
     model_backends,

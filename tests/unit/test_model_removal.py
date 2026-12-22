@@ -13,7 +13,7 @@ sys.path.insert(
 )
 
 from common.errors import GatewayRemovalFailed, StorageUnavailable
-from integrations.gateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 from model_registry.fingerprints import fingerprint
 from model_registry.levels import ModelInUse
 from model_registry.removal import remove_model_setup
@@ -231,7 +231,7 @@ class ModelRemovalTests(unittest.TestCase):
             runtime, admin = Path(directory) / "runtime", Path(directory) / "admin"
             runtime.write_text("runtime-fixture")
             admin.write_text("admin-fixture")
-            with patch("integrations.gateway.adapter.urlopen", respond):
+            with patch("integrations.gateway.agentgateway.adapter.urlopen", respond):
                 status, _ = AgentgatewayModelAdapter(
                     "http://gateway:4000", runtime, admin
                 ).delete_model(MODEL)
@@ -326,7 +326,7 @@ class ModelRemovalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             admin = Path(directory) / "admin"
             admin.write_text("admin-fixture")
-            with patch("integrations.gateway.adapter.urlopen", respond):
+            with patch("integrations.gateway.agentgateway.adapter.urlopen", respond):
                 status, _ = AgentgatewayModelAdapter(
                     "http://gateway:4000", None, admin
                 ).restore_model(RESOURCE["value"])

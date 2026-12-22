@@ -24,7 +24,7 @@ from common.storage import storage_service
 from django.conf import settings
 from django.db import DatabaseError, connections, transaction
 from django.utils import timezone
-from integrations.gateway.runtime_config import COPY_NAME
+from integrations.gateway.agentgateway.runtime_config import COPY_NAME
 
 from .installed_runtime import DjangoInstalledRuntimeGate, valid_declaration
 from .models import GatewayGuardStatus

@@ -3,7 +3,7 @@
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
 from common.storage import settings_change
-from integrations.gateway.keys import is_managed as managed_provider_key
+from integrations.gateway.agentgateway.keys import is_managed as managed_provider_key
 
 from model_registry.connections import (
     KEYED_ON_CUSTOMER_GATEWAY,

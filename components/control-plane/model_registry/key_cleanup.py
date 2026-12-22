@@ -5,7 +5,7 @@ from pathlib import Path
 
 from common.errors import StorageUnavailable
 from django.db import DatabaseError, transaction
-from integrations.gateway.keys import KEY_NAME
+from integrations.gateway.agentgateway.keys import KEY_NAME
 
 from .models import DeveloperProviderKey, PendingProviderKeyDeletion
 

@@ -81,7 +81,7 @@ def next_key_file(current):
 
 def next_key_status(gateway, attribute, path):
     """A copy's answer to the next key, or None when no next key is mounted."""
-    from integrations.gateway.adapter import AgentgatewayModelAdapter
+    from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 
     files = {
         "runtime_key_file": getattr(gateway, "runtime_key_file", ""),
@@ -156,7 +156,7 @@ def certificate_report(gateways, warning_days, now=None):
     from datetime import datetime, timezone
 
     from common import certificates
-    from integrations.gateway.adapter import GATEWAY_CA_FILE, gateway_tls_context
+    from integrations.gateway.agentgateway.adapter import GATEWAY_CA_FILE, gateway_tls_context
 
     now = now or datetime.now(timezone.utc)
     report, refusals, warnings = {}, [], []

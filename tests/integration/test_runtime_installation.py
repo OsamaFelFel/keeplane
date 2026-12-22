@@ -5,7 +5,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from integrations.gateway.runtime_config import RuntimeInstallationUnavailable
+from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
 from model_registry import installed_runtime, runtime_installation
 from model_registry.fingerprints import fingerprint
 from model_registry.models import ModelApproval

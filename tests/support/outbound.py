@@ -193,17 +193,17 @@ CALL_SITES = {
         set(),
         "Builds the app pods' CA bundle (trust.extraCaBundle); opens no connection",
     ),
-    "integrations/gateway/adapter.py": (
+    "integrations/gateway/agentgateway/adapter.py": (
         {"ssl", "urllib.request"},
         {"gateway", "gateway-loopback"},
         "Every model call and management request (GATEWAY_URL, GATEWAY_COPY_URLS)",
     ),
-    "integrations/gateway/applied.py": (
+    "integrations/gateway/agentgateway/applied.py": (
         {"urllib.request"},
         {"gateway"},
         "Reads a gateway copy's applied configuration; never through a proxy",
     ),
-    "integrations/gateway/preflight.py": (
+    "integrations/gateway/agentgateway/preflight.py": (
         {"ssl", "urllib.request"},
         {"gateway"},
         "The customer-run gateway compatibility Job",
@@ -301,26 +301,27 @@ CALL_SITES = {
 # a call site fails EGR-01 until it is listed here.
 CALL_SITE_USERS = {
     "collect_cli_auth_sources.py": {"collect_runtime_sources.py"},
-    "common/api.py": {"integrations/gateway/adapter.py"},
+    "common/api.py": {"integrations/gateway/agentgateway/adapter.py"},
     "common/credential_check.py": {
         "common/certificates.py",
         "common/postgresql/base.py",
-        "integrations/gateway/adapter.py",
+        "integrations/gateway/agentgateway/adapter.py",
     },
     "common/management/commands/check_credentials.py": {"common/credential_check.py"},
     "common/web.py": {"common/credential_check.py"},
     "accounts/views.py": {"common/extensions.py"},
     "config/settings.py": {"common/extensions.py"},
     "config/urls.py": {"common/extensions.py"},
-    "integrations/gateway/copies.py": {"integrations/gateway/adapter.py"},
-    "integrations/gateway/runtime_binding.py": {"integrations/gateway/applied.py"},
-    "integrations/gateway/runtime_config.py": {"integrations/gateway/applied.py"},
+    "integrations/gateway/agentgateway/copies.py": {"integrations/gateway/agentgateway/adapter.py"},
+    "integrations/gateway/agentgateway/runtime_binding.py": {"integrations/gateway/agentgateway/applied.py"},
+    "integrations/gateway/agentgateway/runtime_config.py": {"integrations/gateway/agentgateway/applied.py"},
+    "integrations/gateway/preflight.py": {"integrations/gateway/agentgateway/preflight.py"},
     "common/cost_sources.py": {"model_registry/cost_key_usage.py"},
     "model_registry/connections.py": {"model_registry/cost_key_usage.py"},
     "model_registry/cost_key_usage.py": {"common/outbound/key_usage_http.py"},
     "usage/reading_views.py": {"model_registry/cost_key_usage.py"},
     "model_registry/developer_keys.py": {"model_registry/key_validation.py"},
-    "model_registry/installed_runtime.py": {"integrations/gateway/applied.py"},
+    "model_registry/installed_runtime.py": {"integrations/gateway/agentgateway/applied.py"},
     "model_registry/management/commands/install_runtime_guard.py": {
         "model_registry/runtime_installation.py"
     },
@@ -336,7 +337,7 @@ CALL_SITE_USERS = {
         "model_registry/provider_probe.py",
     },
     "model_registry/resolved_keys.py": {"common/outbound/provider_key_http.py"},
-    "model_registry/runtime_installation.py": {"integrations/gateway/applied.py"},
+    "model_registry/runtime_installation.py": {"integrations/gateway/agentgateway/applied.py"},
     "model_registry/runtime_keys.py": {"model_registry/key_validation.py"},
     "model_registry/use_cases.py": {"model_registry/registration.py"},
     "model_registry/views.py": {"integrations/runners.py"},

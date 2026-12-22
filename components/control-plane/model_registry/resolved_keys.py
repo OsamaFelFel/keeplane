@@ -5,7 +5,7 @@ import stat
 from pathlib import Path
 
 from common.errors import StorageUnavailable
-from integrations.gateway.keys import KEY_NAME
+from integrations.gateway.agentgateway.keys import KEY_NAME
 
 from common.outbound.provider_key_http import valid_personal_key
 

@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 import pytest
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     RETRY_ATTEMPTS,
     RETRY_CODES,
     RuntimeInstallationUnavailable,
@@ -11,7 +11,7 @@ from integrations.gateway.runtime_config import (
     outage_retry,
     overlay,
 )
-from integrations.gateway.runtime_readback import compiled_callback, route_guard
+from integrations.gateway.agentgateway.runtime_readback import compiled_callback, route_guard
 
 from tests.unit.test_runtime_config import applied
 

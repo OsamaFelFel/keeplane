@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from integrations.gateway import copies as copies_module
-from integrations.gateway.copies import (
+from integrations.gateway.agentgateway import copies as copies_module
+from integrations.gateway.agentgateway.copies import (
     CopyReadback,
     GatewayCopies,
     GatewayCopiesUnavailable,

@@ -4,14 +4,14 @@ import json
 from copy import deepcopy
 
 import pytest
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     PROMPT_CACHE_FIELD,
     PROMPT_CACHE_NEEDLES,
     callback_copies,
     model_backends,
     overlay,
 )
-from integrations.gateway.runtime_readback import compiled_callback, route_guard
+from integrations.gateway.agentgateway.runtime_readback import compiled_callback, route_guard
 
 from tests.unit.test_runtime_config import applied
 

@@ -4,13 +4,13 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from integrations.gateway.runtime_binding import (
+from integrations.gateway.agentgateway.runtime_binding import (
     model_serving_binding,
     read_model_binding,
 )
-from integrations.gateway.runtime_config import RuntimeInstallationUnavailable, overlay
+from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable, overlay
 
-from integrations.gateway import runtime_binding
+from integrations.gateway.agentgateway import runtime_binding
 from tests.unit.test_applied_gateway import dump
 from tests.unit.test_runtime_readback import fixture as provider_fixture
 

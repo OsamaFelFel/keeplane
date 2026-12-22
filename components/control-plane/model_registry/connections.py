@@ -20,7 +20,7 @@ from common.errors import StorageUnavailable
 from common.storage import settings_change, storage_service
 from django.db.models import ProtectedError
 
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     is_managed as managed_provider_key,
     remove as remove_provider_key,
     save as save_provider_key,

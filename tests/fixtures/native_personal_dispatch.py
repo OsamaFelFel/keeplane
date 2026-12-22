@@ -295,7 +295,7 @@ def main():
     from common.stores import stores
     from data_classes.models import ProjectClass
     from django.core.management import call_command
-    from integrations.gateway.adapter import AgentgatewayModelAdapter
+    from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
     from model_registry import personal_dispatch
     from model_registry.developer_keys import DjangoDeveloperKeyStore
     from model_registry.fingerprints import fingerprint

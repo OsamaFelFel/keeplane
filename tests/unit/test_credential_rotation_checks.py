@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from common import credential_check, web
 from common.database_password import DatabasePasswordUnavailable, RotatingPassword
-from integrations.gateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 
 
 class Refused(Exception):

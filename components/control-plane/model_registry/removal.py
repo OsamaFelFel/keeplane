@@ -3,9 +3,9 @@
 from common.errors import GatewayRemovalFailed, StorageUnavailable
 from model_registry.fingerprints import fingerprint
 from model_registry.levels import ModelInUse
-from integrations.gateway.copies import GatewayCopies
+from integrations.gateway.agentgateway.copies import GatewayCopies
 from model_registry.copy_messages import removed_but_listed
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     from_resource as provider_key_file,
     remove as remove_provider_key,
 )

@@ -6,7 +6,7 @@ from copy import deepcopy
 import pytest
 from data_classes.models import ProjectClass
 from django.test import override_settings
-from integrations.gateway.applied import applied_fingerprint
+from integrations.gateway.agentgateway.applied import applied_fingerprint
 from model_registry import installed_runtime, runtime_callback
 from model_registry.fingerprints import fingerprint
 from model_registry.installed_runtime import digest
@@ -252,7 +252,7 @@ def test_both_stages_require_fresh_complete_applied_state(
     elif fault == "missing":
         installed.applied = {}
     else:
-        from integrations.gateway.applied import AppliedStateUnavailable
+        from integrations.gateway.agentgateway.applied import AppliedStateUnavailable
 
         def unavailable(gateway):
             raise AppliedStateUnavailable()

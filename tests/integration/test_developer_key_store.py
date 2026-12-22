@@ -28,7 +28,7 @@ class Validator:
 def stores(tmp_path, monkeypatch):
     # Host tests retain actual file creation/modes; only the container UID chown
     # is skipped. The native container check covers real uid/gid65532 behavior.
-    monkeypatch.setattr("integrations.gateway.keys.os.fchown", lambda *args: None)
+    monkeypatch.setattr("integrations.gateway.agentgateway.keys.os.fchown", lambda *args: None)
     root = tmp_path / "keys"
     owners = [User.objects.create(username=name, role="developer") for name in ("alice", "bob")]
     return [DjangoDeveloperKeyStore(owner.pk, str(root), validate_key=Validator()) for owner in owners], root

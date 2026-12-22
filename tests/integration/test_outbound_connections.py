@@ -254,10 +254,10 @@ def test_egr_12_each_call_site_reaches_only_its_configured_address(
     tmp_path, monkeypatch
 ):
     from common import certificates
-    from integrations.gateway import preflight
-    from integrations.gateway.adapter import AgentgatewayModelAdapter
-    from integrations.gateway.applied import AppliedStateUnavailable, read_applied
-    from integrations.gateway.copies import GatewayCopies
+    from integrations.gateway.agentgateway import preflight
+    from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
+    from integrations.gateway.agentgateway.applied import AppliedStateUnavailable, read_applied
+    from integrations.gateway.agentgateway.copies import GatewayCopies
     from integrations.runners import local_runner
     from model_registry.runtime_installation import (
         RuntimeInstallationUnavailable,
@@ -314,7 +314,7 @@ def test_egr_12_each_call_site_reaches_only_its_configured_address(
 PROXIED = """
 import sys
 sys.path.insert(0, sys.argv[1])
-from integrations.gateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 from integrations.runners import local_runner
 AgentgatewayModelAdapter(sys.argv[2], "", "").models()
 local_runner(sys.argv[3], {sys.argv[3]})
@@ -325,7 +325,7 @@ def test_egr_13_which_calls_use_an_environment_proxy(tmp_path, monkeypatch):
     import subprocess
     import sys
 
-    from integrations.gateway.applied import AppliedStateUnavailable, read_applied
+    from integrations.gateway.agentgateway.applied import AppliedStateUnavailable, read_applied
     from model_registry.key_validation import (
         DjangoProviderKeyValidator,
         ProviderKeyRefused,
