@@ -7,7 +7,7 @@ from pathlib import Path
 from common.errors import StorageUnavailable
 from integrations.gateway.keys import KEY_NAME
 
-from .provider_key_http import valid_personal_key
+from common.outbound.provider_key_http import valid_personal_key
 
 
 class ResolvedProviderKey:

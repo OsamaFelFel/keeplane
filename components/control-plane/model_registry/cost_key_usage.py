@@ -15,9 +15,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from common import cost_source
-
-from .key_usage_http import REASONS, valid_reading
+from common import cost_source, outbound
+from common.outbound.key_usage_http import REASONS, valid_reading
 
 TIMEOUT = 8
 LIMIT = 8192
@@ -116,7 +115,7 @@ def fetch(connection, timeout=TIMEOUT):
         "timeout": timeout,
         "key": key,
     }
-    worker = Path(__file__).with_name("key_usage_http.py")
+    worker = Path(outbound.__file__).with_name("key_usage_http.py")
     # The worker gets the server's environment without Python's own switches and
     # without a TLS key log; the certificate trust variables stay.
     environment = {

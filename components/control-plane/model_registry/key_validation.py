@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from django.db import transaction
 
+from common import outbound
+
 from .fingerprints import fingerprint
 from .models import ModelApproval, ProviderKeyChoice
 from .policy import registry_rows
@@ -132,7 +134,7 @@ class DjangoProviderKeyValidator:
 
     def __call__(self, owner_id, model_id, key):
         current, request = self._definition(model_id)
-        worker = Path(__file__).with_name("provider_key_http.py")
+        worker = Path(outbound.__file__).with_name("provider_key_http.py")
         process = subprocess.Popen(
             [sys.executable, "-I", "-B", str(worker)],
             stdin=subprocess.PIPE,

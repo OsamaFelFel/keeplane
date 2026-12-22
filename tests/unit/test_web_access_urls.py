@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 from web_access import addresses as urls
-from web_access import fetch, text
+from common.outbound import fetch
+from web_access import text
 
 
 def entry(host, wildcard=False, prefix=""):

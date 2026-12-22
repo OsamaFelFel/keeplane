@@ -16,7 +16,9 @@ from common.api import DATA_CLASSES
 from django.utils import timezone
 from projects.access import organization_project_access
 
-from . import fetch, text
+from common.outbound import fetch
+
+from . import text
 from .models import ApprovedDestination, WebRequest, WebTurn
 from .addresses import Refused, matching, parse
 

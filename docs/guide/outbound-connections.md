@@ -81,6 +81,19 @@ without its own address uses the provider's public address,
 if its certificate comes from a private CA, add that CA with
 [`trust.extraCaBundle`](kubernetes-installation-reference.md#extra-trusted-cas).
 
+## The outbound point
+
+One package of the server, `common/outbound/`, is the only code that opens a
+connection to an outside address or to an approved web destination: a
+developer's key check, the Personal provider probe, a connection's usage
+reading, an approved web page, a local runner and the Docker preview's demo
+checks. Calls to the gateway and the database are made by the code that owns
+them.
+
+How a call gets out is one setting of the app, `KEEPLANE_OUTBOUND`. The only
+value is `direct`, the default: the server connects to the destination itself,
+as the table above says. Any other value stops the server when it starts.
+
 ## Proxies
 
 Keeplane uses an HTTP proxy only where noted:

@@ -3,11 +3,10 @@
 import json
 import time
 import uuid
-from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
 
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
+from common.outbound.preview import healthy
 from integrations.gateway.keys import (
     from_resource as provider_key_file,
 )
@@ -895,24 +894,14 @@ class ModelManagement:
         if source not in sources:
             return self.reply(400, {"error": "Choose a supported local source"})
         if source in ("qwen", "guarded"):
-            try:
-                with urlopen("http://qwen:8080/health", timeout=10) as response:
-                    if response.status != 200:
-                        raise URLError("Qwen is still loading")
-            except (HTTPError, URLError, TimeoutError):
+            if not healthy("http://qwen:8080/health", timeout=10):
                 return self.reply(503, {"error": "The local Qwen runner is not ready"})
         if source == "guarded":
             if not self.trial_key:
                 return self.reply(
                     503, {"error": "The disposable test key is not configured"}
                 )
-            try:
-                with urlopen(
-                    "http://guarded-provider:18081/health", timeout=2
-                ) as response:
-                    if response.status != 200:
-                        raise URLError("Guarded endpoint is still loading")
-            except (HTTPError, URLError, TimeoutError):
+            if not healthy("http://guarded-provider:18081/health", timeout=2):
                 return self.reply(503, {"error": "The guarded endpoint is not ready"})
         listed_status, listed = self.gateway.request("/v1/models", timeout=10)
         if listed_status != 200:

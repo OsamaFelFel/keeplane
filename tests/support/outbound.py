@@ -209,16 +209,21 @@ CALL_SITES = {
         "The customer-run gateway compatibility Job",
     ),
     "integrations/runners.py": (
-        {"urllib.request"},
+        set(),
         {"runners"},
         "Runner discovery and its one-token answer check, only for listed runners",
+    ),
+    "common/outbound/runners.py": (
+        {"urllib.request"},
+        {"runners"},
+        "The runner's connections: no redirects, the environment's proxy if set",
     ),
     "model_registry/key_validation.py": (
         {"subprocess"},
         {"model-providers"},
         "Starts the provider-key worker with the approved provider address",
     ),
-    "model_registry/provider_key_http.py": (
+    "common/outbound/provider_key_http.py": (
         {"urllib.request"},
         {"model-providers"},
         "The provider-key worker; never through a proxy, no redirects",
@@ -228,7 +233,7 @@ CALL_SITES = {
         {"model-providers"},
         "Starts the key-usage worker with the address of a connection that has the usage reading turned on",
     ),
-    "model_registry/key_usage_http.py": (
+    "common/outbound/key_usage_http.py": (
         {"http.client", "ssl"},
         {"model-providers"},
         "The key-usage worker: one GET on the connection's own address, HTTPS only, never through a proxy, no redirects",
@@ -238,12 +243,17 @@ CALL_SITES = {
         {"model-providers"},
         "Starts the no-key provider probe for a Personal model",
     ),
-    "model_registry/provider_probe_http.py": (
+    "common/outbound/provider_probe_http.py": (
         {"http.client", "urllib.request"},
         {"model-providers"},
         "The no-key provider probe; never through a proxy, no redirects",
     ),
     "model_registry/registration.py": (
+        set(),
+        {"preview-runners"},
+        "Docker preview only: asks for the demo runner's and guarded provider's health",
+    ),
+    "common/outbound/preview.py": (
         {"urllib.request"},
         {"preview-runners"},
         "Docker preview only: the demo runner's and guarded provider's health",
@@ -253,7 +263,7 @@ CALL_SITES = {
         {"gateway-loopback"},
         "The enroller reads its own copy's admin port on loopback",
     ),
-    "web_access/fetch.py": (
+    "common/outbound/fetch.py": (
         {"http.client", "socket", "ssl"},
         {"web-destinations"},
         "Opens a page on an admin-approved destination for a coding turn: one checked address, "
@@ -307,7 +317,7 @@ CALL_SITE_USERS = {
     "integrations/gateway/runtime_config.py": {"integrations/gateway/applied.py"},
     "common/cost_sources.py": {"model_registry/cost_key_usage.py"},
     "model_registry/connections.py": {"model_registry/cost_key_usage.py"},
-    "model_registry/cost_key_usage.py": {"model_registry/key_usage_http.py"},
+    "model_registry/cost_key_usage.py": {"common/outbound/key_usage_http.py"},
     "usage/reading_views.py": {"model_registry/cost_key_usage.py"},
     "model_registry/developer_keys.py": {"model_registry/key_validation.py"},
     "model_registry/installed_runtime.py": {"integrations/gateway/applied.py"},
@@ -319,17 +329,19 @@ CALL_SITE_USERS = {
     },
     "model_registry/model_enroller.py": {"model_registry/runtime_installation.py"},
     "model_registry/personal_dispatch.py": {"model_registry/key_validation.py"},
+    "integrations/runners.py": {"common/outbound/runners.py"},
     "model_registry/registration.py": {
+        "common/outbound/preview.py",
         "integrations/runners.py",
         "model_registry/provider_probe.py",
     },
-    "model_registry/resolved_keys.py": {"model_registry/provider_key_http.py"},
+    "model_registry/resolved_keys.py": {"common/outbound/provider_key_http.py"},
     "model_registry/runtime_installation.py": {"integrations/gateway/applied.py"},
     "model_registry/runtime_keys.py": {"model_registry/key_validation.py"},
     "model_registry/use_cases.py": {"model_registry/registration.py"},
     "model_registry/views.py": {"integrations/runners.py"},
     "personal_data/inspection.py": {"personal_data/engine.py"},
-    "web_access/service.py": {"web_access/fetch.py"},
+    "web_access/service.py": {"common/outbound/fetch.py"},
 }
 
 # Every full address written in server code, and what it is.

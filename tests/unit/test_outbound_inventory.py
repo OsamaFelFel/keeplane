@@ -6,7 +6,9 @@ tests/integration/test_outbound_connections.py.
 """
 
 import ast
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -36,6 +38,7 @@ from tests.support.outbound import (
     address_literals,
     call_site_users,
     network_imports,
+    package_of,
     scan,
 )
 
@@ -582,6 +585,117 @@ def test_egr_17_the_coding_runtime_starts_with_its_own_connections_off(
         assert imports and all(name.startswith("node:") for name in imports)
         assert "node:http" not in imports and "node:net" not in imports
         assert not re.search(r"\bfetch\s*\(|child_process|XMLHttpRequest|WebSocket", source)
+
+
+# The one package that opens connections to outside addresses (ADR 038 D6).
+OUTBOUND_POINT = "common/outbound/"
+
+# The one exception to it, for now: code that faces the gateway, which is the
+# gateway's package and the other files ADR 038 D8 lists. This list may only
+# shrink. Never add a file or a module to it: outside calls belong in the
+# outbound point.
+GATEWAY_PACKAGE = "integrations/gateway/"
+GATEWAY_FACING = {
+    "common/credential_check.py": {"ssl"},
+    "model_registry/runtime_installation.py": {"urllib.request"},
+}
+
+# Network-capable imports that are not calls of the running server to an
+# outside address, so they do not move (ADR 038 D6).
+NOT_AN_OUTSIDE_CALL = {
+    # Inside the installation: the database, and reading the certificates the
+    # database and the gateway present.
+    "common/postgresql/base.py": {"django.db.backends.postgresql"},
+    "common/certificates.py": {"socket", "ssl"},
+    # Child processes: the workers of the outbound point and a local check.
+    "common/extensions.py": {"subprocess"},
+    "model_registry/cost_key_usage.py": {"subprocess"},
+    "model_registry/key_validation.py": {"subprocess"},
+    "model_registry/provider_probe.py": {"subprocess"},
+    # Loaded offline, or opens nothing.
+    "personal_data/engine.py": {"presidio_analyzer", "tldextract"},
+    "prepare_trust_bundle.py": {"ssl"},
+    # Image build and source collection, never a running installation.
+    "collect_runtime_sources.py": {"urllib.request"},
+    "package_postgres.py": {"psycopg", "subprocess", "urllib.request"},
+    "remove_runtime_installers.py": {"subprocess"},
+}
+
+
+def beyond_the_outbound_point(name, tree):
+    """The network modules server file ``name`` reaches and may not."""
+    if name.startswith((OUTBOUND_POINT, GATEWAY_PACKAGE)):
+        return set()
+    allowed = GATEWAY_FACING.get(name, set()) | NOT_AN_OUTSIDE_CALL.get(name, set())
+    return network_imports(tree, package_of(name)) - allowed
+
+
+# EGR-20 Outside the outbound point no server file reaches a network module,
+# but for the gateway's package and the two lists above; a listed module that is no longer used has to
+# leave its list.
+def test_egr_20_only_the_outbound_point_opens_outside_connections():
+    found = {
+        path.relative_to(SERVER).as_posix(): path.read_text(encoding="utf-8")
+        for path in SERVER.rglob("*.py")
+    }
+    offending = {
+        name: extra
+        for name, source in found.items()
+        if (extra := beyond_the_outbound_point(name, ast.parse(source)))
+    }
+    assert offending == {}, "Open outside connections in common/outbound/ only"
+    for name, modules in (GATEWAY_FACING | NOT_AN_OUTSIDE_CALL).items():
+        assert name in found, name
+        assert modules <= network_imports(ast.parse(found[name]), package_of(name)), name
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "expected"),
+    [
+        ("projects/views.py", "import socket", {"socket"}),
+        ("projects/views.py", "import requests", {"requests"}),
+        ("usage/refresh.py", "from urllib.request import urlopen", {"urllib.request"}),
+        ("usage/refresh.py", "import http.client, ssl", {"http.client", "ssl"}),
+        ("usage/refresh.py", "import httpx\nimport aiohttp", {"httpx", "aiohttp"}),
+        ("common/outbound_other.py", "import socket", {"socket"}),
+        ("integrations/runners.py", "import urllib.request", {"urllib.request"}),
+        ("integrations/gateway_other.py", "import socket", {"socket"}),
+        ("model_registry/runtime_installation.py", "import socket", {"socket"}),
+        ("model_registry/key_validation.py", "import http.client", {"http.client"}),
+        ("common/outbound/new.py", "import socket, ssl", set()),
+        ("integrations/gateway/new.py", "import urllib.request", set()),
+        ("model_registry/runtime_installation.py", "import urllib.request", set()),
+        ("projects/views.py", "from urllib.parse import urlsplit", set()),
+    ],
+)
+def test_egr_20_the_check_fails_on_an_offending_source(name, source, expected):
+    assert beyond_the_outbound_point(name, ast.parse(source)) == expected
+
+
+# EGR-21 The way out is one setting: direct by default; any other value, the
+# two ways not built included, stops the server at start with a plain sentence.
+def test_egr_21_direct_is_the_default_way_out():
+    from django.conf import settings
+
+    from common.outbound import Direct, way
+
+    assert isinstance(settings.OUTBOUND, Direct)
+    assert way({}).name == "direct"
+    assert way({"KEEPLANE_OUTBOUND": "direct"}).name == "direct"
+
+
+@pytest.mark.parametrize("value", ["gateway-proxy", "forward-proxy", "", "Direct"])
+def test_egr_21_another_way_out_stops_the_server_at_start(value):
+    done = subprocess.run(
+        [sys.executable, "-c", "import config.settings"],
+        cwd=SERVER,
+        env=dict(os.environ, KEEPLANE_OUTBOUND=value),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode != 0
+    assert "KEEPLANE_OUTBOUND must be direct" in done.stderr
 
 
 # EGR-07 Every case in the catalog has an executable check, and every check
