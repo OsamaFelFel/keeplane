@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from django.db import transaction
 
 from common import outbound
+from integrations.gateway.selection import as_gateway
 
 from .fingerprints import fingerprint
 from .models import ModelApproval, ProviderKeyChoice
@@ -56,9 +57,7 @@ class DjangoProviderKeyValidator:
             raise ValueError("This model does not accept developer keys")
         # Management reads retain the adapter's socket timeout, not a wall deadline.
         # Never send a submitted provider key to the management endpoint.
-        status, body = self.gateway.request(
-            "/api/config/resources/llm.model", timeout=5, connection_retries=0
-        )
+        status, body = as_gateway(self.gateway).current_model_definitions()
         if status != 200:
             raise ValueError("Current model definition is unavailable")
         resources = registry_rows(body, "resources")

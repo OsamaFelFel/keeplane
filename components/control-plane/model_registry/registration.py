@@ -19,7 +19,7 @@ from integrations.gateway.agentgateway.keys import (
 from integrations.gateway.agentgateway.keys import (
     save as save_provider_key,
 )
-from integrations.gateway.agentgateway.copies import GatewayCopies
+from integrations.gateway.selection import as_gateway
 from integrations.runners import active_context, local_runner
 
 from model_registry.connection_models import add_connection_model
@@ -115,7 +115,7 @@ class ModelManagement:
         self.provider_probe = provider_probe or provider_answers
         # Every other serving copy the operator lists; none means the gateway
         # address is the only copy and its own readback is the confirmation.
-        self.copies = copies if copies is not None else GatewayCopies([])
+        self.copies = copies if copies is not None else self.facade.no_other_copies()
 
     @property
     def connections(self):
@@ -123,6 +123,11 @@ class ModelManagement:
         if self._connections is None:
             self._connections = DjangoConnections(getattr(self.catalog, "audit", None))
         return self._connections
+
+    @property
+    def facade(self):
+        """The gateway's features; ``gateway`` stays the connection given."""
+        return as_gateway(self.gateway)
 
     def reply(self, status, body):
         return status, body
@@ -134,7 +139,7 @@ class ModelManagement:
         return fingerprint(model_id, resources, self.file_config)
 
     def gateway_model_resources(self):
-        return self.gateway.resources()
+        return self.facade.list_model_definitions()
 
     def every_copy_reads(self, model_id, revision):
         """Each serving copy reads this exact definition and revision."""
@@ -151,10 +156,8 @@ class ModelManagement:
         """Wait for management readback, then ask through the registered gateway path."""
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            status, listing = self.gateway.request("/v1/models", timeout=5)
-            resource_status, resources = self.gateway.request(
-                "/api/config/resources/llm.model", timeout=5
-            )
+            status, listing = self.facade.served_models(timeout=5)
+            resource_status, resources = self.facade.poll_model_definitions()
             if status == 200 and resource_status == 200:
                 raw = resources.get("resources", [])
                 entry = next(
@@ -174,8 +177,7 @@ class ModelManagement:
                         for delay in (0, 0.2, 0.4, 0.8, 1.6):
                             if delay:
                                 time.sleep(delay)
-                            answer_status, answer = self.gateway.request(
-                                "/v1/chat/completions",
+                            answer_status, answer = self.facade.call_model(
                                 {
                                     "model": model_id,
                                     "messages": [
@@ -209,9 +211,7 @@ class ModelManagement:
 
     def undo_new_model(self, model_id, expected_params):
         """Remove only the model definition this request created when it can be verified."""
-        status, resources = self.gateway.request(
-            "/api/config/resources/llm.model", timeout=5
-        )
+        status, resources = self.facade.poll_model_definitions()
         if status != 200:
             return False
         entry = next(
@@ -227,9 +227,7 @@ class ModelManagement:
             return True
         if entry.get("params") != expected_params:
             return False
-        status, _ = self.gateway.request(
-            "/api/config/resources/llm.model/" + model_id, method="DELETE"
-        )
+        status, _ = self.facade.withdraw_model(model_id)
         return status == 200
 
     def undo_cloud_model(self, model_id, expected_resource):
@@ -249,9 +247,7 @@ class ModelManagement:
             return True
         if entry != expected_resource:
             return False
-        status, _ = self.gateway.request(
-            "/api/config/resources/llm.model/" + model_id, method="DELETE"
-        )
+        status, _ = self.facade.withdraw_model(model_id)
         return status == 200
 
     def confirm_cloud_model(
@@ -260,7 +256,7 @@ class ModelManagement:
         """Verify registration; Personal setup probes without a developer key."""
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            status, listing = self.gateway.request("/v1/models", timeout=5)
+            status, listing = self.facade.served_models(timeout=5)
             resource_status, resources = self.gateway_model_resources()
             if status == 200 and resource_status == 200:
                 raw = resources.get("resources", [])
@@ -297,8 +293,7 @@ class ModelManagement:
                     for delay in (0, 0.2, 0.4, 0.8, 1.6, 3.2):
                         if delay:
                             time.sleep(delay)
-                        answer_status, answer = self.gateway.request(
-                            "/v1/chat/completions",
+                        answer_status, answer = self.facade.call_model(
                             {
                                 "model": model_id,
                                 "messages": [{"role": "user", "content": "Reply OK."}],
@@ -350,7 +345,6 @@ class ModelManagement:
             )
         updated = json.loads(json.dumps(resource))
         updated["auth"]["key"]["value"] = {"file": new_path}
-        resource_path = "/api/config/resources/llm.model/" + model_id
         check_name = "keeplane-keycheck-" + uuid.uuid4().hex
         check_resource = json.loads(json.dumps(updated))
         check_resource["name"] = check_name
@@ -358,11 +352,7 @@ class ModelManagement:
 
         # A model already in service may still answer with its old route just
         # after a management update. A unique model proves the new key first.
-        check_status, _ = self.gateway.request(
-            "/api/config/resources/llm.model",
-            {"resources": [{"value": check_resource}]},
-            "PUT",
-        )
+        check_status, _ = self.facade.register_models([check_resource])
         checked, _ = (
             self.confirm_cloud_model(check_name, check_resource)
             if check_status == 200
@@ -397,9 +387,7 @@ class ModelManagement:
                 {},
             )
             if current == updated:
-                status, _ = self.gateway.request(
-                    resource_path, {"value": resource}, "PUT"
-                )
+                status, _ = self.facade.change_model(model_id, resource)
                 if status != 200:
                     return False
             elif current != resource:
@@ -424,7 +412,7 @@ class ModelManagement:
                 return False
             return remove_provider_key(self.provider_key_dir, new_path)
 
-        status, _ = self.gateway.request(resource_path, {"value": updated}, "PUT")
+        status, _ = self.facade.change_model(model_id, updated)
         revision, _ = (
             self.confirm_cloud_model(model_id, updated, retry_refused=True)
             if status == 200
@@ -505,7 +493,7 @@ class ModelManagement:
             ):
                 return self.reply(400, {"error": "Enter a valid shared provider key"})
 
-        status, listing = self.gateway.request("/v1/models", timeout=10)
+        status, listing = self.facade.served_models(timeout=10)
         if status != 200:
             return self.reply(status, listing)
         resource_status, resources = self.gateway_model_resources()
@@ -533,11 +521,7 @@ class ModelManagement:
         resource = {"id": name, "name": name, "provider": provider, "params": params}
         if key_path:
             resource["auth"] = {"key": {"value": {"file": key_path}}}
-        status, _ = self.gateway.request(
-            "/api/config/resources/llm.model",
-            {"resources": [{"value": resource}]},
-            "PUT",
-        )
+        status, _ = self.facade.register_models([resource])
         if status != 200:
             removed = self.undo_cloud_model(name, resource)
             if key_path and removed:
@@ -674,7 +658,7 @@ class ModelManagement:
             return self.reply(
                 503, {"error": "Keeplane settings storage is unavailable"}
             )
-        status, listing = self.gateway.request("/v1/models", timeout=10)
+        status, listing = self.facade.served_models(timeout=10)
         if status != 200:
             return self.reply(status, listing)
         if model_id not in {item.get("id") for item in listing.get("data", [])}:
@@ -728,8 +712,7 @@ class ModelManagement:
                     {"error": (reason or "The model changed.") + " Nothing was saved."},
                 )
         else:
-            answer_status, answer = self.gateway.request(
-                "/v1/chat/completions",
+            answer_status, answer = self.facade.call_model(
                 {
                     "model": model_id,
                     "messages": [{"role": "user", "content": "Reply OK."}],
@@ -903,7 +886,7 @@ class ModelManagement:
                 )
             if not healthy("http://guarded-provider:18081/health", timeout=2):
                 return self.reply(503, {"error": "The guarded endpoint is not ready"})
-        listed_status, listed = self.gateway.request("/v1/models", timeout=10)
+        listed_status, listed = self.facade.served_models(timeout=10)
         if listed_status != 200:
             return self.reply(listed_status, listed)
         if name in {item.get("id") for item in listed.get("data", [])}:
@@ -944,11 +927,7 @@ class ModelManagement:
         }
         if source == "guarded":
             resource["auth"] = {"key": {"value": self.trial_key}}
-        status, result = self.gateway.request(
-            "/api/config/resources/llm.model",
-            {"resources": [{"value": resource}]},
-            "PUT",
-        )
+        status, result = self.facade.register_models([resource])
         if status != 200:
             if classes is not None:
                 if self.undo_new_model(name, resource["params"]):

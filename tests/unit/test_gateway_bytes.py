@@ -1,0 +1,117 @@
+"""The generated gateway config and its digests, pinned byte for byte.
+
+GWF cases in tests/unit/gateway-facade-cases.md. The expected values were taken
+from the code before the gateway modules moved behind the facade: a change to
+one byte of the generated config, or to what a digest computes, fails here.
+"""
+
+import hashlib
+import json
+from copy import deepcopy
+
+from integrations.gateway.agentgateway.runtime_config import overlay
+from integrations.gateway.agentgateway.applied import applied_fingerprint
+from integrations.gateway.agentgateway.runtime_binding import digest as binding_digest
+from model_registry.installed_runtime import digest
+
+CONFIG_BYTES = "06080604364f5450173b575bdadf7f4b53e9b71711354f1e05c0d06ab2e0364f"
+CONFIG_ORDERED_BYTES = "4345eda2fd27200daa3046ee6d1f338f76a91fb253cb76c8c2b2ae78df257dd4"
+CONFIG_DIGEST = "06080604364f5450173b575bdadf7f4b53e9b71711354f1e05c0d06ab2e0364f"
+APPLIED_DIGEST = "a2cc502cdd25d04b14df66603ef17fabed7606d6989d22c18c513862d1787007"
+
+MODELS = {
+    "shared-model": {"fingerprint": "a" * 64, "key_choice": "shared"},
+    "local-model": {"fingerprint": "b" * 64, "key_choice": "none"},
+    "own-openai": {"fingerprint": "c" * 64, "key_choice": "personal"},
+    "own-anthropic": {"fingerprint": "d" * 64, "key_choice": "personal"},
+}
+BASE = {
+    "config": {"sensitiveHeaders": ["cookie"]},
+    "gateways": {"default": {"port": 4000}},
+    "ui": {"gateways": "default"},
+    "llm": {
+        "models": [{"name": "file-owned"}],
+        "policies": {
+            "apiKey": {"mode": "strict", "keys": [{"keyHash": "sha256:" + "e" * 64}]}
+        },
+    },
+}
+OPTIONS = {
+    "callback_host": "app:3000",
+    "personal_providers": {"own-openai": "openAI", "own-anthropic": "anthropic"},
+    "send_messages": True,
+    "gateway_copy": "gateway-0",
+    "prompt_cache_check": True,
+    "session_routed": {"local-model"},
+}
+APPLIED = {
+    "workloads": [],
+    "services": [],
+    "binds": [{"key": "bind/4000"}],
+    "routes": {},
+    "policies": [],
+    "models": [],
+    "version": {"version": "fixture"},
+    "config": {},
+    "backends": [
+        {
+            "backend": {
+                "ai": {
+                    "target": {
+                        "providers": [
+                            {
+                                "active": {
+                                    "local-model": {
+                                        "capacity": 1,
+                                        "info": {
+                                            "health": 0.5,
+                                            "requestLatency": 1,
+                                            "pendingRequests": 2,
+                                            "totalRequests": 3,
+                                            "consecutiveFailures": 4,
+                                            "timesEjected": 0,
+                                        },
+                                    }
+                                },
+                                "rejected": {},
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    ],
+}
+
+
+def generated():
+    targets = {model_id: "llm:model:" + model_id for model_id in MODELS}
+    return overlay(deepcopy(BASE), MODELS, targets, **OPTIONS)
+
+
+def sha256(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def values():
+    config = generated()
+    return (
+        # The bytes the enroller writes to the gateway's config file.
+        sha256(
+            json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        ),
+        # The order the generator builds it in, too.
+        sha256(json.dumps(config)),
+        digest(config),
+        applied_fingerprint(deepcopy(APPLIED)),
+    )
+
+
+def test_gwf_01_the_generated_config_and_digests_are_byte_identical():
+    assert values() == (
+        CONFIG_BYTES,
+        CONFIG_ORDERED_BYTES,
+        CONFIG_DIGEST,
+        APPLIED_DIGEST,
+    )
+    assert binding_digest(generated()) == CONFIG_DIGEST

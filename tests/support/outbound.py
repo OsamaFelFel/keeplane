@@ -301,7 +301,6 @@ CALL_SITES = {
 # a call site fails EGR-01 until it is listed here.
 CALL_SITE_USERS = {
     "collect_cli_auth_sources.py": {"collect_runtime_sources.py"},
-    "common/api.py": {"integrations/gateway/agentgateway/adapter.py"},
     "common/credential_check.py": {
         "common/certificates.py",
         "common/postgresql/base.py",
@@ -315,7 +314,14 @@ CALL_SITE_USERS = {
     "integrations/gateway/agentgateway/copies.py": {"integrations/gateway/agentgateway/adapter.py"},
     "integrations/gateway/agentgateway/runtime_binding.py": {"integrations/gateway/agentgateway/applied.py"},
     "integrations/gateway/agentgateway/runtime_config.py": {"integrations/gateway/agentgateway/applied.py"},
-    "integrations/gateway/preflight.py": {"integrations/gateway/agentgateway/preflight.py"},
+    "integrations/gateway/agentgateway/strategy.py": {
+        "integrations/gateway/agentgateway/adapter.py",
+        "integrations/gateway/agentgateway/applied.py",
+        "integrations/gateway/agentgateway/preflight.py",
+    },
+    "integrations/gateway/selection.py": {
+        "integrations/gateway/agentgateway/preflight.py"
+    },
     "common/cost_sources.py": {"model_registry/cost_key_usage.py"},
     "model_registry/connections.py": {"model_registry/cost_key_usage.py"},
     "model_registry/cost_key_usage.py": {"common/outbound/key_usage_http.py"},

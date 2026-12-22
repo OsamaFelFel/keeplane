@@ -7,8 +7,7 @@ from rest_framework.response import Response
 
 from audit.contracts import AuditError
 from data_classes.contracts import DataClassError
-from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
-from integrations.gateway.agentgateway.copies import GatewayCopies
+from integrations.gateway.selection import configured_gateway
 from accounts.contracts import IdentityError, LoginThrottled
 from common.stores import stores
 from common.errors import StorageUnavailable
@@ -20,14 +19,11 @@ AUDIT = SimpleLazyObject(lambda: stores()[0])
 IDENTITY = SimpleLazyObject(lambda: stores()[1])
 CATALOG = SimpleLazyObject(lambda: stores()[2])
 DATA_CLASSES = SimpleLazyObject(lambda: stores()[3])
-MODEL_GATEWAY = AgentgatewayModelAdapter(
-    os.environ.get("GATEWAY_URL", "http://gateway:4000"),
-    os.environ.get("GATEWAY_RUNTIME_KEY_FILE", ""),
-    os.environ.get("GATEWAY_ADMIN_KEY_FILE", ""),
-)
+# The configured product's facade (integrations.gateway.interface.Gateway).
+MODEL_GATEWAY = configured_gateway()
 # Every other serving copy's own management address, read back after each
 # model change (GATEWAY_COPY_URLS, comma-separated).
-MODEL_GATEWAY_COPIES = GatewayCopies.from_environment(MODEL_GATEWAY)
+MODEL_GATEWAY_COPIES = MODEL_GATEWAY.serving_copies()
 RUNNER_URLS = {
     url.strip().rstrip("/")
     for url in os.environ.get("PREVIEW_RUNNER_URLS", "http://qwen:8080").split(",")

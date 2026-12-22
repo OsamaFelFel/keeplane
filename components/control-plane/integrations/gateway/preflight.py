@@ -5,7 +5,7 @@
 
 import sys
 
-from .agentgateway.preflight import main
+from .selection import preflight_main
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(preflight_main())

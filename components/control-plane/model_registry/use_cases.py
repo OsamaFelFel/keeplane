@@ -1,6 +1,7 @@
 """Assemble model use cases and resolve their effective setup state."""
 
 import os
+from integrations.gateway.selection import as_gateway
 from common.api import (
     CATALOG,
     DATA_CLASSES,
@@ -34,8 +35,8 @@ def model_management(user):
 
 def effective_model_ids():
     status, listing = list_models(
-        MODEL_GATEWAY.models,
-        MODEL_GATEWAY.resources,
+        as_gateway(MODEL_GATEWAY).served_models,
+        as_gateway(MODEL_GATEWAY).list_model_definitions,
         CATALOG,
         os.environ.get("GATEWAY_FILE_CONFIG"),
         RUNNER_URLS,
