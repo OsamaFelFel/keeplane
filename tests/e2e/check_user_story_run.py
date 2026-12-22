@@ -183,15 +183,20 @@ def main(argv=None):
         per_side, unclaimed = split(must_run, claimed(arguments.tests_dir))
         lines += unclaimed
         must_run = per_side[arguments.side]
+    removal = []
     if arguments.also and arguments.side != "command":
-        must_run = must_run + listed(arguments.also, EXTRA_ID)
+        removal = listed(arguments.also, EXTRA_ID)
+    stories = must_run
+    must_run = must_run + removal
     lines += problems(must_run, results)
     for line in lines:
         print(line, file=sys.stderr)
     side = f" for the {arguments.side} side" if arguments.side else ""
-    print(
-        f"{len(must_run)} user-story cases listed{side}, {len({c for c, _ in results})} ran"
-    )
+    ran = len({case for case, _ in results} & set(must_run))
+    kinds = f"{len(stories)} user-story cases"
+    if removal:
+        kinds += f" and {len(removal)} removal cases"
+    print(f"{kinds} listed{side}, {ran} ran")
     return 1 if lines else 0
 
 

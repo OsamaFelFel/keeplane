@@ -86,10 +86,17 @@ kinds of file are involved:
   `live and user_story and not detection`, the detection job runs the probe's
   file with `live and user_story and detection`; the marker `user_story` only
   keeps the `docker` and `kind` groups of `tests/run_regression.py` from
-  collecting it). It starts one one-word `keeplane code` task with recording of
-  held-back requests on, reads Audit, and writes only the exit code, whether the
-  product's sentence appeared, the model call counts and the Audit reasons with
-  their counts, to `detection-probe.json` in the job's artifact.
+  collecting it). It starts the same one-word `keeplane code` task by several
+  routes, each in a project of its own, with recording of held-back requests on:
+  with detection on, `--model` the Public-only model, `--model` the
+  Confidential-only model, and no `--model` (Keeplane picks), the last in a
+  project with no class and in a project of class Confidential; and, first, with
+  detection off, the two no-model routes as the comparison. For each route it
+  reads Audit and writes only the exit code, whether the product's sentence
+  appeared, the model call counts, whether the task completed (a stand-in
+  answered and the command exited 0) and the Audit reasons with their counts, to
+  `detection-probe.json` in the job's artifact. A route that cannot run is
+  recorded as not run, with the error's type only.
 
 With detection on, every `keeplane code` task was held whatever it contains (the
 five tasks of code, a stack trace, a log line, a time zone and a package path,
@@ -225,7 +232,7 @@ user-story cases is as strict as before. To add one: add the spec
 
 | ID | Spec scenarios | Starts at | What it does | Pass rule |
 | --- | --- | --- | --- | --- |
-| AR-01 | Spec 017 B1 (one connection serves many models) and the guide's "Removing": a connection is not removed while a model uses it. Spec 017 has no scenario for the Remove button itself | The screen: Models and routing, Provider connections | Test 1: at Add connection the admin gives a name and the stand-in runner's address (no key, so no provider is called), finds the row, chooses Remove and confirms. Test 2: a connection with no model is made through the admin API and shown at the screen with Remove on; a model is then put on it through the API (the stand-in runner answers as the provider) while the screen still shows it free; the admin chooses Remove and confirms; the screen is reloaded and shows Remove off with the reason; the model is removed through the API, the screen is reloaded and Remove is on; the admin removes the connection at the screen. Needs no other state. Test 2 waits for the API's model removal (up to about two and a half minutes) and sets its own time limit. | Test 1: "Added NAME." shows, the row reads OpenAI-compatible server, the address, No key, None; the dialog reads "Remove NAME?" and "Keeplane forgets this connection's address."; after Remove connection "Removed NAME." shows, and after a reload the row is not there and the API does not list it. Test 2: the dialog shows Keeplane's sentence "Models still use this connection. Remove them first." and the connection is kept; after a reload the Models cell lists the model, Remove is off, and the row reads "1 model uses this connection (MODEL). Remove it first."; after the model is gone Remove is on and removing it at the screen shows "Removed NAME." and, after a reload, no row. A stand-in: the runner (as in EE-03). |
+| AR-01 | Spec 017 B1 (one connection serves many models) and the guide's "Removing": a connection is not removed while a model uses it. Spec 017 has no scenario for the Remove button itself | The screen: Models and routing, Provider connections | Test 1: at Add connection the admin gives a name and the stand-in runner's address (no key, so no provider is called), finds the row, chooses Remove and confirms. Test 2: a connection with no model is made through the admin API and shown at the screen with Remove on; a model is then put on it through the API (the stand-in runner answers as the provider) while the screen still shows it free; the admin chooses Remove and confirms; the screen is reloaded and shows Remove off with the reason; the model is removed through the API, the screen is reloaded and Remove is on; the admin removes the connection at the screen. Needs no other state. Test 2 waits for the API's model removal (a limit of about two and a half minutes; the wait seen in CI was 3.5 seconds) and sets its own time limit. | Test 1: "Added NAME." shows, the row reads OpenAI-compatible server, the address, No key, None; the dialog reads "Remove NAME?" and "Keeplane forgets this connection's address."; after Remove connection "Removed NAME." shows, and after a reload the row is not there and the API does not list it. Test 2: the dialog shows Keeplane's sentence "Models still use this connection. Remove them first." and the connection is kept; after a reload the Models cell lists the model, Remove is off, and the row reads "1 model uses this connection (MODEL). Remove it first."; after the model is gone Remove is on and removing it at the screen shows "Removed NAME." and, after a reload, no row. A stand-in: the runner (as in EE-03). |
 | AR-02 | Spec 018 W1 (approve a destination). Spec 018 has no scenario for removing one | The screen: Web access | Nothing is approved at the start (asserted). At Approve destination the admin gives a host under example.com with a unique name, chooses Remove on its row and confirms. Nothing opens a page on the destination. | "Approved HOST." shows and the row reads No under Internal and first-admin under Added by; the dialog reads "Remove HOST?" and "Coding turns stop opening pages on this destination. It is the last one, so web access turns off."; after Remove destination "Removed HOST." shows, the list says "No destinations approved. Web access is off." also after a reload, and the API lists nothing. Not covered: removing one of several (the dialog then omits the last sentence). No stand-in. |
 
 Differences between the screen and the specs, recorded as findings: Spec 017 and
