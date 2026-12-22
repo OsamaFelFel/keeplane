@@ -20,7 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 from common import cost_source
-from model_registry import cost_key_usage, key_usage_http
+from common.outbound import key_usage_http
+from model_registry import cost_key_usage
 from model_registry.resolved_keys import ResolvedProviderKey
 
 from tests.support import cost_source_kit as kit

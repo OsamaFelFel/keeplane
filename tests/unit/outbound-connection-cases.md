@@ -11,7 +11,7 @@ in `tests/support/outbound.py`; the user-facing list is
 connection means declaring it there, in the guide and, for a server runtime
 destination, in the chart's egress settings.
 
-EGR-01 to EGR-07 and EGR-15 to EGR-17 read the code
+EGR-01 to EGR-07, EGR-15 to EGR-17, EGR-20 and EGR-21 read the code
 (`test_outbound_inventory.py`); EGR-10 to EGR-14, EGR-18 and EGR-19 run it under a
 socket guard that refuses every connection and name lookup except declared
 loopback test endpoints (`tests/integration/test_outbound_connections.py`).
@@ -37,9 +37,22 @@ Both run in the backend checks:
 | EGR-17 | Start a coding turn, with and without a reviewed instruction file, with a stand-in runtime and a developer's shell that sets a proxy, a provider key, a model catalogue address, a runtime settings file and `OPENCODE_DISABLE_AUTOUPDATE=0`. | The runtime gets the model catalogue, update and repository-settings switches on and an update policy of `disable`; it inherits only `PATH`, language and TLS certificate settings (no proxy, key or other runtime setting); its settings name only the gateway, as the one provider, through the built-in provider, with sharing off and no other key; web search is off (`"websearch": false`) and the web fetch tool, the web search tool and every hosted search provider are turned off, even with search provider keys (`EXA_API_KEY` and others) in the shell, none of which reaches the runtime; every built-in provider plugin is turned off (so the runtime offers no ChatGPT, OpenAI, Copilot or other sign-in and discovers no local runner) and its provider policy denies every provider but the gateway; the instruction plugin is the local folder, with no dependencies, importing only Node built-ins and making no request. |
 | EGR-18 | Under the guard, with a loopback test server and a developer's shell that sets a proxy, run `keeplane whoami`, `keeplane models`, `keeplane code` (stand-in runtime) and `keeplane logout`. | Every connection goes to the test server; nothing else is contacted and no name is looked up; the runtime is started once without the proxy or the provider key. |
 | EGR-19 | On a default install, ask the web access service for a page with no approved destination, then approve one host and ask for a page on it and on another host, under the socket guard. | With no entry nothing is looked up or connected to; with one entry only that host is looked up, every request is logged, and none is allowed here because the guard refuses the connection. |
+| EGR-20 | Read every server file outside the outbound point (`common/outbound/`) for the modules of EGR-01, and feed the same check sources that break the rule. | None reaches one, but for the code that faces the gateway (`integrations/gateway/`, and the other files ADR 038 D8 lists, named in a list in the test that may only shrink) and a second list of imports that are not calls of the running server to an outside address (the database, certificate reading, child processes, offline loading, image build). A listed module that is no longer used has to leave its list. Each offending sample is reported. This finds undeclared network imports only; see "Not covered here" for what it does not see. |
+| EGR-21 | Start the server's settings with no `KEEPLANE_OUTBOUND`, with `direct`, and with any other value, the two ways not built included. | The way out is `direct` by default. Any other value stops the start with a sentence saying `KEEPLANE_OUTBOUND` must be `direct`. |
 
 Not covered here:
 
+- EGR-20 reads imports. A file on either of its lists, or an existing file in
+  `integrations/gateway/`, can use its allowed module for any address (for
+  example `subprocess` running curl in `model_registry/key_validation.py`, or
+  `urlopen` in `integrations/gateway/adapter.py`).
+- A file already declared as a user of a call site can borrow that call site's
+  network functions or pass it any URL.
+- A network module reached as an attribute of another module is not seen, and
+  nor are `sys.modules`, `exec`, `getattr(os, "system")` and `from os import *`.
+- A new file that borrows from the outbound point or the gateway adapter, and a
+  new network import in `integrations/gateway/`, are caught by EGR-01, not by
+  EGR-20.
 - The guard sees the test's own Python process. The provider-key worker and
   the probe worker are separate processes: EGR-13 checks that each reaches
   only the provider address it is given and never a proxy, but not that it

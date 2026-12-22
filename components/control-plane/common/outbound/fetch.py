@@ -17,7 +17,7 @@ import threading
 import time
 from html.parser import HTMLParser
 
-from .addresses import Refused
+from web_access.addresses import Refused
 
 TIMEOUT = 10  # seconds for the whole request, connect and read
 MAX_BODY = 2 * 1024 * 1024

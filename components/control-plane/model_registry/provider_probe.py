@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from common import outbound
+
 
 def probe_request(resource, *, allow_loopback_http=False):
     if not isinstance(resource, dict) or set(resource) - {
@@ -78,7 +80,7 @@ def provider_answers(resource, *, timeout=8, allow_loopback_http=False):
                 sys.executable,
                 "-I",
                 "-B",
-                str(Path(__file__).with_name("provider_probe_http.py")),
+                str(Path(outbound.__file__).with_name("provider_probe_http.py")),
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,

@@ -2,15 +2,8 @@
 
 import json
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-
-class NoRunnerRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, newurl):
-        return None
-
-
-RUNNER_OPENER = build_opener(NoRunnerRedirect)
+from common.outbound.runners import post_json, read_json
 
 
 def active_context(address, allowed_urls, model):
@@ -32,8 +25,7 @@ def local_runner(address, allowed_urls, model=None):
     if address not in allowed_urls:
         return 400, {"error": "This runner address is not enabled in the local preview"}
     try:
-        with RUNNER_OPENER.open(address + "/v1/models", timeout=10) as response:
-            listing = json.load(response)
+        listing = read_json(address + "/v1/models", timeout=10)
         if not isinstance(listing, dict) or not isinstance(listing.get("data"), list):
             raise ValueError("Invalid model list")
         served = listing["data"]
@@ -49,8 +41,7 @@ def local_runner(address, allowed_urls, model=None):
             # Only attribute the instance setting when it serves one model.
             if len(names) == 1:
                 try:
-                    with RUNNER_OPENER.open(address + "/props", timeout=2) as response:
-                        props = json.load(response)
+                    props = read_json(address + "/props", timeout=2)
                     active = props.get("default_generation_settings", {}).get("n_ctx")
                     if type(active) is int and active > 0:
                         runtime[names[0]] = {"active_context_tokens": active}
@@ -80,20 +71,15 @@ def local_runner(address, allowed_urls, model=None):
             return 200, {"models": names, "runtime": runtime}
         if model not in names:
             return 400, {"error": f"{model} is not served by the runner at {address}"}
-        probe = Request(
+        checked = post_json(
             address + "/v1/chat/completions",
-            method="POST",
-            data=json.dumps(
-                {
-                    "model": model,
-                    "messages": [{"role": "user", "content": "Reply OK."}],
-                    "max_tokens": 1,
-                }
-            ).encode(),
-            headers={"Content-Type": "application/json"},
+            {
+                "model": model,
+                "messages": [{"role": "user", "content": "Reply OK."}],
+                "max_tokens": 1,
+            },
+            timeout=30,
         )
-        with RUNNER_OPENER.open(probe, timeout=30) as response:
-            checked = json.load(response)
         if (
             not isinstance(checked, dict)
             or not isinstance(checked.get("choices"), list)

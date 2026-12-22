@@ -28,7 +28,8 @@ from django.db import IntegrityError
 from django.test import Client, override_settings
 from django.utils import timezone
 from projects.services import DjangoProjectStore
-from web_access import fetch, service
+from common.outbound import fetch
+from web_access import service
 from web_access.models import ApprovedDestination, WebRequest, WebTurn
 
 cryptography = pytest.importorskip("cryptography")

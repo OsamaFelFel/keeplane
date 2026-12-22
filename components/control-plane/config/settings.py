@@ -8,10 +8,14 @@ from urllib.parse import urlsplit
 
 from common.extensions import server_apps
 from common.gateway_address import public_gateway_url
+from common.outbound import way
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PUBLIC_ORIGIN = os.environ.get("PUBLIC_ORIGIN", "http://127.0.0.1:3000")
 PUBLIC_ORIGIN_ALIASES = os.environ.get("PUBLIC_ORIGIN_ALIASES", "")
+# KEEPLANE_OUTBOUND, only "direct" built. Only checked at start: no call reads it
+# yet. Add no second way to WAYS until every call in common/outbound/ uses it.
+OUTBOUND = way(os.environ)
 RUNTIME_AUTHORIZER_KEY_FILE = os.environ.get("RUNTIME_AUTHORIZER_KEY_FILE", "")
 RUNTIME_GUARD_MANIFEST_FILE = os.environ.get("RUNTIME_GUARD_MANIFEST_FILE", "")
 # ADR 030: the gateway address developers' CLIs use, set by the installer; None when unset.
