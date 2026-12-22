@@ -12,6 +12,7 @@ from copy import deepcopy
 from integrations.gateway.agentgateway.runtime_config import overlay
 from integrations.gateway.agentgateway.applied import applied_fingerprint
 from integrations.gateway.agentgateway.runtime_binding import digest as binding_digest
+from integrations.gateway.selection import configured_gateway
 from model_registry.installed_runtime import digest
 
 CONFIG_BYTES = "06080604364f5450173b575bdadf7f4b53e9b71711354f1e05c0d06ab2e0364f"
@@ -115,3 +116,11 @@ def test_gwf_01_the_generated_config_and_digests_are_byte_identical():
         APPLIED_DIGEST,
     )
     assert binding_digest(generated()) == CONFIG_DIGEST
+
+
+def test_gwf_01_the_facade_generates_the_same_bytes():
+    targets = {model_id: "llm:model:" + model_id for model_id in MODELS}
+    config = configured_gateway({}).guarded_config(
+        deepcopy(BASE), MODELS, targets, **OPTIONS
+    )
+    assert sha256(json.dumps(config)) == CONFIG_ORDERED_BYTES

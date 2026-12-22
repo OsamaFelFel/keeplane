@@ -23,6 +23,7 @@ from model_registry.fingerprints import fingerprint
 from model_registry.removal import remove_model_setup
 
 from tests.support.memory_gateway import MemoryGateway
+from tests.support.outbound import CALL_SITES
 
 REPO = Path(__file__).resolve().parents[2]
 SERVER = REPO / "components" / "control-plane"
@@ -287,27 +288,32 @@ def docstrings(tree):
             yield node.body[0].value
 
 
+TEXT, CONNECTION = "address or path", "connection"
+OPENS = "opens a connection to the gateway"
+
+
 def offences(source, package=""):
     """How a server source reaches the gateway without the facade."""
     tree = ast.parse(source)
     found = set()
-    if any(
-        name == PRODUCT_PACKAGE or name.startswith(PRODUCT_PACKAGE + ".")
-        for name in modules_imported(tree, package)
-    ):
-        found.add("imports the product's package")
+    for name in modules_imported(tree, package):
+        if name == PRODUCT_PACKAGE or name.startswith(PRODUCT_PACKAGE + "."):
+            module = name[len(PRODUCT_PACKAGE) + 1 :].split(".")[0]
+            # "from <package>.keys import save" names both the module and
+            # "keys.save"; the module is what counts.
+            found.add("imports " + (module or "the package"))
     skipped = set(map(id, docstrings(tree)))
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if id(node) not in skipped and (
                 GATEWAY_TEXT.search(node.value) or node.value in GATEWAY_SETTINGS
             ):
-                found.add("names a gateway address or path")
+                found.add(TEXT)
         elif isinstance(node, ast.Attribute) and node.attr in TRANSPORT:
             owner = node.value
             name = getattr(owner, "attr", getattr(owner, "id", ""))
             if name.lower().endswith("gateway"):
-                found.add("uses the gateway's connection")
+                found.add(CONNECTION)
     return found
 
 
@@ -318,13 +324,18 @@ def server_offences():
             continue
         name = path.relative_to(SERVER).as_posix()
         found = offences(path.read_text(), ".".join(Path(name).parts[:-1]))
+        # A declared outbound call site that reaches the gateway by any means.
+        if name in CALL_SITES and CALL_SITES[name][1] & {"gateway", "gateway-loopback"}:
+            found.add(OPENS)
         if found:
             result[name] = found
     return result
 
 
-# The files still to move, each under the feature (ROWS) it reaches the gateway
-# for. The list may only shrink: move a file behind the facade, then drop it.
+# The files still to move: the features (ROWS) each reaches the gateway for,
+# and exactly how it does. The list may only shrink: move a file behind the
+# facade, then drop it, or drop the way it no longer uses.
+DEFINITION = "Read a model's current definition before a developer's key is checked or used"
 KEYS = "Shared provider keys the gateway reads"
 CONFIG = "Generated config"
 ENTRY = "The entry check the gateway calls"
@@ -334,43 +345,97 @@ CHECKS = "Preflight and key checks of the gateway itself"
 COPIES = "Gateway copies and guard status"
 PUBLISHING = "Publishing a changed model definition, and reading how a model is served"
 STILL_TO_MOVE = {
-    "common/credential_check.py": {CHECKS},
-    "gateway_publications/factory.py": {PUBLISHING},
-    "gateway_publications/publication.py": {PUBLISHING},
-    "model_registry/connection_models.py": {KEYS},
-    "model_registry/connections.py": {KEYS},
-    "model_registry/developer_keys.py": {EXCHANGE},
-    "model_registry/guard_status.py": {COPIES},
-    "model_registry/installed_runtime.py": {ENTRY, READBACK},
-    "model_registry/key_cleanup.py": {KEYS},
-    "model_registry/management/commands/configure_guard_status_access.py": {COPIES},
-    "model_registry/model_enroller.py": {CONFIG, READBACK},
-    "model_registry/provider_keys.py": {KEYS},
-    "model_registry/registration.py": {KEYS},
-    "model_registry/removal.py": {KEYS},
-    "model_registry/resolved_keys.py": {EXCHANGE},
-    "model_registry/runtime_installation.py": {CONFIG, READBACK},
-    "prepare_enroller_files.py": {CONFIG},
+    "common/certificates.py": ({CHECKS}, {OPENS}),
+    "common/credential_check.py": (
+        {CHECKS},
+        {"imports adapter", TEXT, CONNECTION, OPENS},
+    ),
+    "gateway_publications/factory.py": ({PUBLISHING}, {TEXT}),
+    "gateway_publications/publication.py": ({PUBLISHING}, {TEXT, CONNECTION}),
+    "model_registry/connection_models.py": ({KEYS}, {"imports keys"}),
+    "model_registry/connections.py": ({KEYS}, {"imports keys"}),
+    "model_registry/developer_keys.py": ({EXCHANGE}, {"imports keys"}),
+    "model_registry/guard_status.py": ({COPIES}, {"imports runtime_config"}),
+    "model_registry/installed_runtime.py": (
+        {ENTRY, READBACK, DEFINITION},
+        {"imports applied", TEXT, CONNECTION},
+    ),
+    "model_registry/key_cleanup.py": ({KEYS}, {"imports keys"}),
+    "model_registry/management/commands/configure_guard_status_access.py": (
+        {COPIES},
+        {"imports runtime_config"},
+    ),
+    "model_registry/model_enroller.py": (
+        {CONFIG, READBACK},
+        {"imports runtime_config", TEXT, CONNECTION},
+    ),
+    "model_registry/provider_keys.py": ({KEYS}, {"imports keys"}),
+    "model_registry/registration.py": ({KEYS}, {"imports keys"}),
+    "model_registry/removal.py": ({KEYS}, {"imports keys"}),
+    "model_registry/resolved_keys.py": ({EXCHANGE}, {"imports keys"}),
+    "model_registry/runtime_installation.py": (
+        {CONFIG, READBACK},
+        {
+            "imports applied",
+            "imports runtime_config",
+            "imports runtime_readback",
+            TEXT,
+            CONNECTION,
+            OPENS,
+        },
+    ),
+    "prepare_enroller_files.py": ({CONFIG}, {TEXT}),
 }
+
+
+def ratchet_problems(found, listed):
+    """What differs between how files reach the gateway and what is listed."""
+    problems = []
+    for name in sorted(set(found) | set(listed)):
+        actual = found.get(name, set())
+        expected = listed[name][1] if name in listed else set()
+        if actual - expected:
+            problems.append(
+                f"{name} reaches the gateway directly ({sorted(actual - expected)}). "
+                "Call the facade (integrations.gateway.selection.as_gateway)."
+            )
+        if expected - actual:
+            problems.append(
+                f"{name} no longer does this ({sorted(expected - actual)}). "
+                "Drop it from STILL_TO_MOVE."
+            )
+    return problems
 
 
 def test_gwf_07_only_the_listed_files_reach_the_gateway_outside_the_package():
     found = server_offences()
     for name in NOT_THE_GATEWAY:
-        # Still only the text, never the gateway's connection or package.
-        assert found.pop(name) == {"names a gateway address or path"}, name
-    new = sorted(set(found) - set(STILL_TO_MOVE))
-    assert not new, (
-        f"{new} reach the gateway directly: {[found[name] for name in new]}. "
-        "Call the facade (integrations.gateway.selection.as_gateway) instead."
-    )
-    done = sorted(set(STILL_TO_MOVE) - set(found))
-    assert not done, f"Drop {done} from STILL_TO_MOVE: nothing there to move"
+        # Only ever the text: never the gateway's connection or package.
+        assert found.pop(name, set()) <= {TEXT}, name
+    assert ratchet_problems(found, STILL_TO_MOVE) == []
 
 
 def test_gwf_07_each_listed_file_names_a_feature():
-    for name, features in STILL_TO_MOVE.items():
+    for name, (features, _) in STILL_TO_MOVE.items():
         assert features and features <= set(ROWS), name
+
+
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        ({"new.py": {TEXT}}, "new.py reaches the gateway directly"),
+        (
+            {"old.py": {"imports keys", CONNECTION}},
+            "old.py reaches the gateway directly",
+        ),
+        ({}, "old.py no longer does this"),
+    ],
+)
+def test_gwf_08_the_ratchet_fails_on_a_new_offence_and_a_finished_file(found, expected):
+    listed = {"old.py": ({KEYS}, {"imports keys"})}
+    assert any(
+        problem.startswith(expected) for problem in ratchet_problems(found, listed)
+    )
 
 
 @pytest.mark.parametrize(
