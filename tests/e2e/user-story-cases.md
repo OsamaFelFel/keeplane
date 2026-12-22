@@ -117,14 +117,24 @@ What the probe showed, in run 50948697523 (one one-word task per route, one run)
   model received 4 calls, the Public-only model none, and Audit held the same 7
   records (6 and 1).
 
-So the command is usable with detection on: a task by a model approved for
-Confidential, or by Keeplane's pick, completed. What failed is naming the
-Public-only model, because the task is then handled as Confidential. This is one
-run of a one-word task; it does not show how a task of code, a stack trace or a
-log line is handled with the pick, which of the requests of a task got which
-reason, or whether the routes behave the same on another run (the earlier runs
-showed that the reasons vary). With the Public-only model named, the command
-start for EE-32 and all of EE-33 stay NOT COVERED.
+The same probe ran again on the next head (run 50951274121) with the same routes, one one-word task per route and per run.
+Its reasons differed from the first run: with the Public-only model named, 2
+records, both "Detection took longer than 200 ms"; with the Confidential-only
+model named, 8 records, all "took longer"; no model and no class, 7, all "took
+longer"; no model and class Confidential, 6 "took longer" and 1 "Personal data
+detected". The outcomes (exit, calls, completed) were the same as in run
+50948697523.
+
+What this shows: with the Public-only model named, the task was refused and no
+model received it. In the other routes the pick was already the Confidential-only
+model with detection off (it received the calls), so those routes do not show
+detection changing the pick; they show that a task the Confidential-only model
+answered with detection off was still answered by it with detection on, with
+records held. This is one one-word task per run. The probe does not show which
+request got which reason, and the reasons vary between runs. With the Public-only
+model named, the command start for EE-32 and all of EE-33 stay NOT COVERED.
+
+The route where Keeplane's pick is the Public-only model: result below.
 
 The job `live-e2e-detection` starts the preview with the detection image and
 `KEEPLANE_PERSONAL_DATA_DETECTION=1`, runs only these tests (the plain tests are

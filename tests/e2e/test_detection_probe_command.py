@@ -69,6 +69,24 @@ def recording(admin):
     return listing["options"]["held_requests"]
 
 
+def levels(admin):
+    status, listing, _ = admin.fetch("/api/models")
+    assert status == 200, status
+    return {row["level"]: row for row in listing["levels"]}
+
+
+def pick_all_levels(admin, model):
+    """Send every complexity level to one model (None: Keeplane's own pick)."""
+    for level in ("simple", "standard", "complex"):
+        status = admin.fetch(
+            f"/api/levels/{level}", {"model_id": model}, method="POST"
+        )[0]
+        assert status == 200, (level, status)
+    assert all(
+        row["changed_by_admin"] is (model is not None) for row in levels(admin).values()
+    )
+
+
 def detection(admin):
     status, listing, _ = admin.fetch("/api/data-classes")
     assert status == 200, status
@@ -218,6 +236,26 @@ def world():
                         failures.append("held-back recording was not put back")
             except Exception as error:  # noqa: BLE001
                 failures.append(f"recording restore raised {type(error).__name__}")
+            try:
+                back = Browser(install.base)
+                assert back.login("first-admin", password)[0] == 200
+                for project in world.projects:
+                    current = back.fetch(f"/api/projects/{project}/class")[1] or {}
+                    if current.get("data_class"):
+                        failures.append("a project class was left set")
+                        back.fetch(
+                            f"/api/projects/{project}/class",
+                            {"class_id": None},
+                            method="PUT",
+                        )
+                for level, row in levels(back).items():
+                    if row["changed_by_admin"]:
+                        failures.append(f"the {level} level was left changed")
+                        back.fetch(
+                            f"/api/levels/{level}", {"model_id": None}, method="POST"
+                        )
+            except Exception as error:  # noqa: BLE001
+                failures.append(f"routing restore raised {type(error).__name__}")
             journey.restore(install, password, state, failures)
             try:
                 back = Browser(install.base)
@@ -312,7 +350,7 @@ def attempt(world, name, *arguments, **options):
 def test_probe_what_a_task_does_by_each_route(world):
     assert detection(world.admin)["enabled"] is True
     assert recording(world.admin) is True
-    probe = {"detection_off": {}, "detection_on": {}}
+    probe = {"detection_off": {}, "detection_on": {}, "pick_is_public_only": {}}
     # The comparison first: detection off, no model named, a clean one-word task.
     switch_detection(world.admin, False)
     try:
@@ -320,6 +358,15 @@ def test_probe_what_a_task_does_by_each_route(world):
         probe["detection_off"]["no_model_class_confidential"] = attempt(
             world, "off-conf", project_class="confidential"
         )
+        # Keeplane's pick is the Public-only model: every level is sent to it
+        # through the admin API (as the routing tests do), then put back.
+        pick_all_levels(world.admin, world.name["pub"])
+        try:
+            probe["pick_is_public_only"]["detection_off"] = attempt(world, "pick-off")
+            switch_detection(world.admin, True)
+            probe["pick_is_public_only"]["detection_on"] = attempt(world, "pick-on")
+        finally:
+            pick_all_levels(world.admin, None)
     finally:
         switch_detection(world.admin, True)
     assert detection(world.admin)["enabled"] is True
