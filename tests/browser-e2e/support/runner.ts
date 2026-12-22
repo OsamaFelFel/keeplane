@@ -13,6 +13,8 @@ export class StandInRunner {
   private window: number | null = null
   private served = new Set<string>()
   completions = 0
+  /** Completions answered, by the model each request named. */
+  by: Record<string, number> = {}
 
   private constructor(server: Server) {
     this.server = server
@@ -60,6 +62,7 @@ export class StandInRunner {
         try { model = JSON.parse(Buffer.concat(chunks).toString()).model } catch { /* answered below */ }
         if (!this.served.has(model)) return send(404, { error: 'unknown model' })
         this.completions += 1
+        this.by[model] = (this.by[model] ?? 0) + 1
         send(200, {
           id: 'stand-in-1', object: 'chat.completion', model,
           choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }],

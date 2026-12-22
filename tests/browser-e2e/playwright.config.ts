@@ -8,6 +8,9 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: '.',
   testMatch: '**/*.spec.ts',
+  // The tests that need personal-data detection are run by their own config
+  // (playwright.detection.config.ts), in the job that installs it.
+  testIgnore: ['detection/**'],
   fullyParallel: false,
   workers: 1,
   retries: 0,

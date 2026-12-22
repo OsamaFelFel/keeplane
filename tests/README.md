@@ -43,6 +43,8 @@ on a push or a pull request, and only when the repository has the Actions secret
 a notice. [Its limits](unit/real-model-workflow-cases.md) are pinned by a unit test.
 The `live-e2e` job runs the [user-story tests](e2e/user-story-cases.md) from the screen and the command on a fresh preview,
 and fails unless every case in `tests/e2e/user-story-must-run.txt` ran and passed.
+The `live-e2e-detection` job starts the preview with personal-data detection installed and runs only the user-story tests that need it
+(`tests/browser-e2e/detection`, and one probe that is no case), failing unless every case in `tests/e2e/user-story-must-run-detection.txt` ran and passed; it can fail without failing the workflow.
 Each spec's scenario map names the cases that prove every scenario, and a
 unit test fails when a scenario is missing or a named case has no test:
 Spec 002 [self-hosting](e2e/self-hosting-cases.md), 003
