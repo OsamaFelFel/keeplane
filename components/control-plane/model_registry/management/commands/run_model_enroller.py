@@ -38,6 +38,18 @@ FAILED = (
     "until the next attempt succeeds."
 )
 
+# Docker preview only: the enroller shares the gateway container's network and
+# keeps the one it started in, so a restarted gateway is out of its reach until
+# the enroller restarts too. After this many failed passes in a row that cannot
+# read the loopback admin service (about half a minute) it exits, and Docker
+# starts it again. A Kubernetes copy shares its Pod's network, which a container
+# restart keeps, so it never exits for this.
+UNREACHABLE_PASSES = 15
+UNREACHABLE = (
+    "The gateway's admin service is out of reach. The model enroller stops so "
+    "that it can be started again."
+)
+
 log = logging.getLogger(__name__)
 POSTGRESQL = ("common.postgresql", "django.db.backends.postgresql")
 
@@ -134,19 +146,32 @@ class Command(BaseCommand):
                 raise CommandError(FAILED) from None
             self.stdout.write(self._summary(result))
             return
-        last = None
+        last, unreachable = None, 0
         while True:
             try:
                 result = enroller.reconcile()
             except FAILURES:
                 log.warning(FAILED)
                 last = None
+                lost = copy_name is None and not self._admin_readable(enroller)
+                unreachable = unreachable + 1 if lost else 0
+                if unreachable >= UNREACHABLE_PASSES:
+                    raise CommandError(UNREACHABLE) from None
             else:
+                unreachable = 0
                 if changed_report(last, result):
                     self.stdout.write(self._summary(result))
                     self.stdout.flush()
                 last = result
             time.sleep(options["interval"])
+
+    @staticmethod
+    def _admin_readable(enroller):
+        try:
+            enroller.installation.read_applied()
+        except FAILURES:
+            return False
+        return True
 
     @staticmethod
     def _summary(result):

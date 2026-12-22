@@ -24,7 +24,13 @@ from model_registry.policy import ModelPolicyUnavailable
 from tests.unit.test_runtime_config import applied
 
 BASE = {
-    "config": {},
+    "config": {
+        "sensitiveHeaders": [
+            "authorization",
+            "x-api-key",
+            "x-keeplane-gateway-credential",
+        ]
+    },
     "gateways": {"default": {"port": 4000}},
     "llm": {"policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "x"}]}}},
 }

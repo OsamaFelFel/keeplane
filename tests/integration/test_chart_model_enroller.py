@@ -563,8 +563,11 @@ def test_me_12_each_copy_starts_from_the_charts_own_gateway_configuration(
     # The bundled chart's rendered configuration: the database storage and
     # address it adds, the chart's two strict key policies, the installer's
     # models, and the admin address pinned to loopback.
+    # The sensitive headers are read at start, so the base lists them.
     assert base["config"] == {"adminAddr": "127.0.0.1:15000", "storage": {"mode": "hybrid"},
-                              "database": {"url": GATEWAY_DATABASE_URL}}
+                              "database": {"url": GATEWAY_DATABASE_URL},
+                              "sensitiveHeaders": ["authorization", "x-api-key",
+                                                   "x-keeplane-gateway-credential"]}
     assert base["gateways"] == {"default": {"port": 4000}}
     assert base["ui"]["policies"]["apiKey"] == {
         "mode": "strict", "keys": [{"keyHash": "${GATEWAY_ADMIN_KEY_HASH}"}]}
@@ -587,6 +590,12 @@ def test_me_12_each_copy_starts_from_the_charts_own_gateway_configuration(
         {"keyHash": hashes["GATEWAY_RUNTIME_KEY_HASH"]}]
     assert trusted["config"]["database"]["url"] == GATEWAY_DATABASE_URL
     assert json.loads(files["manifest.json"]) == {"version": 2, "enabled": False}
+    # A header the installation lists itself is kept beside them.
+    own = with_enroller(managed(chart))
+    own["agentgateway-standalone"]["config"]["config"] = {"sensitiveHeaders": ["x-own"]}
+    listed = json.loads(runtime_base(chart, policy, rendered(make(own)))[0])
+    assert listed["config"]["sensitiveHeaders"] == [
+        "authorization", "x-api-key", "x-keeplane-gateway-credential", "x-own"]
     guard = tmp_path / "installed"
     install_runtime(files, guard)
     assert sorted(path.name for path in guard.iterdir()) == sorted(files)

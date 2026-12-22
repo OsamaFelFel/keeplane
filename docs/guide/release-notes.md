@@ -46,6 +46,23 @@ are published together from one commit.
   back with `helm rollback`, before a release is published. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
+## Not yet released
+
+- **A plain restart of the managed gateway keeps protected models serving.**
+  Before, the check saw the restarted gateway as changed and refused requests
+  until the model was enrolled again. An existing install needs a new trusted
+  base, a gateway restart and a new enrolment, and model requests are refused
+  meanwhile: in the Docker preview run `python3 deploy/local/up.py`; on
+  Kubernetes see
+  [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
+  A customer-run gateway needs nothing.
+- **The Docker preview's model enroller comes back after a gateway restart.** It
+  kept the network the gateway had before and enrolled nothing afterwards. It now
+  exits after about half a minute without the gateway and Docker starts it again.
+  A gateway kept stopped longer leaves it stopped: restart the enroller, or
+  [requests to every protected model are refused](guarded-runtime.md) once a
+  model is added, changed or removed.
+
 ## 0.1.2
 
 A patch release on the 0.1 line. Settings and chart values are kept: none was

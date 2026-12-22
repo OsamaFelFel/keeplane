@@ -5,7 +5,7 @@ The server reaches the gateway through one interface
 
 | ID | Action | Expected |
 | --- | --- | --- |
-| GWF-01 | Generate the guarded config for a fixture and take its digests. | The bytes and digests are the ones recorded before the modules moved. |
+| GWF-01 | Generate the guarded config for a fixture and take its digests. | The bytes and digests are the ones recorded before the modules moved, the applied digest of a dump with routed models apart; that dump without its router still gives the recorded one. |
 | GWF-02 | Read the interface, the package's README table and the server code. | Every method belongs to exactly one feature and is documented; the table names the same features and methods, and says "yes" for exactly the methods the server calls. |
 | GWF-03 | Register, list, call, change, remove and write back a model, on agentgateway's strategy (its HTTP answered in memory) and on the in-memory gateway. | Both behave the same. |
 | GWF-04 | Store, recognise and delete a shared key, ask for health, read a public address and confirm with no other copies, on both. | Both behave the same. |

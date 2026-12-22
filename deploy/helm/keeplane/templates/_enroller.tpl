@@ -255,6 +255,11 @@ the init container writes out only the key hashes. Nothing secret is in it.
 {{- $base := include "agentgateway-standalone.renderedConfig" $bundled | fromYaml -}}
 {{- $startup := get $base "config" | default dict -}}
 {{- $_ := set $startup "adminAddr" "127.0.0.1:15000" -}}
+{{- /* Read by the gateway only at start, so it is here and not written at
+enrolment (integrations/gateway/runtime_config.SENSITIVE_HEADERS). Headers
+listed in the gateway values are kept. */ -}}
+{{- $sensitive := concat (get $startup "sensitiveHeaders" | default list) (list "authorization" "x-api-key" "x-keeplane-gateway-credential") | uniq | sortAlpha -}}
+{{- $_ := set $startup "sensitiveHeaders" $sensitive -}}
 {{- $_ := set $base "config" $startup -}}
 {{- toJson $base -}}
 {{- end -}}

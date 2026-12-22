@@ -88,6 +88,15 @@ until each copy's model enroller has written the guard again and read it back.
 Check that the gateway copies are confirmed before you tell developers the
 upgrade is done. Nothing is served on the old record.
 
+An upgrade from 0.1.2 or earlier with the protected runtime
+(`gateway.enroller.enabled=true`) needs a new trusted base, a restart of every
+gateway copy and a new enrolment. Upgrade the chart and the app image together:
+the chart renders the new base, the copies restart, and each copy's enroller
+enrols it. Protected model requests are refused until a copy is confirmed
+again. The base lists `authorization`, `x-api-key` and
+`x-keeplane-gateway-credential` in `config.sensitiveHeaders`, beside any header
+your gateway values list; an app image with an older chart does not enrol it.
+
 A rollback restores the
 Kubernetes objects of the earlier revision (the earlier image and values); it
 does **not** undo database changes. Take a [backup](backup-and-restore.md)

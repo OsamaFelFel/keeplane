@@ -18,7 +18,13 @@ from tests.unit.test_runtime_config import applied
 
 def installed():
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {
             "models": [],

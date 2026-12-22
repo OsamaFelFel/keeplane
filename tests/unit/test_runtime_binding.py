@@ -51,7 +51,13 @@ def snapshot():
         }
     )
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {
             "models": [],

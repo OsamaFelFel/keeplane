@@ -67,6 +67,38 @@ and it tries again every 2 seconds. To stop automatic changes, stop the
 changes; after that, protected models are refused until you start it again or
 rerun the launcher.
 
+A plain restart of the gateway keeps the enrolment: protected models are served
+again as soon as the gateway is up, with nothing to enrol again. The enroller
+shares the gateway container's network and keeps the one it started in. After
+about half a minute without the gateway it exits, and Docker starts it again in
+the new network. If you add, change or remove a model before it is back, the
+change is not enrolled yet, and requests to every protected model are refused
+until it is.
+
+If the gateway stays stopped for longer than that half minute (for example you
+stop it and start it later), Docker cannot start the enroller while the gateway
+is down and does not try again. Start the enroller yourself:
+
+```sh
+docker compose --env-file "<printed configuration file>" \
+  -f compose.yaml -f deploy/local/runtime.yaml --profile runtime restart model-enroller
+```
+
+Until you do, it cannot reach the gateway: the next model you add, change or
+remove is not enrolled, and requests to **every** protected model are refused
+until the enroller is restarted. The admin pages do not show this; the
+enroller's log ends with "The gateway's admin service is out of reach."
+
+The gateway reads the request headers it must never log in the clear only when
+it starts, so the trusted base lists them in `config.sensitiveHeaders`:
+`authorization`, `x-api-key` and `x-keeplane-gateway-credential`. Keeplane
+refuses to enrol a base without all three.
+
+**Upgrading from 0.1.2 or earlier.** The install needs the new trusted base, a
+gateway restart and a new enrolment; `python3 deploy/local/up.py` does all
+three. Model requests are refused from the moment the gateway stops until the
+start has finished.
+
 Earlier previews kept the database at `/state/keeplane.sqlite3` (and before
 that in `accounts.sqlite3` and `model-approvals.sqlite3`). Before the first
 release Keeplane doesn't carry trial data forward, so this preview starts a

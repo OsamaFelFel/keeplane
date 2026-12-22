@@ -18,7 +18,13 @@ def installation(db, tmp_path, monkeypatch):
     directory = tmp_path / "installed"
     directory.mkdir(mode=0o700)
     base = {
-        "config": {},
+        "config": {
+            "sensitiveHeaders": [
+                "authorization",
+                "x-api-key",
+                "x-keeplane-gateway-credential",
+            ]
+        },
         "gateways": {"default": {"port": 4000}},
         "llm": {
             "models": [],
