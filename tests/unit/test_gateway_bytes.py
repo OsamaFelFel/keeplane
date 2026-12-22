@@ -20,7 +20,12 @@ CONFIG_ORDERED_BYTES = (
     "4345eda2fd27200daa3046ee6d1f338f76a91fb253cb76c8c2b2ae78df257dd4"
 )
 CONFIG_DIGEST = "06080604364f5450173b575bdadf7f4b53e9b71711354f1e05c0d06ab2e0364f"
-APPLIED_DIGEST = "08a7fa3132812f2c151bba0316c0b64a2071d86eece5662ae4480ca0ca9ae4d3"
+APPLIED_DIGEST = "cedb1095ca06bfa6d42490c9ec4591a59d297fd1e9ea0bcbdc3807ec6a11123c"
+# The same dump without its router, as this pin held it before the start times
+# were left out: nothing moved for input that has none.
+APPLIED_DIGEST_WITHOUT_ROUTER = (
+    "a2cc502cdd25d04b14df66603ef17fabed7606d6989d22c18c513862d1787007"
+)
 
 MODELS = {
     "shared-model": {"fingerprint": "a" * 64, "key_choice": "shared"},
@@ -95,7 +100,8 @@ APPLIED = {
                 "llmRouter": {
                     "name": "llm:router",
                     "target": {
-                        "models": [{"name": "local-model", "created": 1797840621}]
+                        "models": [{"name": "local-model", "created": 1797840621}],
+                        "virtualModels": [{"name": "any-model", "created": 1797840621}],
                     },
                 }
             }
@@ -135,6 +141,12 @@ def test_gwf_01_the_generated_config_and_digests_are_byte_identical():
         APPLIED_DIGEST,
     )
     assert binding_digest(generated()) == CONFIG_DIGEST
+
+
+def test_gwf_01_a_dump_without_start_times_digests_as_before():
+    dump = deepcopy(APPLIED)
+    del dump["backends"][1]
+    assert applied_fingerprint(dump) == APPLIED_DIGEST_WITHOUT_ROUTER
 
 
 def test_gwf_01_the_facade_generates_the_same_bytes():

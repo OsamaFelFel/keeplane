@@ -104,12 +104,14 @@ def drop_start_times(backend):
     """Each routed model's `created` is the second the gateway started (1.8.1).
 
     Left in, a plain restart would look like a changed gateway. Only a whole
-    number at this one place is left out; any other form is refused.
+    number in the router's two model lists is left out; any other form, a
+    missing value or a missing list is refused.
     """
     router = backend.get("backend", {}).get("llmRouter")
     if router is None:
         return
-    for model in router["target"]["models"]:
+    target = router["target"]
+    for model in [*target["models"], *target["virtualModels"]]:
         if type(model["created"]) is not int:
             raise ValueError()
         del model["created"]
