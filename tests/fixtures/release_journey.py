@@ -538,11 +538,21 @@ class ReleaseInstall:
                 "image": images["python_fixture"],
                 "user": "0",
                 "command": ["python", "/prepare_runtime.py"],
+                # The values the app has, for the gateway's admin limit.
+                "environment": {
+                    "PREVIEW_RUNNER_URLS": self.runner_address,
+                    "PROVIDER_KEY_DIR": "/provider-keys",
+                },
                 "volumes": [
                     "runtime-installation:/installed",
                     str(secrets_dir) + ":/run/secrets:ro",
                     str(ROOT / "deploy/local/prepare_runtime.py")
                     + ":/prepare_runtime.py:ro",
+                    str(
+                        ROOT / "components/control-plane/integrations/gateway"
+                        "/agentgateway/admin_limit.py"
+                    )
+                    + ":/admin_limit.py:ro",
                     str(ROOT / "deploy/local/runtime-base.json")
                     + ":/runtime-base.json:ro",
                 ],

@@ -48,6 +48,16 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The protected gateway limits what its admin key may write.** Its admin
+  interface now accepts reads, models in the shape Keeplane writes and model
+  removal; its own web page can no longer change other settings. An `http://`
+  model address must be on the install's list (`app.runnerUrls` on Kubernetes,
+  `deploy/local/gateway-limit.env` in the preview). An existing install needs a
+  new trusted base, a gateway restart and a new enrolment; a check of the stored
+  rows runs first and stops the upgrade if one would not be accepted. Until then
+  nothing new is enrolled and **Models and routing** says to finish the upgrade.
+  A customer-run gateway needs nothing. See
+  [the admin limit and recovery](gateway-recovery.md).
 - **A plain restart of the managed gateway keeps protected models serving.**
   Before, the check saw the restarted gateway as changed and refused requests
   until the model was enrolled again. An existing install needs a new trusted

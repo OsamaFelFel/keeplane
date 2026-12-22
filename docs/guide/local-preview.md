@@ -365,6 +365,8 @@ Volumes are kept. Add `-v` only if you intend to delete their data.
 - **Missing tool:** install the prerequisites above and retry.
 - **Port in use:** choose another port with `--port`, or `--runtime-port` for
   the guarded gateway.
+- **The start stops at "Checking the gateway's store":** remove the rows it
+  lists; see [the admin limit and recovery](gateway-recovery.md).
 - **Guarded gateway refuses every request:** run
   `docker compose -f compose.yaml -f deploy/local/runtime.yaml logs model-enroller`.
   Right after a model is removed or edited it waits about 3 minutes before

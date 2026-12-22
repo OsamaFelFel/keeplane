@@ -1,0 +1,224 @@
+"""The limit on the gateway's admin interface: the rule, the pins and their checks.
+
+Cases GAL-01 to GAL-08 in gateway-admin-limit-cases.md.
+"""
+
+import json
+from copy import deepcopy
+
+import pytest
+from integrations.gateway.agentgateway import admin_limit, runtime_readback
+from integrations.gateway.agentgateway.runtime_config import (
+    RuntimeInstallationUnavailable,
+)
+from integrations.gateway.selection import configured_gateway
+
+from tests.unit.test_gateway_dump_1_8_1 import MODELS, TARGETS, recorded
+
+VALUES = admin_limit.InstallValues(("http://model:18080/v1",), "/provider-keys")
+KEY_FILE = "/provider-keys/key-" + "a" * 32
+CUSTOM = {"custom": {"formats": [{"type": "completions"}]}}
+
+# The rule's text for those values. The gateway keeps it byte for byte, so a
+# change here is a change to what every install lets its admin key write.
+RULE = r'''
+request.method == "GET" ||
+(request.method == "DELETE" &&
+ request.path.startsWith("/api/config/resources/llm.model/"))
+|| (request.method == "PUT" &&
+    (request.path == "/api/config/resources/llm.model"
+       ? json(request.body).resources.map(r, r.value)
+       : request.path.startsWith("/api/config/resources/llm.model/")
+         ? [json(request.body).value]
+         : [false]
+    ).all(v,
+      v.all(k, k in ["id", "name", "provider", "params", "auth"]) &&
+      v.id == v.name &&
+      (v.provider == "openAI" || v.provider == "anthropic" ||
+       v.provider == {"custom": {"formats": [{"type": "completions"}]}}) &&
+      v.params.all(k, k in ["model", "baseUrl"]) &&
+      (!has(v.params.baseUrl) ||
+       v.params.baseUrl in ["http://model:18080/v1"] ||
+       (v.params.baseUrl.matches("^(?i:https)://([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(:[1-9][0-9]{0,4})?(/[^?# ]*)?$") &&
+        !v.params.baseUrl.matches("^(?i:https)://(\\[[^\\]]*\\]|[^/:]*):(4000|5000|15000|15020|15021|3128)(/|$)"))) &&
+      (!has(v.auth) ||
+       (v.auth.all(k, k == "key") && v.auth.key.all(k, k == "value") &&
+        (type(v.auth.key.value) == type("") ||
+         (v.auth.key.value.all(k, k == "file") &&
+          v.auth.key.value.file.matches("^/provider-keys/key-[0-9a-f]{32}$")))))))
+'''.strip("\n")
+
+PINS = {
+    "connect": {"mode": "deny"},
+    "networkAuthorization": {"rules": [{"allow": "true"}]},
+    "http": {},
+}
+
+
+def row(**changes):
+    value = {
+        "id": "demo",
+        "name": "demo",
+        "provider": "openAI",
+        "params": {"model": "fixture"},
+    }
+    for key, change in changes.items():
+        if change is None:
+            value.pop(key, None)
+        else:
+            value[key] = change
+    return value
+
+
+def address(url, provider=CUSTOM):
+    return row(provider=provider, params={"model": "fixture", "baseUrl": url})
+
+
+def test_gal_01_the_rule_and_pins_are_exactly_these():
+    assert admin_limit.admin_rule(VALUES) == RULE
+    assert admin_limit.PINS == PINS
+    base = admin_limit.limited_base({"ui": {"gateways": "default"}}, VALUES)
+    assert base["ui"]["policies"]["authorization"] == {"rules": [{"require": RULE}]}
+    assert base["frontendPolicies"] == PINS
+    assert admin_limit.listed_addresses(RULE) == VALUES.http_addresses
+
+
+def test_gal_02_one_source_gives_the_install_values():
+    values = admin_limit.install_values(
+        {
+            "PREVIEW_RUNNER_URLS": "http://runner:8080/, https://secure:443",
+            "KEEPLANE_FIXED_MODEL_URLS": "http://model:18080/v1",
+        }
+    )
+    assert values.http_addresses == (
+        "http://model:18080/v1",
+        "http://runner:8080",
+        "http://runner:8080/v1",
+    )
+    assert values.key_directory == "/provider-keys"
+    default = admin_limit.install_values({})
+    assert default.http_addresses == ("http://qwen:8080", "http://qwen:8080/v1")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8080",
+        "http://127.1:8080",
+        "http://2130706433:8080",
+        "http://localhost:8080",
+        "http://[::1]:8080",
+        "http://[::ffff:127.0.0.1]:8080",
+        "http://0.0.0.0:8080",
+        "http://runner:4000",
+        "http://runner:5000",
+        "http://runner:15000",
+        "http://runner:15020",
+        "http://runner:15021",
+        "http://runner:3128",
+        "http://user@runner:8080",
+        "http://runner:8080/?a=1",
+    ],
+)
+def test_gal_03_a_listed_address_that_reaches_the_gateway_is_refused(url):
+    with pytest.raises(admin_limit.AdminLimitRefused):
+        admin_limit.install_values({"PREVIEW_RUNNER_URLS": url})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        row(),
+        row(provider="anthropic"),
+        address("http://model:18080/v1"),
+        address("https://host.example:8443/v1"),
+        address("HTTPS://[2001:db8::1]/v1"),
+        row(auth={"key": {"value": "synthetic"}}),
+        row(auth={"key": {"value": {"file": KEY_FILE}}}),
+    ],
+)
+def test_gal_04_keeplane_s_own_model_rows_pass(value):
+    assert admin_limit.row_problems(value, VALUES) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        row(id=None),
+        row(id="other"),
+        row(provider="bedrock"),
+        row(params=None),
+        row(params={"model": "fixture", "hostOverride": "127.0.0.1:15000"}),
+        row(passthrough={}),
+        row(requestHeaders={"remove": ["x"]}),
+        address("http://unlisted:8080/v1"),
+        address("https://127.0.0.1:15000"),
+        address("https://host.example/v1?a=1"),
+        address("https://host.example/v1 x"),
+        row(auth={}),
+        row(auth={"key": {"value": {"file": "/provider-keys/other"}}}),
+        row(auth={"key": {"value": {"file": KEY_FILE + "\n"}}}),
+    ],
+)
+def test_gal_05_any_other_row_is_named_without_its_values(value):
+    problems = admin_limit.row_problems(value, VALUES)
+    assert problems
+    said = json.dumps(problems)
+    for private in ("unlisted", "host.example", "synthetic", "/provider-keys/other"):
+        assert private not in said
+
+
+def test_gal_06_only_a_base_with_this_rule_and_these_pins_is_enrolled():
+    base = admin_limit.limited_base({}, VALUES)
+    admin_limit.require_limited(base, VALUES)
+    with pytest.raises(admin_limit.AdminLimitRefused, match="not limited yet"):
+        admin_limit.require_limited({}, VALUES)
+    other = admin_limit.InstallValues((), VALUES.key_directory)
+    with pytest.raises(admin_limit.AdminLimitRefused, match="differ"):
+        admin_limit.require_limited(base, other)
+    for name in PINS:
+        changed = deepcopy(base)
+        del changed["frontendPolicies"][name]
+        with pytest.raises(admin_limit.AdminLimitRefused, match="differ"):
+            admin_limit.require_limited(changed, VALUES)
+        conflicting = {"frontendPolicies": {name: {"other": True}}}
+        with pytest.raises(admin_limit.AdminLimitRefused, match="already sets"):
+            admin_limit.limited_base(conflicting, VALUES)
+
+
+def pinned_dump():
+    dump, generated = recorded()
+    generated["frontendPolicies"] = deepcopy(PINS)
+    rows = runtime_readback.pinned_rows(generated)
+    assert sorted(rows) == ["frontend/" + name for name in sorted(PINS)]
+    dump["policies"] += deepcopy(list(rows.values()))
+    return dump, generated
+
+
+def test_gal_07_the_read_back_takes_exactly_the_pinned_rows():
+    dump, generated = pinned_dump()
+    runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+@pytest.mark.parametrize("fault", ["missing", "changed", "unpinned"])
+def test_gal_07_another_frontend_row_is_refused(fault):
+    dump, generated = pinned_dump()
+    if fault == "missing":
+        dump["policies"].pop()
+    elif fault == "changed":
+        dump["policies"][-1]["policy"] = {"frontend": {"connect": {"mode": "route"}}}
+    else:
+        del generated["frontendPolicies"]
+    with pytest.raises(RuntimeInstallationUnavailable):
+        runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+def test_gal_08_only_what_is_stored_is_checked():
+    gateway = configured_gateway({})
+    stored = {"kind": "frontend.policy", "id": "connect", "source": "database"}
+    assert gateway.stored_row_problems(stored, environ={})
+    assert gateway.stored_row_problems(dict(stored, source="file"), environ={}) == []
+    kept = {"kind": "llm.model", "id": "demo", "value": row(), "source": "database"}
+    assert gateway.stored_row_problems(kept, environ={}) == []
+

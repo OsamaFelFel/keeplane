@@ -23,7 +23,11 @@ def local_runner(address, allowed_urls, model=None):
     """Inspect an explicitly allowed runner without following redirects."""
     address = address.rstrip("/") if isinstance(address, str) else ""
     if address not in allowed_urls:
-        return 400, {"error": "This runner address is not enabled in the local preview"}
+        return 400, {
+            "error": "This runner address is not enabled in the local preview. To "
+            "enable it, add it to the installation's list of model addresses, then "
+            "make a new trusted base, restart the gateway and enrol again."
+        }
     try:
         listing = read_json(address + "/v1/models", timeout=10)
         if not isinstance(listing, dict) or not isinstance(listing.get("data"), list):

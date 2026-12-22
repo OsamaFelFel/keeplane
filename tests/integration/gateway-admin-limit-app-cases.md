@@ -1,0 +1,11 @@
+# The server and the gateway's admin limit
+
+Run: `python -m pytest tests/integration/test_gateway_admin_limit_app.py`.
+
+| Case | Given | Expected |
+| --- | --- | --- |
+| GAA-01 | Add or change a model on an `http` address the running gateway does not list. | Refused with the sentence saying what to do, before any write. |
+| GAA-02 | Open Models on a protected install whose gateway has no admin limit, then one that has it, then a customer-run gateway. | The warning flag is set only for the first. |
+| GAA-03 | Offer the enroller a base without the limit after a model was enrolled. | Nothing is enrolled or withdrawn; what served keeps serving. |
+| GAA-04 | Run `check_gateway_store` over allowed and other rows. | Passes; else fails naming each row by kind and id, never a value. |
+| GAA-05 | Run it when the store cannot be read. | Fails and says not to upgrade. |

@@ -143,6 +143,9 @@ ThreadingHTTPServer(('0.0.0.0',18080),InstalledCliProvider).serve_forever()
             "app": {
                 "image": image,
                 "working_dir": "/app",
+                # The install's values for the gateway's admin limit, as in the
+                # preview's own compose.yaml.
+                "env_file": "./deploy/local/gateway-limit.env",
                 "command": [
                     "python",
                     "-m",
@@ -157,7 +160,6 @@ ThreadingHTTPServer(('0.0.0.0',18080),InstalledCliProvider).serve_forever()
                     "GATEWAY_RUNTIME_KEY_FILE": "/run/secrets/gateway-runtime-key",
                     "FIRST_ADMIN_PASSWORD_FILE": "/run/secrets/first-admin-password",
                     "PUBLIC_ORIGIN": self.server,
-                    "PROVIDER_KEY_DIR": "/provider-keys",
                     "PREVIEW_OPENAI_BASE_URL": "http://model:18080/v1",
                     "PYTHONPATH": "/app:/opt/oauth",
                     "PYTHONDONTWRITEBYTECODE": "1",

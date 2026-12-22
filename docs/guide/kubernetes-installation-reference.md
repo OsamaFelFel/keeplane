@@ -97,6 +97,13 @@ again. The base lists `authorization`, `x-api-key` and
 `x-keeplane-gateway-credential` in `config.sensitiveHeaders`, beside any header
 your gateway values list; an app image with an older chart does not enrol it.
 
+With `gateway.enroller.enabled=true` the trusted base also limits the gateway's
+admin interface to Keeplane's model writes, and an `http://` model address must
+be in `app.runnerUrls`. Before an upgrade a `pre-upgrade` Job checks the
+gateway's stored rows; if it fails, nothing is upgraded. It needs an app image
+of the chart's own release. Upgrade from an earlier release as above: new base,
+restart, new enrolment. See [the admin limit and recovery](gateway-recovery.md).
+
 A rollback restores the
 Kubernetes objects of the earlier revision (the earlier image and values); it
 does **not** undo database changes. Take a [backup](backup-and-restore.md)

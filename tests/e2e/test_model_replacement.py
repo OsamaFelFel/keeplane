@@ -22,6 +22,7 @@ def run_cases():
     name = "keeplane-replace-" + uuid.uuid4().hex[:10]
     approval_path = f"/api/models/{name}/setup"
     resource = {
+        "id": name,
         "name": name,
         "provider": {"custom": {"formats": [{"type": "completions"}]}},
         "params": {"model": "mock-before", "baseUrl": "http://model:18080/v1"},

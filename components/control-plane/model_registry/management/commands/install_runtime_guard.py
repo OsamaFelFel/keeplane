@@ -10,7 +10,10 @@ from django.core.management.base import BaseCommand, CommandError
 
 from model_registry.guard_status import valid_copy_name
 from model_registry.installed_runtime import ModelPolicyUnavailable
-from model_registry.runtime_installation import DjangoRuntimeInstallation
+from model_registry.runtime_installation import (
+    AdminLimitMissing,
+    DjangoRuntimeInstallation,
+)
 
 
 class Command(BaseCommand):
@@ -45,6 +48,9 @@ class Command(BaseCommand):
                 callback_host=options["callback_host"],
                 gateway_copy=copy_name,
             ).install(options["model"])
+        except AdminLimitMissing as error:
+            # Refused before anything changed.
+            raise CommandError(f"Nothing was enrolled. {error}.") from None
         except (
             OSError,
             ValueError,

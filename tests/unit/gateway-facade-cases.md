@@ -16,10 +16,11 @@ The server reaches the gateway through one interface
 
 Not covered here:
 
-- Eight methods are in no conformance case: `guarded_config` (GWF-01 compares
+- Thirteen methods are in no conformance case: `guarded_config` (GWF-01 compares
   its bytes), `entry_check`, `developer_key_exchange`, `read_applied_config`,
-  `verify_applied_config`, `check_compatibility`, `serving_copies` and
-  `read_model_serving`.
+  `verify_applied_config`, `check_compatibility`, `serving_copies`,
+  `read_model_serving` and the five behind the limit on the admin interface
+  (gateway-admin-limit-cases.md covers what they build and check).
 - The conformance cases prove the verb, path and body agentgateway's strategy
   sends against an in-memory stand-in, not how a real gateway behaves. Time
   limits and retries are not checked there.

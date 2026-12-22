@@ -1,12 +1,13 @@
 """What the model enroller's loop reports after each pass.
 
-Cases ER-01 to ER-08 in enroller-reports-cases.md (issue #253). The loop is
+Cases ER-01 to ER-10 in enroller-reports-cases.md (issue #253). The loop is
 driven with a fake enroller that returns set results, and stops on the sleep
 after the last one; nothing is enrolled and no gateway or database is used.
 """
 
-from io import StringIO
+from io import BytesIO, StringIO
 from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
 
 import pytest
 from django.core.management import load_command_class
@@ -14,8 +15,10 @@ from django.core.management.base import CommandError, OutputWrapper
 from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
 )
+from model_registry import runtime_installation
 from model_registry.management.commands import run_model_enroller as command
 from model_registry.model_enroller import Enrolment
+from model_registry.runtime_installation import AdminAnswerUnusable
 
 HELD = (
     "A model change is waiting for requests already under way to finish. "
@@ -145,7 +148,7 @@ def test_er06_which_passes_are_reported(last, result, reported):
     assert command.changed_report(last, result) is reported
 
 
-def loop(monkeypatch, settings, passes, *, readable, copy_name=None):
+def loop(monkeypatch, settings, passes, *, readable, copy_name=None, failure=None):
     """Run the loop over passes, each a result or a failure; what ended it."""
     remaining = list(passes)
 
@@ -155,7 +158,9 @@ def loop(monkeypatch, settings, passes, *, readable, copy_name=None):
         def __init__(self, *args, **kwargs):
             def read_applied():
                 if not readable:
-                    raise RuntimeInstallationUnavailable("synthetic-private-detail")
+                    raise (failure or RuntimeInstallationUnavailable)(
+                        "synthetic-private-detail"
+                    )
 
             self.installation.read_applied = read_applied
 
@@ -224,3 +229,62 @@ def test_er08_the_enroller_otherwise_keeps_trying(
         monkeypatch, settings, passes, readable=readable, copy_name=copy_name
     )
     assert isinstance(ended, Stop) and ran == len(passes)
+
+
+def test_er09_an_unusable_answer_is_not_out_of_reach(monkeypatch, settings, caplog):
+    # A malformed or over-1 MiB answer: a restart would not cure it.
+    ended, ran = loop(
+        monkeypatch,
+        settings,
+        [None] * (LIMIT + 3),
+        readable=False,
+        failure=AdminAnswerUnusable,
+    )
+    assert isinstance(ended, Stop) and ran == LIMIT + 3
+    assert command.UNUSABLE in caplog.text and command.FAILED in caplog.text
+    assert command.UNREACHABLE not in caplog.text
+    assert "synthetic-private-detail" not in caplog.text
+
+
+class Answered:
+    """One answer of the loopback admin service, as ``urlopen`` gives it."""
+
+    def __init__(self, status, kind, body):
+        self.status, self.body = status, body
+        self.headers = SimpleNamespace(get_content_type=lambda: kind)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, limit):
+        return self.body[:limit]
+
+
+@pytest.mark.parametrize(
+    ("answer", "unusable"),
+    [
+        (Answered(200, "application/json", b"{"), True),
+        (Answered(200, "application/json", b"[" * (1024 * 1024 + 2)), True),
+        (Answered(200, "text/html", b"{}"), True),
+        (HTTPError("http://admin.invalid", 500, "no", {}, BytesIO()), True),
+        (URLError(ConnectionRefusedError()), False),
+        (TimeoutError(), False),
+    ],
+)
+def test_er10_which_admin_answers_count_as_out_of_reach(monkeypatch, answer, unusable):
+    def open_(*args, **kwargs):
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(
+        runtime_installation,
+        "build_opener",
+        lambda *handlers: SimpleNamespace(open=open_),
+    )
+    with pytest.raises(RuntimeInstallationUnavailable) as refused:
+        runtime_installation.local_applied()
+    assert isinstance(refused.value, AdminAnswerUnusable) is unusable

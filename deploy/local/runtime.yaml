@@ -8,10 +8,12 @@ services:
     user: "0"
     pull_policy: never
     command: ["python", "/prepare_runtime.py"]
+    env_file: ./deploy/local/gateway-limit.env
     volumes:
       - runtime-installation:/installed
       - app-secrets:/run/secrets:ro
       - ./deploy/local/prepare_runtime.py:/prepare_runtime.py:ro
+      - ./components/control-plane/integrations/gateway/agentgateway/admin_limit.py:/admin_limit.py:ro
       - ./deploy/local/runtime-base.json:/runtime-base.json:ro
 
   gateway:
@@ -45,6 +47,7 @@ services:
     image: ${KEEPLANE_RUNTIME_APP_IMAGE:-keeplane-preview:docker-local}
     pull_policy: never
     network_mode: service:gateway
+    env_file: ./deploy/local/gateway-limit.env
     environment:
       GATEWAY_URL: http://127.0.0.1:4000
       GATEWAY_ADMIN_KEY_FILE: /run/secrets/gateway-admin-key
@@ -53,7 +56,6 @@ services:
       RUNTIME_AUTHORIZER_KEY_FILE: /installed/callback-key
       RUNTIME_GUARD_MANIFEST_FILE: /installed/manifest.json
       GATEWAY_FILE_CONFIG: /installed/gateway.json
-      PROVIDER_KEY_DIR: /provider-keys
       PUBLIC_ORIGIN: http://127.0.0.1:${KEEPLANE_PORT:-3000}
       GATEWAY_MODE: managed
       KEEPLANE_CLI_OAUTH_ENABLED: "1"
@@ -78,6 +80,7 @@ services:
     network_mode: service:gateway
     command: ["python", "manage.py", "run_model_enroller"]
     restart: unless-stopped
+    env_file: ./deploy/local/gateway-limit.env
     environment:
       GATEWAY_URL: http://127.0.0.1:4000
       GATEWAY_ADMIN_KEY_FILE: /run/secrets/gateway-admin-key
@@ -85,7 +88,6 @@ services:
       RUNTIME_AUTHORIZER_KEY_FILE: /installed/callback-key
       RUNTIME_GUARD_MANIFEST_FILE: /installed/manifest.json
       GATEWAY_FILE_CONFIG: /installed/gateway.json
-      PROVIDER_KEY_DIR: /provider-keys
       PUBLIC_ORIGIN: http://127.0.0.1:${KEEPLANE_PORT:-3000}
       GATEWAY_MODE: managed
       KEEPLANE_DATABASE_READ_ONLY: "1"

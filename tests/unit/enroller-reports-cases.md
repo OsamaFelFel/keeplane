@@ -17,3 +17,5 @@ the last of these lines to know the enroller has settled.
 | ER-06 | Check each pair of passes the loop compares. | Only a first pass, a change of state or models, or the end of a hold is reported. |
 | ER-07 | In the Docker preview, every pass fails and the gateway's admin service cannot be read. | After 15 passes in a row the enroller exits non-zero with a fixed sentence, no error detail, so that Docker starts it again in the restarted gateway's network. |
 | ER-08 | A success between failures; failures with the admin service readable; a Kubernetes copy that cannot read it. | The enroller keeps trying. |
+| ER-09 | Every pass fails and the admin service answers with something that cannot be used (malformed, or over 1 MiB). | The enroller keeps running, says the answer cannot be used (not that the service is out of reach), and protected access stays refused. |
+| ER-10 | Read the admin service: a malformed, oversize, wrong-type or error answer; a refused connection; a timeout. | The first four are answers that cannot be used; the last two are out of reach. |

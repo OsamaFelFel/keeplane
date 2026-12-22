@@ -5,6 +5,7 @@ from copy import deepcopy
 from fractions import Fraction
 from urllib.parse import urlsplit
 
+from .admin_limit import PINS
 from .runtime_config import (
     MARKER,
     RuntimeInstallationUnavailable,
@@ -135,6 +136,48 @@ def route_guard(inline, entry, generated):
     return [{"extAuthz": entry}]
 
 
+# The rows the pinned frontend settings become in the running state. Built here,
+# never copied from the configuration file.
+PINNED_APPLIED = {
+    "connect": {"mode": "deny"},
+    "networkAuthorization": {"rules": {"allow": ["true"]}},
+    "http": {
+        "maxBufferSize": None,
+        "http1MaxHeaders": None,
+        "http1IdleTimeout": "10m0s",
+        "http1HeaderCase": "lowercase",
+        "http2WindowSize": None,
+        "http2ConnectionWindowSize": None,
+        "http2FrameSize": None,
+        "http2MaxHeaderSize": None,
+        "http2KeepaliveInterval": None,
+        "http2KeepaliveTimeout": None,
+        "maxConnectionDuration": None,
+    },
+}
+
+
+def pinned_rows(generated):
+    """One expected row for each setting the configuration pins exactly."""
+    frontend = generated.get("frontendPolicies") or {}
+    return {
+        "frontend/" + name: {
+            "key": "frontend/" + name,
+            "name": None,
+            "target": {
+                "gateway": {
+                    "gatewayName": "default",
+                    "gatewayNamespace": "default",
+                    "listenerName": None,
+                }
+            },
+            "policy": {"frontend": {name: PINNED_APPLIED[name]}},
+        }
+        for name, value in PINS.items()
+        if frontend.get(name) == value
+    }
+
+
 def require_applied_overlay(dump, generated, models, targets):
     """Prove exact serving entry/final guards before creating an active manifest."""
 
@@ -209,6 +252,9 @@ def require_applied_overlay(dump, generated, models, targets):
                 },
             },
         )
+    for key, row in pinned_rows(generated).items():
+        expected_keys.add(key)
+        same(policies.get(key), row)
     same(set(policies), expected_keys)
     binds = [row for row in dump["binds"] if row["key"] == "bind/5000"]
     if len(binds) != 1:

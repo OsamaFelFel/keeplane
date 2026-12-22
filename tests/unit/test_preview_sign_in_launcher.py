@@ -260,3 +260,57 @@ def test_the_preview_app_gives_the_cli_its_loopback_gateway_address(rendered):
         )
         for name in ("runtime-install", "model-enroller"):
             assert "KEEPLANE_GATEWAY_PUBLIC_URL" not in services[name]["environment"]
+
+
+# PSL-11
+def test_an_earlier_preview_has_its_gateway_store_checked_before_the_start(
+    started, monkeypatch
+):
+    record = up.run
+
+    def run(command, **kwargs):
+        record(command, **kwargs)
+        if command[1] == "volume":
+            return "keeplane-local_gateway-data\n"
+        return "0123456789ab\n" if "ps" in command else ""
+
+    monkeypatch.setattr(up, "run", run)
+    started.main()
+    compose = [step for step in started.steps if step[:2] == ("docker", "compose")]
+    check = next(step for step in compose if "check_gateway_store" in step)
+    start = next(step for step in compose if "--build" in step)
+    assert compose.index(check) < compose.index(start)
+    assert "--no-recreate" in compose[compose.index(check) - 1]
+
+    def refuse(command, **kwargs):
+        output = run(command, **kwargs)
+        if "check_gateway_store" in command:
+            raise RuntimeError("1 stored row would not be accepted")
+        return output
+
+    # With no gateway container there is nothing to keep working: the launcher
+    # first writes the current keys, then checks.
+    started.steps.clear()
+    monkeypatch.setattr(
+        up, "run", lambda command, **kwargs: (
+            record(command, **kwargs),
+            "keeplane-local_gateway-data\n" if command[1] == "volume" else "",
+        )[1]
+    )
+    started.main()
+    steps = [step[0] if step[0] != "docker" else " ".join(step) for step in started.steps]
+    assert steps.index("prepare") < next(
+        number for number, step in enumerate(steps) if "check_gateway_store" in step
+    )
+    assert any("account-volume-init" in step for step in steps)
+
+    started.steps.clear()
+    started.installs.clear()
+    monkeypatch.setattr(up, "run", refuse)
+    with pytest.raises(RuntimeError, match="would not be accepted"):
+        started.main()
+    # Nothing was changed first: not even the test certificate.
+    assert not any(step[0] == "prepare" for step in started.steps)
+    assert not any("--build" in step for step in started.steps)
+    assert started.installs == []
+

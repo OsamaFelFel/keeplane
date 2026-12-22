@@ -416,6 +416,91 @@ def retire_old_preview():
         run(["docker", "rm", "--force", *names])
 
 
+def gateway_container(env):
+    """The preview's gateway container, running or stopped; empty if none."""
+    return (
+        run(
+            [
+                "docker",
+                "compose",
+                "--env-file",
+                str(RUNTIME / ".env"),
+                "ps",
+                "--all",
+                "--quiet",
+                "gateway",
+            ],
+            env=env,
+        )
+        or ""
+    ).strip()
+
+
+def check_gateway_store(env, verbose=False):
+    """Before anything recreates the gateway: would its new limit accept its store?
+
+    Only for a preview that has started before. A check that fails stops here,
+    with the running gateway as it was (docs/guide/gateway-recovery.md).
+    """
+    project = env.get("COMPOSE_PROJECT_NAME") or "keeplane-local"
+    earlier = run(
+        [
+            "docker",
+            "volume",
+            "ls",
+            "--quiet",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+            "--filter",
+            "label=com.docker.compose.volume=gateway-data",
+        ],
+        env=env,
+    )
+    if not (earlier or "").strip():
+        return
+    print("Checking the gateway's store before the upgrade…", flush=True)
+    compose = ["docker", "compose", "--env-file", str(RUNTIME / ".env")]
+    run([*compose, "build", "app"], verbose=verbose, env=env)
+    if not gateway_container(env):
+        # A new gateway container reads the current keys, so the app must too.
+        # A container kept from before keeps the keys it started with.
+        run(
+            [*compose, "run", "--rm", "--no-deps", "account-volume-init"],
+            verbose=verbose,
+            env=env,
+        )
+    run(
+        [*compose, "up", "-d", "--no-recreate", "--wait", "gateway"],
+        verbose=verbose,
+        env=env,
+    )
+    run(
+        [
+            *compose,
+            "run",
+            "--rm",
+            "--no-deps",
+            "app",
+            "python",
+            "manage.py",
+            "check_gateway_store",
+            "--wait",
+            "60",
+        ],
+        env=env,
+    )
+
+
+def compose_environment():
+    """The host's environment with the preview's saved settings over it."""
+    return {
+        **os.environ,
+        **dict(
+            line.split("=", 1) for line in (RUNTIME / ".env").read_text().splitlines()
+        ),
+    }
+
+
 def earlier_database_notices(env, since):
     """Repeat this start's volume-step notices (an earlier preview database left unused)."""
     logs = run(
@@ -499,19 +584,23 @@ def main(argv=None):
     refuse_host_overrides(os.environ)
     print("Checking Python, Node.js and Docker…", flush=True)
     prerequisites(args.verbose)
+    # With a gateway to keep working, check before prepare() renews the test
+    # certificate. Without one, after: the new containers need current keys.
+    checked = (RUNTIME / ".env").is_file() and bool(
+        gateway_container(compose_environment())
+    )
+    if checked:
+        check_gateway_store(compose_environment(), args.verbose)
     print("Preparing the demo model and local credentials…", flush=True)
     prepare(args.port, args.context_size, args.runtime_port, args.real_providers)
     print("Installing dependencies and building the web UI…", flush=True)
     build_admin_ui(args.verbose)
     retire_old_preview()
     run(["docker", "volume", "create", "keeplane-accounts-trial_model-approvals"])
+    compose_env = compose_environment()
+    if not checked:
+        check_gateway_store(compose_env, args.verbose)
     print("Starting containers…", flush=True)
-    compose_env = {
-        **os.environ,
-        **dict(
-            line.split("=", 1) for line in (RUNTIME / ".env").read_text().splitlines()
-        ),
-    }
     # A few seconds' margin for the Docker host's clock; earlier starts' logs are older.
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
     run(

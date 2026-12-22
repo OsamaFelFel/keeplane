@@ -14,6 +14,7 @@ from urllib.request import ProxyHandler, build_opener
 
 from common.storage import storage_service
 from django.conf import settings
+from integrations.gateway.selection import as_gateway
 from integrations.gateway.agentgateway.applied import (
     MAX_APPLIED_BYTES,
     NoRedirect,
@@ -38,6 +39,14 @@ from .installed_runtime import (
 )
 from .models import ModelApproval
 from .provider_keys import managed_key_digest
+
+
+class AdminLimitMissing(RuntimeInstallationUnavailable):
+    """The trusted base doesn't limit the gateway's admin writes as built here."""
+
+
+class AdminAnswerUnusable(RuntimeInstallationUnavailable):
+    """The admin service answered, but what it sent cannot be used."""
 
 
 def atomic_private(path, value):
@@ -114,6 +123,8 @@ def trusted_base(trusted_file):
 
 def local_applied():
     """The installer runs in the gateway network namespace; admin stays loopback."""
+    unreachable = "The applied gateway is unavailable"
+    unusable = "The applied gateway answered, but its answer cannot be used"
     try:
         opener = build_opener(ProxyHandler({}), NoRedirect())
         with opener.open("http://127.0.0.1:15000/config_dump", timeout=3) as response:
@@ -121,22 +132,23 @@ def local_applied():
                 response.status != 200
                 or response.headers.get_content_type() != "application/json"
             ):
-                raise ValueError()
+                raise AdminAnswerUnusable(unusable)
             raw = response.read(MAX_APPLIED_BYTES + 1)
+    except AdminAnswerUnusable:
+        raise
+    except HTTPError as error:
+        error.close()
+        raise AdminAnswerUnusable(unusable) from None
+    except (OSError, ValueError):
+        raise RuntimeInstallationUnavailable(unreachable) from None
+    try:
         if len(raw) > MAX_APPLIED_BYTES:
             raise ValueError()
         value = json.loads(raw, object_pairs_hook=unique_pairs)
         applied_fingerprint(value)
         return value
-    except HTTPError as error:
-        error.close()
-        raise RuntimeInstallationUnavailable(
-            "The applied gateway is unavailable"
-        ) from None
-    except (OSError, ValueError, TypeError, RecursionError):
-        raise RuntimeInstallationUnavailable(
-            "The applied gateway is unavailable"
-        ) from None
+    except (ValueError, TypeError, RecursionError):
+        raise AdminAnswerUnusable(unusable) from None
 
 
 @storage_service
@@ -215,6 +227,15 @@ class DjangoRuntimeInstallation:
             }
         return result
 
+    def require_admin_limit(self, base):
+        """Enrol only a base that limits the gateway's admin writes (ValueError)."""
+        try:
+            as_gateway(self.gateway).require_admin_limit(
+                base, key_directory=self.key_directory
+            )
+        except ValueError as error:
+            raise AdminLimitMissing(str(error)) from None
+
     def install(self, identifiers):
         if (
             self.gateway_mode != "managed"
@@ -222,6 +243,13 @@ class DjangoRuntimeInstallation:
         ):
             raise RuntimeInstallationUnavailable("Use the managed gateway installer")
         with private_lock(self.directory, self.trusted_file):
+            # Before anything changes: an older base keeps what it served.
+            try:
+                base = trusted_base(self.trusted_file)[0]
+            except RuntimeInstallationUnavailable:
+                pass  # _install withdraws the declaration, then refuses it.
+            else:
+                self.require_admin_limit(base)
             return self._install(identifiers)
 
     def _install(self, identifiers):
@@ -272,6 +300,7 @@ class DjangoRuntimeInstallation:
         The caller holds the private lock and has already written a disabled
         declaration, so every protected call is refused until this returns.
         """
+        self.require_admin_limit(base)
         active = self.directory / "manifest.json"
         config_file = self.directory / "gateway.json"
         identifiers = list(models)
