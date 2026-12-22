@@ -1,11 +1,15 @@
-"""A probe, not a user-story case: which rule holds the requests of `keeplane code`.
+"""A probe, not a user-story case: what `keeplane code` does with detection on.
 
-With detection on, every task started with `keeplane code` was refused for a
-model not approved for Confidential, whatever the task said. This runs one
-one-word task with held-back recording on, reads Audit and writes only the
-exit code, whether the product's sentence appeared in the command's output, the
-model call counts, and the reasons Audit gives with how many records each has. No request text, key or token is written. The test asserts only its own
-setup: detection is on, recording is on, and the command ran.
+Every earlier run named a Public-only model, so each task was treated as
+Confidential and refused for that model. This runs the same one-word task by
+several routes, each recorded on its own: a Public-only model, a
+Confidential-only model, and no model at all (Keeplane picks), the last with
+detection off first as the comparison. Each route has its own project. For each
+it writes only the exit code, whether the product's sentence appeared in the
+command's output, the model call counts, whether the task completed (a stand-in
+answered and the command exited 0) and the reasons Audit gives with how many
+records each has. No request text, key or token is written. The test asserts
+only its own setup: detection is on, recording is on, and the command ran.
 
 It carries the marker `user_story` only so that the docker and kind groups of
 tests/run_regression.py do not collect it; it is not on the must-run list and
@@ -27,7 +31,9 @@ import pytest
 from tests.e2e import test_developer_journey as journey
 from tests.e2e import test_preview_sign_in_live as preview
 from tests.e2e.test_user_story_with_models_developer_command import (
+    register,
     repo_for,
+    set_class,
     task,
 )
 from tests.fixtures.journey_coder import JourneyCoder
@@ -77,8 +83,11 @@ def world():
     assert binary is not None, "KEEPLANE_OPENCODE_V2_BIN must name the pinned runtime"
     install = journey.PREVIEW
     suffix = uuid.uuid4().hex[:8]
-    name = {key: f"ee-d-{key}-{suffix}" for key in APPROVALS}
-    upstream = {key: f"ee-d-up-{key}-{suffix}" for key in APPROVALS}
+    # With no window reported, Keeplane's pick goes by model ID: the Public-only
+    # model's ID sorts first, so with no model named the pick is the Public-only one.
+    order = {"pub": "a", "conf": "b"}
+    name = {key: f"ee-d-{order[key]}-{key}-{suffix}" for key in APPROVALS}
+    upstream = {key: f"ee-d-up-{order[key]}-{key}-{suffix}" for key in APPROVALS}
     username = f"ee-d-dev-{suffix}"
     secret = uuid.uuid4().hex + uuid.uuid4().hex
     password = install.secret("first-admin-password")
@@ -212,6 +221,20 @@ def world():
                         failures.append("held-back recording was not put back")
             except Exception as error:  # noqa: BLE001
                 failures.append(f"recording restore raised {type(error).__name__}")
+            try:
+                back = Browser(install.base)
+                assert back.login("first-admin", password)[0] == 200
+                for project in world.projects:
+                    current = back.fetch(f"/api/projects/{project}/class")[1] or {}
+                    if current.get("data_class"):
+                        failures.append("a project class was left set")
+                        back.fetch(
+                            f"/api/projects/{project}/class",
+                            {"class_id": None},
+                            method="PUT",
+                        )
+            except Exception as error:  # noqa: BLE001
+                failures.append(f"project class restore raised {type(error).__name__}")
             journey.restore(install, password, state, failures)
             try:
                 back = Browser(install.base)
@@ -247,38 +270,85 @@ def world():
         assert failures == [], failures
 
 
-def one_task(world, key, text):
-    """`keeplane code --model <key's model> <text>` in a new sample repo."""
-    repo = repo_for(world, world.dev, f"ee-d{world.counter + 1}")
-    return repo, task(world, world.dev, repo, "--model", world.name[key], prompt=text)
+SENTENCE = "isn't approved for it, so nothing was sent"
 
 
-def test_probe_which_rule_holds_the_requests_of_a_task(world):
-    assert detection(world.admin)["enabled"] is True
-    assert recording(world.admin) is True
-    _, result = one_task(world, "pub", "Reply with the word ok.")
-    assert result.code is not None, "the command ran"
+def switch_detection(admin, on):
+    status = admin.fetch(
+        "/api/data-classes/detection",
+        {"enabled": on, "class_id": "confidential"},
+        method="PUT",
+    )[0]
+    assert status == 200, status
+    assert detection(admin)["enabled"] is on
+
+
+def one_route(world, label, *arguments, project_class=None):
+    """One one-word task in a project of its own; what the probe may keep of it."""
+    repo = repo_for(world, world.dev, label)
+    register(world, world.dev, repo)
+    if project_class:
+        set_class(world, repo, project_class)
+    try:
+        result = task(
+            world, world.dev, repo, *arguments, prompt="Reply with the word ok."
+        )
+    finally:
+        if project_class:
+            set_class(world, repo, None)
     status, listing, _ = world.admin.fetch(
         "/api/audit/records?"
-        + urlencode({"kind": "held_requests", "search": world.suffix, "page": "1"})
+        + urlencode({"kind": "held_requests", "search": repo.path.name, "page": "1"})
     )
     assert status == 200, status
     reasons = Counter()
     for record in listing["records"]:
         found = HELD.search(record["what"])
         reasons[f"{found.group(1)}, {found.group(2)}" if found else "other"] += 1
-    PROBE.write_text(
-        json.dumps(
-            {
-                "exit": result.code,
-                "held_sentence": held_message(world.name["pub"])
-                in result.out + result.err,
-                "calls": dict(result.delta),
-                "records": sum(reasons.values()),
-                "reasons": dict(reasons),
-            },
-            indent=2,
+    return {
+        "exit": result.code,
+        "held_sentence": SENTENCE in result.out + result.err,
+        "calls": {
+            "public_only_model": result.delta["pub"],
+            "confidential_only_model": result.delta["conf"],
+        },
+        "completed": result.code == 0 and result.answers > 0,
+        "records": sum(reasons.values()),
+        "reasons": dict(reasons),
+    }
+
+
+def attempt(world, name, *arguments, **options):
+    """A route that cannot be run is recorded as such; the others still run."""
+    try:
+        return one_route(world, name, *arguments, **options)
+    except Exception as error:  # noqa: BLE001 - keep the other routes.
+        return {"ran": False, "error": type(error).__name__}
+
+
+def test_probe_what_a_task_does_by_each_route(world):
+    assert detection(world.admin)["enabled"] is True
+    assert recording(world.admin) is True
+    probe = {"detection_off": {}, "detection_on": {}}
+    # The comparison first: detection off, no model named, a clean one-word task.
+    switch_detection(world.admin, False)
+    try:
+        probe["detection_off"]["no_model_no_class"] = attempt(world, "off-free")
+        probe["detection_off"]["no_model_class_confidential"] = attempt(
+            world, "off-conf", project_class="confidential"
         )
-        + "\n"
+    finally:
+        switch_detection(world.admin, True)
+    assert detection(world.admin)["enabled"] is True
+    on = probe["detection_on"]
+    on["public_only_model"] = attempt(world, "on-pub", "--model", world.name["pub"])
+    on["confidential_only_model"] = attempt(
+        world, "on-conf", "--model", world.name["conf"]
     )
+    on["no_model_no_class"] = attempt(world, "on-free")
+    on["no_model_class_confidential"] = attempt(
+        world, "on-class", project_class="confidential"
+    )
+    assert any(r.get("exit") is not None for r in on.values()), "the command ran"
+    PROBE.write_text(json.dumps(probe, indent=2) + "\n")
     print("detection probe:", PROBE.read_text())

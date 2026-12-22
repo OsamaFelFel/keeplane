@@ -637,7 +637,10 @@ def test_use_17_every_removal_case_is_listed_has_a_test_and_a_row_and_no_other_d
     found = {re.match(r"(AR-\d+):", title).group(1) for title in removal_titles()}
     assert found == set(listed), "Every AR test is listed and every listed case has one"
     for case in listed:
-        assert re.search(rf"^\| {case} \|", cases, re.MULTILINE), f"{case} has no row"
+        row = case_row(cases, case)
+        assert row and len(row) == 5 and all(len(c) > 3 for c in row), (
+            f"{case} has no whole row"
+        )
     # They are not user stories: none is claimed as one, and their files sort
     # after every ee- spec so the model they use is removed last.
     assert not found & (
@@ -709,3 +712,52 @@ def test_use_20_the_two_lists_take_only_their_own_ids(tmp_path, reports):
     listing.write_text("EE-09\n")
     arguments = [str(listing), "--junit", str(junit_path), "--also", str(also)]
     assert check.main([*arguments, "--side", "command"]) == 0
+
+
+def test_use_21_the_summary_line_counts_listed_cases_and_only_listed_cases_as_ran(
+    reports, capsys
+):
+    ran = [("EE-10: a", "expected"), ("AR-01: b", "expected"), ("AR-02: c", "expected")]
+    assert removal_run(reports, ["EE-10"], ["AR-01", "AR-02"], *ran) == 0
+    first = capsys.readouterr().out.strip()
+    assert first == "1 user-story cases and 2 removal cases listed, 3 ran", first
+    # A case that ran and is not listed fails the check and is not counted as ran.
+    more = [*ran, ("EE-11: d", "expected")]
+    assert removal_run(reports, ["EE-10"], ["AR-01", "AR-02"], *more) == 1
+    assert capsys.readouterr().out.strip() == first
+    # Without a removal list the line names user-story cases only.
+    paths = reports(["EE-10"], None, playwright(("EE-10: a", "expected")))
+    assert run(paths) == 0
+    assert capsys.readouterr().out.strip() == "1 user-story cases listed, 1 ran"
+
+
+def test_use_22_a_title_prefix_belongs_to_its_own_kind_of_file():
+    for path in screen_files():
+        for _, title in TITLE.findall(path.read_text()):
+            if title.startswith("AR-"):
+                assert path.name.startswith("removal-ar-"), (
+                    f"{path.name} has an AR title"
+                )
+            if title.startswith("EE-"):
+                assert path.name.startswith("ee-"), f"{path.name} has an EE title"
+
+
+def case_row(text, case):
+    """The cells of a case's row in the cases file, or None."""
+    found = re.search(rf"^\| {case} \|.*$", text, re.MULTILINE)
+    return (
+        None
+        if not found
+        else [c.strip() for c in found.group(0).strip("|").split(" | ")]
+    )
+
+
+def test_use_23_a_removal_row_is_a_real_row():
+    cases = CASES.read_text()
+    for case in check.listed(REMOVAL, check.EXTRA_ID):
+        cells = case_row(cases, case)
+        assert cells is not None and len(cells) == 5, f"{case} has no whole row"
+        # id, spec scenarios, starts at, what it does, pass rule: none empty.
+        assert all(len(cell) > 3 for cell in cells), f"{case} has an empty cell"
+    assert case_row("| AR-09 | a |  | c | d |", "AR-09")[2] == ""
+    assert case_row("no row here", "AR-09") is None
