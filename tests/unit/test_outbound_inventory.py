@@ -591,11 +591,13 @@ def test_egr_17_the_coding_runtime_starts_with_its_own_connections_off(
 OUTBOUND_POINT = "common/outbound/"
 
 # The one exception to it, for now: code that faces the gateway, which is the
-# gateway's package and the other files ADR 038 D8 lists. This list may only
-# shrink. Never add a file or a module to it: outside calls belong in the
-# outbound point.
-GATEWAY_PACKAGE = "integrations/gateway/"
+# files of the gateway's product package that open connections and the other
+# file ADR 038 D8 lists. This list may only shrink. Never add a file or a
+# module to it: outside calls belong in the outbound point.
 GATEWAY_FACING = {
+    "integrations/gateway/agentgateway/adapter.py": {"ssl", "urllib.request"},
+    "integrations/gateway/agentgateway/applied.py": {"urllib.request"},
+    "integrations/gateway/agentgateway/preflight.py": {"ssl", "urllib.request"},
     "model_registry/runtime_installation.py": {"urllib.request"},
 }
 
@@ -624,14 +626,14 @@ NOT_AN_OUTSIDE_CALL = {
 
 def beyond_the_outbound_point(name, tree):
     """The network modules server file ``name`` reaches and may not."""
-    if name.startswith((OUTBOUND_POINT, GATEWAY_PACKAGE)):
+    if name.startswith(OUTBOUND_POINT):
         return set()
     allowed = GATEWAY_FACING.get(name, set()) | NOT_AN_OUTSIDE_CALL.get(name, set())
     return network_imports(tree, package_of(name)) - allowed
 
 
 # EGR-20 Outside the outbound point no server file has a network import that is
-# not declared, but for the gateway's package and the two lists above; a listed
+# not declared, but for the two lists above; a listed
 # module that is no longer used has to leave its list. What this does not see is
 # in the cases file.
 def test_egr_20_no_undeclared_network_import_outside_the_outbound_point():
@@ -671,7 +673,16 @@ def test_egr_20_no_undeclared_network_import_outside_the_outbound_point():
         ("model_registry/runtime_installation.py", "import socket", {"socket"}),
         ("model_registry/key_validation.py", "import http.client", {"http.client"}),
         ("common/outbound/new.py", "import socket, ssl", set()),
-        ("integrations/gateway/new.py", "import urllib.request", set()),
+        (
+            "integrations/gateway/new.py",
+            "import urllib.request",
+            {"urllib.request"},
+        ),
+        (
+            "integrations/gateway/agentgateway/adapter.py",
+            "import urllib.request",
+            set(),
+        ),
         ("model_registry/runtime_installation.py", "import urllib.request", set()),
         ("projects/views.py", "from urllib.parse import urlsplit", set()),
     ],

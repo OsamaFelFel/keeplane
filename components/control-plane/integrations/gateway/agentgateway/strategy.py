@@ -87,7 +87,8 @@ class AgentgatewayFeatures(Gateway):
         require_applied_overlay(applied_config, generated, models, targets)
 
     def check_compatibility(self):
-        # Reads the preflight Job's own environment (GATEWAY_URL and keys).
+        # Not this instance's address or keys: the preflight module reads the
+        # preflight Job's own environment (GATEWAY_URL and the key files).
         return preflight.check()
 
     def serving_copies(self, environ=None):
@@ -120,6 +121,11 @@ class AgentgatewayOver(AgentgatewayFeatures):
 
     def __getattr__(self, name):
         return getattr(self.transport, name)
+
+
+def over(connection):
+    """``Gateway`` over a connection that was handed in."""
+    return AgentgatewayOver(connection)
 
 
 def configured(environ=None):

@@ -53,7 +53,7 @@ def as_gateway(value):
     if isinstance(value, Gateway):
         return value
     strategy, _ = _selected()
-    return strategy.AgentgatewayOver(value)
+    return strategy.over(value)
 
 
 def preflight_main():

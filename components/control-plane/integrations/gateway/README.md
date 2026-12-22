@@ -11,26 +11,43 @@ decision 8).
 
 A second product is another sub-package with its own `Gateway`, one more entry
 in `selection.py`, and the conformance test
-(`tests/unit/test_gateway_facade.py`) run against it.
+(`tests/unit/test_gateway_facade.py`) run against it. The files still to move
+and the shapes named in `interface.py` are part of that work too.
 
 Not all server code calls the facade yet. The test lists each file that still
-reaches agentgateway directly, with the feature it belongs to; the list may only
-shrink.
+reaches agentgateway directly, with the feature it belongs to. The list is meant
+only to shrink. What the test cannot see is in
+`tests/unit/gateway-facade-cases.md`.
 
 ## Features and methods
 
-| Gateway feature | Methods of `Gateway` |
-| --- | --- |
-| Register, list, change and remove models | `list_model_definitions`, `poll_model_definitions`, `register_models`, `change_model`, `remove_model`, `withdraw_model`, `write_back_model` |
-| Served models and health | `served_models`, `runtime_health` |
-| One model call | `call_model` |
-| Read a model's current definition before a developer's key is checked or used | `current_model_definitions` |
-| Shared provider keys the gateway reads | `save_provider_key`, `remove_provider_key`, `provider_key_file`, `manages_provider_key` |
-| Generated config | `guarded_config` |
-| The entry check the gateway calls | `entry_check` |
-| The developer-key exchange the gateway calls | `developer_key_exchange` |
-| Read-back of the applied config | `read_applied_config`, `verify_applied_config` |
-| Preflight and key checks of the gateway itself | `check_compatibility` |
-| Gateway copies and guard status | `serving_copies`, `no_other_copies` |
-| The gateway's public address given to developers | `developer_address` |
-| Publishing a changed model definition, and reading how a model is served | `read_model_serving` |
+"Not yet" means no server code calls the method: the feature is still used
+directly, by the files the test lists.
+
+| Gateway feature | Method of `Gateway` | Server calls it through the facade |
+| --- | --- | --- |
+| Register, list, change and remove models | `list_model_definitions` | yes |
+| Register, list, change and remove models | `poll_model_definitions` | yes |
+| Register, list, change and remove models | `register_models` | yes |
+| Register, list, change and remove models | `change_model` | yes |
+| Register, list, change and remove models | `remove_model` | yes |
+| Register, list, change and remove models | `withdraw_model` | yes |
+| Register, list, change and remove models | `write_back_model` | yes |
+| Served models and health | `served_models` | yes |
+| Served models and health | `runtime_health` | yes |
+| One model call | `call_model` | yes |
+| Read a model's current definition before a developer's key is checked or used | `current_model_definitions` | yes |
+| Shared provider keys the gateway reads | `save_provider_key` | not yet |
+| Shared provider keys the gateway reads | `remove_provider_key` | not yet |
+| Shared provider keys the gateway reads | `provider_key_file` | not yet |
+| Shared provider keys the gateway reads | `manages_provider_key` | not yet |
+| Generated config | `guarded_config` | not yet |
+| The entry check the gateway calls | `entry_check` | not yet |
+| The developer-key exchange the gateway calls | `developer_key_exchange` | not yet |
+| Read-back of the applied config | `read_applied_config` | not yet |
+| Read-back of the applied config | `verify_applied_config` | not yet |
+| Preflight and key checks of the gateway itself | `check_compatibility` | not yet |
+| Gateway copies and guard status | `serving_copies` | yes |
+| Gateway copies and guard status | `no_other_copies` | yes |
+| The gateway's public address given to developers | `developer_address` | not yet |
+| Publishing a changed model definition, and reading how a model is served | `read_model_serving` | not yet |

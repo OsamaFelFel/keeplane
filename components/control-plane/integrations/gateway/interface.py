@@ -6,7 +6,17 @@ sub-package; ``selection`` picks the one configured. ``ROWS`` names the
 features and their methods, and the table in README.md is checked against it.
 
 Answers from a management or model call are ``(status, body)``, an HTTP status
-and the decoded body, and a gateway that can't be reached answers 503.
+and the decoded body, and a gateway that can't be reached answers 503. Callers
+also read these shapes, so a second product has to give them:
+
+- stored definitions: ``{"resources": [{"id", "revision", "value"}]}``, where
+  ``value`` is the model definition and a shared key is named in it as
+  ``{"auth": {"key": {"value": {"file": path}}}}``;
+- served models: ``{"data": [{"id"}]}``;
+- health: ``{"build": {"version"}}``;
+- a model the gateway does not know yet: 404 with
+  ``{"error": {"code": "model_not_found"}}``;
+- a chat answer: ``{"choices": [{"message": {"content"}}]}``.
 """
 
 from abc import ABC, abstractmethod
@@ -121,13 +131,23 @@ class Gateway(ABC):
 
     @abstractmethod
     def check_compatibility(self):
-        """``(passed, message)`` for a gateway a customer runs, without changing it."""
+        """``(passed, message)`` for a gateway a customer runs, without changing it.
+
+        The gateway checked is the one the preflight Job's environment names,
+        not the one this instance connects to.
+        """
 
     # Gateway copies and guard status
 
     @abstractmethod
     def serving_copies(self, environ=None):
-        """The other serving copies an operator lists, each to be read back after a change."""
+        """The other serving copies an operator lists, each to be read back after a change.
+
+        The result has ``copies`` (a connection to each, with its ``base_url``),
+        ``misconfigured``, and ``confirm(model_id, revision, file_config)``,
+        whose answer has ``total``, ``confirmed``, ``misconfigured`` and
+        ``complete``.
+        """
 
     @abstractmethod
     def no_other_copies(self):

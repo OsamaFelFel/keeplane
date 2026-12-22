@@ -40,14 +40,40 @@ def test_gwf_02_every_method_belongs_to_one_feature_and_is_documented():
         assert getattr(Gateway, name).__doc__, name
 
 
-def test_gwf_02_the_readme_table_matches_the_interface():
-    table = {}
+def readme_rows():
+    """``(feature, method, called)`` for each row of the README's table."""
     for line in (PACKAGE / "README.md").read_text().splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) == 2 and "`" in cells[1] and cells[0] != "Gateway feature":
-            assert cells[0] not in table, cells[0]
-            table[cells[0]] = tuple(re.findall(r"`(\w+)`", cells[1]))
-    assert table == ROWS
+        if len(cells) == 3 and re.fullmatch(r"`\w+`", cells[1]):
+            yield cells[0], cells[1].strip("`"), cells[2]
+
+
+def test_gwf_02_the_readme_table_matches_the_interface():
+    table = {}
+    for feature, method, _ in readme_rows():
+        table.setdefault(feature, []).append(method)
+    assert {feature: tuple(methods) for feature, methods in table.items()} == ROWS
+
+
+def facade_calls():
+    """The facade methods the server outside the package takes from a gateway."""
+    used = set()
+    for path in SERVER.rglob("*.py"):
+        if path.is_relative_to(PACKAGE):
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Attribute) and is_gateway(node.value):
+                used.add(node.attr)
+    return used & Gateway.__abstractmethods__
+
+
+def test_gwf_02_the_readme_says_which_methods_the_server_calls():
+    used = facade_calls()
+    stated = {method: called for _, method, called in readme_rows()}
+    assert stated == {
+        method: "yes" if method in used else "not yet"
+        for method in Gateway.__abstractmethods__
+    }
 
 
 # GWF-03 to GWF-05: the same behaviour from both implementations.
@@ -79,10 +105,13 @@ class AgentgatewayHttp:
     def answer(self, method, path, body):
         store, definitions = self.store, "api/config/resources/llm.model"
         if path == "v1/models":
+            assert method == "GET", method
             return store.served_models()
         if path == "api/runtime":
+            assert method == "GET", method
             return store.runtime_health()
         if path == "v1/chat/completions":
+            assert method == "POST", method
             return store.call_model(body)
         if path == definitions and method == "GET":
             return store.list_model_definitions()
@@ -251,6 +280,7 @@ GATEWAY_SETTINGS = {"GATEWAY_URL", "GATEWAY_COPY_URLS"}
 # What a connection offers beyond the facade.
 TRANSPORT = {
     "request",
+    "_request",
     "resources",
     "models",
     "delete_model",
@@ -290,6 +320,26 @@ def docstrings(tree):
 
 TEXT, CONNECTION = "address or path", "connection"
 OPENS = "opens a connection to the gateway"
+PRIVATE = "reaches past the selection to a product"
+
+
+def name_of(node):
+    return getattr(node, "attr", getattr(node, "id", ""))
+
+
+def is_gateway(node):
+    """Whether an expression is, by its name, the gateway or the facade."""
+    if isinstance(node, ast.Call):
+        return name_of(node.func) == "as_gateway"
+    return name_of(node).lower().endswith(("gateway", "facade"))
+
+
+def names_used(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            yield name_of(node)
+        elif isinstance(node, ast.alias):
+            yield node.name
 
 
 def offences(source, package=""):
@@ -310,10 +360,10 @@ def offences(source, package=""):
             ):
                 found.add(TEXT)
         elif isinstance(node, ast.Attribute) and node.attr in TRANSPORT:
-            owner = node.value
-            name = getattr(owner, "attr", getattr(owner, "id", ""))
-            if name.lower().endswith("gateway"):
+            if is_gateway(node.value):
                 found.add(CONNECTION)
+    if "_agentgateway" in names_used(tree):
+        found.add(PRIVATE)
     return found
 
 
@@ -455,6 +505,13 @@ def test_gwf_08_the_ratchet_fails_on_a_new_offence_and_a_finished_file(found, ex
         ("self.gateway.request(path)", ""),
         ("MODEL_GATEWAY.resources()", ""),
         ("address = installation.gateway.base_url", ""),
+        ("self.facade.request('/api/new-prices')", ""),
+        ("mgmt.facade.resources()", ""),
+        ("as_gateway(connection).request(path)", ""),
+        ("selection.as_gateway(connection).models()", ""),
+        ("self.facade._request(path)", ""),
+        ("selection._agentgateway()", ""),
+        ("from integrations.gateway.selection import _agentgateway", ""),
     ],
 )
 def test_gwf_08_an_offending_source_is_found(source, package):
