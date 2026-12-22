@@ -142,12 +142,27 @@ sending all three complexity levels to it through the admin API. The command did
 not follow the levels: with detection off and then on, the Confidential-only
 model got the 4 calls and the Public-only model none (exit 0 both times; 0
 records off, 7 on: 6 "took longer", 1 "Personal data detected"). So that does not
-make the pick Public-only, and the command does not take its model from the
-levels. The probe now makes the pick the Public-only model the other way, by
-giving it the model ID that sorts first (no window is reported, so a tie goes by
-ID), with no change to the product. The result of that route, with detection off
-and then on, is in the pull request description and in `detection-probe.json` of
-the job's artifact; it is not repeated here.
+make the pick Public-only: the command did not take its model from the levels.
+EE-13 and EE-16 wait until the command sends a persona and a complexity level
+(see "Tests not built yet"); whether that is the same cause was not looked into.
+The probe therefore makes the pick the Public-only model the other way, by giving
+it the model ID that sorts first (no window is reported, so a tie goes by ID),
+with no change to the product. In runs 50948697523 and 50951274121 the pick was
+already the Confidential-only model; from run 50957524832 on it is the
+Public-only model.
+
+Run 50957524832, the route where the pick is the Public-only model (no
+`--model`, a project with no class, one one-word task per run): with detection
+off the pick was the Public-only model and the task completed (exit 0, 4 calls
+to it, none to the Confidential-only model, no records). With detection on, the
+same task was refused with the product's sentence (exit 1), no model received a
+request, and Audit held 2 records (one "Detection took longer than 200 ms", one
+"Personal data detected"). Detection did not move the pick to the Confidential-only model. The other routes
+in that run: the Public-only model named, refused with 2 records (1 and 1); the
+Confidential-only model named, completed with 7 records (6 and 1); no model in a
+project of class Confidential, completed by the Confidential-only model (4
+calls), with no records with detection off and 7 (6 and 1) with it on. The probe
+does not show which request got which reason.
 
 The job `live-e2e-detection` starts the preview with the detection image and
 `KEEPLANE_PERSONAL_DATA_DETECTION=1`, runs only these tests (the plain tests are
