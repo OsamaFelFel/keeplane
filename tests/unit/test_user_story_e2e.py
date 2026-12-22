@@ -17,6 +17,8 @@ MUST_RUN = TESTS / "e2e/user-story-must-run.txt"
 # The cases that need an install with personal-data detection: their specs are
 # under browser-e2e/detection and only the live-e2e-detection job runs them.
 MUST_RUN_DETECTION = TESTS / "e2e/user-story-must-run-detection.txt"
+# Screen tests of removal that are not user stories: cases AR-NN, their own list.
+REMOVAL = TESTS / "e2e/removal-must-run.txt"
 DETECTION = SCREEN / "detection"
 WORKFLOW = ROOT / ".github/workflows/live-preview.yml"
 CHECKS = ROOT / ".github/workflows/checks.yml"
@@ -85,7 +87,9 @@ def test_use_02_spec_titles_cite_no_id_that_ci_drops():
     assert titles
     for title in titles:
         assert not dropped.search(title), title
-        assert re.match(r"EE-\d{2}: ", title), f"A title starts with EE-NN: {title}"
+        assert re.match(r"(?:EE|AR)-\d{2}: ", title), (
+            f"A title starts with EE-NN: or AR-NN: {title}"
+        )
 
 
 def test_use_02b_no_recording_is_kept_of_what_a_test_types():
@@ -222,6 +226,8 @@ def test_use_04c_each_job_runs_and_requires_only_its_own_cases():
     assert "live-e2e-command-${{ github.sha }}" in command
     # The screen job: the base Playwright config only, no runtime, no container.
     assert "--side screen --playwright" in screen and "--junit" not in screen
+    assert "--also tests/e2e/removal-must-run.txt" in screen
+    assert "removal-must-run" not in command and "removal-must-run" not in detecting
     assert "npx playwright test --reporter=list,json" in screen
     assert "pytest" not in screen and "docker run" not in screen
     assert "Download and check the pinned coding runtime" not in screen
@@ -610,3 +616,96 @@ def test_use_16_the_detection_probe_is_no_case_and_the_check_ignores_it(tmp_path
         ' name="test_probe_which_rule_holds_the_requests_of_a_task"/></testsuite></testsuites>'
     )
     assert check.junit_results(report) == []
+
+
+def removal_titles():
+    return [
+        title
+        for path in screen_files()
+        if not in_detection(path)
+        for _, title in TITLE.findall(path.read_text())
+        if title.startswith("AR-")
+    ]
+
+
+def test_use_17_every_removal_case_is_listed_has_a_test_and_a_row_and_no_other_does():
+    listed = check.listed(REMOVAL, check.EXTRA_ID)
+    assert listed
+    assert not set(listed) & set(check.listed(MUST_RUN)), "An AR case is in the EE list"
+    assert not set(listed) & set(check.listed(MUST_RUN_DETECTION))
+    cases = CASES.read_text()
+    found = {re.match(r"(AR-\d+):", title).group(1) for title in removal_titles()}
+    assert found == set(listed), "Every AR test is listed and every listed case has one"
+    for case in listed:
+        assert re.search(rf"^\| {case} \|", cases, re.MULTILINE), f"{case} has no row"
+    # They are not user stories: none is claimed as one, and their files sort
+    # after every ee- spec so the model they use is removed last.
+    assert not found & (
+        check.claimed(TESTS)["screen"] | check.claimed(TESTS)["command"]
+    )
+    files = sorted(path.name for path in SCREEN.glob("*.spec.ts"))
+    names = [name for name in files if name.startswith("removal-ar-")]
+    assert names and files[-len(names) :] == names
+    for path in SCREEN.glob("removal-ar-*.spec.ts"):
+        assert not re.search(
+            r"EE-\d", " ".join(t for _, t in TITLE.findall(path.read_text()))
+        )
+
+
+def removal_run(reports, listed, also, *cases, with_list=True):
+    paths = reports(listed, None, playwright(*cases))
+    (paths["list"].parent / "also.txt").write_text("\n".join(also) + "\n")
+    arguments = [str(paths["list"]), "--playwright", str(paths["playwright"])]
+    if with_list:
+        arguments += ["--also", str(paths["list"].parent / "also.txt")]
+    return check.main(arguments)
+
+
+def test_use_18_the_removal_list_is_checked_with_the_user_story_list(reports):
+    ran = [("EE-10: a", "expected"), ("AR-01: b", "expected"), ("AR-02: c", "expected")]
+    assert removal_run(reports, ["EE-10"], ["AR-01", "AR-02"], *ran) == 0
+    # A removal case that did not run, was skipped or failed fails the check.
+    assert removal_run(reports, ["EE-10"], ["AR-01", "AR-02"], *ran[:2]) == 1
+    skipped = [ran[0], ran[1], ("AR-02: c", "skipped")]
+    assert removal_run(reports, ["EE-10"], ["AR-01", "AR-02"], *skipped) == 1
+    flaky = [ran[0], ran[1], ("AR-02: c", "flaky")]
+    assert removal_run(reports, ["EE-10"], ["AR-01", "AR-02"], *flaky) == 1
+
+
+def test_use_19_an_unlisted_or_unnamed_case_still_fails_with_the_removal_list(reports):
+    ran = [("EE-10: a", "expected"), ("AR-01: b", "expected")]
+    # A removal case that ran but is in neither list.
+    assert removal_run(reports, ["EE-10"], ["AR-02"], *ran) == 1
+    assert removal_run(reports, ["EE-10"], ["AR-01"], *ran) == 0
+    # Without the removal list, a removal case is a case that is not listed.
+    assert removal_run(reports, ["EE-10"], ["AR-01"], *ran, with_list=False) == 1
+    # A user-story case that is not in its own list still fails, with or without it.
+    more = [*ran, ("EE-11: c", "expected")]
+    assert removal_run(reports, ["EE-10"], ["AR-01"], *more) == 1
+    # A title with neither prefix still fails.
+    other = [*ran, ("BR-12: c", "expected")]
+    assert removal_run(reports, ["EE-10"], ["AR-01"], *other) == 1
+    # A listed user-story case that did not run fails even though the removal cases passed.
+    assert removal_run(reports, ["EE-10", "EE-11"], ["AR-01"], *ran) == 1
+
+
+def test_use_20_the_two_lists_take_only_their_own_ids(tmp_path, reports):
+    mixed = tmp_path / "mixed.txt"
+    mixed.write_text("AR-01\n")
+    with pytest.raises(ValueError):
+        check.listed(mixed)
+    mixed.write_text("EE-10\n")
+    with pytest.raises(ValueError):
+        check.listed(mixed, check.EXTRA_ID)
+    paths = reports(["AR-01"], None, playwright(("AR-01: a", "expected")))
+    with pytest.raises(ValueError):
+        run(paths)
+    # The command side never takes the removal list.
+    junit_path = tmp_path / "j.xml"
+    junit_path.write_text(junit(("test_ee_09_x", "")))
+    also = tmp_path / "also.txt"
+    also.write_text("AR-01\n")
+    listing = tmp_path / "ee.txt"
+    listing.write_text("EE-09\n")
+    arguments = [str(listing), "--junit", str(junit_path), "--also", str(also)]
+    assert check.main([*arguments, "--side", "command"]) == 0

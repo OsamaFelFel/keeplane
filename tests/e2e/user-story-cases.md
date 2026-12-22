@@ -199,6 +199,42 @@ rule and can be got around; the reviewer is the real check.
 | EE-38 | E2E-38 | As an admin, I am able to rely on every break-glass sign-in being recorded, with no switch to turn that off. (Spec 006, ST21) | Break-glass sign-ins | The screen: the sign-in page, then Audit | The three optional kinds are off (asserted). The first admin, who is the break-glass admin, signs in at the screen. A second browser tries a wrong password and then the right one. | Show Break-glass sign-ins counts one record for the first sign-in, none more for the wrong password, one more for the right one; the newest row reads first-admin, "Break-glass admin signed in." and a time (UTC when read through the API). The break-glass switch is on and disabled, and the API refuses to turn it off (400). The sign-in records stay (Audit has no removal). |
 | EE-39 | E2E-39 | As an admin, I am able to search, filter and page through the records. (Spec 006, ST22) | Find records | The screen: Audit | Settings changes recorded and data classes on; through the admin API a class is added, renamed 26 times and removed: 28 settings records with the test's tag. | Searching the tag shows "Showing 1–25 of 28", Previous disabled, Next to "26–28 of 28" and back; a narrower search lists only the two matching records; Show Settings changes keeps the 28, Model answers, Held-back requests and Break-glass sign-ins list none with the tag; Break-glass sign-ins alone lists only break-glass records; a search for nothing says "No records found." The switch and data classes are off again, asserted. The 28 records stay (Audit has no removal). |
 
+## Removal at the screen (not user stories)
+
+Two more screen specs run in the same job as the screen-side user stories, with
+the same harness and guard (real Chromium, a real server, no fulfilled or built
+answer, no recording, one worker, no retries, files in name order). They prove
+that the Remove button of a provider connection and of a web access destination
+works at the real screen. Both were broken until the Remove request was fixed
+(it was refused with 403), and only unit and contract tests covered them.
+
+They are not user stories, so they have no `EE-NN` id and are not in
+[user-story-must-run.txt](user-story-must-run.txt). Their ids are `AR-NN`, every
+title starts `AR-NN: `, and the ids are in [removal-must-run.txt](removal-must-run.txt).
+The file names start `removal-` so they run after every `ee-` spec (the test that
+puts a model on a connection removes it again, and a model removal holds the
+model enroller for a while). The screen job passes that list to
+`check_user_story_run.py` with `--also`: a listed `AR-NN` case that did not run,
+was skipped or failed fails the job, and an `AR-NN` case that is not listed
+fails it as a case that ran but is not listed. A list of `EE-NN` cases takes no
+`AR-NN` and the other way round, a title with neither prefix still fails, and an
+`EE-NN` test that is not in its own list still fails, so the check of the 32
+user-story cases is as strict as before. To add one: add the spec
+(`tests/browser-e2e/removal-ar-NN-<name>.spec.ts`, every title starting
+`AR-NN: `), add `AR-NN` to the list and a row below.
+
+| ID | Spec scenarios | Starts at | What it does | Pass rule |
+| --- | --- | --- | --- | --- |
+| AR-01 | Spec 017 B1 (one connection serves many models) and the guide's "Removing": a connection is not removed while a model uses it. Spec 017 has no scenario for the Remove button itself | The screen: Models and routing, Provider connections | Test 1: at Add connection the admin gives a name and the stand-in runner's address (no key, so no provider is called), finds the row, chooses Remove and confirms. Test 2: a connection with one model on it is made through the admin API (the model is added through the API, with the stand-in runner answering as the provider); the screen shows the row with Remove off and the reason; the model is then removed through the API, the screen is reloaded and Remove is on; the admin removes the connection at the screen. Needs no other state. Test 2 waits for the API's model removal (up to about two and a half minutes) and sets its own time limit. | Test 1: "Added NAME." shows, the row reads OpenAI-compatible server, the address, No key, None; the dialog reads "Remove NAME?" and "Keeplane forgets this connection's address."; after Remove connection "Removed NAME." shows, and after a reload the row is not there and the API does not list it. Test 2: the Models cell lists the model, Remove is off, and the row reads "1 model uses this connection (MODEL). Remove it first."; the connection is still listed; after the model is gone Remove is on and removing it at the screen shows "Removed NAME." and, after a reload, no row. Not covered: the server's 409 for a connection in use (the screen never sends it, because Remove is off; the integration case PC-10 covers it). A stand-in: the runner (as in EE-03). |
+| AR-02 | Spec 018 W1 (approve a destination). Spec 018 has no scenario for removing one | The screen: Web access | Nothing is approved at the start (asserted). At Approve destination the admin gives a host under example.com with a unique name, chooses Remove on its row and confirms. Nothing opens a page on the destination. | "Approved HOST." shows and the row reads No under Internal and first-admin under Added by; the dialog reads "Remove HOST?" and "Coding turns stop opening pages on this destination. It is the last one, so web access turns off."; after Remove destination "Removed HOST." shows, the list says "No destinations approved. Web access is off." also after a reload, and the API lists nothing. Not covered: removing one of several (the dialog then omits the last sentence). No stand-in. |
+
+Differences between the screen and the specs, recorded as findings: Spec 017 and
+Spec 018 name no sentence for removing a connection or a destination, so the
+sentences above are the screen's own and are asserted as the screen shows them.
+The guide (`docs/guide/model-add-local.md`) says Remove is off, with the reason shown,
+while models use a connection; the screen does that (a disabled button and a
+sentence beside it), so a 409 is not reachable at the screen.
+
 ## Tests not built yet
 
 These are the first-release stories with no end-to-end test yet, to be added one
@@ -212,7 +248,7 @@ and a complexity level.
   task of code (EN2-146), a stack trace (EN2-151), a log line (EN2-155), a time
   zone (EN2-145) or a library with a package path (EN2-140) was each refused with
   the Confidential sentence and no model received it, so the story could not be
-  shown. No EE-33 id is in the must-run list. What is known from the probe's two CI runs: each time one
+  shown. No EE-33 id is in the must-run list. What is known from the probe's three CI runs: each time one
   `keeplane code` task of one word was refused with the product's sentence, no
   model received it, and Audit held two records for it. Run 50926021008: one
   "held back because detection couldn't check it" with the reason "Detection took
