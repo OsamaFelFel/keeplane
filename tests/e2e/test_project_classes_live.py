@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
-from integrations.gateway.runtime_config import RETRY_ATTEMPTS
+from integrations.gateway.agentgateway.runtime_config import RETRY_ATTEMPTS
 
 from components.cli import coding, server_connection
 from tests.fixtures.class_runner import ClassRunner

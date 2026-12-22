@@ -9,6 +9,8 @@ from django.db import DatabaseError, connection
 from django.http import FileResponse, HttpResponseRedirect, JsonResponse
 from django.views.decorators.http import require_GET
 
+from integrations.gateway.selection import as_gateway
+
 from .api import MODEL_GATEWAY, actor, admin
 from .credential_check import KEY_REFUSED
 from .readiness import schema_ready
@@ -18,7 +20,7 @@ log = logging.getLogger(__name__)
 
 def gateway_runtime(log_refusal=False):
     """Read the gateway's runtime API; say plainly when it refuses the admin key."""
-    status, result = MODEL_GATEWAY.request("/api/runtime", timeout=10)
+    status, result = as_gateway(MODEL_GATEWAY).runtime_health()
     if status in (401, 403):
         # Typically a key rotation half done: the mounted admin key and the
         # gateway's loaded hash differ. Never pass the gateway's 401 on: the
@@ -118,7 +120,7 @@ def gateway_status(request):
     return JsonResponse(
         {
             "gateway": {
-                "name": "agentgateway",
+                "name": as_gateway(MODEL_GATEWAY).product,
                 "version": result.get("build", {}).get("version", "unknown"),
             }
         }

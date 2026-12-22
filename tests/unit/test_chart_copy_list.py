@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 import pytest
-from integrations.gateway.copies import (
+from integrations.gateway.agentgateway.copies import (
     MAX_COPIES,
     GatewayCopiesUnavailable,
     copy_urls,

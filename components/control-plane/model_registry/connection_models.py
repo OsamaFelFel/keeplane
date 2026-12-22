@@ -3,7 +3,7 @@
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
 from common.storage import settings_change
-from integrations.gateway.keys import is_managed as managed_provider_key
+from integrations.gateway.agentgateway.keys import is_managed as managed_provider_key
 
 from model_registry.connections import (
     KEYED_ON_CUSTOMER_GATEWAY,
@@ -74,7 +74,7 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
     else:
         path = None
 
-    status, listing = mgmt.gateway.request("/v1/models", timeout=10)
+    status, listing = mgmt.facade.served_models(timeout=10)
     if status != 200:
         return status, listing
     if name in {item.get("id") for item in listing.get("data", [])}:
@@ -85,11 +85,7 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
         )
 
     resource = gateway_resource(connection, name, provider_model, path)
-    status, _ = mgmt.gateway.request(
-        "/api/config/resources/llm.model",
-        {"resources": [{"value": resource}]},
-        "PUT",
-    )
+    status, _ = mgmt.facade.register_models([resource])
     if status != 200:
         removed = mgmt.undo_cloud_model(name, resource)
         return 503, {

@@ -27,7 +27,7 @@ KEY, NEXT = "synthetic-owner-provider-key", "synthetic-replacement-key"
 
 @pytest.fixture
 def owned(tmp_path, monkeypatch):
-    monkeypatch.setattr("integrations.gateway.keys.os.fchown", lambda *args: None)
+    monkeypatch.setattr("integrations.gateway.agentgateway.keys.os.fchown", lambda *args: None)
     resource = {
         "id": "model",
         "revision": 1,

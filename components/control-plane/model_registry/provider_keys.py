@@ -6,7 +6,8 @@ import stat
 from pathlib import Path
 
 from common.storage import storage_service
-from integrations.gateway.keys import is_managed
+from integrations.gateway.agentgateway.keys import is_managed
+from integrations.gateway.selection import as_gateway
 
 from .fingerprints import fingerprint
 from .models import ModelApproval
@@ -68,7 +69,7 @@ class DjangoSharedKeyAvailability:
             return
         if approval.key_choice != "shared":
             raise ModelPolicyUnavailable("Provider key choice is unavailable")
-        status, body = self.gateway.resources()
+        status, body = as_gateway(self.gateway).list_model_definitions()
         if status != 200:
             raise ModelPolicyUnavailable("Provider key definition is unavailable")
         resources = registry_rows(body, "resources")

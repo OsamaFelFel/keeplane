@@ -27,7 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from integrations.gateway.runtime_config import RETRY_ATTEMPTS
+from integrations.gateway.agentgateway.runtime_config import RETRY_ATTEMPTS
 
 from components.cli import coding, project_identity
 from components.cli.keeplane import SWITCHED
@@ -41,7 +41,7 @@ pytestmark = [pytest.mark.live, pytest.mark.docker_only, pytest.mark.user_story]
 
 REPORT = report_path("user-story-ee-07-to-30.json")
 # The gateway sends a request to a model once and retries it twice; the
-# product sets the count in integrations/gateway/runtime_config.py
+# product sets the count in integrations/gateway/agentgateway/runtime_config.py
 # (RETRY_ATTEMPTS). Every client request the gateway logs for a down model
 # therefore shows this many requests at the model and `retry.attempt` of one less.
 GATEWAY_ATTEMPTS = RETRY_ATTEMPTS + 1

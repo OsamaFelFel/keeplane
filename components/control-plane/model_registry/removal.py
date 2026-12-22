@@ -3,9 +3,9 @@
 from common.errors import GatewayRemovalFailed, StorageUnavailable
 from model_registry.fingerprints import fingerprint
 from model_registry.levels import ModelInUse
-from integrations.gateway.copies import GatewayCopies
+from integrations.gateway.selection import as_gateway
 from model_registry.copy_messages import removed_but_listed
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     from_resource as provider_key_file,
     remove as remove_provider_key,
 )
@@ -27,10 +27,10 @@ def _restore(model_id, approval, resource, catalog, gateway, file_config):
     approval is bound to it again. This is a rollback, not an admin change,
     so it writes no Audit record. Returns a RESTORE_OUTCOMES key.
     """
-    status, _ = gateway.restore_model(resource)
+    status, _ = gateway.write_back_model(resource)
     if status != 200:
         return "missing"
-    status, registry = gateway.resources()
+    status, registry = gateway.list_model_definitions()
     if status != 200:
         return "unpinned"
     raw = registry.get("resources", [])
@@ -87,7 +87,8 @@ def _removed(
 def remove_model_setup(
     model_id, actor, catalog, gateway, file_config, provider_key_dir, copies=None
 ):
-    copies = copies if copies is not None else GatewayCopies([])
+    gateway = as_gateway(gateway)
+    copies = copies if copies is not None else gateway.no_other_copies()
     approval = catalog.get(model_id)
     if approval is None:
         return 404, {"error": "Model setup not found"}
@@ -105,7 +106,7 @@ def remove_model_setup(
             return 409, error.body()
         return 200, {"removed_from_keeplane": removed, "gateway_model_preserved": True}
 
-    status, registry = gateway.resources()
+    status, registry = gateway.list_model_definitions()
     if status != 200:
         return status, registry
     raw_resources = registry.get("resources", [])
@@ -127,7 +128,7 @@ def remove_model_setup(
     def remove_from_gateway():
         # Runs after the approval deletion and its Audit record are written
         # but before they commit, so a refused deletion changes nothing.
-        status, result = gateway.delete_model(model_id)
+        status, result = gateway.remove_model(model_id)
         if status == 200:
             deleted.append(model_id)
         return status, result

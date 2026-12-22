@@ -13,6 +13,10 @@ the current release scope.
 | `managed` | Keeplane app and gateway | The chart's gateway Service | Two agentgateway copies (`gateway.copies`) with shared PostgreSQL registration |
 | `existing` | Keeplane app only | `gateway.url`, supplied by the operator | A separate agentgateway installation in another namespace |
 
+The gateway product is agentgateway in both modes. The server reads it from
+`GATEWAY_PRODUCT`; leave it unset. `agentgateway` is its default and only value,
+and with any other value the server doesn't start.
+
 With a customer-run gateway (`existing`), Keeplane currently supports only
 models set up with **No key**. Keeplane's shared key and developers' own keys
 aren't supported in this mode yet: Keeplane has no way to deliver a key to a

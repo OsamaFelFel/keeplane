@@ -4,7 +4,7 @@ import json
 from unittest.mock import patch
 
 
-from integrations.gateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 
 
 def run_case(sequence):
@@ -17,7 +17,7 @@ def run_case(sequence):
     adapter = AgentgatewayModelAdapter("http://fixture:4000", "", "")
     with (
         patch.object(adapter, "request", side_effect=gateway),
-        patch("integrations.gateway.adapter.time.sleep"),
+        patch("integrations.gateway.agentgateway.adapter.time.sleep"),
     ):
         status, result = adapter.resources()
     return status, result, calls

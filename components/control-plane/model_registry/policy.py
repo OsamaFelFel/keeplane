@@ -7,6 +7,7 @@ from common import access_layers
 from common.storage import storage_service
 from data_classes.models import DataClass, ProjectClass, Settings
 from django.db import connection, transaction
+from integrations.gateway.selection import as_gateway
 
 from .fingerprints import fingerprint
 from .models import ModelApproval, ProviderKeyChoice
@@ -108,10 +109,11 @@ class DjangoModelPolicy:
         """
         if not isinstance(project_id, str) or not 0 < len(project_id) <= 64:
             raise ValueError("Choose a project context")
-        status, listing = self.gateway.models()
+        gateway = as_gateway(self.gateway)
+        status, listing = gateway.served_models()
         if status != 200:
             raise GatewayUnavailable("The gateway model list is unavailable")
-        status, registry = self.gateway.resources()
+        status, registry = gateway.list_model_definitions()
         if status != 200:
             raise GatewayUnavailable("The gateway definitions are unavailable")
         model_ids = {row["id"] for row in registry_rows(listing, "data")}

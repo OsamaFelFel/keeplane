@@ -20,7 +20,7 @@ from common.errors import StorageUnavailable
 from common.storage import settings_change, storage_service
 from django.db.models import ProtectedError
 
-from integrations.gateway.keys import (
+from integrations.gateway.agentgateway.keys import (
     is_managed as managed_provider_key,
     remove as remove_provider_key,
     save as save_provider_key,
@@ -630,11 +630,7 @@ class ConnectionManagement:
                 )
             )
             check["id"] = check["name"] = check_name
-            check_status, _ = mgmt.gateway.request(
-                "/api/config/resources/llm.model",
-                {"resources": [{"value": check}]},
-                "PUT",
-            )
+            check_status, _ = mgmt.facade.register_models([check])
             checked, _ = (
                 mgmt.confirm_cloud_model(check_name, check)
                 if check_status == 200
@@ -657,11 +653,7 @@ class ConnectionManagement:
         originals = [resource for _, _, resource in models]
 
         def put(values):
-            status, _ = mgmt.gateway.request(
-                "/api/config/resources/llm.model",
-                {"resources": [{"value": value} for value in values]},
-                "PUT",
-            )
+            status, _ = mgmt.facade.register_models(values)
             return status == 200
 
         def restore():

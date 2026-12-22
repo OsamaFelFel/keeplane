@@ -9,6 +9,7 @@ from .use_cases import connection_management, model_management
 from audit.contracts import AuditError
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
+from integrations.gateway.selection import as_gateway
 from model_registry.chat import ask_model
 from model_registry.levels import LevelError, complexity_levels
 from model_registry.listing import list_models
@@ -47,8 +48,8 @@ def models(request):
         return Response(body, status=status)
     try:
         status, listing = list_models(
-            MODEL_GATEWAY.models,
-            MODEL_GATEWAY.resources,
+            as_gateway(MODEL_GATEWAY).served_models,
+            as_gateway(MODEL_GATEWAY).list_model_definitions,
             CATALOG,
             os.environ.get("GATEWAY_FILE_CONFIG"),
             RUNNER_URLS,
@@ -87,8 +88,8 @@ def complexity_level(request, level):
         return failure(400, "Choose a model or Keeplane's pick")
     try:
         status, listing = list_models(
-            MODEL_GATEWAY.models,
-            MODEL_GATEWAY.resources,
+            as_gateway(MODEL_GATEWAY).served_models,
+            as_gateway(MODEL_GATEWAY).list_model_definitions,
             CATALOG,
             os.environ.get("GATEWAY_FILE_CONFIG"),
             RUNNER_URLS,
@@ -126,8 +127,8 @@ def persona_rule(request, persona):
         return failure(400, "Choose a model")
     try:
         status, listing = list_models(
-            MODEL_GATEWAY.models,
-            MODEL_GATEWAY.resources,
+            as_gateway(MODEL_GATEWAY).served_models,
+            as_gateway(MODEL_GATEWAY).list_model_definitions,
             CATALOG,
             os.environ.get("GATEWAY_FILE_CONFIG"),
             RUNNER_URLS,

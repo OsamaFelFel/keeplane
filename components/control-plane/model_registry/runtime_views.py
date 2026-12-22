@@ -20,6 +20,7 @@ from accounts.models import User
 from django.db import DatabaseError, transaction
 from common.api import CATALOG, DATA_CLASSES, IDENTITY, MODEL_GATEWAY
 from common.errors import StorageUnavailable
+from integrations.gateway.selection import as_gateway
 from projects.access import organization_project_access
 from projects.services import DjangoProjectStore, ProjectError
 from . import caching_settings
@@ -254,7 +255,7 @@ def project_prompt_caching(request, project_id):
     if not organization_project_access(str(request.user.pk), project_id):
         return Response({"error": "This project is unavailable"}, status=403)
     try:
-        status, registry = MODEL_GATEWAY.resources()
+        status, registry = as_gateway(MODEL_GATEWAY).list_model_definitions()
         if status != 200:
             return gateway_unreachable()
         rows = registry_rows(registry, "resources")

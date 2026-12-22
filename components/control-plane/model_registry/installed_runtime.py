@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from common.storage import storage_service
-from integrations.gateway.applied import (
+from integrations.gateway.agentgateway.applied import (
     AppliedStateUnavailable,
     applied_fingerprint,
     read_applied,

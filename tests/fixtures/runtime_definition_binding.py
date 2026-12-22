@@ -8,7 +8,7 @@ from pathlib import Path
 
 from common.api import MODEL_GATEWAY
 from common.stores import stores
-from integrations.gateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 from model_registry.fingerprints import fingerprint
 from runtime_actor_keys import PATH as KEY_PATH
 from runtime_actor_keys import actors, change_key

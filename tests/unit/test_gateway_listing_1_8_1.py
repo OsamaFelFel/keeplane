@@ -9,7 +9,7 @@ absent, so the adapter leaves those rows out and passes everything else on.
 from copy import deepcopy
 
 import pytest
-from integrations.gateway.adapter import AgentgatewayModelAdapter, stored_rows
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter, stored_rows
 
 MODEL = {"name": "m", "provider": "openAI", "params": {"model": "upstream"}}
 FILE_ROWS = [

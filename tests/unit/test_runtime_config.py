@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 import pytest
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
     model_backends,
     overlay,

@@ -17,7 +17,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def owner_store(provider, tmp_path, monkeypatch):
     validator, gateway = setup(provider)
-    monkeypatch.setattr("integrations.gateway.keys.os.fchown", lambda *args: None)
+    monkeypatch.setattr("integrations.gateway.agentgateway.keys.os.fchown", lambda *args: None)
     owner = User.objects.create(username="alice", role="developer")
     root = tmp_path / "keys"
     store = DjangoDeveloperKeyStore(owner.pk, str(root), validate_key=validator)

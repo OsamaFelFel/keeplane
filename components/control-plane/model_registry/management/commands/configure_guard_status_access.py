@@ -22,7 +22,7 @@ still has more. ``manage.py check_credentials`` reports the same checks
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connections, transaction
-from integrations.gateway.runtime_config import COPY_NAME
+from integrations.gateway.agentgateway.runtime_config import COPY_NAME
 
 from model_registry import guard_status_access as access
 from model_registry.guard_status_access import (

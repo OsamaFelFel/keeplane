@@ -10,14 +10,14 @@ from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
-from integrations.gateway.applied import (
+from integrations.gateway.agentgateway.applied import (
     MAX_APPLIED_BYTES,
     AppliedStateUnavailable,
     applied_fingerprint,
     read_applied,
 )
 
-from integrations.gateway import applied
+from integrations.gateway.agentgateway import applied
 
 
 def dump():

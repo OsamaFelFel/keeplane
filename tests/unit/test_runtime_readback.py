@@ -3,11 +3,11 @@
 from copy import deepcopy
 
 import pytest
-from integrations.gateway.runtime_config import (
+from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
     personal_exchange,
 )
-from integrations.gateway.runtime_readback import (
+from integrations.gateway.agentgateway.runtime_readback import (
     compiled_exchange,
     require_applied_models,
 )

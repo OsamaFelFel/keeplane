@@ -16,7 +16,7 @@ django.setup()
 
 # Host checks keep real file modes; only the container UID chown is skipped,
 # as in the developer-key store cases. Container ownership is covered there.
-import integrations.gateway.keys as gateway_keys
+import integrations.gateway.agentgateway.keys as gateway_keys
 
 gateway_keys.os.fchown = lambda *args: None
 

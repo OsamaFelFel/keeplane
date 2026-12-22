@@ -11,9 +11,9 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from integrations.gateway import runtime_readback
-from integrations.gateway.applied import applied_fingerprint
-from integrations.gateway.runtime_config import RuntimeInstallationUnavailable
+from integrations.gateway.agentgateway import runtime_readback
+from integrations.gateway.agentgateway.applied import applied_fingerprint
+from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "gateway-dump"
 IDS = ("oa-gpt4o", "an-haiku", "cu-mock")

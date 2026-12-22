@@ -8,7 +8,7 @@ has started is never retried, and the model is never switched.
 import json
 
 import pytest
-from integrations.gateway.runtime_config import RETRY_ATTEMPTS, outage_retry
+from integrations.gateway.agentgateway.runtime_config import RETRY_ATTEMPTS, outage_retry
 
 from components.cli import coding
 from tests.integration.test_native_runtime_authorization import gateway_config

@@ -390,7 +390,7 @@ def test_pch_15_a_timed_out_build_request_counts_as_one_with_no_usage(monkeypatc
 
 # PCH-16
 def test_pch_16_the_gateway_configuration_changes_requests_only():
-    from integrations.gateway.runtime_config import model_backends, overlay
+    from integrations.gateway.agentgateway.runtime_config import model_backends, overlay
 
     from tests.unit.test_runtime_config import applied
 

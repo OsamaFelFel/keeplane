@@ -22,9 +22,9 @@ import pytest
 from common import certificates, credential_check
 from components.cli.server_connection import ConnectionError as CliConnectionError
 from components.cli.server_connection import account
-from integrations.gateway import adapter as gateway_adapter
-from integrations.gateway import preflight
-from integrations.gateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway import adapter as gateway_adapter
+from integrations.gateway.agentgateway import preflight
+from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 
 pytestmark = pytest.mark.skipif(
     shutil.which("openssl") is None, reason="needs the openssl command to make certificates"

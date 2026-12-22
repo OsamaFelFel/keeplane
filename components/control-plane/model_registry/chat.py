@@ -2,6 +2,7 @@
 
 import time
 
+from integrations.gateway.selection import as_gateway
 from model_registry.fingerprints import fingerprint
 
 
@@ -23,7 +24,8 @@ def ask_model(body, catalog, gateway, file_config):
         return 403, {"error": "This model has not been set up for Keeplane"}
     if approval["key_choice"] == "personal":
         return 503, {"error": "Developer-owned provider keys are not available for local requests yet"}
-    status, registry = gateway.resources()
+    gateway = as_gateway(gateway)
+    status, registry = gateway.list_model_definitions()
     if status != 200:
         return status, registry
     if approval["gateway_fingerprint"] != fingerprint(
@@ -38,9 +40,7 @@ def ask_model(body, catalog, gateway, file_config):
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": 64,
     }
-    status, result = gateway.request(
-        "/v1/chat/completions", request_body, connection_retries=3
-    )
+    status, result = gateway.call_model(request_body, connection_retries=3)
     # Another gateway replica may not have applied a registration yet. This
     # explicit not-found response has not reached a model and can be retried.
     if (
@@ -50,9 +50,7 @@ def ask_model(body, catalog, gateway, file_config):
     ):
         for delay in (0.1, 0.2, 0.4):
             time.sleep(delay)
-            status, result = gateway.request(
-                "/v1/chat/completions", request_body, connection_retries=3
-            )
+            status, result = gateway.call_model(request_body, connection_retries=3)
             if (
                 status != 404
                 or not isinstance(result.get("error"), dict)

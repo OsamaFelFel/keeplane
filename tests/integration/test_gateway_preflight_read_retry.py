@@ -4,7 +4,7 @@ from collections import Counter
 import json
 from unittest.mock import patch
 
-from integrations.gateway import preflight
+from integrations.gateway.agentgateway import preflight
 
 
 RUNTIME = (200, {"build": {"version": "1.8.1"}})

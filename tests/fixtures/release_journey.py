@@ -169,7 +169,7 @@ def customer_gateway(admin_key, local_models, cloud_models):
     """The customer's agentgateway, following docs/guide/gateway-configuration.md."""
     if str(ROOT / "components/control-plane") not in sys.path:
         sys.path.insert(0, str(ROOT / "components/control-plane"))
-    from integrations.gateway.runtime_config import outage_retry
+    from integrations.gateway.agentgateway.runtime_config import outage_retry
 
     route_check = check(
         '"/internal/runtime/authorize"',

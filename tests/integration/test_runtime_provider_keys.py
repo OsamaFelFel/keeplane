@@ -46,7 +46,7 @@ def api(domain_services, provider, tmp_path, monkeypatch):
         "DjangoProviderKeyValidator",
         lambda current: DjangoProviderKeyValidator(current, allow_loopback_http=True),
     )
-    monkeypatch.setattr("integrations.gateway.keys.os.fchown", lambda *a: None)
+    monkeypatch.setattr("integrations.gateway.agentgateway.keys.os.fchown", lambda *a: None)
     root = tmp_path / "keys"
     monkeypatch.setenv("PROVIDER_KEY_DIR", str(root))
     with override_settings(ALLOWED_HOSTS=["testserver"]):
