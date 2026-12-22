@@ -91,14 +91,17 @@ kinds of file are involved:
   with detection on, `--model` the Public-only model, `--model` the
   Confidential-only model, and no `--model` (Keeplane picks), the last in a
   project with no class and in a project of class Confidential; and, first, with
-  detection off, the two no-model routes as the comparison. For each route it
+  detection off, the two no-model routes as the comparison. The Public-only
+  model's ID sorts first from run 50954892952's successor on, so a no-model task
+  with no class is picked for the Public-only model (a project of class
+  Confidential can only use the other). For each route it
   reads Audit and writes only the exit code, whether the product's sentence
   appeared, the model call counts, whether the task completed (a stand-in
   answered and the command exited 0) and the Audit reasons with their counts, to
   `detection-probe.json` in the job's artifact. A route that cannot run is
   recorded as not run, with the error's type only.
 
-What the probe showed, in run 50948697523 (one one-word task per route, one run):
+What the probe showed, in run 50948697523 (one one-word task per route, one run; in these two runs the Confidential-only model's ID sorted first, so it was Keeplane's pick when no model was named):
 
 - Detection off, no `--model`, in a project with no class and in a project of
   class Confidential: each task completed (exit 0), the Confidential-only model
@@ -134,7 +137,17 @@ records held. This is one one-word task per run. The probe does not show which
 request got which reason, and the reasons vary between runs. With the Public-only
 model named, the command start for EE-32 and all of EE-33 stay NOT COVERED.
 
-The route where Keeplane's pick is the Public-only model: result below.
+Run 50954892952 (head b173db7) tried to make the pick the Public-only model by
+sending all three complexity levels to it through the admin API. The command did
+not follow the levels: with detection off and then on, the Confidential-only
+model got the 4 calls and the Public-only model none (exit 0 both times; 0
+records off, 7 on: 6 "took longer", 1 "Personal data detected"). So that does not
+make the pick Public-only, and the command does not take its model from the
+levels. The probe now makes the pick the Public-only model the other way, by
+giving it the model ID that sorts first (no window is reported, so a tie goes by
+ID), with no change to the product. The result of that route, with detection off
+and then on, is in the pull request description and in `detection-probe.json` of
+the job's artifact; it is not repeated here.
 
 The job `live-e2e-detection` starts the preview with the detection image and
 `KEEPLANE_PERSONAL_DATA_DETECTION=1`, runs only these tests (the plain tests are
