@@ -140,25 +140,3 @@ test('AR-01: a connection that a model uses is not removed, and is removed once 
     else if (failures.length) console.error('Also not put back: ' + failures.join('; '))
   }
 })
-
-// CONTROL (removed before the final head): the same screen, but Remove is chosen and not confirmed,
-// then the notice of a removal is expected. It must fail, which shows the assertions can fail.
-test('AR-01: control, Remove chosen and not confirmed (fails by design)', async ({ page }) => {
-  const admin = await adminApi()
-  const name = `Ar01c ${suffix()}`
-  try {
-    const made = await change(admin, 'POST', '/api/connections', { name, kind: 'openai_compatible', base_url: CONNECTION_ADDRESS })
-    expect(made.status(), 'adding the connection through the API').toBe(201)
-    await signInAtScreen(page)
-    await page.goto('/app/models')
-    await loaded(connectionsTable(page), 'Loading connections')
-    await connectionRow(page, name).getByRole('button', { name: `Remove ${name}`, exact: true }).click()
-    await expect(page.getByRole('dialog', { name: `Remove ${name}?` })).toBeVisible()
-    await expect(page.getByRole('status')).toHaveText(`Removed ${name}.`)
-  } finally {
-    const failures: string[] = []
-    await removeConnectionNamed(admin, name, failures)
-    await admin.dispose()
-    if (failures.length) console.error('Also not put back: ' + failures.join('; '))
-  }
-})

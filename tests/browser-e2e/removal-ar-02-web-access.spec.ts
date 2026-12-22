@@ -53,27 +53,3 @@ test('AR-02: an admin approves a destination and removes it with Remove, and web
     else if (failures.length) console.error('Also not put back: ' + failures.join('; '))
   }
 })
-
-// CONTROL (removed before the final head): Remove is chosen and not confirmed, then the notice of a
-// removal is expected. It must fail, which shows the assertions can fail.
-test('AR-02: control, Remove chosen and not confirmed (fails by design)', async ({ page }) => {
-  const admin = await adminApi()
-  const host = `ar02c-${suffix()}.example.com`
-  try {
-    expect(await listDestinations(admin), 'no destination is approved before this test').toEqual([])
-    await signInAtScreen(page)
-    await page.goto('/app/web-access')
-    await loaded(destinationsTable(page), 'Loading destinations')
-    await page.getByLabel('Host', { exact: true }).fill(host)
-    await page.getByRole('button', { name: 'Approve destination', exact: true }).click()
-    await expect(page.getByRole('status')).toHaveText(`Approved ${host}.`)
-    await destinationRow(page, host).getByRole('button', { name: `Remove ${host}`, exact: true }).click()
-    await expect(page.getByRole('dialog', { name: `Remove ${host}?` })).toBeVisible()
-    await expect(page.getByRole('status')).toHaveText(`Removed ${host}.`)
-  } finally {
-    const failures: string[] = []
-    await removeDestinationLabeled(admin, host, failures)
-    await admin.dispose()
-    if (failures.length) console.error('Also not put back: ' + failures.join('; '))
-  }
-})
