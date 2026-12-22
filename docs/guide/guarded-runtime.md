@@ -69,13 +69,24 @@ rerun the launcher.
 
 A plain restart of the gateway keeps the enrolment: protected models are served
 again as soon as the gateway is up, with nothing to enrol again. The enroller
-shares the gateway container's network and keeps the one it started in, so
-restart it too, or models you change afterwards are not enrolled:
+shares the gateway container's network and keeps the one it started in. After
+about half a minute without the gateway it exits, and Docker starts it again in
+the new network. Until then, a model you add, change or remove is not enrolled
+and requests to every protected model are refused.
+
+If the gateway stays stopped for longer than that half minute (for example you
+stop it and start it later), Docker cannot start the enroller while the gateway
+is down and does not try again. Start the enroller yourself:
 
 ```sh
 docker compose --env-file "<printed configuration file>" \
   -f compose.yaml -f deploy/local/runtime.yaml --profile runtime restart model-enroller
 ```
+
+Until you do, it cannot reach the gateway: the next model you add, change or
+remove is not enrolled, and requests to **every** protected model are refused
+until the enroller is restarted. The admin pages do not show this; the
+enroller's log ends with "The gateway's admin service is out of reach."
 
 The gateway reads the request headers it must never log in the clear only when
 it starts, so the trusted base lists them in `config.sensitiveHeaders`:

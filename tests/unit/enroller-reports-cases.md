@@ -15,3 +15,5 @@ the last of these lines to know the enroller has settled.
 | ER-04 | One model is enrolled, a change is held, then the change is undone so the hold ends with the same model, then nothing changes. | `Protected access is ready: 1 model is enrolled.`, the hold, then `Protected access is up to date: 1 model is enrolled.` once. |
 | ER-05 | Passes that find nothing new: no model twice, the same model after enrolling it, and a hold that lasts several passes. | Each state is reported once; repeated passes write nothing. |
 | ER-06 | Check each pair of passes the loop compares. | Only a first pass, a change of state or models, or the end of a hold is reported. |
+| ER-07 | In the Docker preview, every pass fails and the gateway's admin service cannot be read. | After 15 passes in a row the enroller exits non-zero with a fixed sentence, no error detail, so that Docker starts it again in the restarted gateway's network. |
+| ER-08 | A success between failures; failures with the admin service readable; a Kubernetes copy that cannot read it. | The enroller keeps trying. |

@@ -56,6 +56,12 @@ are published together from one commit.
   Kubernetes see
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
   A customer-run gateway needs nothing.
+- **The Docker preview's model enroller comes back after a gateway restart.** It
+  kept the network the gateway had before and enrolled nothing afterwards. It now
+  exits after about half a minute without the gateway and Docker starts it again.
+  A gateway kept stopped longer leaves it stopped: restart the enroller, or
+  [requests to every protected model are refused](guarded-runtime.md) once a
+  model is added, changed or removed.
 
 ## 0.1.2
 

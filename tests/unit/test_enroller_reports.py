@@ -1,15 +1,19 @@
 """What the model enroller's loop reports after each pass.
 
-Cases ER-01 to ER-05 in enroller-reports-cases.md (issue #253). The loop is
+Cases ER-01 to ER-08 in enroller-reports-cases.md (issue #253). The loop is
 driven with a fake enroller that returns set results, and stops on the sleep
 after the last one; nothing is enrolled and no gateway or database is used.
 """
 
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import load_command_class
-from django.core.management.base import OutputWrapper
+from django.core.management.base import CommandError, OutputWrapper
+from integrations.gateway.agentgateway.runtime_config import (
+    RuntimeInstallationUnavailable,
+)
 from model_registry.management.commands import run_model_enroller as command
 from model_registry.model_enroller import Enrolment
 
@@ -139,3 +143,84 @@ def test_er05_passes_with_nothing_new_stay_quiet(monkeypatch, settings):
 )
 def test_er06_which_passes_are_reported(last, result, reported):
     assert command.changed_report(last, result) is reported
+
+
+def loop(monkeypatch, settings, passes, *, readable, copy_name=None):
+    """Run the loop over passes, each a result or a failure; what ended it."""
+    remaining = list(passes)
+
+    class FakeEnroller:
+        installation = SimpleNamespace()
+
+        def __init__(self, *args, **kwargs):
+            def read_applied():
+                if not readable:
+                    raise RuntimeInstallationUnavailable("synthetic-private-detail")
+
+            self.installation.read_applied = read_applied
+
+        def reconcile(self):
+            result = remaining.pop(0)
+            if result is None:
+                raise RuntimeInstallationUnavailable("synthetic-private-detail")
+            return result
+
+    def sleep(_seconds):
+        if not remaining:
+            raise Stop
+
+    settings.RUNTIME_GUARD_MANIFEST_FILE = "/installed/manifest.json"
+    settings.RUNTIME_AUTHORIZER_KEY_FILE = "/installed/callback-key"
+    monkeypatch.setattr(command, "DjangoModelEnroller", FakeEnroller)
+    monkeypatch.setattr(command, "DjangoRuntimeInstallation", lambda *a, **k: None)
+    monkeypatch.setattr(command, "guard_status_recorder", lambda: (copy_name, None))
+    monkeypatch.setattr(command.time, "sleep", sleep)
+    runner = load_command_class("model_registry", "run_model_enroller")
+    runner.stdout = OutputWrapper(StringIO())
+    with pytest.raises((Stop, CommandError)) as ended:
+        runner.handle(
+            once=False,
+            interval=1.0,
+            directory="/installed",
+            trusted_file="/installed/trusted.json",
+            callback_host="app:3000",
+        )
+    return ended.value, len(passes) - len(remaining)
+
+
+LIMIT = command.UNREACHABLE_PASSES
+
+
+def test_er07_passes_that_cannot_reach_the_gateway_end_the_enroller(
+    monkeypatch, settings, caplog
+):
+    ended, ran = loop(monkeypatch, settings, [None] * (LIMIT + 3), readable=False)
+    assert isinstance(ended, CommandError) and ran == LIMIT
+    assert str(ended) == command.UNREACHABLE
+    assert ended.__suppress_context__
+    assert "synthetic-private-detail" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("passes", "readable", "copy_name"),
+    [
+        # A pass that succeeds in between starts the count again.
+        (
+            [None] * (LIMIT - 1) + [Enrolment("unchanged", ())] + [None] * (LIMIT - 1),
+            False,
+            None,
+        ),
+        # Failures with the gateway in reach are not this fault.
+        ([None] * (LIMIT + 3), True, None),
+        # A Kubernetes copy shares its Pod's network: it keeps trying.
+        ([None] * (LIMIT + 3), False, "keeplane-gateway-0"),
+    ],
+    ids=["interrupted", "reachable", "kubernetes"],
+)
+def test_er08_the_enroller_otherwise_keeps_trying(
+    monkeypatch, settings, passes, readable, copy_name
+):
+    ended, ran = loop(
+        monkeypatch, settings, passes, readable=readable, copy_name=copy_name
+    )
+    assert isinstance(ended, Stop) and ran == len(passes)

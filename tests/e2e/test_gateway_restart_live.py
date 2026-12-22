@@ -4,9 +4,9 @@ Run against the Docker preview started by ``python3 deploy/local/up.py``. One
 model is set up, then the gateway container is restarted, nothing else: twice
 with the model enroller left running and twice with it stopped. After each
 restart the applied state Keeplane fingerprints must be the one enrolled, and a
-request through the guarded port must be served. In between, the enroller is
-started again and must find the enrolment up to date. See
-gateway-restart-live-cases.md.
+request through the guarded port must be served. In between, the enroller must
+come back by itself, so that a second model set up then is enrolled and both are
+served. See gateway-restart-live-cases.md.
 """
 
 import json
@@ -119,33 +119,69 @@ def restarted_case(token, project, name):
     )
 
 
-def enroller_started_again(token, project, name, count):
-    """The enroller, started again, changes nothing and calls keep being served."""
-    mark = len(preview.enroller_reports())
-    before = preview.guarded(token, project, name)
-    enroller("restart")
+def enroller_restarts():
+    """How often Docker has started the model enroller again, or None."""
+    listed = classes.compose(
+        "--profile", "runtime", "ps", "-q", "model-enroller", runtime=True, timeout=30
+    )
+    ids = listed.stdout.split()
+    if listed.returncode or len(ids) != 1:
+        return None
+    inspected = subprocess.run(
+        ["docker", "inspect", "-f", "{{.RestartCount}}", ids[0]],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    return int(inspected.stdout) if inspected.returncode == 0 else None
+
+
+def rejoined_case(admin, token, project, names, state, count, since):
+    """With nothing done to the enroller, a second model is set up and served."""
+    mark, restarts = since
     current = preview.settled(count)[1]  # "Protected access is up to date: ..."
-    seen = setup.wait_after(mark, (current,), timeout=90)
-    after = preview.guarded(token, project, name)
+    back = setup.wait_after(mark, (current,), timeout=120)
+    later = enroller_restarts()
+    second, upstream = names[1]
+    state["gateway"] = setup.put_outside(second, upstream) == 200
+    mark = len(preview.enroller_reports())
+    status = admin.fetch(
+        f"/api/models/{second}/setup", {"key_choice": "none"}, method="POST"
+    )[0]
+    state["setup"] = status == 200
+    enrolled = setup.wait_after(mark, preview.settled(count + 1), timeout=120)
+    answers = [preview.guarded(token, project, name)[0] for name, _ in names]
     return (
-        before[0] == after[0] == 200 and seen is not None and set(seen) == {current},
-        {"before": before, "enroller_reports": seen, "after": after},
+        back is not None
+        and None not in (restarts, later)
+        and later > restarts
+        and enrolled is not None
+        and answers == [200, 200],
+        {
+            "enroller_back_by_itself": back and back[-1],
+            "enroller_restarted_by_docker": (later or 0) - (restarts or 0),
+            "second_model_enrolled": enrolled and enrolled[-1],
+            "answers_of_both_models": answers,
+        },
     )
 
 
 def run_cases():
     suffix = uuid.uuid4().hex[:8]
     name, upstream = "grs-" + suffix, "grs-upstream-" + suffix
+    names = [(name, upstream), ("grs-b-" + suffix, "grs-b-upstream-" + suffix)]
     project = str(uuid.uuid4())
     password = (RUNTIME / "first-admin-password").read_text().strip()
     developer_name = "restart-live-" + suffix
     developer_password = uuid.uuid4().hex + uuid.uuid4().hex
     cases, failures = [], []
     state = {"mode": None, "developer": None, "gateway": False, "setup": False}
+    second = {"mode": None, "developer": None, "gateway": False, "setup": False}
     count = 0
     admin = Browser()
 
-    with ClassRunner([upstream], port=classes.RUNNER_PORT):
+    with ClassRunner([row for _, row in names], port=classes.RUNNER_PORT):
         try:
             assert admin.login("first-admin", password)[0] == 200
             state["mode"] = admin.fetch("/api/data-classes")[1]["enabled"]
@@ -195,16 +231,19 @@ def run_cases():
             if preview.guarded(token, project, name)[0] != 200:
                 raise RuntimeError("The model was not served before any restart")
 
+            since = None
             for number, identifier in enumerate(CASES):
                 if number == 2:
-                    passed, observed = enroller_started_again(
-                        token, project, name, count + 1
+                    passed, observed = rejoined_case(
+                        admin, token, project, names, second, count + 1, since
                     )
                 else:
                     if number == 3:
                         enroller("stop")
                     passed, observed = restarted_case(token, project, name)
                     observed["enroller"] = "stopped" if number > 2 else "left running"
+                    # Only reports written after this restart count as "back".
+                    since = (len(preview.enroller_reports()), enroller_restarts())
                 cases.append(
                     {
                         "id": identifier,
@@ -220,6 +259,8 @@ def run_cases():
                 enroller("start")
             except (RuntimeError, OSError, subprocess.TimeoutExpired):
                 failures.append("the model enroller did not start again")
+            if second["gateway"] or second["setup"]:
+                setup.restore(admin, password, names[1][0], second, failures)
             setup.restore(admin, password, name, state, failures)
             if state["gateway"] and not preview.wait_for_report(
                 preview.settled(count), timeout=setup.HOLD_TIMEOUT
