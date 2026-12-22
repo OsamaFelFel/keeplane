@@ -200,13 +200,35 @@ def job(name):
 
 
 def test_use_04c_each_job_runs_and_requires_only_its_own_cases():
-    plain, detecting = job("live-e2e"), job("live-e2e-detection")
-    assert "user-story-must-run.txt" in plain
-    assert "user-story-must-run-detection" not in plain
-    assert "playwright.detection.config.ts" not in plain
-    assert "--project" not in plain
-    assert '-m "live and user_story and not detection"' in plain
-    assert "test_user_story_detection_" not in plain
+    command, screen = job("live-e2e-command"), job("live-e2e-screen")
+    detecting = job("live-e2e-detection")
+    assert "\n  live-e2e:\n" not in WORKFLOW.read_text(), "The one job is split"
+    for plain in (command, screen):
+        assert "user-story-must-run.txt" in plain
+        assert "user-story-must-run-detection" not in plain
+        assert "playwright.detection.config.ts" not in plain
+        assert "--project" not in plain
+        assert "test_user_story_detection_" not in plain
+        assert "timeout-minutes: 45" in plain
+        assert "continue-on-error" not in plain
+        assert "secrets." not in plain
+        assert "KEEPLANE_PERSONAL_DATA_DETECTION" not in plain
+        assert "python3 deploy/local/up.py" in plain
+    # The command job: runtime, the pinned container, the command tests only.
+    assert '-m "live and user_story and not detection"' in command
+    assert "--side command --junit" in command and "--playwright" not in command
+    assert "Download and check the pinned coding runtime" in command
+    assert "playwright" not in command
+    assert "live-e2e-command-${{ github.sha }}" in command
+    # The screen job: the base Playwright config only, no runtime, no container.
+    assert "--side screen --playwright" in screen and "--junit" not in screen
+    assert "npx playwright test --reporter=list,json" in screen
+    assert "pytest" not in screen and "docker run" not in screen
+    assert "Download and check the pinned coding runtime" not in screen
+    assert "live-e2e-screen-${{ github.sha }}" in screen
+    assert "!test-results/browser-e2e/**/trace.zip" in screen
+    assert "!test-results/browser-e2e/**/error-context.md" in screen
+    # The detection job is as it was.
     assert "user-story-must-run-detection.txt" in detecting
     assert "user-story-must-run.txt" not in detecting
     assert "--config=playwright.detection.config.ts" in detecting
@@ -214,12 +236,102 @@ def test_use_04c_each_job_runs_and_requires_only_its_own_cases():
     assert "tests/e2e/test_detection_probe_*.py" in detecting
     assert "test_user_story_detection_" not in detecting
     assert "--junit" in detecting and "--playwright" in detecting
-    assert "timeout-minutes: 45" in plain and "timeout-minutes: 60" in detecting
+    assert "--side" not in detecting
+    assert "timeout-minutes: 60" in detecting
     assert "continue-on-error: true" in detecting
-    assert "continue-on-error" not in plain
-    assert "secrets." not in detecting and "secrets." not in plain
+    assert "secrets." not in detecting
     assert "KEEPLANE_PERSONAL_DATA_DETECTION" in detecting
-    assert "KEEPLANE_PERSONAL_DATA_DETECTION" not in plain
+
+
+def test_use_04d_every_listed_case_is_claimed_by_exactly_one_side():
+    sides = check.claimed(TESTS)
+    listed = check.listed(MUST_RUN)
+    assert sides["command"] and sides["screen"]
+    assert not sides["command"] & sides["screen"], "A case has a test on both sides"
+    per_side, problems = check.split(listed, sides)
+    assert problems == []
+    assert sorted(per_side["command"] + per_side["screen"]) == sorted(listed)
+    assert not set(per_side["command"]) & set(per_side["screen"])
+    assert not (sides["command"] | sides["screen"]) & set(
+        check.listed(MUST_RUN_DETECTION)
+    ), "A detection case is claimed by a plain side"
+
+
+def side_tree(tmp_path, command=(), screen=()):
+    (tmp_path / "e2e").mkdir()
+    (tmp_path / "browser-e2e").mkdir()
+    for number in command:
+        (tmp_path / "e2e" / f"test_user_story_ee_{number}_x.py").write_text(
+            f"def test_ee_{number}_x():\n    pass\n"
+        )
+    for number in screen:
+        (tmp_path / "browser-e2e" / f"ee-{number}-x.spec.ts").write_text(
+            f"test('EE-{number}: x', async () => {{}})\n"
+        )
+    return tmp_path
+
+
+def test_use_04e_a_case_no_side_claims_fails_a_job_and_does_not_vanish(
+    tmp_path, reports
+):
+    sides = check.claimed(side_tree(tmp_path, command=["09"], screen=["10"]))
+    assert sides == {"command": {"EE-09"}, "screen": {"EE-10"}}
+    # EE-11 is listed and no test holds it: both jobs fail on it.
+    for side, expected in (("command", "09"), ("screen", "10")):
+        paths = reports(
+            ["EE-09", "EE-10", "EE-11"],
+            junit(("test_ee_09_x", "")) if side == "command" else None,
+            playwright(("EE-10: a", "expected")) if side == "screen" else None,
+        )
+        assert (
+            check.main(
+                [str(paths["list"]), "--side", side, "--tests-dir", str(tmp_path)]
+                + (["--junit", str(paths["junit"])] if "junit" in paths else [])
+                + (
+                    ["--playwright", str(paths["playwright"])]
+                    if "playwright" in paths
+                    else []
+                )
+            )
+            == 1
+        ), side
+    # A case with a test on both sides fails too.
+    both = tmp_path / "both"
+    both.mkdir()
+    twice = side_tree(both, command=["09"], screen=["09"])
+    assert check.split(["EE-09"], check.claimed(twice))[1]
+
+
+def test_use_04f_removing_a_case_from_one_side_fails_that_job(tmp_path, reports):
+    root = side_tree(tmp_path, command=["09"], screen=["10", "11"])
+    paths = reports(
+        ["EE-09", "EE-10", "EE-11"],
+        junit(("test_ee_09_x", "")),
+        playwright(("EE-10: a", "expected"), ("EE-11: b", "expected")),
+    )
+
+    def both_sides():
+        return [
+            check.main(
+                [
+                    str(paths["list"]),
+                    "--side",
+                    "command",
+                    "--junit",
+                    str(paths["junit"]),
+                ]
+                + ["--tests-dir", str(root)]
+            ),
+            check.main(
+                [str(paths["list"]), "--side", "screen", "--playwright"]
+                + [str(paths["playwright"]), "--tests-dir", str(root)]
+            ),
+        ]
+
+    assert both_sides() == [0, 0]
+    # Control: the screen side loses EE-11 (its spec is deleted).
+    (root / "browser-e2e" / "ee-11-x.spec.ts").unlink()
+    assert both_sides() == [1, 1], "EE-11 is listed and run by no test file"
 
 
 def junit(*cases):

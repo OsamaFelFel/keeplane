@@ -6,6 +6,13 @@ that has no result, or any result that is skipped, failed or flaky, fails. So
 does a case that ran but is not listed, so a new test cannot be forgotten.
 
     python3 tests/e2e/check_user_story_run.py LIST --junit FILE... --playwright FILE...
+
+With `--side command` or `--side screen` the job checks only the cases whose
+test is on that side, found in the test files themselves (a `test_ee_NN_`
+function in tests/e2e/test_user_story_*.py, or a spec titled `EE-NN:` under
+tests/browser-e2e, outside the detection folder). A listed case that no test
+claims, or that both sides claim, fails the check on either side, so the two
+halves together are always the whole list.
 """
 
 import argparse
@@ -15,6 +22,10 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+SPEC_TITLE = re.compile(r"""\btest(?:\.\w+)?\(\s*(['"`])(EE-\d{2,}):""")
+COMMAND_DEF = re.compile(r"^def test_ee_(\d+)_", re.MULTILINE)
+HERE = Path(__file__).resolve().parent
+SIDES = ("command", "screen")
 ID = re.compile(r"^EE-\d{2,}$")
 SCREEN_TITLE = re.compile(r"^(EE-\d{2}):")
 COMMAND_NAME = re.compile(r"^test_ee_(\d{2})_")
@@ -28,6 +39,44 @@ def listed(path):
     if len(ids) != len(set(ids)):
         raise ValueError("A case is listed twice")
     return ids
+
+
+def claimed(tests_dir=HERE.parent):
+    """The case ids each side's tests claim, read from the test files.
+
+    The command side is the test_user_story_*.py files (not the detection
+    ones); the screen side is the specs outside the detection folder.
+    """
+    command, screen = set(), set()
+    for path in (tests_dir / "e2e").glob("test_user_story_*.py"):
+        if not path.name.startswith("test_user_story_detection_"):
+            command |= {f"EE-{n}" for n in COMMAND_DEF.findall(path.read_text())}
+    folder = tests_dir / "browser-e2e"
+    for pattern in ("*.ts", "*.js", "*.mjs", "*.cjs"):
+        for path in folder.rglob(pattern):
+            if (
+                "node_modules" in path.parts
+                or "detection" in path.relative_to(folder).parts[:-1]
+            ):
+                continue
+            screen |= {title for _, title in SPEC_TITLE.findall(path.read_text())}
+    return {"command": command, "screen": screen}
+
+
+def split(must_run, sides):
+    """(listed cases per side, lines for cases no side or both sides claim)."""
+    lines = []
+    for case in must_run:
+        owners = [side for side in SIDES if case in sides[side]]
+        if len(owners) != 1:
+            lines.append(
+                f"{case} is claimed by "
+                + (" and ".join(owners) if owners else "neither side")
+                + ": it must belong to exactly one"
+            )
+    return {
+        side: [case for case in must_run if case in sides[side]] for side in SIDES
+    }, lines
 
 
 def junit_results(path):
@@ -109,6 +158,8 @@ def main(argv=None):
     parser.add_argument("list")
     parser.add_argument("--junit", nargs="*", default=[])
     parser.add_argument("--playwright", nargs="*", default=[])
+    parser.add_argument("--side", choices=SIDES)
+    parser.add_argument("--tests-dir", type=Path, default=HERE.parent)
     arguments = parser.parse_args(argv)
     results, lines = [], []
     for report, read in [(p, junit_results) for p in arguments.junit] + [
@@ -119,11 +170,16 @@ def main(argv=None):
         else:
             results += read(report)
     must_run = listed(arguments.list)
+    if arguments.side:
+        per_side, unclaimed = split(must_run, claimed(arguments.tests_dir))
+        lines += unclaimed
+        must_run = per_side[arguments.side]
     lines += problems(must_run, results)
     for line in lines:
         print(line, file=sys.stderr)
+    side = f" for the {arguments.side} side" if arguments.side else ""
     print(
-        f"{len(must_run)} user-story cases listed, {len({c for c, _ in results})} ran"
+        f"{len(must_run)} user-story cases listed{side}, {len({c for c, _ in results})} ran"
     )
     return 1 if lines else 0
 

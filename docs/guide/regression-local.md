@@ -114,9 +114,7 @@ The command side needs the pinned coding runtime, as the developer journey does
 screen side keeps its own folder, `tests/browser-e2e`, so the browser behavior
 checks above never run it. The command-side tests have their own `user_story` marker, so the `docker` and
 `kind` groups of `tests/run_regression.py` do not collect them. A missing
-service or runtime fails a test; nothing is skipped. In CI the `live-e2e` job of the live preview workflow runs both
-sides and then `tests/e2e/check_user_story_run.py`, which fails unless every case
-in `tests/e2e/user-story-must-run.txt` ran and passed.
+service or runtime fails a test; nothing is skipped. In CI two jobs of the live preview workflow run side by side, each on its own fresh preview: `live-e2e-command` runs the command side and `live-e2e-screen` the screen side. Each then runs `tests/e2e/check_user_story_run.py` with its `--side`, which fails unless every case in `tests/e2e/user-story-must-run.txt` that belongs to that side ran and passed. A case belongs to the side whose test file holds it; a listed case that no side or both sides hold fails both jobs.
 The tests that need personal-data detection are in `tests/browser-e2e/detection` and run only in the `live-e2e-detection` job, on a preview started with the detection image.
 
 ## CI and evidence

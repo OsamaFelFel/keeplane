@@ -13,11 +13,13 @@ name: Live preview gateway checks
 # A second job, in parallel, builds the `detection` app image and runs Spec 005
 # ST20 personal-data detection and Spec 006 ST21 held-back request records
 # through the same guarded endpoint (tasks 005-03 and 006-02).
-# A third job, live-e2e, runs the user-story tests of tests/e2e/user-story-cases.md
-# on a fresh preview with no secret: the command-started tests in the pinned-
-# runtime container, then the screen-started tests in Chromium on the runner,
-# then a check that every case in tests/e2e/user-story-must-run.txt ran and
-# passed. live-e2e-detection starts a preview with the detection image and
+# Two more jobs run the user-story tests of tests/e2e/user-story-cases.md, side
+# by side, each on its own fresh preview with no secret: live-e2e-command runs
+# the command-started tests in the pinned-runtime container and live-e2e-screen
+# the screen-started tests in Chromium on the runner. Each then checks the cases
+# of tests/e2e/user-story-must-run.txt that belong to its side (a case belongs
+# to the side whose test file holds it, and to exactly one) ran and passed.
+# live-e2e-detection starts a preview with the detection image and
 # detection installed, and runs only the user-story tests that need it (the
 # specs under tests/browser-e2e/detection, listed in
 # tests/e2e/user-story-must-run-detection.txt) and one probe that is no case
@@ -183,12 +185,12 @@ jobs:
               --profile qwen --profile runtime down
           fi
 
-  live-e2e:
+  live-e2e-command:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
-      RESULTS: ${{ github.workspace }}/test-results/live-e2e
+      RESULTS: ${{ github.workspace }}/test-results/live-e2e-command
       # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
       # V2 2.0.27, linux x64 baseline musl build, from npm.
       RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
@@ -198,13 +200,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22.22.2
-          cache: npm
-          cache-dependency-path: |
-            components/admin-ui/package-lock.json
-            tests/browser-e2e/package-lock.json
       - name: Start the Docker preview with the documented command
         run: |
           set -o pipefail
@@ -217,12 +212,13 @@ jobs:
           mkdir "$RUNNER_TEMP/runtime"
           tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
           echo "$RUNTIME_BINARY_SHA256  $RUNNER_TEMP/runtime/package/bin/opencode" | sha256sum --check
-      # First: EE-09 needs an install with no models (the order rule in
-      # tests/e2e/user-story-cases.md). The runtime is built for musl, so the
-      # command-started tests run in Alpine, as in live-gateway.
+      # The command-started tests, with the runtime built for musl, so they run
+      # in Alpine as in live-gateway. EE-09 needs an install with no models (the
+      # order rule in tests/e2e/user-story-cases.md), so this job starts its own
+      # fresh preview; the screen job has another.
       - name: Command-started user-story tests, pinned runtime container
         env:
-          KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-e2e/command-cases
+          KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-e2e-command/command-cases
         run: |
           docker run --rm --network host \
             -v /var/run/docker.sock:/var/run/docker.sock \
@@ -238,28 +234,11 @@ jobs:
               /tmp/venv/bin/python -m pytest tests/e2e/test_user_story_*.py -m "live and user_story and not detection" \
                 -p no:cacheprovider -s -rs --junitxml="$RESULTS/command-junit.xml"
             '
-      - name: Install Chromium on the runner for the screen-started tests
-        if: ${{ !cancelled() }}
-        working-directory: tests/browser-e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium --only-shell
-      - name: Screen-started user-story tests, Chromium on the runner host
-        if: ${{ !cancelled() }}
-        working-directory: tests/browser-e2e
-        env:
-          KEEPLANE_BASE_URL: http://127.0.0.1:3000
-          # No page snapshot on a failure: it would hold what was typed in a field.
-          PLAYWRIGHT_NO_COPY_PROMPT: "1"
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/live-e2e/browser-results.json
-        run: |
-          echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME"), Playwright $(npx playwright --version)"
-          npx playwright test --reporter=list,json
-      - name: Fail if a user-story case was skipped, did not pass or did not run
+      - name: Fail if a command-side user-story case was skipped, did not pass or did not run
         if: ${{ !cancelled() }}
         run: |
           python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run.txt \
-            --junit "$RESULTS/command-junit.xml" --playwright "$RESULTS/browser-results.json"
+            --side command --junit "$RESULTS/command-junit.xml"
       - name: Collect container diagnostics
         if: failure()
         run: |
@@ -276,9 +255,80 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: live-e2e-${{ github.sha }}
+          name: live-e2e-command-${{ github.sha }}
+          path: test-results/live-e2e-command/
+          retention-days: 30
+      - name: Stop the disposable application
+        if: always()
+        run: |
+          if [ -f "$KEEPLANE_RUNTIME_DIR/.env" ]; then
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile qwen --profile runtime down
+          fi
+
+
+  live-e2e-screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
+      RESULTS: ${{ github.workspace }}/test-results/live-e2e-screen
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: |
+            components/admin-ui/package-lock.json
+            tests/browser-e2e/package-lock.json
+      - name: Start the Docker preview with the documented command
+        run: |
+          set -o pipefail
+          mkdir -p "$RESULTS"
+          python3 deploy/local/up.py | tee "$RESULTS/startup.log"
+      - name: Install Chromium on the runner for the screen-started tests
+        working-directory: tests/browser-e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium --only-shell
+      - name: Screen-started user-story tests, Chromium on the runner host
+        if: ${{ !cancelled() }}
+        working-directory: tests/browser-e2e
+        env:
+          KEEPLANE_BASE_URL: http://127.0.0.1:3000
+          # No page snapshot on a failure: it would hold what was typed in a field.
+          PLAYWRIGHT_NO_COPY_PROMPT: "1"
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/live-e2e-screen/browser-results.json
+        run: |
+          echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME"), Playwright $(npx playwright --version)"
+          npx playwright test --reporter=list,json
+      - name: Fail if a screen-side user-story case was skipped, did not pass or did not run
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run.txt \
+            --side screen --playwright "$RESULTS/browser-results.json"
+      - name: Collect container diagnostics
+        if: failure()
+        run: |
+          docker ps --all > "$RESULTS/containers.txt" 2>&1 || true
+          docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+            --profile qwen --profile runtime logs --no-color > "$RESULTS/containers.log" 2>&1 || true
+          # The disposable preview's own messages, so a failure can be read from the job log.
+          for service in model-enroller gateway app; do
+            echo "::group::$service (last 150 lines)"
+            docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+              --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: live-e2e-screen-${{ github.sha }}
           path: |
-            test-results/live-e2e/
+            test-results/live-e2e-screen/
             test-results/browser-e2e/
             !test-results/browser-e2e/**/trace.zip
             !test-results/browser-e2e/**/error-context.md
@@ -290,6 +340,7 @@ jobs:
             docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
               --profile qwen --profile runtime down
           fi
+
 
   live-e2e-detection:
     runs-on: ubuntu-24.04
