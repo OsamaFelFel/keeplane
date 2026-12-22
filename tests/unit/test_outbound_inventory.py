@@ -596,7 +596,6 @@ OUTBOUND_POINT = "common/outbound/"
 # outbound point.
 GATEWAY_PACKAGE = "integrations/gateway/"
 GATEWAY_FACING = {
-    "common/credential_check.py": {"ssl"},
     "model_registry/runtime_installation.py": {"urllib.request"},
 }
 
@@ -607,6 +606,7 @@ NOT_AN_OUTSIDE_CALL = {
     # database and the gateway present.
     "common/postgresql/base.py": {"django.db.backends.postgresql"},
     "common/certificates.py": {"socket", "ssl"},
+    "common/credential_check.py": {"ssl"},
     # Child processes: the workers of the outbound point and a local check.
     "common/extensions.py": {"subprocess"},
     "model_registry/cost_key_usage.py": {"subprocess"},
@@ -630,10 +630,11 @@ def beyond_the_outbound_point(name, tree):
     return network_imports(tree, package_of(name)) - allowed
 
 
-# EGR-20 Outside the outbound point no server file reaches a network module,
-# but for the gateway's package and the two lists above; a listed module that is no longer used has to
-# leave its list.
-def test_egr_20_only_the_outbound_point_opens_outside_connections():
+# EGR-20 Outside the outbound point no server file has a network import that is
+# not declared, but for the gateway's package and the two lists above; a listed
+# module that is no longer used has to leave its list. What this does not see is
+# in the cases file.
+def test_egr_20_no_undeclared_network_import_outside_the_outbound_point():
     found = {
         path.relative_to(SERVER).as_posix(): path.read_text(encoding="utf-8")
         for path in SERVER.rglob("*.py")
@@ -643,7 +644,9 @@ def test_egr_20_only_the_outbound_point_opens_outside_connections():
         for name, source in found.items()
         if (extra := beyond_the_outbound_point(name, ast.parse(source)))
     }
-    assert offending == {}, "Open outside connections in common/outbound/ only"
+    assert offending == {}, (
+        "Undeclared network import outside the outbound point (common/outbound/)"
+    )
     for name, modules in (GATEWAY_FACING | NOT_AN_OUTSIDE_CALL).items():
         assert name in found, name
         assert modules <= network_imports(ast.parse(found[name]), package_of(name)), name
@@ -659,6 +662,11 @@ def test_egr_20_only_the_outbound_point_opens_outside_connections():
         ("usage/refresh.py", "import httpx\nimport aiohttp", {"httpx", "aiohttp"}),
         ("common/outbound_other.py", "import socket", {"socket"}),
         ("integrations/runners.py", "import urllib.request", {"urllib.request"}),
+        (
+            "projects/views.py",
+            "__import__('urllib').request.urlopen('x')",
+            {"urllib.request"},
+        ),
         ("integrations/gateway_other.py", "import socket", {"socket"}),
         ("model_registry/runtime_installation.py", "import socket", {"socket"}),
         ("model_registry/key_validation.py", "import http.client", {"http.client"}),

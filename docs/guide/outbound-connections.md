@@ -92,7 +92,8 @@ them.
 
 How a call gets out is one setting of the app, `KEEPLANE_OUTBOUND`. The only
 value is `direct`, the default: the server connects to the destination itself,
-as the table above says. Any other value stops the server when it starts.
+as the table above says, except where [Proxies](#proxies) below says
+otherwise. Any other value stops the server when it starts.
 
 ## Proxies
 

@@ -15,21 +15,49 @@ The interface. A caller asks for one of these kinds of call, never for a socket:
 
 A worker is one file that uses the standard library only, because it runs with
 ``python -I``. The caller starts it, sends it the request on stdin and ends it.
-Every guard of a call (who may be called, time and size limits, TLS, redirects and
-proxies) stays with that call.
 
-How a call gets out is one setting, ``KEEPLANE_OUTBOUND``, with one way for each
-value. ``direct``, the default and the only one built, connects from the server
-itself. Two more ways are named for later and are not built: through the gateway's
-outbound proxy, and through another forward proxy. Any other value stops the server
-when it starts.
+Where the guards are. The limits on time and size, TLS, redirect and proxy
+handling of a connection are in this package, with these parts in the caller: it
+passes the time limit to ``runners`` and ``preview``, and it ends a worker that runs
+too long. The CALLER also decides which address may be called:
+
+- ``integrations/runners.py``: only a runner on the allowed list
+- ``model_registry/registration.py``: the two fixed addresses of the preview
+- ``web_access/service.py``: it calls ``fetch.lookup`` and ``fetch.refusal`` to
+  refuse an internal address before it calls ``fetch.get``
+- ``model_registry/key_validation.py`` and ``provider_probe.py``: the rules for a
+  provider's address
+- ``model_registry/cost_key_usage.py``: the address of a connection's usage reading
+
+``runners.read_json(url)``, ``runners.post_json(url)`` and ``preview.healthy(url)``
+open any URL they are given.
+
+``KEEPLANE_OUTBOUND`` names the way a call is to get out. ``direct``, the default
+and the only one built, connects from the server itself. Two more ways are named
+for later and are not built: through the gateway's outbound proxy, and through
+another forward proxy. Any other value stops the server when it starts.
+
+The setting is only checked at start: no call reads it yet. A second way must not
+be added to ``WAYS`` until every call in this package uses the chosen way. That
+step changes:
+
+- the three workers. They run as single files under ``python -I`` and cannot import
+  this package, so their three callers (``key_validation.py``, ``provider_probe.py``
+  and ``cost_key_usage.py``) must pass the chosen way in the stdin request
+- ``fetch.py`` (``open_socket``)
+- ``runners.py``
+- ``preview.py``
 """
 
 SETTING = "KEEPLANE_OUTBOUND"
 
 
 class Direct:
-    """Each call connects from the server itself, as the modules above do."""
+    """Each call connects from the server itself, as the modules above do.
+
+    The setting is only checked at start: no call reads it yet. A second way must
+    not be added to ``WAYS`` until every call in this package uses the chosen way.
+    """
 
     name = "direct"
 

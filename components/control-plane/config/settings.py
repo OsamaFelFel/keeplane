@@ -13,7 +13,8 @@ from common.outbound import way
 BASE_DIR = Path(__file__).resolve().parent.parent
 PUBLIC_ORIGIN = os.environ.get("PUBLIC_ORIGIN", "http://127.0.0.1:3000")
 PUBLIC_ORIGIN_ALIASES = os.environ.get("PUBLIC_ORIGIN_ALIASES", "")
-# How calls to outside addresses leave (KEEPLANE_OUTBOUND); only "direct" is built.
+# KEEPLANE_OUTBOUND, only "direct" built. Only checked at start: no call reads it
+# yet. Add no second way to WAYS until every call in common/outbound/ uses it.
 OUTBOUND = way(os.environ)
 RUNTIME_AUTHORIZER_KEY_FILE = os.environ.get("RUNTIME_AUTHORIZER_KEY_FILE", "")
 RUNTIME_GUARD_MANIFEST_FILE = os.environ.get("RUNTIME_GUARD_MANIFEST_FILE", "")

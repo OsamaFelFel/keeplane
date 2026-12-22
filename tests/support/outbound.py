@@ -646,10 +646,24 @@ def imported_names(tree, package=""):
         ):
             names.append(target)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and (chain := dotted(node)):
+        if not isinstance(node, ast.Attribute):
+            continue
+        if chain := dotted(node):
             root, _, rest = chain.partition(".")
             if root in aliases and rest:
                 names.append(f"{aliases[root]}.{rest}")
+            continue
+        # `__import__("urllib").request`: an attribute of what an importer returns.
+        base, parts = node, []
+        while isinstance(base, ast.Attribute):
+            parts.append(base.attr)
+            base = base.value
+        if (
+            isinstance(base, ast.Call)
+            and (importer := importer_of(base.func, importers))
+            and (target := imported_by(base, importer))
+        ):
+            names.append(".".join([target, *reversed(parts)]))
     return names
 
 
