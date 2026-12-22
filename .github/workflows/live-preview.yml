@@ -19,6 +19,8 @@ name: Live preview gateway checks
 # the screen-started tests in Chromium on the runner. Each then checks the cases
 # of tests/e2e/user-story-must-run.txt that belong to its side (a case belongs
 # to the side whose test file holds it, and to exactly one) ran and passed.
+# The screen job also checks tests/e2e/removal-must-run.txt: screen tests of
+# removal that are not user stories (cases AR-NN).
 # live-e2e-detection starts a preview with the detection image and
 # detection installed, and runs only the user-story tests that need it (the
 # specs under tests/browser-e2e/detection, listed in
@@ -309,6 +311,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 tests/e2e/check_user_story_run.py tests/e2e/user-story-must-run.txt \
+            --also tests/e2e/removal-must-run.txt \
             --side screen --playwright "$RESULTS/browser-results.json"
       - name: Collect container diagnostics
         if: failure()

@@ -7,6 +7,11 @@ does a case that ran but is not listed, so a new test cannot be forgotten.
 
     python3 tests/e2e/check_user_story_run.py LIST --junit FILE... --playwright FILE...
 
+A second list of screen tests that are not user stories (ids `AR-NN`, titled
+`AR-NN:` in a spec) is given with `--also LIST`. Those cases must all run and
+pass in the same report, and the check still fails a case that is in neither
+list. The list of `EE-NN` cases takes no `AR-NN` and the other way round.
+
 With `--side command` or `--side screen` the job checks only the cases whose
 test is on that side, found in the test files themselves (a `test_ee_NN_`
 function in tests/e2e/test_user_story_*.py, or a spec titled `EE-NN:` under
@@ -27,14 +32,15 @@ COMMAND_DEF = re.compile(r"^def test_ee_(\d+)_", re.MULTILINE)
 HERE = Path(__file__).resolve().parent
 SIDES = ("command", "screen")
 ID = re.compile(r"^EE-\d{2,}$")
-SCREEN_TITLE = re.compile(r"^(EE-\d{2}):")
+SCREEN_TITLE = re.compile(r"^((?:EE|AR)-\d{2}):")
+EXTRA_ID = re.compile(r"^AR-\d{2,}$")
 COMMAND_NAME = re.compile(r"^test_ee_(\d{2})_")
 
 
-def listed(path):
+def listed(path, pattern=ID):
     ids = [line.strip() for line in Path(path).read_text().splitlines() if line.strip()]
     for case in ids:
-        if not ID.match(case):
+        if not pattern.match(case):
             raise ValueError(f"Not a case id: {case}")
     if len(ids) != len(set(ids)):
         raise ValueError("A case is listed twice")
@@ -158,6 +164,9 @@ def main(argv=None):
     parser.add_argument("list")
     parser.add_argument("--junit", nargs="*", default=[])
     parser.add_argument("--playwright", nargs="*", default=[])
+    parser.add_argument(
+        "--also", help="a list of AR-NN screen cases that are not user stories"
+    )
     parser.add_argument("--side", choices=SIDES)
     parser.add_argument("--tests-dir", type=Path, default=HERE.parent)
     arguments = parser.parse_args(argv)
@@ -174,6 +183,8 @@ def main(argv=None):
         per_side, unclaimed = split(must_run, claimed(arguments.tests_dir))
         lines += unclaimed
         must_run = per_side[arguments.side]
+    if arguments.also and arguments.side != "command":
+        must_run = must_run + listed(arguments.also, EXTRA_ID)
     lines += problems(must_run, results)
     for line in lines:
         print(line, file=sys.stderr)

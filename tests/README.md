@@ -43,6 +43,7 @@ on a push or a pull request, and only when the repository has the Actions secret
 a notice. [Its limits](unit/real-model-workflow-cases.md) are pinned by a unit test.
 The `live-e2e-command` and `live-e2e-screen` jobs run the [user-story tests](e2e/user-story-cases.md) from the command and from the screen, side by side, each on a fresh preview.
 Each fails unless every case in `tests/e2e/user-story-must-run.txt` that belongs to its side ran and passed; a listed case that no side or both sides hold fails both.
+The screen job also runs two specs that prove Remove for a provider connection and for a web access destination (`tests/browser-e2e/removal-*`, cases AR-01 and AR-02, listed in `tests/e2e/removal-must-run.txt`); they are not user stories and have no EE id.
 The `live-e2e-detection` job starts the preview with personal-data detection installed and runs only the user-story tests that need it
 (`tests/browser-e2e/detection`, and one probe that is no case), failing unless every case in `tests/e2e/user-story-must-run-detection.txt` ran and passed; it can fail without failing the workflow.
 Each spec's scenario map names the cases that prove every scenario, and a
