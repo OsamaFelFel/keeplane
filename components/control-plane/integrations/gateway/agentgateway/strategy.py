@@ -69,6 +69,9 @@ class AgentgatewayFeatures(Gateway):
     def manages_provider_key(self, directory, path):
         return keys.is_managed(directory, path)
 
+    def names_provider_key(self, name):
+        return bool(keys.KEY_NAME.fullmatch(name))
+
     def guarded_config(self, base, models, targets, **options):
         return runtime_config.overlay(base, models, targets, **options)
 

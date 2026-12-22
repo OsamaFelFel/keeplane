@@ -12,6 +12,7 @@ from threading import Thread
 import pytest
 from common.errors import StorageUnavailable
 from django.test import Client
+from integrations.gateway.agentgateway import keys
 from model_registry import registration
 from model_registry.fingerprints import fingerprint
 from model_registry.models import ModelApproval
@@ -241,8 +242,8 @@ def registrar(domain_services, provider, tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("Personal setup must never read or save any provider key")
 
-    monkeypatch.setattr(registration, "save_provider_key", forbidden)
-    monkeypatch.setattr(registration, "remove_provider_key", forbidden)
+    monkeypatch.setattr(keys, "save", forbidden)
+    monkeypatch.setattr(keys, "remove", forbidden)
     gateway = Gateway()
     original_request = gateway.request
 

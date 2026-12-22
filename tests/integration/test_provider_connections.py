@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.db import IntegrityError, transaction
-from model_registry import connections as connections_module
+from integrations.gateway.agentgateway import keys as gateway_keys
 from model_registry import prices
 from model_registry.connections import ConnectionManagement
 from model_registry.models import ModelApproval, ProviderConnection
@@ -70,7 +70,7 @@ def setup(domain_services, tmp_path, monkeypatch):
         path.chmod(0o600)
         return str(path)
 
-    monkeypatch.setattr(connections_module, "save_provider_key", save)
+    monkeypatch.setattr(gateway_keys, "save", save)
     gateway = CheckGateway(keys)
 
     def build(mode="managed"):
@@ -301,18 +301,18 @@ def test_pc_13_a_rotation_whose_test_fails_changes_nothing(setup):
     (old,) = key_files(setup)
     before = copy.deepcopy(setup.gateway.records)
 
-    original_save = connections_module.save_provider_key
+    original_save = gateway_keys.save
 
     def refusing(directory, value):
         path = original_save(directory, value)
         setup.gateway.refuse.add(Path(path).name)
         return path
 
-    connections_module.save_provider_key = refusing
+    gateway_keys.save = refusing
     try:
         status, body = setup.connections.change(connection["id"], {"key": NEW_KEY})
     finally:
-        connections_module.save_provider_key = original_save
+        gateway_keys.save = original_save
     assert status == 503 and "Nothing was changed" in body["error"]
     assert key_files(setup) == [old]
     assert setup.gateway.records == before
@@ -543,20 +543,20 @@ def test_pc_23_a_keyless_connection_with_no_models_may_take_a_key_after_a_test(s
 def test_pc_24_the_key_of_a_connection_with_no_models_is_tested_before_it_is_kept(setup):
     _, connection = add_connection(setup, key=KEY)
     (old,) = key_files(setup)
-    original_save = connections_module.save_provider_key
+    original_save = gateway_keys.save
 
     def refusing(directory, value):
         path = original_save(directory, value)
         setup.gateway.refuse.add(Path(path).name)
         return path
 
-    connections_module.save_provider_key = refusing
+    gateway_keys.save = refusing
     try:
         status, _ = setup.connections.change(
             connection["id"], {"key": NEW_KEY, "test_model": "a/b"}
         )
     finally:
-        connections_module.save_provider_key = original_save
+        gateway_keys.save = original_save
     assert status == 503 and key_files(setup) == [old]
     assert setup.connections.change(connection["id"], {"key": NEW_KEY})[0] == 400
 

@@ -21,8 +21,19 @@ only to shrink. What the test cannot see is in
 
 ## Features and methods
 
-"Not yet" means no server code calls the method: the feature is still used
-directly, by the files the test lists.
+"Not yet" means no server code outside this package calls the method. Why
+differs by row:
+
+- `guarded_config`, `read_applied_config` and `verify_applied_config`: the
+  files the test lists still use agentgateway's modules directly.
+- `entry_check` and `developer_key_exchange`: only agentgateway's own config
+  generation calls what these methods call, as part of the guarded config. The
+  server code that answers those two calls from the gateway does not build them.
+- `check_compatibility`: the preflight Job runs the product's check through
+  `selection.preflight_main`. The files the test lists check the gateway's
+  certificate and key directly.
+- `read_model_serving`: the running app has no caller. `gateway_publications/`,
+  also listed, publishes a changed definition with its own requests.
 
 | Gateway feature | Method of `Gateway` | Server calls it through the facade |
 | --- | --- | --- |
@@ -37,10 +48,11 @@ directly, by the files the test lists.
 | Served models and health | `runtime_health` | yes |
 | One model call | `call_model` | yes |
 | Read a model's current definition before a developer's key is checked or used | `current_model_definitions` | yes |
-| Shared provider keys the gateway reads | `save_provider_key` | not yet |
-| Shared provider keys the gateway reads | `remove_provider_key` | not yet |
-| Shared provider keys the gateway reads | `provider_key_file` | not yet |
-| Shared provider keys the gateway reads | `manages_provider_key` | not yet |
+| Shared provider keys the gateway reads | `save_provider_key` | yes |
+| Shared provider keys the gateway reads | `remove_provider_key` | yes |
+| Shared provider keys the gateway reads | `provider_key_file` | yes |
+| Shared provider keys the gateway reads | `manages_provider_key` | yes |
+| Shared provider keys the gateway reads | `names_provider_key` | yes |
 | Generated config | `guarded_config` | not yet |
 | The entry check the gateway calls | `entry_check` | not yet |
 | The developer-key exchange the gateway calls | `developer_key_exchange` | not yet |
@@ -49,5 +61,5 @@ directly, by the files the test lists.
 | Preflight and key checks of the gateway itself | `check_compatibility` | not yet |
 | Gateway copies and guard status | `serving_copies` | yes |
 | Gateway copies and guard status | `no_other_copies` | yes |
-| The gateway's public address given to developers | `developer_address` | not yet |
+| The gateway's public address given to developers | `developer_address` | yes |
 | Publishing a changed model definition, and reading how a model is served | `read_model_serving` | not yet |

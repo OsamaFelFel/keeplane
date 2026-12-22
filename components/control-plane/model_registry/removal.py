@@ -5,10 +5,6 @@ from model_registry.fingerprints import fingerprint
 from model_registry.levels import ModelInUse
 from integrations.gateway.selection import as_gateway
 from model_registry.copy_messages import removed_but_listed
-from integrations.gateway.agentgateway.keys import (
-    from_resource as provider_key_file,
-    remove as remove_provider_key,
-)
 
 NOT_RECORDED = "Keeplane couldn't record the removal. "
 RESTORE_OUTCOMES = {
@@ -63,6 +59,7 @@ def _removed(
     provider_key_dir,
     copies,
     file_config,
+    gateway,
     on_connection=False,
 ):
     # The approval is already gone, and every copy's checks read it, so the
@@ -74,7 +71,9 @@ def _removed(
     key_removed = (
         approval["key_choice"] != "shared"
         or on_connection
-        or remove_provider_key(provider_key_dir, provider_key_file(resource))
+        or gateway.remove_provider_key(
+            provider_key_dir, gateway.provider_key_file(resource)
+        )
     )
     readback = copies.confirm(model_id, None, file_config)
     if not readback.complete:
@@ -159,6 +158,7 @@ def remove_model_setup(
                 provider_key_dir,
                 copies,
                 file_config,
+                gateway,
                 on_connection,
             )
         if current != approval:
@@ -176,5 +176,6 @@ def remove_model_setup(
         provider_key_dir,
         copies,
         file_config,
+        gateway,
         on_connection,
     )

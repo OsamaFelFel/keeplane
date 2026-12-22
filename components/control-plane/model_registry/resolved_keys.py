@@ -5,7 +5,7 @@ import stat
 from pathlib import Path
 
 from common.errors import StorageUnavailable
-from integrations.gateway.agentgateway.keys import KEY_NAME
+from integrations.gateway.selection import configured_gateway
 
 from common.outbound.provider_key_http import valid_personal_key
 
@@ -29,7 +29,8 @@ class ResolvedProviderKey:
 def read_private_key(directory, name):
     try:
         directory = Path(directory)
-        if not directory.is_absolute() or not KEY_NAME.fullmatch(name):
+        gateway = configured_gateway()
+        if not directory.is_absolute() or not gateway.names_provider_key(name):
             raise ValueError
         root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:

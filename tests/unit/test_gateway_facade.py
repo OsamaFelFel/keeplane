@@ -190,6 +190,13 @@ def test_gwf_04_keys_health_address_and_copies_on_both(gateway, tmp_path):
     assert gateway.manages_provider_key(directory, path)
     named = {"auth": {"key": {"value": {"file": path}}}}
     assert gateway.provider_key_file(named) == path
+    assert gateway.provider_key_file({}) is None
+    assert gateway.names_provider_key(Path(path).name)
+    assert not gateway.names_provider_key("another-file")
+    assert not gateway.names_provider_key("../" + Path(path).name)
+    other = str(tmp_path / "another-file")
+    assert not gateway.manages_provider_key(directory, other)
+    assert not gateway.remove_provider_key(directory, other)
     assert gateway.remove_provider_key(directory, path)
     assert gateway.runtime_health()[0] == 200
     assert gateway.developer_address("") is None
@@ -330,7 +337,7 @@ def name_of(node):
 def is_gateway(node):
     """Whether an expression is, by its name, the gateway or the facade."""
     if isinstance(node, ast.Call):
-        return name_of(node.func) == "as_gateway"
+        return name_of(node.func) in {"as_gateway", "configured_gateway"}
     return name_of(node).lower().endswith(("gateway", "facade"))
 
 
@@ -389,7 +396,6 @@ DEFINITION = "Read a model's current definition before a developer's key is chec
 KEYS = "Shared provider keys the gateway reads"
 CONFIG = "Generated config"
 ENTRY = "The entry check the gateway calls"
-EXCHANGE = "The developer-key exchange the gateway calls"
 READBACK = "Read-back of the applied config"
 CHECKS = "Preflight and key checks of the gateway itself"
 COPIES = "Gateway copies and guard status"
@@ -402,15 +408,11 @@ STILL_TO_MOVE = {
     ),
     "gateway_publications/factory.py": ({PUBLISHING}, {TEXT}),
     "gateway_publications/publication.py": ({PUBLISHING}, {TEXT, CONNECTION}),
-    "model_registry/connection_models.py": ({KEYS}, {"imports keys"}),
-    "model_registry/connections.py": ({KEYS}, {"imports keys"}),
-    "model_registry/developer_keys.py": ({EXCHANGE}, {"imports keys"}),
     "model_registry/guard_status.py": ({COPIES}, {"imports runtime_config"}),
     "model_registry/installed_runtime.py": (
         {ENTRY, READBACK, DEFINITION},
         {"imports applied", TEXT, CONNECTION},
     ),
-    "model_registry/key_cleanup.py": ({KEYS}, {"imports keys"}),
     "model_registry/management/commands/configure_guard_status_access.py": (
         {COPIES},
         {"imports runtime_config"},
@@ -419,10 +421,6 @@ STILL_TO_MOVE = {
         {CONFIG, READBACK},
         {"imports runtime_config", TEXT, CONNECTION},
     ),
-    "model_registry/provider_keys.py": ({KEYS}, {"imports keys"}),
-    "model_registry/registration.py": ({KEYS}, {"imports keys"}),
-    "model_registry/removal.py": ({KEYS}, {"imports keys"}),
-    "model_registry/resolved_keys.py": ({EXCHANGE}, {"imports keys"}),
     "model_registry/runtime_installation.py": (
         {CONFIG, READBACK},
         {
@@ -508,6 +506,7 @@ def test_gwf_08_the_ratchet_fails_on_a_new_offence_and_a_finished_file(found, ex
         ("self.facade.request('/api/new-prices')", ""),
         ("mgmt.facade.resources()", ""),
         ("as_gateway(connection).request(path)", ""),
+        ("configured_gateway().request(path)", ""),
         ("selection.as_gateway(connection).models()", ""),
         ("self.facade._request(path)", ""),
         ("selection._agentgateway()", ""),

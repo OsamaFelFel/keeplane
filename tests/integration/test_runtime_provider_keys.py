@@ -264,7 +264,7 @@ def test_pk_02_refused_or_failed_replace_preserves_old_key_and_hides_details(
         api.provider["mode"] = 500
     elif fault == "file":
         monkeypatch.setattr(
-            "model_registry.developer_keys.save",
+            "integrations.gateway.agentgateway.keys.save",
             lambda *a: (_ for _ in ()).throw(OSError(KEY)),
         )
     else:
@@ -282,7 +282,7 @@ def test_pk_02_refused_or_failed_replace_preserves_old_key_and_hides_details(
 def test_pending_cleanup_is_owner_metadata_and_can_be_retried(api, monkeypatch):
     safe(put(api))
     with monkeypatch.context() as patch:
-        patch.setattr("model_registry.developer_keys.remove", lambda *a: False)
+        patch.setattr("integrations.gateway.agentgateway.keys.remove", lambda *a: False)
         response = send(api, "delete")
     assert response.json() == {
         "model_id": "model",

@@ -92,6 +92,9 @@ class MemoryGateway(Gateway):
     def manages_provider_key(self, directory, path):
         return path in self.keys
 
+    def names_provider_key(self, name):
+        return name.startswith("memory-") and "/" not in name
+
     def guarded_config(self, base, models, targets, **options):
         self.applied = {"base": deepcopy(base), "models": deepcopy(models)}
         return deepcopy(self.applied)

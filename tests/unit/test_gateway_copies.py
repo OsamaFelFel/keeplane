@@ -7,13 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 from integrations.gateway.agentgateway import copies as copies_module
+from integrations.gateway.agentgateway import keys
 from integrations.gateway.agentgateway.copies import (
     CopyReadback,
     GatewayCopies,
     GatewayCopiesUnavailable,
     copy_urls,
 )
-from model_registry import registration
+from integrations.gateway.agentgateway.strategy import AgentgatewayFeatures
 from model_registry.copy_messages import key_not_changed
 from model_registry.fingerprints import fingerprint
 from model_registry.registration import ModelManagement
@@ -167,11 +168,11 @@ def manager(store, catalog, serving, tmp_path, monkeypatch, classes_on=False):
         path.write_text(value)
         return str(path)
 
-    monkeypatch.setattr(registration, "save_provider_key", save)
+    monkeypatch.setattr(keys, "save", save)
     monkeypatch.setattr(
-        registration,
-        "managed_provider_key",
-        lambda directory, path: bool(path) and Path(path).parent == Path(directory),
+        AgentgatewayFeatures,
+        "manages_provider_key",
+        lambda _, directory, path: bool(path) and Path(path).parent == Path(directory),
     )
     result = ModelManagement(
         catalog,

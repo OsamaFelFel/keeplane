@@ -7,9 +7,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from common.extensions import server_apps
-from common.gateway_address import public_gateway_url
 from common.outbound import way
-from integrations.gateway.selection import gateway_product
+from integrations.gateway.selection import configured_gateway, gateway_product
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PUBLIC_ORIGIN = os.environ.get("PUBLIC_ORIGIN", "http://127.0.0.1:3000")
@@ -20,7 +19,9 @@ OUTBOUND = way(os.environ)
 RUNTIME_AUTHORIZER_KEY_FILE = os.environ.get("RUNTIME_AUTHORIZER_KEY_FILE", "")
 RUNTIME_GUARD_MANIFEST_FILE = os.environ.get("RUNTIME_GUARD_MANIFEST_FILE", "")
 # ADR 030: the gateway address developers' CLIs use, set by the installer; None when unset.
-GATEWAY_PUBLIC_URL = public_gateway_url(os.environ.get("KEEPLANE_GATEWAY_PUBLIC_URL", ""))
+GATEWAY_PUBLIC_URL = configured_gateway().developer_address(
+    os.environ.get("KEEPLANE_GATEWAY_PUBLIC_URL", "")
+)
 # Which gateway product the server talks to; another value stops it here.
 GATEWAY_PRODUCT = gateway_product(os.environ.get("GATEWAY_PRODUCT"))
 # Personal-data detection model: an installed package name or a directory.

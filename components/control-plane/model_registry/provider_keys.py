@@ -6,8 +6,7 @@ import stat
 from pathlib import Path
 
 from common.storage import storage_service
-from integrations.gateway.agentgateway.keys import is_managed
-from integrations.gateway.selection import as_gateway
+from integrations.gateway.selection import as_gateway, configured_gateway
 
 from .fingerprints import fingerprint
 from .models import ModelApproval
@@ -19,7 +18,7 @@ def managed_key_digest(directory, path):
     if (
         not directory
         or not Path(directory).is_absolute()
-        or not is_managed(directory, path)
+        or not configured_gateway().manages_provider_key(directory, path)
     ):
         return False
     try:
@@ -69,7 +68,8 @@ class DjangoSharedKeyAvailability:
             return
         if approval.key_choice != "shared":
             raise ModelPolicyUnavailable("Provider key choice is unavailable")
-        status, body = as_gateway(self.gateway).list_model_definitions()
+        gateway = as_gateway(self.gateway)
+        status, body = gateway.list_model_definitions()
         if status != 200:
             raise ModelPolicyUnavailable("Provider key definition is unavailable")
         resources = registry_rows(body, "resources")
@@ -79,7 +79,7 @@ class DjangoSharedKeyAvailability:
             row.get("value", {}) for row in resources if row["id"] == model_id
         )
         try:
-            path = resource.get("auth", {}).get("key", {}).get("value", {}).get("file")
+            path = gateway.provider_key_file(resource)
         except (AttributeError, TypeError):
             path = None
         if not managed_key_available(self.directory, path):

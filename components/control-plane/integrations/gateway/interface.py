@@ -99,6 +99,10 @@ class Gateway(ABC):
     def manages_provider_key(self, directory, path):
         """Whether this path is a key file Keeplane stored."""
 
+    @abstractmethod
+    def names_provider_key(self, name):
+        """Whether this file name, with no folder, is one Keeplane gives its key files."""
+
     # Generated config
 
     @abstractmethod
@@ -187,6 +191,7 @@ ROWS = {
         "remove_provider_key",
         "provider_key_file",
         "manages_provider_key",
+        "names_provider_key",
     ),
     "Generated config": ("guarded_config",),
     "The entry check the gateway calls": ("entry_check",),
