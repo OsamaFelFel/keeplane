@@ -14,8 +14,8 @@ management/applied-state reader. No shared gateway is changed.
 | Native request latency, pending/total counts, health or consecutive failures change | Keep the same signature only at the exact active endpoint-info path. Health must be finite and between 0 and 1; failures must be an unsigned 64-bit integer. |
 | Health/failure measurements are missing or malformed | Deny. |
 | Provider address, capacity, policies, unknown fields or a creation time other than a routed model's change | Change the signature. |
-| A routed model's `created` (the gateway's start time) changes | Keep the signature, only at `llmRouter.target.models[]`. |
-| A routed model's `created` is missing or not a whole number | Deny. |
+| A routed model's `created` (the gateway's start time) changes | Keep the signature, only at `llmRouter.target.models[]` and `virtualModels[]`. |
+| A routed model's `created` is missing or not a whole number, or the router lacks one of those lists | Deny. |
 | Active/rejected membership, eviction deadline or ejection count changes | Change the signature. |
 | A policy/config field happens to use a measurement name | Keep it in the signature. |
 | An existing manifest uses the previous signature calculation | Deny until explicit fresh enrollment. No compatibility fallback. |
@@ -27,8 +27,9 @@ connection failures update health even without eviction (`telemetry/log.rs:843`)
 The supported single-provider group has no default eviction (`llm/mod.rs:78`).
 Eviction configuration and state stay bound.
 
-The one other thing left out is each routed model's `created`: 1.8.1 gives it the
-second the gateway started (`types/local.rs:4938`), so a plain restart would
+The one other thing left out is each routed model's and virtual model's
+`created`: 1.8.1 gives it the second the gateway started
+(`types/local.rs:4938`, `:5278`), so a plain restart would
 change the signature. The gateway reads `config.sensitiveHeaders` only at start,
 so the trusted base lists them instead of enrolment writing them.
 `tests/e2e/test_gateway_restart_live.py` restarts a running preview gateway.

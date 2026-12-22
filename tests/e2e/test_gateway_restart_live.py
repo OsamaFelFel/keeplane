@@ -231,7 +231,9 @@ def run_cases():
             if preview.guarded(token, project, name)[0] != 200:
                 raise RuntimeError("The model was not served before any restart")
 
-            since = None
+            # From before the first restart: Docker may start the enroller again
+            # while the cases are still restarting the gateway.
+            since = (len(preview.enroller_reports()), enroller_restarts())
             for number, identifier in enumerate(CASES):
                 if number == 2:
                     passed, observed = rejoined_case(
@@ -242,8 +244,6 @@ def run_cases():
                         enroller("stop")
                     passed, observed = restarted_case(token, project, name)
                     observed["enroller"] = "stopped" if number > 2 else "left running"
-                    # Only reports written after this restart count as "back".
-                    since = (len(preview.enroller_reports()), enroller_restarts())
                 cases.append(
                     {
                         "id": identifier,

@@ -71,8 +71,9 @@ A plain restart of the gateway keeps the enrolment: protected models are served
 again as soon as the gateway is up, with nothing to enrol again. The enroller
 shares the gateway container's network and keeps the one it started in. After
 about half a minute without the gateway it exits, and Docker starts it again in
-the new network. Until then, a model you add, change or remove is not enrolled
-and requests to every protected model are refused.
+the new network. If you add, change or remove a model before it is back, the
+change is not enrolled yet, and requests to every protected model are refused
+until it is.
 
 If the gateway stays stopped for longer than that half minute (for example you
 stop it and start it later), Docker cannot start the enroller while the gateway
