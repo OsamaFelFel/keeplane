@@ -92,7 +92,7 @@ kinds of file are involved:
   Confidential-only model, and no `--model` (Keeplane picks), the last in a
   project with no class and in a project of class Confidential; and, first, with
   detection off, the two no-model routes as the comparison. The Public-only
-  model's ID sorts first from run 50954892952's successor on, so a no-model task
+  model's ID sorts first from run 50957524832 on, so a no-model task
   with no class is picked for the Public-only model (a project of class
   Confidential can only use the other). For each route it
   reads Audit and writes only the exit code, whether the product's sentence
@@ -101,7 +101,7 @@ kinds of file are involved:
   `detection-probe.json` in the job's artifact. A route that cannot run is
   recorded as not run, with the error's type only.
 
-What the probe showed, in run 50948697523 (one one-word task per route, one run; in these two runs the Confidential-only model's ID sorted first, so it was Keeplane's pick when no model was named):
+What the probe showed, in run 50948697523 (one one-word task per route, one run; in runs 50948697523 and 50951274121 the Confidential-only model's ID sorted first, so it was Keeplane's pick when no model was named):
 
 - Detection off, no `--model`, in a project with no class and in a project of
   class Confidential: each task completed (exit 0), the Confidential-only model
@@ -128,8 +128,8 @@ longer"; no model and class Confidential, 6 "took longer" and 1 "Personal data
 detected". The outcomes (exit, calls, completed) were the same as in run
 50948697523.
 
-What this shows: with the Public-only model named, the task was refused and no
-model received it. In the other routes the pick was already the Confidential-only
+What runs 50948697523 and 50951274121 show: with the Public-only model named, the
+task was refused and no model received it. In the other routes the pick was already the Confidential-only
 model with detection off (it received the calls), so those routes do not show
 detection changing the pick; they show that a task the Confidential-only model
 answered with detection off was still answered by it with detection on, with
