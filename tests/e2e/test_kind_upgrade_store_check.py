@@ -238,22 +238,39 @@ class Calls:
 
 
 class Session:
-    """One model on the shared key and one signed-in developer to call it."""
+    """One model on the shared key and one signed-in developer to call it.
+
+    Failures here leave as a RuntimeError with no inner frames, so a test
+    report never prints a password, key or sign-in passed to one of them.
+    """
 
     def __init__(self, folder):
+        try:
+            self.set_up(folder)
+        except Exception as error:  # noqa: BLE001 - re-raised without frames.
+            step = error.__traceback__.tb_next
+            line = step.tb_lineno if step else 0
+            raise RuntimeError(
+                f"Setting up the model and developer failed at line {line}: "
+                f"{type(error).__name__}"
+            ) from None
+
+    def set_up(self, folder):
         suffix = uuid.uuid4().hex[:8]
         self.model, name = "kupg-" + suffix, "kupg-dev-" + suffix
         password = uuid.uuid4().hex + uuid.uuid4().hex
         self.admin_password = (RUNTIME / "first-admin-password").read_text().strip()
         self.admin = Browser(protected.BASE)
         self.state = {"users": [], "models": []}
-        assert self.admin.login("first-admin", self.admin_password)[0] == 200
+        if self.admin.login("first-admin", self.admin_password)[0] != 200:
+            raise RuntimeError
         status, user, _ = self.admin.fetch(
             "/api/users",
             {"username": name, "role": "developer", "password": password},
             method="POST",
         )
-        assert status == 201, f"Creating a developer returned {status}"
+        if status != 201:
+            raise RuntimeError
         self.state["users"].append(user["id"])
         status, _, _ = self.admin.fetch(
             "/api/models",
@@ -267,13 +284,16 @@ class Session:
             },
             method="POST",
         )
-        assert status == 200, f"Adding the model returned {status}"
+        if status != 200:
+            raise RuntimeError
         self.state["models"].append(self.model)
-        assert protected.wait_for_enrollers(1, timeout=300), "Not enrolled"
+        if not protected.wait_for_enrollers(1, timeout=300):
+            raise RuntimeError
         developer = protected.Developer(Path(folder) / name, name, password, None)
         code, _, approved, _, _ = developer.login()
         self.token = developer.saved().get("access_token")
-        assert code == 0 and approved and self.token, "The developer's sign-in failed"
+        if code != 0 or not approved or not self.token:
+            raise RuntimeError
         self.project = project_identity.remote_project(
             f"https://git.example.test/kupg/{suffix}.git"
         ).id
@@ -285,10 +305,14 @@ class Session:
             csrf=False,
             headers={"Authorization": "Bearer " + self.token},
         )
-        assert status == 200, f"Registering the project returned {status}"
+        if status != 200:
+            raise RuntimeError
 
     def call(self):
-        return protected.guarded(self.token, self.project, self.model)
+        try:
+            return protected.guarded(self.token, self.project, self.model)
+        except Exception:  # noqa: BLE001 - its report would print the sign-in.
+            return None, None
 
     def served(self, timeout=120):
         """The public address's answer, waiting for a good one."""
@@ -307,7 +331,14 @@ class Session:
             "project": self.project,
             "model": self.model,
         }
-        return [tuple(row) for row in in_app(CALL_COPIES, data=json.dumps(given))]
+        try:
+            found = in_app(CALL_COPIES, data=json.dumps(given))
+        except Exception as error:  # noqa: BLE001 - re-raised without frames.
+            # The report of the failing call would print the sign-in.
+            raise RuntimeError(
+                f"Calling each copy failed: {type(error).__name__}"
+            ) from None
+        return [tuple(row) for row in found]
 
 
 def check_refuses(url, row):
