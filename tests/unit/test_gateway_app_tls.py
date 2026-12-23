@@ -355,6 +355,8 @@ def test_atl_06_a_tls_call_is_refused_when_tls_was_not_asked_for(app, kind):
         "joined without a newline",
         "a good one then a damaged one",
         "a byte order mark",
+        "a tab after BEGIN",
+        "a no-break space",
         "too large",
     ],
 )
@@ -377,6 +379,8 @@ def test_atl_07_an_unusable_ca_file_is_refused(app, fault):
                 + text[:80]
                 + "\n-----END CERTIFICATE-----\n",
                 "a byte order mark": "\ufeff" + text,
+                "a tab after BEGIN": text.replace("CERTIFICATE-----\n", "CERTIFICATE-----\t\n", 1),
+                "a no-break space": text[:80] + "\u00a0" + text[80:],
                 "too large": text * (runtime_readback.MAX_CA_BYTES // len(text) + 1),
             }[fault]
         )
@@ -407,6 +411,9 @@ def test_atl_07_a_file_of_whole_certificates_is_accepted(app, tmp_path, accepted
     [
         ("", "app", "/ca.pem"),
         ("app_tls", "app", "/ca.pem"),
+        ("app..x", "app", "/ca.pem"),
+        ("app", "a..b", "/ca.pem"),
+        ("app", "a-.b", "/ca.pem"),
         ("app", "app", "/certs/../ca.pem"),
         ("app", "app", "/.."),
         ("app:3443", "app", "/ca.pem"),

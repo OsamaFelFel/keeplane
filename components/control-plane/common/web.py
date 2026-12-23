@@ -12,6 +12,7 @@ from django.views.decorators.http import require_GET
 from integrations.gateway.selection import as_gateway
 
 from .api import MODEL_GATEWAY, actor, admin
+from .certificates import listener_answers
 from .credential_check import KEY_REFUSED
 from .readiness import schema_ready
 
@@ -99,6 +100,11 @@ def readiness(request):
 
     if detection_starting():
         return JsonResponse({"app": "starting"}, status=503)
+    # With the TLS listener on, a copy is ready only when that server answers.
+    if os.environ.get("KEEPLANE_APP_TLS") == "1" and not listener_answers(
+        as_gateway(MODEL_GATEWAY).app_tls_port(), timeout=0.8
+    ):
+        return JsonResponse({"app": "unavailable"}, status=503)
     return JsonResponse({"app": "ready"})
 
 
