@@ -58,12 +58,6 @@ are published together from one commit.
   nothing new is enrolled and **Models and routing** says to finish the upgrade.
   A customer-run gateway needs nothing. See
   [the admin limit and recovery](gateway-recovery.md).
-- **An upgrade can repair a gateway that is not answering.** The check of the
-  stored rows needs a gateway that answers, so it also stopped the upgrade that
-  would have corrected a wrong setting. The new chart value
-  `gateway.storeCheck.enabled` (default `true`) can be set to `false` for that
-  one upgrade, and the check's failure message now says so. See
-  [a gateway that is not answering for another reason](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason).
 
   On Kubernetes with the enroller, the check is a `pre-upgrade` Job. In a
   cluster, the project's own tests run a check that stops an upgrade, recovery
@@ -78,6 +72,13 @@ are published together from one commit.
   reach gateway port 4000, where a gateway key is still needed.
   [Before an upgrade](gateway-recovery.md#before-an-upgrade) gives the command
   that removes both; the next upgrade makes them again.
+- **An upgrade can repair a gateway that is not answering.** The check of the
+  stored rows needs a gateway that answers, so it also stopped the upgrade that
+  would have corrected a wrong setting. The new chart value
+  `gateway.storeCheck.enabled` (default `true`) can be set to `false` for that
+  one upgrade, and the check's failure message now says so. On the Docker
+  preview, remove the gateway container and run `up.py` again. See
+  [a gateway that is not answering for another reason](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason).
 - **A plain restart of the managed gateway keeps protected models serving.**
   Before, the check saw the restarted gateway as changed and refused requests
   until the model was enrolled again. An existing install needs a new trusted

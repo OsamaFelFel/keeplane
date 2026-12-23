@@ -154,7 +154,7 @@ def repaired(session, chart, folder, record):
     )
 
     diagnose, repair, wait, by_hand, check_on = store.guide_commands(
-        "sh", SECTION, "## Going back"
+        "sh", SECTION, "### Docker preview"
     )
     places = {
         "release": store.RELEASE,

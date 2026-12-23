@@ -17,7 +17,8 @@ UNREADABLE = (
     "If the gateway is down because of a setting that your upgrade corrects, "
     "follow 'A gateway that is not answering for another reason' there (on "
     "Kubernetes: one upgrade with gateway.storeCheck.enabled=false, then turn "
-    "it back on)."
+    "it back on; on the Docker preview: remove only the gateway container, then "
+    "run up.py again)."
 )
 
 

@@ -835,6 +835,8 @@ def test_gsc_02_the_store_check_can_be_left_out_of_one_upgrade(chart, policy, ma
     for setting in ("gateway.storeCheck.enabled=true", "gateway.storeCheck=null"):
         assert documents(values, "--set", setting) == checked, setting
     refused(make(values, "--set-string", off), "storeCheck")
+    # Only the boolean turns it off: a text "false" that skips the schema does not.
+    assert documents(values, "--set-string", off, "--skip-schema-validation") == checked
     # Without the enroller, and with a customer-run gateway, there is no check
     # to leave out.
     for other in (managed(chart), chart.postgres_values("existing")):

@@ -123,6 +123,9 @@ def test_gaa_06_an_unreadable_store_names_both_ways_forward(monkeypatch, status,
                     "A gateway that is not answering for another reason"):
         assert f"'{heading}'" in said and f"\n## {heading}\n" in guide
     assert "gateway.storeCheck.enabled=false" in said
+    assert "remove only the gateway container" in said
+    assert "\n### Docker preview\n" in guide.split(
+        "\n## A gateway that is not answering for another reason\n")[1]
     # A fixed sentence: nothing of the gateway's answer, no address, no key.
     assert said == check_gateway_store.UNREADABLE and "://" not in said
 

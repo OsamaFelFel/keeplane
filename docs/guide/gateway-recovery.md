@@ -197,18 +197,26 @@ which keeps the copies answering while the key changes. Only then run the
 
 ## A gateway that is not answering for another reason
 
-On Kubernetes, a working install can stop answering for a reason no stored row
-causes: a wrong or moved database address, an image that does not start, or a
-missing setting such as `IPV6_ENABLED=false`. The upgrade that would correct it
-is stopped by the store check, which needs a gateway that answers. Leave the
-check out of that one upgrade. Do not use `--no-hooks`: it also skips the
-database migration.
+A working install can stop answering for a reason no stored row causes: a wrong
+or moved database address, an image that does not start, or a missing setting
+such as `IPV6_ENABLED=false`. The upgrade that would correct it is stopped by the
+store check, which needs a gateway that answers.
+
+### Kubernetes
+
+If one copy still answers, the check passes and an ordinary upgrade with the
+corrected setting works. That is the usual result of one wrong chart value,
+because a rolling update stops at the first copy that does not start. When no
+copy answers, leave the check out of that one upgrade. Do not use `--no-hooks`:
+it also skips the database migration.
 
 The risk: without the check, a stored row that the new base refuses is found
 only after the copies restart, and then
 [A gateway that is cut off](#a-gateway-that-is-cut-off) applies. Change only
 what repairs the gateway in that upgrade, and do not move to another release
-with it.
+with it. With the check off, the NetworkPolicies it had from an earlier upgrade
+stay in the cluster; [Before an upgrade](#before-an-upgrade) gives the
+`kubectl delete networkpolicy` command that removes them.
 
 1. Confirm the cause from the copies' status and log, and from the check's own
    log if an upgrade has already failed:
@@ -249,6 +257,24 @@ with it.
    helm upgrade <release> <chart> -n <namespace> -f <values-file> \
      --set gateway.storeCheck.enabled=true --wait
    ```
+
+### Docker preview
+
+After you have corrected the setting, `python3 deploy/local/up.py` can still stop
+at "Checking the gateway's store", because it checks through the gateway
+container that does not answer. Remove only that container, then start again with
+the options you use:
+
+```sh
+docker compose --env-file "<printed configuration file>" rm --stop --force gateway
+python3 deploy/local/up.py
+```
+
+The volumes stay, and with them the accounts, models and keys. `up.py` starts a
+new gateway and then runs the check, so the new gateway starts before its rows
+are checked, as with the check off on Kubernetes. If the check then lists rows or
+cannot read the store, see [Rows the check lists](#rows-the-check-lists) and
+[A gateway that is cut off](#a-gateway-that-is-cut-off).
 
 ## Going back to an earlier release
 
