@@ -5,14 +5,15 @@ Runs against the protected developer release that
 test_kind_upgrade_rollback.py. UPG-04 and UPG-05 put a stored row the gateway's
 admin limit would not accept in the gateway's database: ``helm upgrade`` must
 stop before it changes anything, and succeed once the row is removed with the
-recovery guide's Kubernetes steps (docs/guide/gateway-recovery.md). UPG-06
-installs the release from before the admin limit and upgrades it to this one.
+recovery guide's Kubernetes steps, whose commands are read from
+docs/guide/gateway-recovery.md and run as written. UPG-06 installs the release
+of a commit from before the admin limit and upgrades it to this one.
 See kubernetes-upgrade-cases.md.
 
 ``KEEPLANE_UPGRADE_CHART`` and ``KEEPLANE_UPGRADE_APP_IMAGE`` name this
 release (default chart: the repository's; default image: the running one).
 ``KEEPLANE_PRELIMIT_CHART`` and ``KEEPLANE_PRELIMIT_APP_IMAGE`` name the chart
-folder and the image by digest built from the commit before the admin limit;
+folder and the image by digest built from a commit from before the admin limit;
 UPG-06 needs both. It reinstalls the release, so it deletes its namespace. It
 refuses any Kubernetes context but kind-keeplane and never prints a key or a
 token.
@@ -20,9 +21,11 @@ token.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import uuid
@@ -53,6 +56,9 @@ ANSWER = (200, "mock cloud answer")
 # the new trusted base, every gateway copy.
 CHANGED_RUNNERS = "http://qwen:8080,http://second-runner:8080"
 PINS = ["connect", "http", "networkAuthorization"]
+GUIDE = ROOT / "docs/guide/gateway-recovery.md"
+# The store check's own last line, when it refuses one row.
+ONE_REFUSED = "CommandError: 1 stored row would not be accepted"
 
 # Run in the app container with its gateway address and admin key. It prints
 # what each copy has loaded: whether it carries an admin rule, the pinned
@@ -161,6 +167,19 @@ def pods():
                 for item in pod["status"].get("containerStatuses", [])
             )
             found[name] = (pod["metadata"]["uid"], restarts)
+    return found
+
+
+def app_digests():
+    """The image digest each running app pod's app container has."""
+    found = set()
+    for pod in json.loads(
+        kubectl("get", "pods", "-l", f"app={RELEASE}-app", "-o", "json").stdout
+    )["items"]:
+        if not pod["metadata"].get("deletionTimestamp"):
+            for status in pod["status"].get("containerStatuses", []):
+                if status["name"] == "app":
+                    found.add(status["imageID"].rsplit("@", 1)[-1])
     return found
 
 
@@ -376,8 +395,16 @@ def stopped_upgrade(session, chart, image, stray, record):
     before, history = pods(), upgrade.history()[-1]
     code, message, seconds = upgrade_release(chart, image, CHANGED_RUNNERS)
     job = json.loads(kubectl("get", "job", CHECK_JOB, "-o", "json").stdout)
-    said = kubectl("logs", "job/" + CHECK_JOB).stdout.splitlines()
-    named = [line.split(":")[0] for line in said if line.startswith("llm.")]
+    said = [
+        line
+        for line in kubectl("logs", "job/" + CHECK_JOB).stdout.splitlines()
+        if line.strip()
+    ]
+    # Every line but the command's own last one names a refused row.
+    named = [
+        line.split(":")[0] for line in said if not line.startswith("CommandError:")
+    ]
+    counted = [line for line in said if line.startswith(ONE_REFUSED)]
     after = pods()
     served = session.served(timeout=60)
     copies = session.copies()
@@ -388,6 +415,7 @@ def stopped_upgrade(session, chart, image, stray, record):
         and "pre-upgrade" in message
         and job.get("status", {}).get("failed") == 1
         and named == [row]
+        and len(counted) == 1
         and before == after
         and len(before) == 4
         and revision["status"] == "failed"
@@ -399,6 +427,7 @@ def stopped_upgrade(session, chart, image, stray, record):
             "seconds": seconds,
             "job_failed": job.get("status", {}).get("failed"),
             "rows_named": named,
+            "counted_one": len(counted) == 1,
             "pods_unchanged": before == after,
             "revision_status": revision["status"],
             "served_with_row_stored": served_with_row[0],
@@ -408,21 +437,106 @@ def stopped_upgrade(session, chart, image, stray, record):
     )
 
 
+def guide_commands(language, start, end):
+    """The guide's code blocks of one language between two of its headings."""
+    text = GUIDE.read_text()
+    section = text[text.index(start) : text.index(end)]
+    found = re.findall(
+        rf"^( *)```{language}\n(.*?)^\1```", section, re.MULTILINE | re.DOTALL
+    )
+    return [textwrap.dedent(body).strip() for _, body in found]
+
+
+def filled(command, places):
+    for name, value in places.items():
+        command = command.replace(f"<{name}>", value)
+    assert not re.search(r"<[a-zA-Z][\w.-]*>", command), "A placeholder is not filled"
+    return command
+
+
+def shell(command, folder=ROOT):
+    """One of the guide's commands, as an operator's shell runs it."""
+    path = os.environ.get("PATH", "")
+    helm_folder = Path(upgrade.HELM).parent
+    if helm_folder != Path("."):
+        path = f"{helm_folder}{os.pathsep}{path}"
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", command],
+        env={**os.environ, "PATH": path, "KUBECONFIG": protected.KUBECONFIG},
+        capture_output=True, text=True, timeout=400, cwd=folder, check=False,
+    )  # fmt: skip
+    if result.returncode:
+        # The command is the guide's own text; its output is not repeated.
+        raise RuntimeError("The guide's command failed: " + command.split("\n")[0])
+    return result.stdout
+
+
+def guided_removal(stray):
+    """Run the guide's PostgreSQL steps: the rows listed, then what psql said."""
+    select, delete = guide_commands("sql", "## A gateway that is cut off", "### SQLite")
+    values, stop, write, connect, remove, start = guide_commands(
+        "sh", "### PostgreSQL (Kubernetes", "## Going back"
+    )
+    release = {"release": RELEASE, "namespace": NAMESPACE}
+    # Where the guide says the database is set: the release's own values.
+    shown = shell(filled(values, release))
+    given = json.loads(
+        upgrade.helm("get", "values", RELEASE, "--all", "--output", "json")
+    )["agentgateway-standalone"]
+    url = given["database"]["postgres"]["url"]
+    assert url in shown, "The guide's command does not show the database URL"
+    parts = re.fullmatch(
+        r"postgresql://(?P<user>[^:@/]+):\$\{(?P<name>\w+)\}"
+        r"@(?P<host>[^:/]+):(?P<port>\d+)/(?P<database>[^?]+)",
+        url,
+    )
+    entry = next(row for row in given["extraEnv"] if row["name"] == parts["name"])
+    secret = entry["valueFrom"]["secretKeyRef"]
+    places = {
+        **release,
+        "database-secret": secret["name"],
+        "key": secret["key"],
+        "gateway.copies": str(len(COPIES)),
+        **{key: parts[key] for key in ("user", "host", "port", "database")},
+    }
+    shell(filled(stop, places))
+    # psql runs in the fixture database's pod, which can reach it: the password
+    # file written by the guide's command goes there on standard input.
+    pod = (
+        "cd /tmp && umask 077 && IFS= read -r line && "
+        "printf '%s\\n' \"$line\" > gateway.pgpass\n"
+        f"{filled(connect, places)}\n{filled(remove, places)}"
+    )
+    statements = (
+        select + "\n" + delete.replace("KIND", "llm.model").replace("ID'", stray + "'")
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            shell(filled(write, places), folder)
+            written = Path(folder) / "gateway.pgpass"
+            assert written.stat().st_mode & 0o077 == 0, "Not a private file"
+            said = protected.kubectl(
+                "-n", NAMESPACE, "exec", "-i", "deploy/postgres", "--",
+                "sh", "-c", pod, data=written.read_text() + statements + "\n",
+            ).stdout  # fmt: skip
+            shell(filled(remove, places), folder)
+            assert not written.exists()
+        except Exception as error:  # noqa: BLE001 - its report would print the password.
+            raise RuntimeError(
+                f"The guide's psql step failed: {type(error).__name__}"
+            ) from None
+    listed = [
+        tuple(part.strip() for part in line.split("|"))
+        for line in said.splitlines()
+        if "|" in line
+    ][1:]
+    shell(filled(start, places))
+    return listed, "DELETE 1" in said.splitlines()
+
+
 def recovered_upgrade(session, chart, image, stray, record):
     """UPG-05: the guide's PostgreSQL steps remove the row; the upgrade runs."""
-    statefulset = "statefulset/" + RELEASE + "-gateway"
-    kubectl("scale", "statefulset", RELEASE + "-gateway", "--replicas=0")
-    listed = database(
-        "SELECT kind, id FROM agw_config_resources WHERE deleted_at IS NULL "
-        "ORDER BY kind, id;"
-    ).splitlines()
-    database(
-        f"DELETE FROM agw_config_resources WHERE kind = 'llm.model' AND id = '{stray}';"
-    )
-    kubectl(
-        "scale", "statefulset", RELEASE + "-gateway", f"--replicas={len(COPIES)}"
-    )  # fmt: skip
-    kubectl("rollout", "status", statefulset, "--timeout=300s", timeout=320)
+    listed, deleted = guided_removal(stray)
     enrolled = protected.wait_for_enrollers(1, timeout=300)
     served_before = session.served()
     before = pods()
@@ -431,11 +545,12 @@ def recovered_upgrade(session, chart, image, stray, record):
     enrolled_again = protected.wait_for_enrollers(1, timeout=300)
     served = session.served()
     copies, running = session.copies(), loaded()
-    kinds = sorted({line.split("|")[0] for line in listed})
+    kinds = sorted({kind for kind, _ in listed})
     record(
         "UPG-05",
         code == 0
-        and f"llm.model|{stray}" in listed
+        and ("llm.model", stray) in listed
+        and deleted
         and enrolled
         and enrolled_again
         and served_before == served == ANSWER
@@ -445,6 +560,7 @@ def recovered_upgrade(session, chart, image, stray, record):
         and limited(running),
         {
             "kinds_listed": kinds,
+            "one_row_deleted": deleted,
             "served_after_steps": served_before[0],
             "helm_exit": code,
             "seconds": seconds,
@@ -456,7 +572,7 @@ def recovered_upgrade(session, chart, image, stray, record):
 
 
 def from_before_the_limit(folder, chart, image, old_chart, old_image, record):
-    """UPG-06: the release before the admin limit, upgraded to this one."""
+    """UPG-06: a release from before the admin limit, upgraded to this one."""
     installed = subprocess.run(
         [sys.executable, "-B", str(ROOT / "deploy/local/kind_protected.py"), "install"],
         env={
@@ -474,7 +590,7 @@ def from_before_the_limit(folder, chart, image, old_chart, old_image, record):
     session = Session(folder)
     old = loaded("present")
     served_before = [session.served(), *session.copies()]
-    before = pods()
+    before, digests_before = pods(), app_digests()
     with Calls(session) as calls:
         time.sleep(5)
         code, _, seconds = upgrade_release(chart, image)
@@ -491,12 +607,17 @@ def from_before_the_limit(folder, chart, image, old_chart, old_image, record):
         for event in json.loads(events)["items"]
     )
     after, copies, running = pods(), session.copies(), loaded()
+    digests_after = app_digests()
     record(
         "UPG-06",
         code == 0
         # The starting point really is the release without the limit.
         and [copy["rule"] for copy in old] == [False] * len(COPIES)
         and served_before == [ANSWER] * 3
+        and digests_before == {old_image.rsplit("@", 1)[-1]}
+        and digests_after == {image.rsplit("@", 1)[-1]}
+        and digests_before != digests_after
+        and len(before) == len(after) == 4
         # The hook passed: Helm deletes its Job only then.
         and checked
         and not job.stdout.strip()
@@ -511,6 +632,9 @@ def from_before_the_limit(folder, chart, image, old_chart, old_image, record):
             "seconds": seconds,
             "check_job_completed": checked,
             "pods_recreated": recreated(before, after),
+            "pods": [len(before), len(after)],
+            "app_digest_before": sorted(digests_before),
+            "app_digest_after": sorted(digests_after),
             "copies_after": [status for status, _ in copies],
             "loaded_after": running,
             "calls_during_upgrade": gap,

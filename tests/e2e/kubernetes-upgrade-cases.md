@@ -20,13 +20,15 @@ changes, so a release that changes the database needs a restore from backup
 These cases run on the same release, in `test_kind_upgrade_store_check.py`, in
 the release install path job on every pull request. They use one model on the
 shared key, answered by the fixture provider, and one signed-in developer.
-UPG-06 installs the chart and image built from the commit before the gateway's
-admin limit (47d40ba). The recovery steps are those of
-[the gateway's admin limit, and recovery](../../docs/guide/gateway-recovery.md);
+UPG-06 installs the chart and image built from a commit from before the
+gateway's admin limit (47d40ba). The recovery commands are read from
+[the gateway's admin limit, and recovery](../../docs/guide/gateway-recovery.md)
+and run as written, with `psql` and its password file in the fixture database's
+pod;
 its last step, replacing the admin key, is not part of these cases.
 
 | Case | Given | Expected result |
 | --- | --- | --- |
-| UPG-04 A stored row stops the upgrade | A model row the limit would not accept, written in the gateway's database and listed by both copies; `helm upgrade` with another listed runner address | The upgrade fails at the `pre-upgrade` check, whose failed Job names that row only; no app or gateway pod is recreated or restarted, and both copies and the public address still answer the model. |
-| UPG-05 The guide's steps, then the upgrade | Every gateway copy stopped, the rows listed, the one row deleted and the copies started, as the guide says; then the same upgrade | The model answers again after the steps; the upgrade is `deployed`, every app and gateway pod is new, each copy answers and carries this install's admin rule and three pinned settings. |
-| UPG-06 Upgrade from the release without the limit | That release installed with the enroller and two copies, no copy carrying an admin rule, a model enrolled and answered; `helm upgrade` to this chart and image | The check passes, every app and gateway pod is new, the enrollers enrol again, each copy answers and carries the rule and pins. The time calls go unanswered is measured and reported, with no limit set on it. |
+| UPG-04 A stored row stops the upgrade | A model row the limit would not accept, written in the gateway's database and listed by both copies; `helm upgrade` with another listed runner address | The upgrade fails at the `pre-upgrade` check, whose failed Job names that row only and counts one; no app or gateway pod is recreated or restarted, and both copies and the public address still answer the model. |
+| UPG-05 The guide's steps, then the upgrade | The guide's commands: the database read from the release's values and its Secret, every gateway copy stopped, the rows listed, the one row deleted and the copies started; then the same upgrade | The model answers again after the steps; the upgrade is `deployed`, every app and gateway pod is new, each copy answers and carries this install's admin rule and three pinned settings. |
+| UPG-06 Upgrade from the release without the limit | That release installed with the enroller and two copies, no copy carrying an admin rule, a model enrolled and answered; `helm upgrade` to this chart and image | The check passes, every app and gateway pod is new (four before and four after), the app pods run the old image's digest before and the new one's after, the enrollers enrol again, each copy answers and carries the rule and pins. The time calls go unanswered is measured and reported, with no limit set on it. |

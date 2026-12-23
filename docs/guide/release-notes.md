@@ -60,9 +60,12 @@ are published together from one commit.
   [the admin limit and recovery](gateway-recovery.md).
 
   On Kubernetes with the enroller, the check is a `pre-upgrade` Job. In a
-  cluster, only a check that passes has been run so far, in the project's own
-  tests; one that stops an upgrade has not. While the gateway cannot be reached, `helm upgrade`
-  fails until the recovery guide is followed, and a stored `http://` address
+  cluster, the project's own tests run a check that stops an upgrade, recovery
+  by the recovery guide's PostgreSQL steps, and an upgrade from a release
+  without the limit with two gateway copies; replacing the admin key afterwards
+  is not in those tests. During that upgrade from before the limit, model calls
+  went unanswered for about half a minute. While the gateway cannot be reached,
+  `helm upgrade` fails until the recovery guide is followed, and a stored `http://` address
   that is not in `app.runnerUrls` stops an upgrade. With the NetworkPolicy
   switches on, the check's two policies stay after the upgrade: the ingress one
   lets any pod in the namespace labelled `app: <release>-gateway-store-check`
