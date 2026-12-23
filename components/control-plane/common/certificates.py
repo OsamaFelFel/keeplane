@@ -194,6 +194,48 @@ def server_certificate(host, port, context, now, warning_days, *, postgres=False
     return row
 
 
+def serving_certificate(certfile, keyfile, now, warning_days):
+    """Report the certificate a server would present; refuse an unusable pair.
+
+    A refusal's text holds ``{0}`` and ``{1}`` where the certificate's and the
+    key's setting names go, and nothing read from either file.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        # An empty password, so an encrypted key is refused and never asked for.
+        context.load_cert_chain(certfile, keyfile, password=lambda: "")
+    except (OSError, ssl.SSLError, ValueError):
+        raise CertificateError(
+            "the files named by {0} and {1} are not a certificate and its "
+            "unencrypted private key"
+        ) from None
+    try:
+        with open(certfile, "rb") as file:
+            return status(describe(pem_certificates(file.read())[0]), now, warning_days)
+    except (OSError, IndexError, UnicodeDecodeError, ValueError):
+        raise CertificateError(
+            "the certificate named by {0} cannot be read"
+        ) from None
+
+
+def listener_answers(port, timeout):
+    """Whether this container's own TLS server answers a request.
+
+    The connection is to loopback and carries no credential and no data, so the
+    certificate is not verified here: its dates and key are checked at start.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as raw:
+            with context.wrap_socket(raw) as tls:
+                tls.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                return tls.recv(12) == b"HTTP/1.1 404"
+    except (OSError, ssl.SSLError):
+        return False
+
+
 def https_address(url):
     """(host, port) for an https URL, or None for any other URL."""
     parts = urlsplit(url)

@@ -49,8 +49,6 @@ Keeplane depends on three things of the gateway's here, all in
 - `entry_check` and `developer_key_exchange`: only agentgateway's own config
   generation calls what these methods call, as part of the guarded config. The
   server code that answers those two calls from the gateway does not build them.
-- `app_tls_port`: the app has no TLS listener yet, and nothing sets the
-  `app_tls` option of the generated config or its read-back.
 - `check_compatibility`: the preflight Job runs the product's check through
   `selection.preflight_main`.
 - `read_model_serving`: the running app has no caller.
@@ -89,7 +87,7 @@ first.
 | Generated config | `retry_policy` | yes |
 | The entry check the gateway calls | `entry_check` | not yet |
 | The entry check the gateway calls | `checked_copies` | yes |
-| The entry check the gateway calls | `app_tls_port` | not yet |
+| The entry check the gateway calls | `app_tls_port` | yes |
 | The developer-key exchange the gateway calls | `developer_key_exchange` | not yet |
 | Read-back of the applied config | `read_applied_config` | yes |
 | Read-back of the applied config | `verify_applied_config` | yes |

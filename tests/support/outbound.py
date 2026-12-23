@@ -138,6 +138,11 @@ DESTINATIONS = {
         "what": "The model enroller's own gateway copy, inside that copy's Pod only",
         "guide": "`127.0.0.1:15000`",
     },
+    "app-tls-loopback": {
+        "when": "runtime",
+        "what": "The app's own TLS server, inside its Pod only, when the listener is on",
+        "guide": "`127.0.0.1:3443`",
+    },
     "model-providers": {
         "when": "runtime",
         "what": "The provider address of a model an admin set up: key checks and provider probes",
@@ -180,8 +185,13 @@ CALL_SITES = {
     ),
     "common/certificates.py": (
         {"socket", "ssl"},
-        {"database", "gateway"},
-        "check_credentials reads the certificate the database and an https gateway present",
+        {"database", "gateway", "app-tls-loopback"},
+        "check_credentials reads the certificate the database and an https gateway present; readiness asks the app's own TLS server for an answer",
+    ),
+    "config/app_tls.py": (
+        {"os.process", "subprocess"},
+        set(),
+        "With the app's TLS listener on, starts the two app servers and waits for them; connects nowhere",
     ),
     "common/credential_check.py": (
         {"ssl"},
@@ -301,7 +311,12 @@ CALL_SITE_USERS = {
         "common/postgresql/base.py",
     },
     "common/management/commands/check_credentials.py": {"common/credential_check.py"},
-    "common/web.py": {"common/credential_check.py"},
+    "common/web.py": {"common/certificates.py", "common/credential_check.py"},
+    "config/app_tls.py": {"common/certificates.py"},
+    "config/asgi.py": {"config/app_tls.py"},
+    "config/gunicorn.conf.py": {"config/app_tls.py"},
+    "config/tls_wsgi.py": {"config/app_tls.py"},
+    "config/wsgi.py": {"config/app_tls.py"},
     "accounts/views.py": {"common/extensions.py"},
     "config/settings.py": {"common/extensions.py"},
     "config/urls.py": {"common/extensions.py"},

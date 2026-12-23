@@ -47,10 +47,14 @@ class AppliedStateUnavailable(ValueError):
     """What the gateway is serving cannot be read or understood."""
 
 
-NETWORK_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+NETWORK_NAME = re.compile(
+    r"(?=.{1,253}\Z)[A-Za-z0-9](?:-*[A-Za-z0-9])*(?:\.[A-Za-z0-9](?:-*[A-Za-z0-9])*)*"
+)
 # A certificate name may hold "_", as Compose service names do. A host name may
 # not: the pinned gateway loads such an address and then never connects to it.
-CERTIFICATE_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?")
+CERTIFICATE_NAME = re.compile(
+    r"(?=.{1,253}\Z)[A-Za-z0-9](?:[_-]*[A-Za-z0-9])*(?:\.[A-Za-z0-9](?:[_-]*[A-Za-z0-9])*)*"
+)
 FILE_PATH = re.compile(r"(/[A-Za-z0-9._-]+)+")
 
 

@@ -610,6 +610,7 @@ NOT_AN_OUTSIDE_CALL = {
     "common/credential_check.py": {"ssl"},
     # Child processes: the workers of the outbound point and a local check.
     "common/extensions.py": {"subprocess"},
+    "config/app_tls.py": {"os.process", "subprocess"},
     "model_registry/cost_key_usage.py": {"subprocess"},
     "model_registry/key_validation.py": {"subprocess"},
     "model_registry/provider_probe.py": {"subprocess"},

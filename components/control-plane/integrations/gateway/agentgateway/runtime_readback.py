@@ -16,10 +16,12 @@ from .runtime_config import (
 )
 
 MAX_CA_BYTES = 256 * 1024
+# As the pinned gateway loads them: no tab after the BEGIN line, and no
+# whitespace but ASCII's inside.
 CERTIFICATE = re.compile(
-    r"^-----BEGIN CERTIFICATE-----[ \t]*\r?\n([A-Za-z0-9+/=\s]+)"
+    r"^-----BEGIN CERTIFICATE----- *\r?\n([A-Za-z0-9+/=\s]+)"
     r"^-----END CERTIFICATE-----[ \t]*\r?$",
-    re.MULTILINE,
+    re.MULTILINE | re.ASCII,
 )
 
 

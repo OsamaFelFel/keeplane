@@ -57,6 +57,7 @@ flowchart LR
 | Preflight Job (existing mode) | The customer-run gateway | Before install and upgrade | `egress.suppliedGateway` |
 | Model enroller | Its own gateway copy at `127.0.0.1:4000` and the copy's admin port `127.0.0.1:15000` | Every few seconds; both stay inside the copy's Pod | None needed: loopback |
 | Model enroller | PostgreSQL (read-only approvals and its own guard-status row) | Every few seconds | `egress.postgres`, added to the gateway egress policy |
+| App | Its own TLS server at `127.0.0.1:3443` | Only with [the app's TLS listener](certificate-operations.md#the-apps-tls-listener) on: each readiness check; it stays inside the Pod | None needed: loopback |
 | `check_credentials` (run in an app Pod) | The database server and an `https` gateway address | When you run it: it reads the certificate each one presents | Same as the app |
 
 Which Pod makes the web requests: the app Pod, as each copy of the app answers

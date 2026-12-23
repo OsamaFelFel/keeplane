@@ -267,6 +267,39 @@ ConfigMap, or a key it doesn't have, keeps the pod waiting with a
 developers' own keys says the provider didn't answer. Check that the bundle
 holds the CA that issued the endpoint's certificate, then restart both.
 
+## The app's TLS listener
+
+The app image can serve the gateway's calls to Keeplane over TLS on port 3443.
+**No install method turns this on yet:** the chart and the Docker preview have
+no setting for it, and the gateway is not set up to call that port. Leave these
+settings unset.
+
+| Setting | Effect |
+| --- | --- |
+| `KEEPLANE_APP_TLS=1` | A second server process serves port 3443 over TLS. It answers only the four installed runtime checks; everything else is 404. No client certificate is asked for |
+| `KEEPLANE_APP_TLS_CERT_FILE`, `KEEPLANE_APP_TLS_KEY_FILE` | The certificate (with any intermediates) and its unencrypted key, as PEM files. Keeplane does not create them |
+| `KEEPLANE_APP_TLS_CLOSE_PLAIN=1` | For a managed gateway, port 3000 answers 404 to everything under `/internal/runtime/`. A customer-run gateway's paths are never closed |
+
+Both `1` settings are off when unset or `0`; any other value stops the start.
+Set the closing only after every gateway copy calls port 3443. It does not
+depend on the listener: with the closing set and the listener off, every
+gateway check is refused.
+
+With the listener on:
+
+- The app does not start if either file is missing or unreadable, the key does
+  not match the certificate, or the certificate has expired. It logs a warning
+  at start from 30 days before the expiry, and `check_credentials` lists the
+  certificate with the others. Neither checks that the gateway's CA signed it.
+- Both servers run in one container, and **the container stops if either one
+  stops.**
+- `/health/ready` answers only when the TLS server answers too. A broken TLS
+  server therefore also takes that copy's admin pages and sign-in out of
+  service. `/health/app` does not change.
+- The second server and the process that supervises both need about 85 MB of
+  memory more, with personal-data detection off. With detection on, the second
+  server loads its own detector; that was not measured.
+
 ## What these checks prove
 
 The [certificate operations cases](../../tests/unit/certificate-operations-cases.md)

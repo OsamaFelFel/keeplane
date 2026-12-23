@@ -18,6 +18,8 @@ docs/guide/guard-status-roles.md.
 It only reads; it never prints a password, key, key hash or provider key.
 """
 
+import os
+
 from django.db import DatabaseError, connection
 from integrations.gateway.selection import as_gateway, configured_gateway
 from model_registry.fingerprints import fingerprint
@@ -155,6 +157,10 @@ def certificate_report(gateways, warning_days, now=None):
             add("database_server", certificates.server_certificate(
                 settings["HOST"], int(settings.get("PORT") or 5432), context, now,
                 warning_days, postgres=True), "Database server")
+    listener = os.environ.get("KEEPLANE_APP_TLS_CERT_FILE")
+    if os.environ.get("KEEPLANE_APP_TLS") == "1" and listener:
+        add("app_tls", certificates.ca_file(listener, now, warning_days),
+            "App TLS listener")
     authority = configured_gateway().certificate_authority_file()
     if authority:
         add("gateway_ca", certificates.ca_file(authority, now, warning_days),
