@@ -1,6 +1,6 @@
 """The limit on the gateway's admin interface: the rule, the pins and their checks.
 
-Cases GAL-01 to GAL-09 in gateway-admin-limit-cases.md.
+Cases GAL-01 to GAL-10 in gateway-admin-limit-cases.md.
 """
 
 import json
@@ -43,7 +43,7 @@ request.method == "GET" ||
       (!has(v.params.baseUrl) ||
        v.params.baseUrl in ["http://model:18080/v1"] ||
        (v.params.baseUrl.matches("^(?i:https)://([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(:[1-9][0-9]{0,4})?(/[^?# ]*)?$") &&
-        !v.params.baseUrl.matches("^(?i:https)://(\\[[^\\]]*\\]|[^/:]*):(4000|5000|15000|15020|15021|3128)(/|$)"))) &&
+        !v.params.baseUrl.matches("^(?i:https)://(\\[[^\\]]*\\]|[^/:]*):(4000|5000|15000|15020|15021|3128|3443)(/|$)"))) &&
       (!has(v.auth) ||
        (v.auth.all(k, k == "key") && v.auth.key.all(k, k == "value") &&
         (type(v.auth.key.value) == type("") ||
@@ -119,6 +119,13 @@ def test_gal_02_one_source_gives_the_install_values():
         "http://runner:15020",
         "http://runner:15021",
         "http://runner:3128",
+        "http://runner:3443",
+        "http://runner:03443/v1",
+        "HTTP://RUNNER.:3443",
+        "http://run%6eer:3443",
+        "http://10.0.0.5:3443",
+        "http://[2001:db8::1]:3443/v1",
+        "http://[::ffff:10.0.0.5]:3443",
         "http://user@runner:8080",
         "http://runner:8080/?a=1",
     ],
@@ -136,6 +143,9 @@ def test_gal_03_a_listed_address_that_reaches_the_gateway_is_refused(url):
         address("http://model:18080/v1"),
         address("https://host.example:8443/v1"),
         address("HTTPS://[2001:db8::1]/v1"),
+        address("https://host.example:3444/v1"),
+        address("https://host.example:13443/v1"),
+        address("https://host.example/3443"),
         row(auth={"key": {"value": "synthetic"}}),
         row(auth={"key": {"value": {"file": KEY_FILE}}}),
     ],
@@ -170,6 +180,52 @@ def test_gal_05_any_other_row_is_named_without_its_values(value):
     said = json.dumps(problems)
     for private in ("unlisted", "host.example", "synthetic", "/provider-keys/other"):
         assert private not in said
+
+
+# One address on the app's TLS port, in each way of writing a host and a port.
+TLS_PORT_ADDRESSES = [
+    "https://app:3443",
+    "https://app:3443/",
+    "https://app:3443/v1",
+    "HTTPS://APP.Example:3443/v1",
+    "https://app.example.:3443/v1",
+    "https://10.0.0.5:3443/v1",
+    "https://167772165:3443/v1",
+    "https://0x0a000005:3443/v1",
+    "https://012.0.0.5:3443/v1",
+    "https://10.5:3443/v1",
+    "https://[2001:db8::1]:3443/v1",
+    "HTTPS://[::FFFF:10.0.0.5]:3443",
+    "https://[fd00:0:0:0:0:0:0:5]:3443",
+    "https://app:03443/v1",
+    "https://app:%33443/v1",
+    "https://app:34%343/v1",
+    "https://app%2E:3443/v1",
+    "https://app%3A3443/v1",
+    "http://app:3443/v1",
+]
+
+
+@pytest.mark.parametrize("url", TLS_PORT_ADDRESSES)
+def test_gal_10_the_app_s_tls_port_is_refused_on_every_host(url):
+    assert admin_limit.APP_TLS_PORT == 3443
+    (problem,) = admin_limit.row_problems(address(url), VALUES)
+    assert problem.startswith("its address is not https to another port")
+    assert "10.0.0.5" not in problem and "example" not in problem.lower()
+
+
+@pytest.mark.parametrize(
+    "url, said",
+    [
+        ("https://outside.example:3443/v1", True),
+        ("http://[2001:db8::1]:03443", True),
+        ("https://outside.example:34430/v1?a=1", False),
+        ("http://outside.example:8080/v1", False),
+    ],
+)
+def test_gal_10_the_problem_names_the_port_only_for_an_address_on_it(url, said):
+    (problem,) = admin_limit.row_problems(address(url), VALUES)
+    assert ("no model can use port 3443" in problem) is said
 
 
 def test_gal_06_only_a_base_with_this_rule_and_these_pins_is_enrolled():

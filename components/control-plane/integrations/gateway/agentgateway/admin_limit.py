@@ -27,6 +27,9 @@ MODELS_PATH = "/api/config/resources/llm.model"
 # (5000), its private admin, stats and readiness ports, and the outbound proxy.
 PROXY_PORT = 3128
 GATEWAY_PORTS = (4000, 5000, 15000, 15020, 15021)
+# The app's TLS port. No model address may use it, on any host: a rule over an
+# address cannot tell what a host name stands for.
+APP_TLS_PORT = 3443
 ROW_KEYS = ("id", "name", "provider", "params", "auth")
 PARAM_KEYS = ("model", "baseUrl")
 NAMED_PROVIDERS = ("openAI", "anthropic")
@@ -78,8 +81,13 @@ def _loopback(host):
     return address.is_loopback or address.is_unspecified
 
 
+def _refused_ports(proxy_port):
+    """The ports no model address may use: the gateway's own and the app's TLS."""
+    return (*GATEWAY_PORTS, proxy_port, APP_TLS_PORT)
+
+
 def require_listable(address):
-    """Refuse a listed ``http`` address that could reach the gateway itself."""
+    """Refuse a listed ``http`` address on loopback or on a refused port."""
     problem = "A listed http model address cannot be used: "
     if any(not 32 < ord(char) < 127 or char in '"\\$' for char in address):
         raise AdminLimitRefused(problem + "it has a space or an unsupported character")
@@ -98,8 +106,10 @@ def require_listable(address):
         raise AdminLimitRefused(problem + "it is not a plain http address")
     if _loopback(parts.hostname):
         raise AdminLimitRefused(problem + "it is on loopback, or written as a short or numeric IPv4 address")
-    if port in (*GATEWAY_PORTS, PROXY_PORT):
-        raise AdminLimitRefused(problem + "it is on one of the gateway's own ports")
+    if port in _refused_ports(PROXY_PORT):
+        raise AdminLimitRefused(
+            problem + "it is on a port kept for the gateway or for Keeplane's app"
+        )
 
 
 def install_values(environ, key_directory=None):
@@ -133,7 +143,7 @@ def _cel_list(values):
 
 
 def _ports(values):
-    return "|".join(str(port) for port in (*GATEWAY_PORTS, values.proxy_port))
+    return "|".join(str(port) for port in _refused_ports(values.proxy_port))
 
 
 def _https_address():
@@ -277,12 +287,22 @@ def row_problems(value, values):
                 and not re.search(_own_port(values).replace("$", r"\Z"), address)
             )
         ):
-            problems.append(
-                "its address is not https to another port, nor a listed http address"
-            )
+            problem = "its address is not https to another port, nor a listed http address"
+            if isinstance(address, str) and _names_tls_port(address):
+                problem += (
+                    f"; no model can use port {APP_TLS_PORT}, an outside provider's "
+                    "included, so move this one to another port"
+                )
+            problems.append(problem)
     if "auth" in value and not _key_allowed(value["auth"], values):
         problems.append("its key is neither written in the row nor a Keeplane key file")
     return problems
+
+
+def _names_tls_port(address):
+    """For the wording of a problem only: the rule decides what is refused."""
+    pattern = rf"(?i:https?)://(\[[^\]]*\]|[^/:]*):0*{APP_TLS_PORT}(?![0-9])"
+    return re.match(pattern, address) is not None
 
 
 def _key_allowed(auth, values):

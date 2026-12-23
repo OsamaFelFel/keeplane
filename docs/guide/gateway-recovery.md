@@ -23,8 +23,15 @@ A gateway you run yourself is not changed by Keeplane.
 ## Model addresses
 
 An `https://` address needs no listing, unless its port is one the gateway uses
-itself (3128, 4000, 5000, 15000, 15020 or 15021). An `http://` address must be
-on the install's list, and can never be on loopback or one of those ports.
+itself (3128, 4000, 5000, 15000, 15020 or 15021) or is 3443, which is kept for
+the TLS port of Keeplane's app. An `http://` address must be on the install's
+list, and can never be on loopback or one of those ports.
+
+Port 3443 is refused on every host, not only on Keeplane's own. So an outside
+provider on port 3443 can no longer be added, and a model already stored on
+that port stops the upgrade until it is moved to another port. A runner address
+on port 3443 in the list is refused, as one on the gateway's own ports is:
+change it to another port before you upgrade, or the new gateway does not start.
 
 | Install | The list | After a change |
 | --- | --- | --- |
@@ -80,6 +87,8 @@ Remove each listed row, then upgrade.
 
 - A model Keeplane added: remove it in **Models and routing**, then add it again
   after the upgrade.
+- A model on port 3443: move it to another port. Serve it on that port, remove
+  it in **Models and routing** and add it again with the new address.
 - Any other row: delete it with the gateway's admin interface while the gateway
   still accepts that (before the upgrade), or follow the database steps below.
 

@@ -105,6 +105,15 @@ def test_gaa_04_the_store_check_names_rows_and_never_their_values(
         checked(monkeypatch, 200, {"resources": [good, bad]})
     said = capsys.readouterr().err
     assert "llm.model b?c: " in said and "secret" not in said
+    # A model already stored on the app's TLS port stops the upgrade too.
+    stored = {"kind": "llm.model", "id": "d", "value": {
+        "id": "d", "name": "d", "provider": "openAI",
+        "params": {"model": "x", "baseUrl": "https://secret.example:3443/v1"}}}
+    with pytest.raises(CommandError, match="1 stored row would not be accepted"):
+        checked(monkeypatch, 200, {"resources": [good, stored]})
+    said = capsys.readouterr().err
+    assert "llm.model d: " in said and "no model can use port 3443" in said
+    assert "secret" not in said
 
 
 @pytest.mark.parametrize("status, body", [(503, {}), (403, {}), (200, {"other": 1})])

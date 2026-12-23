@@ -48,6 +48,15 @@ are published together from one commit.
 
 ## Not yet released
 
+- **No model address may use port 3443.** The protected gateway refuses a model
+  on that port on any host, over `https` and a listed `http` address alike; the
+  port is kept for the TLS port of Keeplane's app. An outside provider on port
+  3443 can no longer be added. A model already stored on it stops the upgrade
+  until it is moved, and a listed runner address on it is refused, so change that
+  before you upgrade. An existing install takes
+  this with the same new trusted base and enrolment as the admin limit below. A
+  customer-run gateway needs nothing. See
+  [the admin limit and recovery](gateway-recovery.md).
 - **The protected gateway limits what its admin key may write.** Its admin
   interface now accepts reads, models in the shape Keeplane writes and model
   removal; its own web page can no longer change other settings. An `http://`

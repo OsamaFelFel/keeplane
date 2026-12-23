@@ -144,6 +144,22 @@ def model_row(model_id, **changes):
     return value
 
 
+# The app's TLS port, in several ways of writing an address that names it.
+TLS_PORT_ADDRESSES = (
+    "https://app:3443/v1",
+    "HTTPS://APP.Keeplane.:3443",
+    "https://10.0.0.5:3443/v1",
+    "https://167772165:3443/v1",
+    "https://0x0a000005:3443/v1",
+    "https://[2001:db8::1]:3443/v1",
+    "https://[::ffff:10.0.0.5]:3443",
+    "https://app:03443/v1",
+    "https://app:%33443/v1",
+    "https://app%3A3443/v1",
+    "http://app:3443/v1",
+)
+
+
 def refused_writes(name):
     """Writes the limit must refuse: (label, method, path, body)."""
     calls = []
@@ -165,6 +181,10 @@ def refused_writes(name):
         ("transformation", model_row(name, requestTransformation={":path": '"/x"'})),
         ("loopback", model_row(name, params={"model": "x", "baseUrl": "http://127.0.0.1:15000"})),
         ("request headers", model_row(name, requestHeaders={"remove": ["x-a"]})),
+        *(
+            (address, model_row(name, params={"model": "x", "baseUrl": address}))
+            for address in TLS_PORT_ADDRESSES
+        ),
     ):
         calls.append((label, "PUT", MODELS, {"resources": [{"value": value}]}))
         calls.append((label + ", one row", "PUT", f"{MODELS}/{name}", {"value": value}))
@@ -199,6 +219,7 @@ def judged_rows(prefix):
         {"auth": {}},
         {"auth": {"key": {"value": {"file": "/provider-keys/other"}}}},
         {"auth": {"key": {"value": {"file": "/provider-keys/key-" + "A" * 32}}}},
+        *({"params": {"model": "x", "baseUrl": address}} for address in TLS_PORT_ADDRESSES),
     ]
     return [model_row(f"{prefix}-{number}", **changes) for number, changes in enumerate(values)]
 
