@@ -15,5 +15,5 @@ Both settings are off unless the installer sets them; no install method does.
 | ATS-08 | Start Gunicorn with the listener off, and on. | Off: nothing changes. On: the supervisor starts the same command and a TLS server. |
 | ATS-09 | Either server stops or is killed; a stop is asked for; a server will not stop. | The other is stopped and the status is not 0; a requested stop is passed on and ends with 0; nothing is left running. |
 | ATS-10 | Ask the TLS port for an answer; start a worker of each server while a detector loads. | Ready only for the TLS server's own 404; only the TLS worker waits for the detector. |
-| ATS-11 | Every runtime path of the real application, in both gateway modes: plain, closed and TLS. | TLS answers the installed paths as the plain port does, and no other; a closed managed port answers none; a customer-run one is unchanged. |
+| ATS-11 | Every runtime path of the real application, in both gateway modes: plain, closed and TLS. | TLS answers the installed paths as the plain port does, and no other; a closed managed port answers none; a customer-run one is unchanged. Each server's own module applies its limit. |
 | ATS-12 | Readiness with the listener on and off. | On: ready only when the TLS server answers. Off: it is not asked, and the liveness path never asks. |
