@@ -102,7 +102,11 @@ class Gateway(ABC):
 
     @abstractmethod
     def current_model_definitions(self):
-        """The definitions as they are now, read once with a short limit and no key sent."""
+        """The definitions as they are now, for a check made before a key is used.
+
+        Read once, with a short limit and no connection retry. The admin key is
+        sent, as on every management read.
+        """
 
     # Shared provider keys the gateway reads
 

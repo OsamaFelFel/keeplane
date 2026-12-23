@@ -2,16 +2,75 @@
 
 import os
 import stat
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from prepare_provider_volume import prepare
 
 NAME = "key-" + "1" * 32
-
-
+SERVER = Path(__file__).resolve().parents[2] / "components" / "control-plane"
 def repair(root):
     prepare(root, uid=os.geteuid(), gid=os.getegid())
+
+
+# A startup hook for the script's own interpreter. It points the chart's
+# /provider-keys at a test folder, lets a non-root run keep the owner, and prints
+# what the script loaded beyond the standard modules it needs.
+HOOK = """
+import atexit, os, re, stat, sys
+
+re.compile("x{2}")
+real_open = os.open
+
+
+def open_in_test_folder(path, *args, **kwargs):
+    if path == "/provider-keys":
+        path = os.environ["TEST_KEY_DIR"]
+    return real_open(path, *args, **kwargs)
+
+
+os.open = open_in_test_folder
+os.fchown = lambda *args: None
+before = set(sys.modules)
+atexit.register(lambda: print(*sorted(set(sys.modules) - before), file=sys.stderr))
+"""
+
+
+def test_the_init_script_loads_only_the_key_files_module(tmp_path):
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(HOOK)
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    keys.chmod(0o770)
+    # The chart's command, "python /app/prepare_provider_volume.py". The base
+    # interpreter has no test packages whose startup files could load modules.
+    ran = subprocess.run(
+        [
+            getattr(sys, "_base_executable", sys.executable),
+            str(SERVER / "prepare_provider_volume.py"),
+        ],
+        env=dict(
+            os.environ,
+            PYTHONPATH=str(hook),
+            PYTHONDONTWRITEBYTECODE="1",
+            TEST_KEY_DIR=str(keys),
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert ran.stdout == "Provider-key storage is ready.\n"
+    assert stat.S_IMODE(keys.stat().st_mode) == 0o700
+    assert ran.stderr.split() == [
+        "integrations",
+        "integrations.gateway",
+        "integrations.gateway.key_files",
+    ]
 
 
 def test_existing_files_and_paths_survive_repair_and_remount(tmp_path):

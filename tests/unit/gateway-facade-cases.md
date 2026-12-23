@@ -11,11 +11,11 @@ The server reaches the gateway through one interface
 | GWF-04 | Store, recognise and delete a shared key, ask for health, read a public address and confirm with no other copies, on both. | Both behave the same. |
 | GWF-05 | Run Ask and model removal on both. | The use cases work without knowing which gateway answers. |
 | GWF-06 | Start with no `GATEWAY_PRODUCT`, with `agentgateway` and with another value. | The first two run agentgateway; another value stops the start with a plain sentence. |
-| GWF-07 | Scan the server code outside the package for imports of a product's package and for gateway addresses, paths and requests. | Only the listed files do, each under its feature; a new one fails, and so does a listed file that no longer needs its entry. |
+| GWF-07 | Scan the server code outside the package for imports of a product's package or of `key_files.py` and for gateway addresses, paths and requests. | Only the listed files do, each under its feature; a new one fails, and so does a listed file that no longer needs its entry. |
 | GWF-08 | Scan sources that break the rule, and sources that use the facade. | Each offence is found; facade use is not. |
 | GWF-09 | Limit a loaded config's admin writes for one install, check it, load it and read it back; then check stored rows, on both. | Only that install's values pass; the running limit and its `http` addresses are reported; a row Keeplane writes has no problem, another has, and what the file says is not checked. |
 | GWF-10 | Read the loaded and effective config, publish a changed definition and ask the checks about this instance (own address, copy names, next keys, certificate), on both. | Both behave the same. |
-| GWF-11 | Read a stored key file as shared and as private, repair permissions and discard it twice, on both. | Both behave the same; a discarded key cannot be read. |
+| GWF-11 | Read a stored key file and discard it twice; repair a wrong mode on a key and on its folder; repair and remove beside a file Keeplane does not manage; discard one key among other files; act on a missing key and folder; repair a linked key, on both. | Both behave the same: a discarded key cannot be read, only managed keys are changed, and an unsafe entry is refused and left alone. |
 
 Not covered here:
 
@@ -29,6 +29,8 @@ Not covered here:
   sends against an in-memory stand-in, not how a real gateway behaves. Time
   limits and retries are not checked there.
 - GWF-07 does not see:
+  - `prepare_provider_volume.py` importing `key_files.py`, which it lets through
+    by name;
   - the shape of a model definition, built or read outside the package;
   - shapes of the gateway's configs read outside the package: `llm.models` in
     `runtime_installation.py`, `model_enroller.py` and `publication.py`, the

@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -368,22 +369,136 @@ def test_gwf_10_config_reads_publication_and_checks_on_both(backend):
     assert stored(gateway)["one"]["revision"] != before
 
 
+class KeyFolderOnDisk:
+    """What a test does to a key folder behind the gateway's back."""
+
+    def put(self, path, value, mode):
+        Path(path).write_text(value)
+        os.chmod(path, mode)
+
+    def mode(self, path):
+        return stat.S_IMODE(os.stat(path).st_mode)
+
+    def chmod(self, path, mode):
+        os.chmod(path, mode)
+
+    def link(self, path, elsewhere):
+        os.link(path, elsewhere)
+
+    def exists(self, path):
+        return Path(path).exists()
+
+
+class KeyFolderInMemory:
+    def __init__(self, gateway):
+        self.gateway = gateway
+
+    def put(self, path, value, mode):
+        self.gateway.put_key_entry(path, value, mode)
+
+    def mode(self, path):
+        return self.gateway.modes[path]
+
+    def chmod(self, path, mode):
+        self.gateway.modes[path] = mode
+
+    def link(self, path, elsewhere):
+        self.gateway.linked.add(path)
+
+    def exists(self, path):
+        return path in self.gateway.keys
+
+
+@pytest.fixture
+def key_folder(backend):
+    gateway, state = backend
+    return KeyFolderInMemory(gateway) if gateway is state else KeyFolderOnDisk()
+
+
 def test_gwf_11_key_files_on_both(gateway, tmp_path):
-    directory = tmp_path / "keys"
+    directory = str(tmp_path / "keys")
     secret = "not-a-real-key-000"
-    path = gateway.save_provider_key(str(directory), secret)
+    path = gateway.save_provider_key(directory, secret)
     name = Path(path).name
-    assert gateway.read_managed_provider_key(str(directory), path) == secret.encode()
-    assert gateway.read_private_provider_key(str(directory), name) == secret.encode()
+    assert gateway.read_managed_provider_key(directory, path) == secret.encode()
+    assert gateway.read_private_provider_key(directory, name) == secret.encode()
+    assert gateway.discard_provider_key(directory, name)
+    assert gateway.discard_provider_key(directory, name)
+    with pytest.raises(FileNotFoundError):
+        gateway.read_managed_provider_key(directory, path)
+    with pytest.raises(FileNotFoundError):
+        gateway.read_private_provider_key(directory, name)
+
+
+def repair(gateway, directory):
     gateway.repair_provider_key_permissions(
         directory, uid=os.geteuid(), gid=os.getegid()
     )
-    assert gateway.discard_provider_key(str(directory), name)
-    assert gateway.discard_provider_key(str(directory), name)
-    with pytest.raises(OSError):
-        gateway.read_managed_provider_key(str(directory), path)
-    with pytest.raises(OSError):
-        gateway.read_private_provider_key(str(directory), name)
+
+
+def test_gwf_11_a_wrong_mode_is_repaired_on_both(gateway, key_folder, tmp_path):
+    directory = str(tmp_path / "keys")
+    secret = "not-a-real-key-000"
+    path = gateway.save_provider_key(directory, secret)
+    name = Path(path).name
+    for target, wrong, right in ((path, 0o660, 0o600), (directory, 0o770, 0o700)):
+        key_folder.chmod(target, wrong)
+        with pytest.raises(ValueError):
+            gateway.read_private_provider_key(directory, name)
+        repair(gateway, directory)
+        assert key_folder.mode(target) == right
+        assert gateway.read_private_provider_key(directory, name) == secret.encode()
+
+
+def test_gwf_11_an_entry_keeplane_does_not_manage_on_both(
+    gateway, key_folder, tmp_path
+):
+    directory = str(tmp_path / "keys")
+    gateway.save_provider_key(directory, "not-a-real-key-000")
+    notes = directory + "/operator-notes"
+    key_folder.put(notes, "not a key of ours", 0o640)
+    repair(gateway, directory)
+    assert key_folder.mode(notes) == 0o640
+    assert not gateway.remove_provider_key(directory, notes)
+    assert key_folder.exists(notes)
+
+
+def test_gwf_11_a_missing_key_or_folder_on_both(gateway, tmp_path):
+    missing = str(tmp_path / "missing")
+    assert not gateway.discard_provider_key(missing, "key-" + "0" * 32)
+    with pytest.raises(FileNotFoundError):
+        repair(gateway, missing)
+
+    directory = str(tmp_path / "keys")
+    path = gateway.save_provider_key(directory, "not-a-real-key-000")
+    assert gateway.remove_provider_key(directory, path)
+    assert not gateway.remove_provider_key(directory, path)
+    assert gateway.discard_provider_key(directory, Path(path).name)
+    repair(gateway, directory)
+
+
+def test_gwf_11_discard_removes_only_the_named_key_on_both(
+    gateway, key_folder, tmp_path
+):
+    directory = str(tmp_path / "keys")
+    retired = gateway.save_provider_key(directory, "not-a-real-key-000")
+    kept = gateway.save_provider_key(directory, "not-a-real-key-001")
+    notes = directory + "/operator-notes"
+    key_folder.put(notes, "not a key of ours", 0o640)
+    key_folder.chmod(retired, 0o660)
+    assert gateway.discard_provider_key(directory, Path(retired).name)
+    assert not key_folder.exists(retired)
+    assert key_folder.exists(kept) and key_folder.exists(notes)
+
+
+def test_gwf_11_a_linked_key_is_not_repaired_on_both(gateway, key_folder, tmp_path):
+    directory = str(tmp_path / "keys")
+    path = gateway.save_provider_key(directory, "not-a-real-key-000")
+    key_folder.chmod(path, 0o660)
+    key_folder.link(path, str(tmp_path / "second-name"))
+    with pytest.raises(ValueError):
+        repair(gateway, directory)
+    assert key_folder.mode(path) == 0o660
 
 
 # GWF-06
@@ -412,6 +527,9 @@ def test_gwf_06_another_value_stops_the_start():
 # GWF-07: only the package knows the gateway.
 
 PRODUCT_PACKAGE = "integrations.gateway.agentgateway"
+# The key names and repair of the one product, outside its package so that the
+# root init script can load them alone.
+KEY_FILES = "integrations.gateway.key_files"
 # Paths and addresses of the gateway's own routes.
 GATEWAY_TEXT = re.compile(
     r"/api/config|/api/runtime|/config_dump|/internal/keeplane/applied"
@@ -493,6 +611,8 @@ def offences(source, package=""):
             # "from <package>.keys import save" names both the module and
             # "keys.save"; the module is what counts.
             found.add("imports " + (module or "the package"))
+        elif name == KEY_FILES:
+            found.add("imports key_files")
     skipped = set(map(id, docstrings(tree)))
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -515,6 +635,8 @@ def server_offences():
             continue
         name = path.relative_to(SERVER).as_posix()
         found = offences(path.read_text(), ".".join(Path(name).parts[:-1]))
+        if name == "prepare_provider_volume.py":
+            found.discard("imports key_files")
         # A declared outbound call site that reaches the gateway by any means.
         if name in CALL_SITES and CALL_SITES[name][1] & {"gateway", "gateway-loopback"}:
             found.add(OPENS)
@@ -591,6 +713,11 @@ def test_gwf_08_the_ratchet_fails_on_a_new_offence_and_a_finished_file(found, ex
         ("from integrations.gateway.agentgateway.keys import save", ""),
         ("import integrations.gateway.agentgateway.adapter", ""),
         ("from integrations.gateway import agentgateway", ""),
+        ("from integrations.gateway.key_files import KEY_NAME", ""),
+        ("from integrations.gateway.key_files import repair_permissions as fix", ""),
+        ("from integrations.gateway import key_files", ""),
+        ("import integrations.gateway.key_files as names", ""),
+        ("from .key_files import KEY_NAME", "integrations.gateway"),
         ("from .agentgateway import adapter", "integrations.gateway"),
         ("import_module('integrations.gateway.agentgateway.copies')", ""),
         ("URL = 'http://gateway:4000'", ""),

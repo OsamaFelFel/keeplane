@@ -9,6 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 from urllib.parse import quote
 
+from .. import key_files
 from ..interface import DEFINITION_HEADER, Gateway
 from . import (
     admin_limit,
@@ -114,7 +115,7 @@ class AgentgatewayFeatures(Gateway):
         return keys.is_managed(directory, path)
 
     def names_provider_key(self, name):
-        return bool(keys.KEY_NAME.fullmatch(name))
+        return bool(key_files.KEY_NAME.fullmatch(name))
 
     def read_private_provider_key(self, directory, name):
         return keys.read_private(directory, name)
@@ -126,7 +127,7 @@ class AgentgatewayFeatures(Gateway):
         return keys.discard(directory, name)
 
     def repair_provider_key_permissions(self, directory, *, uid=65532, gid=65532):
-        keys.repair_permissions(directory, uid=uid, gid=gid)
+        key_files.repair_permissions(directory, uid=uid, gid=gid)
 
     def guarded_config(self, base, models, targets, **options):
         return runtime_config.overlay(base, models, targets, **options)

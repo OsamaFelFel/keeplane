@@ -45,6 +45,7 @@ class MemoryGateway(Gateway):
 
     def __init__(self):
         self.records, self.revisions, self.keys = {}, {}, {}
+        self.modes, self.linked, self.saved_keys = {}, set(), 0
         self.applied = {}
         self.loaded = {
             "config": {"admin": "private"},
@@ -105,11 +106,19 @@ class MemoryGateway(Gateway):
         return self.list_model_definitions()
 
     def save_provider_key(self, directory, value):
-        path = f"{directory}/memory-{len(self.keys)}"
-        self.keys[path] = value
+        path = f"{directory}/memory-{self.saved_keys}"
+        self.saved_keys += 1
+        self.modes.setdefault(str(directory), 0o700)
+        self.put_key_entry(path, value, 0o600)
         return path
 
+    def put_key_entry(self, path, value, mode):
+        """An entry of a key folder, one Keeplane manages or not."""
+        self.keys[path], self.modes[path] = value, mode
+
     def remove_provider_key(self, directory, path):
+        if not self.names_provider_key(path.rsplit("/", 1)[-1]):
+            return False
         return self.keys.pop(path, None) is not None
 
     def provider_key_file(self, definition):
@@ -128,17 +137,40 @@ class MemoryGateway(Gateway):
             raise FileNotFoundError("No such key") from None
 
     def read_private_provider_key(self, directory, name):
-        return self._key(f"{directory}/{name}")
+        path = f"{directory}/{name}"
+        value = self._key(path)
+        if (
+            self.modes[str(directory)] not in (0o500, 0o700)
+            or self.modes[path] not in (0o400, 0o600)
+            or path in self.linked
+        ):
+            raise ValueError("The key file is not private")
+        return value
 
     def read_managed_provider_key(self, directory, path):
         return self._key(path)
 
     def discard_provider_key(self, directory, name):
+        if str(directory) not in self.modes:
+            return False
         self.keys.pop(f"{directory}/{name}", None)
         return True
 
     def repair_provider_key_permissions(self, directory, *, uid=65532, gid=65532):
-        """Keys held in memory have no permissions to repair."""
+        folder = str(directory)
+        if folder not in self.modes:
+            raise FileNotFoundError("No such key folder")
+        managed = [
+            path
+            for path in self.keys
+            if path.rsplit("/", 1)[0] == folder
+            and self.names_provider_key(path.rsplit("/", 1)[1])
+        ]
+        if self.linked.intersection(managed):
+            raise ValueError("Provider-key storage contains an unsafe entry")
+        for path in managed:
+            self.modes[path] = 0o600
+        self.modes[folder] = 0o700
 
     def guarded_config(self, base, models, targets, **options):
         self.applied = {"base": deepcopy(base), "models": deepcopy(models)}
