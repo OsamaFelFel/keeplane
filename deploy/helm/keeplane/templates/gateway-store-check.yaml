@@ -1,0 +1,126 @@
+{{- /*
+Before an upgrade: would the gateway's admin limit accept what is stored? A
+read-only check through the gateway's admin interface (manage.py
+check_gateway_store). A failing check stops the upgrade before anything
+changes, the migration Job included. See docs/guide/gateway-recovery.md.
+*/ -}}
+{{- if and .Values.gateway.install (eq .Values.gateway.mode "managed") (include "keeplane.enroller.on" .) }}
+{{- $name := printf "%s-gateway-store-check" .Release.Name }}
+{{- $np := .Values.networkPolicy }}
+{{- if $np.egressEnabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-25"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $name }}
+  policyTypes: [Egress]
+  egress:
+    {{- include "keeplane.networkPolicy.dnsRule" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "keeplane.networkPolicy.gatewayPods" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 4000
+---
+{{- end }}
+{{- if $np.gatewayIngressEnabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-25"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "keeplane.networkPolicy.gatewayPods" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: {{ $name }}
+      ports:
+        - protocol: TCP
+          port: 4000
+---
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-15"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        # Secrets are mounted 0440, as in the migration Job.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.app.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: check-gateway-store
+          image: {{ .Values.app.image | quote }}
+          imagePullPolicy: {{ .Values.app.pullPolicy }}
+          command: ["python", "manage.py", "check_gateway_store"]
+          env:
+            - name: GATEWAY_URL
+              value: {{ printf "http://%s:4000" .Release.Name | quote }}
+            - name: GATEWAY_ADMIN_KEY_FILE
+              value: /run/gateway-keys/admin-key
+            - name: PREVIEW_RUNNER_URLS
+              value: {{ .Values.app.runnerUrls | quote }}
+            - name: PROVIDER_KEY_DIR
+              value: /provider-keys
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          volumeMounts:
+            - name: gateway-keys
+              mountPath: /run/gateway-keys
+              readOnly: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          {{- with .Values.app.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: gateway-keys
+          secret:
+            secretName: {{ required "gateway.keysSecret is required" .Values.gateway.keysSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: admin-key
+                path: admin-key
+{{- end }}

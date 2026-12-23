@@ -49,6 +49,7 @@ def run_cases():
 
     def register_outside(name):
         resource = {
+            "id": name,
             "name": name,
             "provider": {"custom": {"formats": [{"type": "completions"}]}},
             "params": {"model": "mock-local", "baseUrl": "http://model:18080/v1"},
@@ -221,6 +222,7 @@ def run_cases():
             method="POST",
         )
         changed = {
+            "id": changed_name,
             "name": changed_name,
             "provider": {"custom": {"formats": [{"type": "completions"}]}},
             "params": {"model": "mock-after", "baseUrl": "http://model:18080/v1"},

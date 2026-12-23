@@ -18,6 +18,7 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
+from integrations.gateway.selection import configured_gateway
 from model_registry import installed_runtime, model_enroller, runtime_installation
 from model_registry.fingerprints import fingerprint
 from model_registry.installed_runtime import ModelPolicyUnavailable, digest
@@ -87,8 +88,12 @@ def selected_fingerprints(config):
 def gateway(db, tmp_path, monkeypatch):
     directory = tmp_path / "installed"
     directory.mkdir(mode=0o700)
+    # The base an install enrols carries the gateway's admin limit.
+    base = configured_gateway({}).limit_admin_writes(
+        BASE, key_directory=str(directory)
+    )
     trusted = directory / "trusted.json"
-    raw = json.dumps(BASE, sort_keys=True, separators=(",", ":")).encode()
+    raw = json.dumps(base, sort_keys=True, separators=(",", ":")).encode()
     trusted.write_bytes(raw)
     (directory / "gateway.json").write_bytes(raw)
     (directory / "manifest.json").write_text('{"version":2,"enabled":false}')
@@ -97,7 +102,8 @@ def gateway(db, tmp_path, monkeypatch):
     f = SimpleNamespace(
         directory=directory,
         resources=resources,
-        loaded=deepcopy(BASE),
+        base=base,
+        loaded=deepcopy(base),
         apply=True,
         swaps=[],
         writes=[],
@@ -260,7 +266,7 @@ def test_a_removed_model_is_dropped_and_the_protected_port_closes(gateway):
     held(f)
     assert f.enroller.reconcile() == model_enroller.Enrolment("withdrawn", ())
     assert declaration(f) == {"version": 2, "enabled": False}
-    assert f.file() == BASE and "binds" not in f.loaded
+    assert f.file() == f.base and "binds" not in f.loaded
     assert f.enroller.reconcile().state == "unchanged"
 
 

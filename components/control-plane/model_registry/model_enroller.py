@@ -305,6 +305,10 @@ class DjangoModelEnroller:
                     return Enrolment("held", ())
                 if now - pending["since"] < HOLD_SECONDS:
                     return Enrolment("held", ())
+            if planned:
+                # A base that doesn't limit the admin interface is not
+                # enrolled; the guard it has stays as it is.
+                self._require_admin_limit(base)
             # Refuse every protected call before the guard moves. In
             # Kubernetes the app reads the row, so it goes first: if it cannot
             # be written, the guard is not touched.
@@ -323,6 +327,13 @@ class DjangoModelEnroller:
             # Only now, with the new guard read back and enabled.
             self._confirmed(manifest(active))
             return Enrolment("enrolled", tuple(result["models"]))
+
+    def _require_admin_limit(self, base):
+        try:
+            self.installation.require_admin_limit(base)
+        except RuntimeInstallationUnavailable as error:
+            log.warning("No model was enrolled. %s", error)
+            raise
 
     def _record(self):
         """What the enabled guard last served, and any change being held."""

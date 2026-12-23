@@ -48,6 +48,27 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The protected gateway limits what its admin key may write.** Its admin
+  interface now accepts reads, models in the shape Keeplane writes and model
+  removal; its own web page can no longer change other settings. An `http://`
+  model address must be on the install's list (`app.runnerUrls` on Kubernetes,
+  `deploy/local/gateway-limit.env` in the preview). An existing install needs a
+  new trusted base, a gateway restart and a new enrolment; a check of the stored
+  rows runs first and stops the upgrade if one would not be accepted. Until then
+  nothing new is enrolled and **Models and routing** says to finish the upgrade.
+  A customer-run gateway needs nothing. See
+  [the admin limit and recovery](gateway-recovery.md).
+
+  On Kubernetes with the enroller, the check is a `pre-upgrade` Job. In a
+  cluster, only a check that passes has been run so far, in the project's own
+  tests; one that stops an upgrade has not. While the gateway cannot be reached, `helm upgrade`
+  fails until the recovery guide is followed, and a stored `http://` address
+  that is not in `app.runnerUrls` stops an upgrade. With the NetworkPolicy
+  switches on, the check's two policies stay after the upgrade: the ingress one
+  lets any pod in the namespace labelled `app: <release>-gateway-store-check`
+  reach gateway port 4000, where a gateway key is still needed.
+  [Before an upgrade](gateway-recovery.md#before-an-upgrade) gives the command
+  that removes both; the next upgrade makes them again.
 - **A plain restart of the managed gateway keeps protected models serving.**
   Before, the check saw the restarted gateway as changed and refused requests
   until the model was enrolled again. An existing install needs a new trusted

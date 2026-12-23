@@ -333,6 +333,9 @@ listed in the gateway values are kept. */ -}}
     {{- end }}
     - name: KEEPLANE_ENROLLER_RUNTIME_BASE
       value: {{ include "keeplane.enroller.runtimeBase" . | quote }}
+    {{- /* The listed http model addresses the gateway's admin limit allows. */}}
+    - name: PREVIEW_RUNNER_URLS
+      value: {{ .Values.app.runnerUrls | quote }}
   volumeMounts:
     - name: keeplane-enroller-files
       mountPath: /run/keeplane-enroller
@@ -373,6 +376,9 @@ listed in the gateway values are kept. */ -}}
       value: /installed/gateway.json
     - name: PROVIDER_KEY_DIR
       value: /provider-keys
+    {{- /* The enroller enrols only a base built from these same values. */}}
+    - name: PREVIEW_RUNNER_URLS
+      value: {{ .Values.app.runnerUrls | quote }}
     - name: PUBLIC_ORIGIN
       value: {{ include "keeplane.postgres.publicOrigin" . | quote }}
     - name: KEEPLANE_DATABASE_HOST

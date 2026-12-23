@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
+from integrations.gateway.selection import configured_gateway
 from model_registry import installed_runtime, runtime_installation
 from model_registry.fingerprints import fingerprint
 from model_registry.models import ModelApproval
@@ -36,6 +37,10 @@ def installation(db, tmp_path, monkeypatch):
             },
         },
     }
+    # The base an install enrols carries the gateway's admin limit.
+    base = configured_gateway({}).limit_admin_writes(
+        base, key_directory=str(directory)
+    )
     trusted = tmp_path / "trusted.json"
     trusted.write_text(json.dumps(base))
     (directory / "gateway.json").write_bytes(trusted.read_bytes())

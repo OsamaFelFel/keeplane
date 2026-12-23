@@ -22,7 +22,10 @@ from model_registry.guard_status import (
 )
 from model_registry.installed_runtime import ModelPolicyUnavailable
 from model_registry.model_enroller import DjangoModelEnroller
-from model_registry.runtime_installation import DjangoRuntimeInstallation
+from model_registry.runtime_installation import (
+    AdminAnswerUnusable,
+    DjangoRuntimeInstallation,
+)
 
 FAILURES = (
     OSError,
@@ -45,6 +48,11 @@ FAILED = (
 # starts it again. A Kubernetes copy shares its Pod's network, which a container
 # restart keeps, so it never exits for this.
 UNREACHABLE_PASSES = 15
+UNUSABLE = (
+    "The gateway's admin service answered, but its answer cannot be used (it is "
+    "malformed or larger than 1 MiB). Protected model access stays refused. The "
+    "model enroller keeps running and tries again."
+)
 UNREACHABLE = (
     "The gateway's admin service is out of reach. The model enroller stops so "
     "that it can be started again."
@@ -167,8 +175,12 @@ class Command(BaseCommand):
 
     @staticmethod
     def _admin_readable(enroller):
+        """False only when the service gives no answer: a restart can cure that."""
         try:
             enroller.installation.read_applied()
+        except AdminAnswerUnusable:
+            log.warning(UNUSABLE)
+            return True
         except FAILURES:
             return False
         return True

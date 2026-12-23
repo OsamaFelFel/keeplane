@@ -26,6 +26,13 @@ stops that managed gateway. Fix the reported setup problem, then rerun
 `python3 deploy/local/up.py`. Existing accounts, API models and keys remain
 stored. Do not edit the generated manifest to make a failed check pass.
 
+The protected gateway also limits what its admin key may write: models in the
+shape Keeplane writes, and nothing else. An `http://` model address must be on
+the list in `deploy/local/gateway-limit.env`. Over a preview that has run
+before, the launcher first checks the gateway's stored rows and stops, changing
+nothing, if one would not be accepted. See
+[the admin limit and recovery](gateway-recovery.md).
+
 The launcher then starts the private model enroller (`model-enroller`). Its
 first pass enrols every model saved in Models and routing, and start-up prints
 its report. It then keeps the protected checks in step with the models saved

@@ -11,7 +11,7 @@ from integrations.gateway.selection import as_gateway
 from integrations.runners import active_context, local_runner
 
 from model_registry.connection_models import add_connection_model
-from model_registry.connections import DjangoConnections
+from model_registry.connections import UNLISTED_ADDRESS, DjangoConnections
 from model_registry.copy_messages import (
     REFUSED_KEY,
     key_not_changed,
@@ -119,6 +119,19 @@ class ModelManagement:
 
     def reply(self, status, body):
         return status, body
+
+    def unlisted_address(self, address):
+        """True for an ``http`` address the running gateway's limit doesn't list.
+
+        The app's own list can be ahead of the gateway's trusted base, and the
+        gateway would refuse the write without saying why.
+        """
+        if not isinstance(address, str) or not address.lower().startswith("http:"):
+            return False
+        status, limit = self.facade.admin_write_limit()
+        if status != 200 or limit.get("http_addresses") is None:
+            return False
+        return address not in limit["http_addresses"]
 
     def actor(self):
         return self._actor
@@ -905,6 +918,10 @@ class ModelManagement:
                 return self.reply(200, {"name": name, "existing": True})
             return self.reply(
                 409, {"error": "A model with this name is already registered"}
+            )
+        if self.unlisted_address(sources[source]):
+            return self.reply(
+                400, {"error": UNLISTED_ADDRESS + " Nothing was saved."}
             )
         # External endpoints and credentials need account and policy controls.
         resource = {

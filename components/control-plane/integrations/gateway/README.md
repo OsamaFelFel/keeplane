@@ -33,7 +33,9 @@ differs by row:
   `selection.preflight_main`. The files the test lists check the gateway's
   certificate and key directly.
 - `read_model_serving`: the running app has no caller. `gateway_publications/`,
-  also listed, publishes a changed definition with its own requests.
+  also listed, publishes a changed definition with its own requests. Its write
+  is not in use: the gateway's admin limit refuses it, and wiring it up needs
+  the limit extended and reviewed first.
 
 | Gateway feature | Method of `Gateway` | Server calls it through the facade |
 | --- | --- | --- |
@@ -59,6 +61,11 @@ differs by row:
 | Read-back of the applied config | `read_applied_config` | not yet |
 | Read-back of the applied config | `verify_applied_config` | not yet |
 | Preflight and key checks of the gateway itself | `check_compatibility` | not yet |
+| The limit on the gateway's admin interface | `limit_admin_writes` | yes |
+| The limit on the gateway's admin interface | `require_admin_limit` | yes |
+| The limit on the gateway's admin interface | `admin_write_limit` | yes |
+| The limit on the gateway's admin interface | `list_stored_rows` | yes |
+| The limit on the gateway's admin interface | `stored_row_problems` | yes |
 | Gateway copies and guard status | `serving_copies` | yes |
 | Gateway copies and guard status | `no_other_copies` | yes |
 | The gateway's public address given to developers | `developer_address` | yes |

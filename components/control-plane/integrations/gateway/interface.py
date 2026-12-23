@@ -141,6 +141,35 @@ class Gateway(ABC):
         not the one this instance connects to.
         """
 
+    # The limit on the gateway's admin interface
+
+    @abstractmethod
+    def limit_admin_writes(self, config, *, environ=None, key_directory=None):
+        """``config`` with the gateway's own limit on admin writes, as a trusted base.
+
+        ``environ`` holds this install's values; ``ValueError`` names a value
+        that cannot be used.
+        """
+
+    @abstractmethod
+    def require_admin_limit(self, config, *, environ=None, key_directory=None):
+        """``ValueError`` unless ``config`` carries exactly this install's limit."""
+
+    @abstractmethod
+    def admin_write_limit(self):
+        """The limit the running gateway has loaded.
+
+        ``(status, {"limited": bool, "http_addresses": tuple or None})``.
+        """
+
+    @abstractmethod
+    def list_stored_rows(self):
+        """Every row in the gateway's store, of any kind: ``{"resources": [...]}``."""
+
+    @abstractmethod
+    def stored_row_problems(self, row, *, environ=None, key_directory=None):
+        """Why the limit would refuse this stored row; empty when it would not."""
+
     # Gateway copies and guard status
 
     @abstractmethod
@@ -201,6 +230,13 @@ ROWS = {
         "verify_applied_config",
     ),
     "Preflight and key checks of the gateway itself": ("check_compatibility",),
+    "The limit on the gateway's admin interface": (
+        "limit_admin_writes",
+        "require_admin_limit",
+        "admin_write_limit",
+        "list_stored_rows",
+        "stored_row_problems",
+    ),
     "Gateway copies and guard status": ("serving_copies", "no_other_copies"),
     "The gateway's public address given to developers": ("developer_address",),
     "Publishing a changed model definition, and reading how a model is served": (

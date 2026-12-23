@@ -9,6 +9,7 @@ from model_registry.connections import (
     MODEL_ID,
     ConnectionRefused,
     gateway_resource,
+    require_listed,
     key_path,
     parse_rates,
     plain_text,
@@ -83,6 +84,7 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
             409, f"{provider_model} is already added on {connection['name']}."
         )
 
+    require_listed(mgmt, connection["base_url"])
     resource = gateway_resource(connection, name, provider_model, path)
     status, _ = mgmt.facade.register_models([resource])
     if status != 200:

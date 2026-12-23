@@ -70,6 +70,13 @@ def plain_text(value, limit):
     )
 
 
+UNLISTED_ADDRESS = (
+    "An http:// address must be on this installation's list of model addresses. "
+    "Use an https address, or add this one to the list, then make a new trusted base, "
+    "restart the gateway and enrol again."
+)
+
+
 def check_address(value, keyed, runner_urls):
     """The address as it is stored, or raise ConnectionRefused.
 
@@ -115,12 +122,14 @@ def check_address(value, keyed, runner_urls):
         )
     runner = address[:-3] if address.endswith("/v1") else address
     if address not in runner_urls and runner not in runner_urls:
-        raise ConnectionRefused(
-            400,
-            "An http:// address is allowed only for a runner address enabled in "
-            "this installation; use https://",
-        )
+        raise ConnectionRefused(400, UNLISTED_ADDRESS)
     return address
+
+
+def require_listed(mgmt, address):
+    """Refuse, before any write, an address the running gateway would not take."""
+    if mgmt.unlisted_address(address):
+        raise ConnectionRefused(400, UNLISTED_ADDRESS)
 
 
 def key_text(value):
@@ -407,6 +416,7 @@ class ConnectionManagement:
                 self.refuse_key_on_customer_gateway()
                 key = key_text(key)
             address = check_address(body.get("base_url"), keyed, self.mgmt.runner_urls)
+            require_listed(self.mgmt, address)
             reading = body.get("usage_reading")
             refusal = setting_refusal(reading, keyed, address, kind)
             if refusal:
@@ -580,6 +590,7 @@ class ConnectionManagement:
             )
         if replacement is None and address == connection["base_url"]:
             return 200, public(connection, self.store.models_of(connection["id"]))
+        require_listed(mgmt, address)
         if keyed and mgmt.gateway_mode == "existing":
             raise ConnectionRefused(422, KEYED_ON_CUSTOMER_GATEWAY)
         directory = mgmt.provider_key_dir

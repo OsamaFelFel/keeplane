@@ -103,6 +103,15 @@ def installed_trial(tmp_path, *, cancellation=False):
                 }
             ],
         }
+    from integrations.gateway.selection import configured_gateway
+
+    base_config = configured_gateway({}).limit_admin_writes(
+        base_config,
+        environ={
+            "KEEPLANE_FIXED_MODEL_URLS": "http://gateway:18080/v1",
+            "PROVIDER_KEY_DIR": "/installed",
+        },
+    )
     for name, data in (
         ("gateway.json", base_config),
         ("trusted.json", base_config),
@@ -206,7 +215,10 @@ for name in ('cert.pem','key.pem'):
                 "PROVIDER_KEY_DIR": "/installed",
                 "KEY_NAME": "provider-seed",
                 "KEEPLANE_CLI_OAUTH_ENABLED": "1",
-                "PREVIEW_OPENAI_BASE_URL": "http://127.0.0.1:18080/v1",
+                # The provider shares the gateway's network. Its service name, not
+                # loopback: no model address may point at the gateway itself.
+                "PREVIEW_OPENAI_BASE_URL": "http://gateway:18080/v1",
+                "KEEPLANE_FIXED_MODEL_URLS": "http://gateway:18080/v1",
                 "FIXTURE_CLI_CANCELLATION": "1" if cancellation else "0",
             },
         },

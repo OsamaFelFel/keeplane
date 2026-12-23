@@ -129,3 +129,23 @@ class MemoryGateway(Gateway):
 
     def read_model_serving(self, model_id, key_choice):
         return (model_id, key_choice, deepcopy(self.records[model_id]))
+
+    def limit_admin_writes(self, config, *, environ=None, key_directory=None):
+        return {**config, "limited": True}
+
+    def require_admin_limit(self, config, *, environ=None, key_directory=None):
+        if not config.get("limited"):
+            raise ValueError("The gateway's admin interface is not limited yet")
+
+    def admin_write_limit(self):
+        return 200, {"limited": False, "http_addresses": None}
+
+    def list_stored_rows(self):
+        return 200, {
+            "resources": [
+                {"kind": "llm.model", **row} for row in deepcopy(self.records).values()
+            ]
+        }
+
+    def stored_row_problems(self, row, *, environ=None, key_directory=None):
+        return [] if row.get("kind") == "llm.model" else ["only model rows"]

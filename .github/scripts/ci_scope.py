@@ -18,6 +18,7 @@ CHECKED_GUIDES = {
     "docs/guide/gateway-configuration.md",
     "docs/guide/gateway-database-secret.md",
     "docs/guide/kubernetes-installation-reference.md",
+    "docs/guide/gateway-recovery.md",
     "docs/guide/kubernetes-local.md",
     "docs/guide/kubernetes-namespace-permissions.md",
     "docs/guide/postgres-accounts.md",

@@ -9,6 +9,11 @@ import stat
 import tempfile
 from pathlib import Path
 
+try:  # Mounted beside this script in the preview's runtime setup step.
+    import admin_limit
+except ImportError:  # pragma: no cover - the tests import it from the server
+    from integrations.gateway.agentgateway import admin_limit
+
 ROOT = Path("/installed")
 
 
@@ -59,7 +64,10 @@ def prepare():
             "${GATEWAY_" + name.upper() + "_KEY_HASH}",
             "sha256:" + hashlib.sha256(value).hexdigest(),
         )
-    value = json.loads(template)
+    # The gateway's own limit on admin writes, from this install's values.
+    value = admin_limit.limited_base(
+        json.loads(template), admin_limit.install_values(os.environ)
+    )
     raw = json.dumps(
         value, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode()

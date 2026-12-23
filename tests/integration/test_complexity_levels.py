@@ -348,6 +348,8 @@ def test_cl_int_12_runner_context_is_recorded_when_a_local_model_is_added(
         def request(self, path, body=None, method="GET", timeout=None):
             if path == "/v1/models":
                 return 200, {"data": [{"id": item["id"]} for item in registry]}
+            if path == "/api/config":
+                return 200, {}
             registry.append(
                 {
                     "id": body["resources"][0]["value"]["id"],

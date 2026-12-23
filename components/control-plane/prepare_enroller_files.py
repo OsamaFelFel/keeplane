@@ -25,7 +25,8 @@ from it:
   installer's gateway keys Secret, the same for every copy and the app;
 - the trusted base (trusted.json) and the gateway's starting configuration
   (gateway.json): the chart's rendered gateway configuration with its key-hash
-  variables written out, byte for byte the same in both files.
+  variables written out and the gateway's limit on admin writes added, byte
+  for byte the same in both files.
 
 What an earlier start of this Pod left there (the record of served models and
 any candidate declaration) is removed: the gateway starts afresh with the Pod,
@@ -41,6 +42,11 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
+
+# Run as `python -I`, which leaves this folder off the path.
+sys.path.append(str(Path(__file__).resolve().parent))
+
+from integrations.gateway.selection import configured_gateway  # noqa: E402
 
 FILES = Path("/run/keeplane-enroller/files")
 GUARD = Path("/guard/installed")
@@ -193,6 +199,11 @@ def runtime_plan(environ):
         raise Unprepared(f"{PREFIX}RUNTIME_BASE is not a gateway configuration")
     if base["config"].get("adminAddr") != ADMIN_ADDRESS:
         raise Unprepared("The gateway's admin address must stay on loopback")
+    # The gateway's own limit on admin writes, from this install's values.
+    try:
+        base = configured_gateway(environ).limit_admin_writes(base, environ=environ)
+    except ValueError as error:
+        raise Unprepared(str(error)) from None
     trusted = json.dumps(
         base, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode()

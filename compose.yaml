@@ -121,14 +121,13 @@ services:
       context: .
       dockerfile: components/control-plane/Dockerfile
     image: keeplane-preview:docker-local
+    env_file: ./deploy/local/gateway-limit.env
     environment:
       GATEWAY_URL: http://gateway:4000
       PREVIEW_PROVIDER_KEY: keeplane-disposable-trial-key
-      PREVIEW_RUNNER_URLS: http://qwen:8080,http://host.docker.internal:14424
       FIRST_ADMIN_PASSWORD_FILE: /run/secrets/first-admin-password
       PUBLIC_ORIGIN: http://127.0.0.1:${KEEPLANE_PORT:-3000}
       GATEWAY_FILE_CONFIG: /gateway-config/local.yaml
-      PROVIDER_KEY_DIR: /provider-keys
       GATEWAY_RUNTIME_KEY_FILE: /run/secrets/gateway-runtime-key
       GATEWAY_ADMIN_KEY_FILE: /run/secrets/gateway-admin-key
       # `-`, not `:-`: `up.py --real-providers` sets these empty, which means

@@ -302,3 +302,17 @@ test.each([
   const described = (group.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent)
   expect(described).toEqual([GREYED_OUT_HINT])
 })
+
+test('MOD-UI-15: a gateway whose admin interface is not limited yet is said so until it is', async () => {
+  const warning = "The gateway's admin interface is not limited yet: finish the upgrade"
+  fixture({ models: () => response({ ...listing, admin_interface_not_limited: true }) })
+  render(<ModelsPage />)
+  const alert = await screen.findByRole('alert')
+  expect(within(alert).getByText(warning)).toBeTruthy()
+  expect(alert.textContent).not.toMatch(gatewayNames)
+  cleanup()
+  fixture({})
+  render(<ModelsPage />)
+  await screen.findByText('coder')
+  expect(screen.queryByText(warning)).toBeNull()
+})

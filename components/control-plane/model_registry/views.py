@@ -2,6 +2,7 @@
 
 import os
 
+from django.conf import settings
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from .use_cases import connection_management, model_management
@@ -63,9 +64,20 @@ def models(request):
             listing["customer_run_gateway"] = (
                 os.environ.get("GATEWAY_MODE", "managed") == "existing"
             )
+            listing["admin_interface_not_limited"] = admin_interface_not_limited()
         return Response(listing, status=status)
     except StorageUnavailable:
         return failure(503, "Keeplane settings storage is unavailable")
+
+
+def admin_interface_not_limited():
+    """A protected install whose gateway still runs a base without the limit."""
+    if os.environ.get("GATEWAY_MODE", "managed") != "managed" or not (
+        settings.RUNTIME_GUARD_MANIFEST_FILE or settings.GUARD_STATUS_CHECK
+    ):
+        return False
+    status, limit = as_gateway(MODEL_GATEWAY).admin_write_limit()
+    return status == 200 and not limit["limited"]
 
 
 def set_up_ids(listing):

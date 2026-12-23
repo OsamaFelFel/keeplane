@@ -75,6 +75,7 @@ export function ModelsPage() {
   const [addFailure, setAddFailure] = useState<{ title: string; reason: string } | null>(null)
   const [editKeyChoice, setEditKeyChoice] = useState<ProviderKeyChoice>('none')
   const [customerRunGateway, setCustomerRunGateway] = useState(false)
+  const [adminInterfaceNotLimited, setAdminInterfaceNotLimited] = useState(false)
   const [duplicate, setDuplicate] = useState('')
   const [source, setSource] = useState<'runner' | 'openai' | 'anthropic' | 'connection'>('runner')
   const [runnerAddress, setRunnerAddress] = useState('')
@@ -103,13 +104,14 @@ export function ModelsPage() {
   const refresh = useCallback(async () => {
     try {
       const [catalog, classListing] = await Promise.all([
-        api<{ models: Model[]; levels?: Level[]; persona_rules?: PersonaRule[]; personas?: Persona[]; customer_run_gateway?: boolean }>('/api/models'), api<Classes>('/api/data-classes'),
+        api<{ models: Model[]; levels?: Level[]; persona_rules?: PersonaRule[]; personas?: Persona[]; customer_run_gateway?: boolean; admin_interface_not_limited?: boolean }>('/api/models'), api<Classes>('/api/data-classes'),
       ])
       setModels(catalog.models.filter(model => model.kind !== 'endpoint-trial' || model.approved !== undefined))
       setLevels(catalog.levels ?? [])
       setRules(catalog.persona_rules ?? [])
       setPersonas(catalog.personas ?? [])
       setCustomerRunGateway(catalog.customer_run_gateway === true)
+      setAdminInterfaceNotLimited(catalog.admin_interface_not_limited === true)
       setClasses(classListing)
       setError('')
       // The connections list is its own request: the models still load without it.
@@ -281,6 +283,12 @@ export function ModelsPage() {
   const runtime = runnerModels?.runtime?.[modelName]
   return <>
     <div className="keeplane-page-heading"><div><h1>Models and routing</h1><p>Register the models you use. Keeplane routes each task to a fitting model.</p></div></div>
+    {/* Stays until the gateway is enrolled on a base with the limit. */}
+    {adminInterfaceNotLimited && <div className="mt-5">
+      <FailureAlert title="The gateway's admin interface is not limited yet: finish the upgrade">
+        The models already set up keep working. The upgrade guide says how to start the gateway on a new trusted base and enrol it again.
+      </FailureAlert>
+    </div>}
     {notice && <p className="mt-5 text-[15px]" role="status">{notice}</p>}
     {error && <div className="mt-5 flex flex-wrap items-center gap-3" role="alert">
       <p><strong>The model gateway isn't answering.</strong> Developers' tasks can't reach any model, and models can't be added or changed, until it answers again.</p>

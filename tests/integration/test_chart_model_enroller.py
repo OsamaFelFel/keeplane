@@ -375,10 +375,17 @@ def test_me_08_the_enroller_adds_only_the_protected_service(
     values["app"]["imagePullSecrets"] = [{"name": "keeplane-registry"}]
     before = rendered(make(values))
     after = rendered(make(with_enroller(values)))
-    # The only new objects are the protected port's Service (PA-02) and, with
-    # the chart's Ingress, the protected path's own Ingress (PA-03); no new kind.
-    assert sorted(kinds(chart, before) + [("Service", f"{RELEASE}-gateway-runtime"),
-                                          ("Ingress", f"{RELEASE}-gateway-runtime")]) \
+    # The only new objects are the protected port's Service (PA-02), with the
+    # chart's Ingress the protected path's own Ingress (PA-03), and the check of
+    # the gateway's store before an upgrade with its way in (GSC-01).
+    check = f"{RELEASE}-gateway-store-check"
+    added = [(kind, name) for kind, name in kinds(chart, after)
+             if name.startswith(check)]
+    assert ("Job", check) in added
+    assert {kind for kind, _ in added} <= {"Job", "NetworkPolicy"}
+    assert sorted(kinds(chart, before) + added
+                  + [("Service", f"{RELEASE}-gateway-runtime"),
+                     ("Ingress", f"{RELEASE}-gateway-runtime")]) \
         == kinds(chart, after)
     copies = next(doc for doc in chart.of_kind(after, "StatefulSet")
                   if chart.name_of(doc) == f"{RELEASE}-gateway")
@@ -769,3 +776,36 @@ def test_me_15_a_base_too_large_for_one_environment_value_is_refused(chart, poli
                            rendered(make(with_enroller(with_models(managed(chart), 100)))))
     assert len(json.loads(text)["llm"]["models"]) == 100
     assert len(text.encode()) <= 122880
+
+
+def test_gsc_01_an_upgrade_checks_the_gateway_store_first(chart, policy, make):
+    values = managed(chart)
+    name = f"{RELEASE}-gateway-store-check"
+
+    def job(documents):
+        return [doc for doc in chart.of_kind(documents, "Job")
+                if chart.name_of(doc) == name]
+
+    assert not job(rendered(make(values)))
+    enabled = with_enroller(values)
+    enabled["networkPolicy"] = {"egressEnabled": True, "gatewayIngressEnabled": True,
+        "publicEntry": PUBLIC_ENTRY, "egress": {
+            "modelEndpoints": MODELS, "postgres": APP_DATABASE,
+            "gatewayDatabase": GATEWAY_DATABASE}}
+    documents = rendered(make(enabled))
+    (found,) = job(documents)
+    spec = policy.parse(found)
+    assert spec["metadata"]["annotations"]["helm.sh/hook"] == "pre-upgrade"
+    # Before the migration Job, so a failed check changes nothing.
+    assert int(spec["metadata"]["annotations"]["helm.sh/hook-weight"]) < -10
+    (container,) = pod(spec)["containers"]
+    assert container["command"] == ["python", "manage.py", "check_gateway_store"]
+    env = env_map(container)
+    assert env["GATEWAY_URL"] == f"http://{RELEASE}:4000"
+    assert env["PREVIEW_RUNNER_URLS"] == "http://qwen:8080"
+    assert env["PROVIDER_KEY_DIR"] == "/provider-keys"
+    policies = policy.policies(documents)
+    assert policies[f"{name}-egress"]["spec"]["policyTypes"] == ["Egress"]
+    admitted = policies[f"{name}-ingress"]["spec"]["ingress"]
+    assert admitted == [{"from": [{"podSelector": {"matchLabels": {"app": name}}}],
+                         "ports": [{"protocol": "TCP", "port": 4000}]}]

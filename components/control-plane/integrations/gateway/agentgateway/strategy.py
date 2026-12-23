@@ -7,11 +7,25 @@ routes, or to the module of this package that does it.
 import os
 
 from ..interface import Gateway
-from . import applied, copies, keys, preflight, runtime_binding, runtime_config
+from . import (
+    admin_limit,
+    applied,
+    copies,
+    keys,
+    preflight,
+    runtime_binding,
+    runtime_config,
+)
 from .adapter import AgentgatewayModelAdapter
 from .runtime_readback import require_applied_overlay
 
 DEFINITIONS = "/api/config/resources/llm.model"
+
+
+def _values(environ, key_directory):
+    return admin_limit.install_values(
+        os.environ if environ is None else environ, key_directory
+    )
 
 
 class AgentgatewayFeatures(Gateway):
@@ -93,6 +107,35 @@ class AgentgatewayFeatures(Gateway):
         # Not this instance's address or keys: the preflight module reads the
         # preflight Job's own environment (GATEWAY_URL and the key files).
         return preflight.check()
+
+    def limit_admin_writes(self, config, *, environ=None, key_directory=None):
+        return admin_limit.limited_base(config, _values(environ, key_directory))
+
+    def require_admin_limit(self, config, *, environ=None, key_directory=None):
+        admin_limit.require_limited(config, _values(environ, key_directory))
+
+    def admin_write_limit(self):
+        status, config = self.request("/api/config", timeout=5)
+        if status != 200 or not isinstance(config, dict):
+            return (status if status != 200 else 503), {}
+        rule = admin_limit.limit_of(config)
+        return 200, {
+            "limited": rule is not None,
+            "http_addresses": admin_limit.listed_addresses(rule),
+        }
+
+    def list_stored_rows(self):
+        return self.request("/api/config/resources", timeout=10)
+
+    def stored_row_problems(self, row, *, environ=None, key_directory=None):
+        # The listing can include what the configuration file itself says.
+        if isinstance(row, dict) and row.get("source") == "file":
+            return []
+        if not isinstance(row, dict) or row.get("kind") != "llm.model":
+            return ["only model rows may be stored"]
+        return admin_limit.row_problems(
+            row.get("value"), _values(environ, key_directory)
+        )
 
     def serving_copies(self, environ=None):
         return copies.GatewayCopies.from_environment(self, environ)
