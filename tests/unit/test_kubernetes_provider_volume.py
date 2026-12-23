@@ -2,16 +2,51 @@
 
 import os
 import stat
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from prepare_provider_volume import prepare
 
 NAME = "key-" + "1" * 32
+SERVER = Path(__file__).resolve().parents[2] / "components" / "control-plane"
+# Run the script as the init container does, and print what that loaded beyond
+# the standard modules it needs. -I -S keeps site hooks from loading anything.
+LOADED = """
+import os, re, stat, sys
+re.compile("x{2}")
+server, directory = sys.argv[1:]
+sys.path.insert(0, server)
+before = set(sys.modules)
+script = os.path.join(server, "prepare_provider_volume.py")
+with open(script) as source:
+    code = compile(source.read(), script, "exec")
+names = {"__name__": "not_main"}
+exec(code, names)
+names["prepare"](directory, uid=os.geteuid(), gid=os.getegid())
+print(*sorted(set(sys.modules) - before))
+"""
 
 
 def repair(root):
     prepare(root, uid=os.geteuid(), gid=os.getegid())
+
+
+def test_the_init_script_loads_only_the_key_files_module(tmp_path):
+    loaded = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", LOADED, str(SERVER), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert loaded.stdout.split() == [
+        "integrations",
+        "integrations.gateway",
+        "integrations.gateway.key_files",
+    ]
 
 
 def test_existing_files_and_paths_survive_repair_and_remount(tmp_path):

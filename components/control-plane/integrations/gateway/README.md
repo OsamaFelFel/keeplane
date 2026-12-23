@@ -6,6 +6,8 @@ decision 8).
 - `interface.py`: `Gateway`, one method for each thing Keeplane needs from a
   gateway. Read it first.
 - `selection.py`: which product runs, named by `GATEWAY_PRODUCT`.
+- `key_files.py`: the key-name rule and the permission repair, with no other
+  imports. The chart's init container runs as root and loads only this.
 - `agentgateway/`: the only product. `agentgateway/strategy.py` is its
   `Gateway`.
 
@@ -47,6 +49,9 @@ Keeplane depends on three things of the gateway's here, all in
 - `check_compatibility`: the preflight Job runs the product's check through
   `selection.preflight_main`.
 - `read_model_serving`: the running app has no caller.
+- `repair_provider_key_permissions`: the init container's
+  `prepare_provider_volume.py` imports `key_files.py` itself, so that it does not
+  load the whole gateway as root.
 
 `gateway_publications/` calls the facade but is not in use: the gateway's admin
 limit refuses its write, and wiring it up needs the limit extended and reviewed
@@ -73,7 +78,7 @@ first.
 | Shared provider keys the gateway reads | `read_private_provider_key` | yes |
 | Shared provider keys the gateway reads | `read_managed_provider_key` | yes |
 | Shared provider keys the gateway reads | `discard_provider_key` | yes |
-| Shared provider keys the gateway reads | `repair_provider_key_permissions` | yes |
+| Shared provider keys the gateway reads | `repair_provider_key_permissions` | not yet |
 | Generated config | `guarded_config` | yes |
 | Generated config | `require_private_admin` | yes |
 | Generated config | `retry_policy` | yes |

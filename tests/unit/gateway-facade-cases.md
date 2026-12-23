@@ -15,7 +15,7 @@ The server reaches the gateway through one interface
 | GWF-08 | Scan sources that break the rule, and sources that use the facade. | Each offence is found; facade use is not. |
 | GWF-09 | Limit a loaded config's admin writes for one install, check it, load it and read it back; then check stored rows, on both. | Only that install's values pass; the running limit and its `http` addresses are reported; a row Keeplane writes has no problem, another has, and what the file says is not checked. |
 | GWF-10 | Read the loaded and effective config, publish a changed definition and ask the checks about this instance (own address, copy names, next keys, certificate), on both. | Both behave the same. |
-| GWF-11 | Read a stored key file as shared and as private, repair permissions and discard it twice, on both. | Both behave the same; a discarded key cannot be read. |
+| GWF-11 | Read a stored key file and discard it twice; repair a wrong mode on a key and on its folder; repair and remove beside a file Keeplane does not manage; discard one key among other files; act on a missing key and folder; repair a linked key, on both. | Both behave the same: a discarded key cannot be read, only managed keys are changed, and an unsafe entry is refused and left alone. |
 
 Not covered here:
 
