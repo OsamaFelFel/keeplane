@@ -365,3 +365,17 @@ def test_ats_10_the_listener_answers_only_with_the_expected_404(pki):
     assert certificates.listener_answers(server.port, timeout=2) is False
     server.listener.close()
     assert certificates.listener_answers(server.port, timeout=0.5) is False
+
+
+def test_ats_10_readiness_asks_loopback_and_takes_the_404_for_an_answer(pki, monkeypatch):
+    asked, connect = [], certificates.socket.create_connection
+    server = TlsServer(pki.cert, pki.key)
+
+    def loopback(address, timeout):
+        asked.append(address)
+        return connect(("127.0.0.1", server.port), timeout=timeout)
+
+    monkeypatch.setattr(certificates.socket, "create_connection", loopback)
+    monkeypatch.setattr(certificates.ssl.SSLSocket, "recv", lambda *args: b"HTTP/1.1 404")
+    assert certificates.listener_answers(3443, timeout=2) is True
+    assert asked == [("127.0.0.1", 3443)]

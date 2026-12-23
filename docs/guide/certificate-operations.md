@@ -288,9 +288,12 @@ gateway check is refused.
 With the listener on:
 
 - The app does not start if either file is missing or unreadable, the key does
-  not match the certificate, or the certificate has expired. It logs a warning
-  at start from 30 days before the expiry, and `check_credentials` lists the
-  certificate with the others. Neither checks that the gateway's CA signed it.
+  not match the certificate, or the certificate has expired. A certificate that
+  expires while the app runs does not stop it, but the gateway's calls fail and
+  the app does not start again until the certificate is replaced. The app logs a
+  warning at start from 30 days before the expiry, and `check_credentials` lists
+  the certificate with the others. Neither checks that the gateway's CA signed
+  it.
 - Both servers run in one container, and **the container stops if either one
   stops.**
 - `/health/ready` answers only when the TLS server answers too. A broken TLS

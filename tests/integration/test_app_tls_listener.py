@@ -3,6 +3,9 @@
 Cases ATS-11 and ATS-12 in tests/unit/app-tls-listener-cases.md.
 """
 
+import runpy
+from pathlib import Path
+
 import pytest
 from common import web
 from config import app_tls
@@ -42,6 +45,19 @@ def test_ats_11_every_runtime_path_on_each_listener(monkeypatch, mode):
         # Spellings the closing does not match are not routes either.
         for other in ("/" + path, path + "/", path.upper()):
             assert status(application, other) == 404, other
+
+
+@pytest.mark.parametrize("module", ["wsgi", "tls_wsgi"])
+def test_ats_11_each_server_loads_its_own_limits(monkeypatch, module):
+    monkeypatch.setenv("GATEWAY_MODE", "managed")
+    monkeypatch.setenv(app_tls.CLOSE_PLAIN, "1")
+    path = Path(app_tls.__file__).with_name(f"{module}.py")
+    application = runpy.run_path(str(path))["application"]
+    served = app_tls.INSTALLED_PATHS if module == "tls_wsgi" else set()
+    for path in RUNTIME:
+        assert (status(application, path) != 404) == (path in served), path
+    # The plain server still serves the rest of the app; the TLS server does not.
+    assert (status(application, "/health/app") != 404) == (module == "wsgi")
 
 
 @pytest.mark.parametrize(("answers", "expected"), [(True, 200), (False, 503)])
