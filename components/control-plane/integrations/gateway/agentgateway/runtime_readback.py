@@ -1,5 +1,6 @@
 """Strict applied native readback for the opt-in managed installation."""
 
+import base64
 import re
 from copy import deepcopy
 from fractions import Fraction
@@ -9,27 +10,96 @@ from .admin_limit import PINS
 from .runtime_config import (
     MARKER,
     RuntimeInstallationUnavailable,
+    app_tls_address,
+    app_tls_policy,
     model_backends,
 )
 
+MAX_CA_BYTES = 256 * 1024
+CERTIFICATE = re.compile(
+    r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----"
+)
 
-def compiled_callback(config):
+
+def whole_certificate(body):
+    """Whether a PEM body is one complete DER sequence, as a certificate is."""
+    der = base64.b64decode("".join(body.split()), validate=True)
+    if len(der) < 2 or der[0] != 0x30:
+        return False
+    length, start = der[1], 2
+    if length & 0x80:
+        start += length & 0x7F
+        length = int.from_bytes(der[2:start], "big")
+    return start + length == len(der)
+
+
+def ca_text(path):
+    """The CA file as the gateway shows it applied; refused unless it holds one."""
+    try:
+        with open(path, "rb") as source:
+            raw = source.read(MAX_CA_BYTES + 1)
+        if len(raw) > MAX_CA_BYTES:
+            raise ValueError()
+        text = raw.decode("ascii")
+        # A damaged file loads in the gateway, and every call then fails.
+        bodies = CERTIFICATE.findall(text)
+        if not bodies or not all(map(whole_certificate, bodies)):
+            raise ValueError()
+    except (OSError, ValueError):
+        raise RuntimeInstallationUnavailable(
+            "The app's CA file cannot be used"
+        ) from None
+    return text
+
+
+def compiled_tls(config, app_tls):
+    """The TLS rows the running state must hold before a call's key policy.
+
+    Without ``app_tls`` there are none, and a configuration that asks for TLS
+    is refused. With it, the configuration must name exactly that listener,
+    name and CA file, and nothing else about TLS.
+    """
+    if app_tls is None:
+        if "backendTLS" in config["policies"]:
+            raise RuntimeInstallationUnavailable("The native guard is not applied")
+        return []
+    policies = config["policies"]
+    if (
+        config["host"] != app_tls_address(app_tls)
+        or set(policies) != {"backendAuth", "backendTLS"}
+        or policies["backendTLS"] != app_tls_policy(app_tls)
+    ):
+        raise RuntimeInstallationUnavailable("The native guard is not applied")
+    # The running state shows the file's text, not its path.
+    return [
+        {
+            "backendTLS": {
+                "hostname": app_tls.server_name,
+                "root": ca_text(app_tls.ca_file),
+            }
+        }
+    ]
+
+
+def compiled_callback(config, app_tls=None):
     """Expected pinned-native serialization; secrets stay redacted in readback."""
+    tls = compiled_tls(config, app_tls)
     result = deepcopy(config)
     result["inlineBackend"] = result.pop("host")
     auth = result["policies"]["backendAuth"]
     auth["key"]["value"] = "<redacted>"
-    result["policies"] = [{"backendAuth": auth}]
+    result["policies"] = [*tls, {"backendAuth": auth}]
     result["protocol"]["http"]["redirect"] = None
     return result
 
 
-def compiled_exchange(config):
+def compiled_exchange(config, app_tls=None):
     if (
         config.get("cache") != {"maxEntries": 0}
         or type(config["cache"]["maxEntries"]) is not int
     ):
         raise RuntimeInstallationUnavailable("Personal key caching is unsupported")
+    tls = compiled_tls(config, app_tls)
     result = deepcopy(config)
     # The pinned native serializer omits cache entirely. Its configured zero
     # limit is bound by the complete file/effective digests, not this snapshot.
@@ -37,7 +107,7 @@ def compiled_exchange(config):
     result["inlineBackend"] = result.pop("host")
     auth = result["policies"]["backendAuth"]
     auth["key"]["value"] = "<redacted>"
-    result["policies"] = [{"backendAuth": auth}]
+    result["policies"] = [*tls, {"backendAuth": auth}]
     bearer = {"header": {"name": "authorization", "prefix": "Bearer "}}
     location = result.get("authorizationLocation", bearer)
     if location not in (bearer, {"header": {"name": "x-api-key", "prefix": ""}}):
@@ -178,7 +248,7 @@ def pinned_rows(generated):
     }
 
 
-def require_applied_overlay(dump, generated, models, targets):
+def require_applied_overlay(dump, generated, models, targets, *, app_tls=None):
     """Prove exact serving entry/final guards before creating an active manifest."""
 
     def same(actual, expected):
@@ -195,12 +265,14 @@ def require_applied_overlay(dump, generated, models, targets):
         expected_keys.add(key)
         selected = "extAuthz" in config["policy"]
         if selected:
-            policy = {"extAuthz": compiled_callback(config["policy"]["extAuthz"])}
+            policy = {
+                "extAuthz": compiled_callback(config["policy"]["extAuthz"], app_tls)
+            }
         elif "backendAuth" in config["policy"]:
             policy = {
                 "backendAuth": {
                     "oauthTokenExchange": compiled_exchange(
-                        config["policy"]["backendAuth"]["oauthTokenExchange"]
+                        config["policy"]["backendAuth"]["oauthTokenExchange"], app_tls
                     )
                 }
             }
@@ -273,7 +345,7 @@ def require_applied_overlay(dump, generated, models, targets):
         raise RuntimeInstallationUnavailable("The native guard is not applied")
     served["inlinePolicies"] = route_guard(
         served.get("inlinePolicies"),
-        compiled_callback(route["policies"]["extAuthz"]),
+        compiled_callback(route["policies"]["extAuthz"], app_tls),
         route["policies"],
     )
     same(
@@ -302,7 +374,7 @@ def require_applied_overlay(dump, generated, models, targets):
                             "inlinePolicies": [
                                 {
                                     "extAuthz": compiled_callback(
-                                        route["policies"]["extAuthz"]
+                                        route["policies"]["extAuthz"], app_tls
                                     )
                                 }
                             ],
