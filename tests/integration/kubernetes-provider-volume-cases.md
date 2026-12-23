@@ -6,7 +6,7 @@
 | KKEY-02 | Repeat after group permissions are widened during volume setup. Private reads still succeed with mode 0700/0600. |
 | KKEY-03 | Reject managed symlinks, hardlinks, directories and special files. Do not change their targets. Ignore unrelated filenames. |
 | KKEY-04 | The chart places the provider-only ownership initializer before the app and SQLite migration containers, keeps account fsGroup, and rejects a managed gateway fsGroup. |
-| KKEY-05 | Run the initializer in an isolated interpreter: beyond the standard library it loads only the key-files module and its two packages. |
+| KKEY-05 | Run the initializer as the chart does, as a script: beyond the standard library it loads only the key-files module and its two packages. |
 
 The initializer needs UID 0 with CHOWN, FOWNER and DAC_OVERRIDE to repair an
 existing root-owned volume and reopen private files on restart. It mounts only

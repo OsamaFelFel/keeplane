@@ -7,7 +7,10 @@ decision 8).
   gateway. Read it first.
 - `selection.py`: which product runs, named by `GATEWAY_PRODUCT`.
 - `key_files.py`: the key-name rule and the permission repair, with no other
-  imports. The chart's init container runs as root and loads only this.
+  imports. The chart's init container runs as root and loads only this. Its
+  script takes the key-file rule from `key_files.py` directly, not through the
+  product selection, so a second gateway with other key names changes
+  `key_files.py` or that script.
 - `agentgateway/`: the only product. `agentgateway/strategy.py` is its
   `Gateway`.
 

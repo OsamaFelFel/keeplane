@@ -527,6 +527,9 @@ def test_gwf_06_another_value_stops_the_start():
 # GWF-07: only the package knows the gateway.
 
 PRODUCT_PACKAGE = "integrations.gateway.agentgateway"
+# The key names and repair of the one product, outside its package so that the
+# root init script can load them alone.
+KEY_FILES = "integrations.gateway.key_files"
 # Paths and addresses of the gateway's own routes.
 GATEWAY_TEXT = re.compile(
     r"/api/config|/api/runtime|/config_dump|/internal/keeplane/applied"
@@ -608,6 +611,8 @@ def offences(source, package=""):
             # "from <package>.keys import save" names both the module and
             # "keys.save"; the module is what counts.
             found.add("imports " + (module or "the package"))
+        elif name == KEY_FILES:
+            found.add("imports key_files")
     skipped = set(map(id, docstrings(tree)))
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -630,6 +635,8 @@ def server_offences():
             continue
         name = path.relative_to(SERVER).as_posix()
         found = offences(path.read_text(), ".".join(Path(name).parts[:-1]))
+        if name == "prepare_provider_volume.py":
+            found.discard("imports key_files")
         # A declared outbound call site that reaches the gateway by any means.
         if name in CALL_SITES and CALL_SITES[name][1] & {"gateway", "gateway-loopback"}:
             found.add(OPENS)
@@ -706,6 +713,11 @@ def test_gwf_08_the_ratchet_fails_on_a_new_offence_and_a_finished_file(found, ex
         ("from integrations.gateway.agentgateway.keys import save", ""),
         ("import integrations.gateway.agentgateway.adapter", ""),
         ("from integrations.gateway import agentgateway", ""),
+        ("from integrations.gateway.key_files import KEY_NAME", ""),
+        ("from integrations.gateway.key_files import repair_permissions as fix", ""),
+        ("from integrations.gateway import key_files", ""),
+        ("import integrations.gateway.key_files as names", ""),
+        ("from .key_files import KEY_NAME", "integrations.gateway"),
         ("from .agentgateway import adapter", "integrations.gateway"),
         ("import_module('integrations.gateway.agentgateway.copies')", ""),
         ("URL = 'http://gateway:4000'", ""),
