@@ -59,13 +59,14 @@ are published together from one commit.
   A customer-run gateway needs nothing. See
   [the admin limit and recovery](gateway-recovery.md).
 
-  On Kubernetes with the enroller, the check is a `pre-upgrade` Job that has not
-  yet been run in a cluster. While the gateway cannot be reached, `helm upgrade`
+  On Kubernetes with the enroller, the check is a `pre-upgrade` Job. In a
+  cluster, only a check that passes has been run so far, in the project's own
+  tests; one that stops an upgrade has not. While the gateway cannot be reached, `helm upgrade`
   fails until the recovery guide is followed, and a stored `http://` address
   that is not in `app.runnerUrls` stops an upgrade. With the NetworkPolicy
   switches on, the check's two policies stay after the upgrade: the ingress one
   lets any pod in the namespace labelled `app: <release>-gateway-store-check`
-  reach gateway port 4000, where the admin key is still needed.
+  reach gateway port 4000, where a gateway key is still needed.
   [Before an upgrade](gateway-recovery.md#before-an-upgrade) gives the command
   that removes both; the next upgrade makes them again.
 - **A plain restart of the managed gateway keeps protected models serving.**
