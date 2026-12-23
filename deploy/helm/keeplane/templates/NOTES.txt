@@ -1,0 +1,3 @@
+{{- if and .Values.gateway.install (eq .Values.gateway.mode "managed") (include "keeplane.enroller.on" .) (include "keeplane.storeCheck.off" .) -}}
+The gateway store check is off (gateway.storeCheck.enabled=false): an upgrade restarts the gateway copies without checking their stored rows. Turn it back on. See docs/guide/gateway-recovery.md.
+{{- end -}}

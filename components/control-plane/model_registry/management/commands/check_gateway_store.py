@@ -12,10 +12,12 @@ from django.core.management.base import BaseCommand, CommandError
 
 GUIDE = "docs/guide/gateway-recovery.md"
 UNREADABLE = (
-    "The gateway's store could not be read: do not upgrade, and if the gateway's "
-    "admin interface no longer answers, follow 'A gateway that is cut off' in "
-    + GUIDE
-    + "."
+    "The gateway's store could not be read: do not upgrade yet. If stored rows "
+    "cut the gateway off, follow 'A gateway that is cut off' in " + GUIDE + ". "
+    "If the gateway is down because of a setting that your upgrade corrects, "
+    "follow 'A gateway that is not answering for another reason' there (on "
+    "Kubernetes: one upgrade with gateway.storeCheck.enabled=false, then turn "
+    "it back on)."
 )
 
 

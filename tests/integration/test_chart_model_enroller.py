@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 
 import pytest
 from prepare_enroller_files import Unprepared, install_runtime, runtime_plan
@@ -809,3 +810,55 @@ def test_gsc_01_an_upgrade_checks_the_gateway_store_first(chart, policy, make):
     admitted = policies[f"{name}-ingress"]["spec"]["ingress"]
     assert admitted == [{"from": [{"podSelector": {"matchLabels": {"app": name}}}],
                          "ports": [{"protocol": "TCP", "port": 4000}]}]
+
+
+def test_gsc_02_the_store_check_can_be_left_out_of_one_upgrade(chart, policy, make):
+    name = f"{RELEASE}-gateway-store-check"
+    values = with_enroller(managed(chart))
+    values["networkPolicy"] = {"egressEnabled": True, "gatewayIngressEnabled": True,
+        "publicEntry": PUBLIC_ENTRY, "egress": {
+            "modelEndpoints": MODELS, "postgres": APP_DATABASE,
+            "gatewayDatabase": GATEWAY_DATABASE}}
+    off = "gateway.storeCheck.enabled=false"
+
+    def documents(settings, *args):
+        return sorted(chart.manifests(rendered(make(settings, *args))))
+
+    checked = documents(values)
+    hooks = [doc for doc in checked if chart.name_of(doc).startswith(name)]
+    assert sorted(chart.kind_of(doc) for doc in hooks) == [
+        "Job", "NetworkPolicy", "NetworkPolicy"]
+    # Off leaves out those three and changes nothing else.
+    assert documents(values, "--set", off) == sorted(
+        doc for doc in checked if doc not in hooks)
+    # On, and a release whose values have no such key, keep the check.
+    for setting in ("gateway.storeCheck.enabled=true", "gateway.storeCheck=null"):
+        assert documents(values, "--set", setting) == checked, setting
+    refused(make(values, "--set-string", off), "storeCheck")
+    # Without the enroller, and with a customer-run gateway, there is no check
+    # to leave out.
+    for other in (managed(chart), chart.postgres_values("existing")):
+        assert documents(other, "--set", off) == documents(other)
+
+
+def test_gsc_03_helm_says_when_the_store_check_is_off(chart, tmp_path):
+    # `helm template` prints no NOTES, and a dry run of an install needs a
+    # cluster: a copy of the chart renders them into one extra document.
+    copied = tmp_path / "chart"
+    shutil.copytree(ROOT / chart.CHART, copied)
+    (copied / "templates/notes-under-test.yaml").write_text(
+        'notes: {{ include (print $.Template.BasePath "/NOTES.txt") . | quote }}\n')
+
+    def notes(values, *args):
+        path = tmp_path / "values.json"
+        path.write_text(json.dumps(values))
+        output = rendered(chart.run(
+            "template", RELEASE, str(copied), "--namespace", "keeplane",
+            "-f", str(path), "--show-only", "templates/notes-under-test.yaml", *args))
+        return json.loads(output.split("notes: ", 1)[1].strip())
+
+    off = ("--set", "gateway.storeCheck.enabled=false")
+    values = with_enroller(managed(chart))
+    assert "gateway store check is off" in notes(values, *off)
+    assert notes(values) == ""
+    assert notes(managed(chart), *off) == ""

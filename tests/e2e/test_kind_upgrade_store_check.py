@@ -471,11 +471,21 @@ def shell(command, folder=ROOT):
     return result.stdout
 
 
+def database_pod(script, data):
+    """A shell script in the fixture database's pod: what it printed."""
+    return protected.kubectl(
+        "-n", NAMESPACE, "exec", "-i", "deploy/postgres", "--",
+        "sh", "-c", script, data=data,
+    ).stdout  # fmt: skip
+
+
 def guided_removal(stray):
     """Run the guide's PostgreSQL steps: the rows listed, then what psql said."""
     select, delete = guide_commands("sql", "## A gateway that is cut off", "### SQLite")
-    values, stop, write, connect, remove, start = guide_commands(
-        "sh", "### PostgreSQL (Kubernetes", "## Going back"
+    values, write, connect, stop, remove, start = guide_commands(
+        "sh",
+        "### PostgreSQL (Kubernetes",
+        "## A gateway that is not answering for another reason",
     )
     release = {"release": RELEASE, "namespace": NAMESPACE}
     # Where the guide says the database is set: the release's own values.
@@ -499,14 +509,15 @@ def guided_removal(stray):
         "gateway.copies": str(len(COPIES)),
         **{key: parts[key] for key in ("user", "host", "port", "database")},
     }
-    shell(filled(stop, places))
     # psql runs in the fixture database's pod, which can reach it: the password
-    # file written by the guide's command goes there on standard input.
-    pod = (
+    # file written by the guide's command goes there on standard input. As the
+    # guide says, it connects before the copies are stopped.
+    first = (
         "cd /tmp && umask 077 && IFS= read -r line && "
         "printf '%s\\n' \"$line\" > gateway.pgpass\n"
-        f"{filled(connect, places)}\n{filled(remove, places)}"
+        f"{filled(connect, places)}"
     )
+    then = f"cd /tmp\n{filled(connect, places)}\n{filled(remove, places)}"
     statements = (
         select + "\n" + delete.replace("KIND", "llm.model").replace("ID'", stray + "'")
     )
@@ -515,10 +526,10 @@ def guided_removal(stray):
             shell(filled(write, places), folder)
             written = Path(folder) / "gateway.pgpass"
             assert written.stat().st_mode & 0o077 == 0, "Not a private file"
-            said = protected.kubectl(
-                "-n", NAMESPACE, "exec", "-i", "deploy/postgres", "--",
-                "sh", "-c", pod, data=written.read_text() + statements + "\n",
-            ).stdout  # fmt: skip
+            connected = database_pod(first, written.read_text() + "SELECT 1;\n")
+            assert "(1 row)" in connected.splitlines(), "psql did not connect"
+            shell(filled(stop, places))
+            said = database_pod(then, statements + "\n")
             shell(filled(remove, places), folder)
             assert not written.exists()
         except Exception as error:  # noqa: BLE001 - its report would print the password.

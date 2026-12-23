@@ -58,6 +58,12 @@ are published together from one commit.
   nothing new is enrolled and **Models and routing** says to finish the upgrade.
   A customer-run gateway needs nothing. See
   [the admin limit and recovery](gateway-recovery.md).
+- **An upgrade can repair a gateway that is not answering.** The check of the
+  stored rows needs a gateway that answers, so it also stopped the upgrade that
+  would have corrected a wrong setting. The new chart value
+  `gateway.storeCheck.enabled` (default `true`) can be set to `false` for that
+  one upgrade, and the check's failure message now says so. See
+  [a gateway that is not answering for another reason](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason).
 
   On Kubernetes with the enroller, the check is a `pre-upgrade` Job. In a
   cluster, the project's own tests run a check that stops an upgrade, recovery

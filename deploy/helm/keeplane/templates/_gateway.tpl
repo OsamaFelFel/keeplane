@@ -134,3 +134,11 @@ the chart sets nothing and the server says it doesn't know the address.
   value: {{ printf "https://%s/v1" (required "ingress.host is required when ingress is enabled" .Values.ingress.host) | quote }}
 {{- end }}
 {{- end -}}
+
+{{- /*
+Set only by an explicit gateway.storeCheck.enabled=false: a release upgraded
+with --reuse-values may have no such key, and keeps the check.
+*/ -}}
+{{- define "keeplane.storeCheck.off" -}}
+{{- if eq (toString (.Values.gateway.storeCheck | default dict).enabled) "false" }}true{{ end -}}
+{{- end -}}
