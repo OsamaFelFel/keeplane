@@ -6,6 +6,7 @@ It speaks no HTTP and knows no agentgateway path, format or address.
 import hashlib
 import json
 from copy import deepcopy
+from dataclasses import asdict
 from urllib.parse import urlsplit
 
 from integrations.gateway.interface import Gateway
@@ -174,6 +175,8 @@ class MemoryGateway(Gateway):
 
     def guarded_config(self, base, models, targets, **options):
         self.applied = {"base": deepcopy(base), "models": deepcopy(models)}
+        if options.get("app_tls") is not None:
+            self.applied["app_tls"] = asdict(options["app_tls"])
         return deepcopy(self.applied)
 
     def require_private_admin(self, base):
@@ -186,17 +189,26 @@ class MemoryGateway(Gateway):
     def checked_copies(self, config):
         return {config.get("copy")}
 
+    def app_tls_port(self):
+        return 9443
+
+    def _app(self, host, app_tls):
+        return host if app_tls is None else f"{app_tls.host}:{self.app_tls_port()}"
+
     def entry_check(self, host, path, model_expression, **options):
-        return {"ask": host + path}
+        return {"ask": self._app(host, options.get("app_tls")) + path}
 
     def developer_key_exchange(self, host, model_id, fingerprint, provider, **options):
-        return {"ask": host, "model": model_id}
+        return {"ask": self._app(host, options.get("app_tls")), "model": model_id}
 
     def read_applied_config(self):
         return deepcopy(self.applied)
 
-    def verify_applied_config(self, applied_config, generated, models, targets):
-        if applied_config != generated:
+    def verify_applied_config(
+        self, applied_config, generated, models, targets, *, app_tls=None
+    ):
+        wanted = None if app_tls is None else asdict(app_tls)
+        if applied_config != generated or generated.get("app_tls") != wanted:
             raise ValueError("The generated checks are not applied")
 
     def verify_applied_models(self, applied_config, definitions, models, targets):

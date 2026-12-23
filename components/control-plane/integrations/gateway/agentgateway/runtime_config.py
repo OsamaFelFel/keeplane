@@ -6,6 +6,7 @@ import re
 from copy import deepcopy
 
 from ..interface import RuntimeInstallationUnavailable
+from .admin_limit import APP_TLS_PORT
 from .applied import private_applied_route
 
 MARKER = "x-keeplane-installed-runtime"
@@ -138,6 +139,23 @@ def model_backends(dump, model_ids):
     return result
 
 
+def app_tls_address(app_tls):
+    return f"{app_tls.host}:{APP_TLS_PORT}"
+
+
+def app_tls_policy(app_tls):
+    """Check the app's certificate against this CA and name, and nothing wider."""
+    return {"root": app_tls.ca_file, "hostname": app_tls.server_name}
+
+
+def over_tls(result, app_tls):
+    """``result``, a call to the app, sent over TLS when ``app_tls`` is given."""
+    if app_tls is not None:
+        result["host"] = app_tls_address(app_tls)
+        result["policies"]["backendTLS"] = app_tls_policy(app_tls)
+    return result
+
+
 def callback(
     host,
     path,
@@ -147,6 +165,7 @@ def callback(
     messages=False,
     gateway_copy=None,
     prompt_cache=False,
+    app_tls=None,
 ):
     fields = (
         '{"project_id": request.headers["x-keeplane-project-id"], "model_id": '
@@ -159,7 +178,7 @@ def callback(
         fields += PROMPT_CACHE_FIELD
     if messages:
         fields += ", " + MESSAGES
-    return {
+    result = {
         "host": host,
         "failureMode": "deny",
         "includeRequestHeaders": ["authorization", MARKER],
@@ -187,10 +206,11 @@ def callback(
             }
         },
     }
+    return over_tls(result, app_tls)
 
 
 def selected_callback(
-    host, model_id, fingerprint, *, messages=False, gateway_copy=None
+    host, model_id, fingerprint, *, messages=False, gateway_copy=None, app_tls=None
 ):
     result = callback(
         host,
@@ -199,6 +219,7 @@ def selected_callback(
         fingerprint,
         messages=messages,
         gateway_copy=gateway_copy,
+        app_tls=app_tls,
     )
     protocol = result["protocol"]["http"]
     protected_body = protocol["body"]
@@ -225,7 +246,9 @@ def selected_callback(
     return result
 
 
-def personal_exchange(host, model_id, fingerprint, provider, *, gateway_copy=None):
+def personal_exchange(
+    host, model_id, fingerprint, provider, *, gateway_copy=None, app_tls=None
+):
     if provider not in ("openAI", "anthropic"):
         raise RuntimeInstallationUnavailable("The Personal provider is unsupported")
     params = {
@@ -258,7 +281,7 @@ def personal_exchange(host, model_id, fingerprint, provider, *, gateway_copy=Non
         result["authorizationLocation"] = {
             "header": {"name": "x-api-key", "prefix": ""}
         }
-    return result
+    return over_tls(result, app_tls)
 
 
 def overlay(
@@ -273,6 +296,7 @@ def overlay(
     gateway_copy=None,
     prompt_cache_check=False,
     session_routed=(),
+    app_tls=None,
 ):
     copy_field(gateway_copy)  # refuse a bad copy name before building anything
     if not isinstance(base, dict) or set(models) != set(targets) or not models:
@@ -352,6 +376,7 @@ def overlay(
                                     messages=send_messages,
                                     gateway_copy=gateway_copy,
                                     prompt_cache=prompt_cache_check,
+                                    app_tls=app_tls,
                                 ),
                                 **outage_retry(),
                             },
@@ -371,6 +396,7 @@ def overlay(
             declaration["fingerprint"],
             messages=send_messages,
             gateway_copy=gateway_copy,
+            app_tls=app_tls,
         )
         policies.append(
             {
@@ -394,6 +420,7 @@ def overlay(
                                 declaration["fingerprint"],
                                 personal_providers[model_id],
                                 gateway_copy=gateway_copy,
+                                app_tls=app_tls,
                             )
                         }
                     },

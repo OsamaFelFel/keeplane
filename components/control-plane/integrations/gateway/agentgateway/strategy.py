@@ -149,6 +149,9 @@ class AgentgatewayFeatures(Gateway):
     def checked_copies(self, config):
         return runtime_config.callback_copies(config)
 
+    def app_tls_port(self):
+        return admin_limit.APP_TLS_PORT
+
     def developer_key_exchange(self, host, model_id, fingerprint, provider, **options):
         return runtime_config.personal_exchange(
             host, model_id, fingerprint, provider, **options
@@ -157,8 +160,12 @@ class AgentgatewayFeatures(Gateway):
     def read_applied_config(self):
         return applied.read_applied(self)
 
-    def verify_applied_config(self, applied_config, generated, models, targets):
-        require_applied_overlay(applied_config, generated, models, targets)
+    def verify_applied_config(
+        self, applied_config, generated, models, targets, *, app_tls=None
+    ):
+        # Without the option, the read-back is called exactly as it was.
+        options = {} if app_tls is None else {"app_tls": app_tls}
+        require_applied_overlay(applied_config, generated, models, targets, **options)
 
     def verify_applied_models(self, applied_config, definitions, models, targets):
         require_applied_models(applied_config, definitions, models, targets)
