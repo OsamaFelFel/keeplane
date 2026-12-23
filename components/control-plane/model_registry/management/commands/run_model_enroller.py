@@ -14,6 +14,7 @@ from common.api import MODEL_GATEWAY
 from common.errors import StorageUnavailable
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import Error, connections
 
 from model_registry.guard_status import (
     STATUS_DATABASE,
@@ -97,6 +98,19 @@ def guard_status_recorder(databases=None):
     return copy_name, GuardStatusRecorder(copy_name)
 
 
+def drop_database_connections():
+    """After a failed pass, so that the next one connects to the database again.
+
+    A long-running command has no request cycle to replace a lost connection.
+    This covers the approvals connection and the guard status one.
+    """
+    for connection in connections.all(initialized_only=True):
+        try:
+            connection.close()
+        except Error:
+            log.warning("A database connection could not be closed")
+
+
 def changed_report(last, result):
     """Whether the loop reports this pass after the one before it (``last``).
 
@@ -160,6 +174,7 @@ class Command(BaseCommand):
                 result = enroller.reconcile()
             except FAILURES:
                 log.warning(FAILED)
+                drop_database_connections()
                 last = None
                 lost = copy_name is None and not self._admin_readable(enroller)
                 unreachable = unreachable + 1 if lost else 0

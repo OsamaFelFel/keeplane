@@ -1055,6 +1055,27 @@ rotated password, key or CA reaches the enroller only after you restart the
 copies (`kubectl rollout restart statefulset <release>-gateway`). Restart them
 after updating a Secret and before retiring the old credential.
 
+**A copy that falls behind.** A gateway copy that has not loaded a model
+change can go on running with the models it had. Its enroller keeps it in step:
+
+- After every change of the stored models, and when it starts, it replaces the
+  copy's guard file with exactly the same bytes, at least twice and a second
+  apart, so that the copy loads the stored models again. It does the same while
+  the copy does not show the stored models or reports a failed reload. Nothing
+  restarts and the guard itself does not change.
+- While it cannot read the stored models through the copy, it rewrites nothing
+  and tries again every 2 seconds. When it can again, it starts over.
+- After 5 rewrites without result its log says `This gateway copy is behind`,
+  and it goes on every 30 seconds until the copy has caught up.
+- It keeps a copy's guard as it is while the copy has not loaded every model to
+  be enrolled.
+- It connects to Keeplane's database again by itself after the connection is
+  lost.
+
+It reads a copy's loaded models and their definitions; which shared key a copy
+loaded cannot be read. Follow it with
+`kubectl logs <release>-gateway-0 -c model-enroller`.
+
 **The app's check.** While the enroller runs, the app also gets
 `KEEPLANE_GUARD_STATUS_CHECK=1`: a protected check from a gateway copy counts
 only when that copy's guard-status row lists the model (see

@@ -102,6 +102,11 @@ are published together from one commit.
   A gateway kept stopped longer leaves it stopped: restart the enroller, or
   [requests to every protected model are refused](guarded-runtime.md) once a
   model is added, changed or removed.
+- **The model enroller keeps its gateway copy in step.** A copy that had not
+  loaded a model change could go on running with the models it had. The enroller now has it load them again, without a restart, and
+  connects to Keeplane's database again by itself after the connection is lost.
+  See [a copy that falls behind](kubernetes-installation-reference.md#model-enroller).
+  A customer-run gateway has no enroller and is unchanged.
 
 ## 0.1.2
 

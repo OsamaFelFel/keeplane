@@ -1,6 +1,7 @@
 """PostgreSQL roles for the guard-status table and the enroller (ADR 027).
 
-Cases GS-PG-01 to GS-PG-10 in guard-status-cases.md. Each run creates its own
+Cases GS-PG-01 to GS-PG-10 and GS-PG-15 in
+guard-status-cases.md. Each run creates its own
 roles and database on a disposable server named by ``KEEPLANE_TEST_POSTGRES_*``
 (CI's PostgreSQL job sets them; elsewhere these cases are skipped), migrates
 as the migration role, runs ``configure_guard_status_access`` and then connects
@@ -446,6 +447,74 @@ def test_gs_pg_09_postgresql_the_enroller_records_its_copy_and_the_app_reads_it(
         "other": "ModelPolicyUnavailable",
         "write": "ProgrammingError",  # permission denied
     }
+
+
+RECONNECT_PROBE = """
+import json, sys, django
+django.setup()
+from model_registry.guard_status import GuardStatusRecorder
+from model_registry.management.commands.run_model_enroller import (
+    drop_database_connections,
+)
+from model_registry.models import ModelApproval
+recorder = GuardStatusRecorder({copy!r})
+def attempt():
+    result = {{}}
+    for name, read in (
+        ("approvals", lambda: list(ModelApproval.objects.values_list("pk"))),
+        ("status", recorder.current),
+    ):
+        try:
+            read()
+            result[name] = "read"
+        except Exception:
+            result[name] = "failed"
+    return result
+results = [attempt()]
+print("connected", flush=True)
+sys.stdin.readline()
+results += [attempt(), attempt()]
+drop_database_connections()
+results.append(attempt())
+print(json.dumps(results))
+"""
+
+
+def test_gs_pg_15_postgresql_the_enroller_reconnects_both_connections(cluster):
+    assert cluster.configure().returncode == 0
+    probe = subprocess.Popen(
+        [sys.executable, "-c", RECONNECT_PROBE.format(copy=COPY)],
+        env=cluster.env(
+            "enroller",
+            KEEPLANE_DATABASE_READ_ONLY="1",
+            KEEPLANE_GUARD_STATUS_DATABASE_USER=cluster.roles["status0"],
+            KEEPLANE_GUARD_STATUS_DATABASE_PASSWORD_FILE=str(
+                cluster.files / "password"
+            ),
+        ),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert probe.stdout.readline() == "connected\n"
+        # The server ends both of the enroller's connections.
+        cluster.sql(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename "
+            f"IN ('{cluster.roles['enroller']}', '{cluster.roles['status0']}')"
+        )
+        output, errors = probe.communicate("\n", timeout=120)
+    finally:
+        probe.kill()
+    assert probe.returncode == 0, errors[-2000:]
+    assert json.loads(output.strip().splitlines()[-1]) == [
+        {"approvals": "read", "status": "read"},
+        # Lost, and still lost on the next pass, until they are dropped.
+        {"approvals": "failed", "status": "failed"},
+        {"approvals": "failed", "status": "failed"},
+        {"approvals": "read", "status": "read"},
+    ]
 
 
 # --- check_credentials reports the guard-status roles (002-02, 004-01) ---

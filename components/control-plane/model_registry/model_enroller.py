@@ -8,7 +8,9 @@ running gateway copy without a restart:
 
 1. Nothing changes when the enabled declaration already matches the plan and
    still verifies against the gateway (idempotent).
-2. Otherwise the declaration is disabled first, so every protected call is
+2. Otherwise the copy must first show every planned model as loaded (see
+   enroller_wake, which runs at the start of every pass and reloads a copy
+   that is behind). Then the declaration is disabled, so every protected call is
    refused while the guard is replaced. Nothing is ever served from a guard
    that has not been read back.
 3. The new guard is written, read back from the applied gateway state, and only
@@ -50,6 +52,7 @@ from common.storage import storage_service
 from integrations.gateway.interface import RuntimeInstallationUnavailable
 from integrations.gateway.selection import as_gateway, configured_gateway
 
+from .enroller_wake import UNREADABLE_READS, GatewayWake
 from .fingerprints import fingerprint
 from .installed_runtime import (
     MODEL_ID,
@@ -112,6 +115,14 @@ class DjangoModelEnroller:
         self.deadline, self.sleep, self.now = deadline, sleep, now
         # Kubernetes only: this copy's guard-status recorder (ADR 027).
         self.status = status
+        self.wake = GatewayWake(
+            installation.directory,
+            as_gateway(installation.gateway),
+            lambda: installation.read_applied(),
+            save=atomic_private,
+            now=lambda: self.now(),
+            sleep=lambda seconds: self.sleep(seconds),
+        )
 
     @property
     def directory(self):
@@ -204,7 +215,9 @@ class DjangoModelEnroller:
                     return False
         except (OSError, ValueError, KeyError, TypeError):
             pass
+        self.wake.settle()
         atomic_private(config_file, base)
+        self.wake.wrote()
         end = time.monotonic() + self.deadline
         while True:
             try:
@@ -256,18 +269,15 @@ class DjangoModelEnroller:
             raise RuntimeInstallationUnavailable("Use the managed gateway enroller")
         with private_lock(self.directory, installation.trusted_file):
             base, _ = trusted_base(installation.trusted_file)
-            stored = partial(
-                self.facade.list_stored_rows, timeout=5, connection_retries=0
-            )
-            resources = self._read(stored)["resources"]
-            if not isinstance(resources, list) or any(
-                not isinstance(row, dict) or row.get("kind") != "llm.model"
-                for row in resources
-            ):
+            file_models = {row["name"] for row in base.get("llm", {}).get("models", [])}
+            resources = self._stored_rows()
+            # Before anything that needs Keeplane's database, so that a copy
+            # is kept in step while that database is out of reach.
+            self.wake.step(resources, file_models)
+            if any(row.get("kind") != "llm.model" for row in resources):
                 raise RuntimeInstallationUnavailable(
                     "This fixed installation supports model resources only"
                 )
-            file_models = {row["name"] for row in base.get("llm", {}).get("models", [])}
             planned = self.plan(resources, file_models)
             wanted = {key: row["fingerprint"] for key, row in planned.items()}
             record = self._record()
@@ -313,6 +323,19 @@ class DjangoModelEnroller:
                 # A base that doesn't limit the admin interface is not
                 # enrolled; the guard it has stays as it is.
                 self._require_admin_limit(base)
+            # A rewrite and a guard write are kept apart, and a copy that has
+            # not loaded a planned model keeps its guard as it is.
+            self.wake.settle()
+            if planned:
+                initial = installation.read_applied()
+                try:
+                    self.facade.model_targets(initial, list(planned))
+                except RuntimeInstallationUnavailable:
+                    log.warning(
+                        "This gateway copy has not loaded every saved model; "
+                        "its guard is left as it is."
+                    )
+                    raise
             # Refuse every protected call before the guard moves. In
             # Kubernetes the app reads the row, so it goes first: if it cannot
             # be written, the guard is not touched.
@@ -325,12 +348,28 @@ class DjangoModelEnroller:
                 self._save(record, {"served": {}, "pending": None})
                 state = "withdrawn" if changed or previous else "unchanged"
                 return Enrolment(state, ())
-            initial = installation.read_applied()
-            result = installation.publish(base, resources, planned, initial)
+            try:
+                result = installation.publish(base, resources, planned, initial)
+            finally:
+                self.wake.wrote()
             self._save(record, {"served": wanted, "pending": None})
             # Only now, with the new guard read back and enabled.
             self._confirmed(manifest(active))
             return Enrolment("enrolled", tuple(result["models"]))
+
+    def _stored_rows(self):
+        """Every stored row, read through this copy."""
+        stored = partial(self.facade.list_stored_rows, timeout=5, connection_retries=0)
+        try:
+            rows = self._read(stored)["resources"]
+            if not isinstance(rows, list) or any(
+                not isinstance(row, dict) for row in rows
+            ):
+                raise RuntimeInstallationUnavailable("The stored models cannot be read")
+        except (*UNREADABLE_READS, RuntimeInstallationUnavailable):
+            self.wake.unreadable()
+            raise
+        return rows
 
     def _require_admin_limit(self, base):
         try:

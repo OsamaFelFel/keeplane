@@ -74,6 +74,10 @@ and it tries again every 2 seconds. To stop automatic changes, stop the
 changes; after that, protected models are refused until you start it again or
 rerun the launcher.
 
+After every change of the stored models, and when it starts, the enroller also
+replaces the gateway's configuration file with exactly the same bytes, so that
+the gateway loads the stored models again if it missed them. Its log says so.
+
 A plain restart of the gateway keeps the enrolment: protected models are served
 again as soon as the gateway is up, with nothing to enrol again. The enroller
 shares the gateway container's network and keeps the one it started in. After
