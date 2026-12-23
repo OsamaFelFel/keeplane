@@ -17,7 +17,9 @@ from .runtime_config import (
 
 MAX_CA_BYTES = 256 * 1024
 CERTIFICATE = re.compile(
-    r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----"
+    r"^-----BEGIN CERTIFICATE-----[ \t]*\r?\n([A-Za-z0-9+/=\s]+)"
+    r"^-----END CERTIFICATE-----[ \t]*\r?$",
+    re.MULTILINE,
 )
 
 
@@ -40,10 +42,16 @@ def ca_text(path):
             raw = source.read(MAX_CA_BYTES + 1)
         if len(raw) > MAX_CA_BYTES:
             raise ValueError()
-        text = raw.decode("ascii")
-        # A damaged file loads in the gateway, and every call then fails.
+        # As the gateway shows it: comments need not be ASCII, or even UTF-8.
+        text = raw.decode("utf-8", "replace")
         bodies = CERTIFICATE.findall(text)
-        if not bodies or not all(map(whole_certificate, bodies)):
+        # Every PEM block is a certificate on lines of its own: a block the
+        # gateway would skip, or a key it would show in its running state, is
+        # refused.
+        if not bodies or text.count("-----BEGIN ") != len(bodies):
+            raise ValueError()
+        # A damaged file loads in the gateway, and every call then fails.
+        if not all(map(whole_certificate, bodies)):
             raise ValueError()
     except (OSError, ValueError):
         raise RuntimeInstallationUnavailable(

@@ -48,6 +48,9 @@ class AppliedStateUnavailable(ValueError):
 
 
 NETWORK_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+# A certificate name may hold "_", as Compose service names do. A host name may
+# not: the pinned gateway loads such an address and then never connects to it.
+CERTIFICATE_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?")
 FILE_PATH = re.compile(r"(/[A-Za-z0-9._-]+)+")
 
 
@@ -69,10 +72,14 @@ class AppTls:
     def __post_init__(self):
         for value, shape in (
             (self.host, NETWORK_NAME),
-            (self.server_name, NETWORK_NAME),
+            (self.server_name, CERTIFICATE_NAME),
             (self.ca_file, FILE_PATH),
         ):
-            if not isinstance(value, str) or not shape.fullmatch(value):
+            if (
+                not isinstance(value, str)
+                or not shape.fullmatch(value)
+                or ".." in value.split("/")
+            ):
                 raise RuntimeInstallationUnavailable(
                     "The app's TLS settings are not valid"
                 )
