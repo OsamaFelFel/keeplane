@@ -83,7 +83,14 @@ def test_kps_10_the_isolated_values_limit_every_pod_to_its_declared_places():
         "keeplane-gateway-ingress",
         "keeplane-gateway-egress",
         "keeplane-accounts-migrate-egress",
+        # The store check before an upgrade reaches the copies' admin port only.
+        "keeplane-gateway-store-check-egress",
+        "keeplane-gateway-store-check-ingress",
     }
+    egress = policies["keeplane-gateway-store-check-egress"]
+    assert "port: 4000" in egress and "cidr:" not in egress and "db" not in egress
+    ingress = policies["keeplane-gateway-store-check-ingress"]
+    assert "app: keeplane-gateway-store-check" in ingress and "port: 4000" in ingress
     # The provider outside, on 443 only, and the account database, for the
     # app and the gateway copies (whose model enroller reads it).
     for name in ("keeplane-app-egress", "keeplane-gateway-egress"):
