@@ -49,7 +49,8 @@ def installed(callback, tmp_path, monkeypatch):
         "config": {},
     }
     monkeypatch.setattr(
-        installed_runtime, "read_applied", lambda gateway: deepcopy(f.applied)
+        "integrations.gateway.agentgateway.applied.read_applied",
+        lambda gateway: deepcopy(f.applied),
     )
 
     def request(path, *, timeout, connection_retries):
@@ -257,7 +258,9 @@ def test_both_stages_require_fresh_complete_applied_state(
         def unavailable(gateway):
             raise AppliedStateUnavailable()
 
-        monkeypatch.setattr(installed_runtime, "read_applied", unavailable)
+        monkeypatch.setattr(
+            "integrations.gateway.agentgateway.applied.read_applied", unavailable
+        )
     assert send(installed, selected).status_code == 503
 
 

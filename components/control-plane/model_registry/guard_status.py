@@ -24,7 +24,7 @@ from common.storage import storage_service
 from django.conf import settings
 from django.db import DatabaseError, connections, transaction
 from django.utils import timezone
-from integrations.gateway.agentgateway.runtime_config import COPY_NAME
+from integrations.gateway.selection import configured_gateway
 
 from .installed_runtime import DjangoInstalledRuntimeGate, valid_declaration
 from .models import GatewayGuardStatus
@@ -42,7 +42,7 @@ def per_copy_check():
 
 
 def valid_copy_name(value):
-    return isinstance(value, str) and COPY_NAME.fullmatch(value) is not None
+    return isinstance(value, str) and configured_gateway().names_copy(value)
 
 
 def copy_declaration(copy_name):

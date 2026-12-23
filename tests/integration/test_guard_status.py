@@ -331,7 +331,9 @@ def per_copy(installed, monkeypatch, tmp_path):
         applied_from.append(gateway.base_url)
         return deepcopy(f.applied)
 
-    monkeypatch.setattr(installed_runtime, "read_applied", applied)
+    monkeypatch.setattr(
+        "integrations.gateway.agentgateway.applied.read_applied", applied
+    )
     f.listed, f.copy_reads, f.applied_from = listed, reads, applied_from
 
     def confirm(name=COPY, value=None, confirmed=True):

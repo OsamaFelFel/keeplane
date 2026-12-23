@@ -3,12 +3,32 @@
 It speaks no HTTP and knows no agentgateway path, format or address.
 """
 
+import hashlib
+import json
 from copy import deepcopy
 from urllib.parse import urlsplit
 
 from integrations.gateway.interface import Gateway
 
 NOT_FOUND = (404, {"error": {"code": "model_not_found"}})
+ROW_KEYS = {"id", "name", "provider", "params", "auth"}
+
+
+def install_values(environ, key_directory):
+    """The install's ``http`` model addresses and its key folder."""
+    addresses = set()
+    for runner in environ.get("PREVIEW_RUNNER_URLS", "http://qwen:8080").split(","):
+        base = runner.strip().rstrip("/").removesuffix("/v1")
+        if base:
+            addresses.update((base, base + "/v1"))
+    addresses.update(
+        item for item in environ.get("KEEPLANE_FIXED_MODEL_URLS", "").split(",") if item
+    )
+    directory = key_directory or environ.get("PROVIDER_KEY_DIR") or "/provider-keys"
+    return {
+        "http_addresses": sorted(a for a in addresses if a.startswith("http:")),
+        "key_directory": str(directory),
+    }
 
 
 class MemoryCopies:
@@ -26,6 +46,12 @@ class MemoryGateway(Gateway):
     def __init__(self):
         self.records, self.revisions, self.keys = {}, {}, {}
         self.applied = {}
+        self.loaded = {
+            "config": {"admin": "private"},
+            "gateways": {},
+            "binds": [],
+            "policies": [],
+        }
 
     def _store(self, value):
         name = value["name"]
@@ -95,9 +121,38 @@ class MemoryGateway(Gateway):
     def names_provider_key(self, name):
         return name.startswith("memory-") and "/" not in name
 
+    def _key(self, path):
+        try:
+            return self.keys[path].encode()
+        except KeyError:
+            raise FileNotFoundError("No such key") from None
+
+    def read_private_provider_key(self, directory, name):
+        return self._key(f"{directory}/{name}")
+
+    def read_managed_provider_key(self, directory, path):
+        return self._key(path)
+
+    def discard_provider_key(self, directory, name):
+        self.keys.pop(f"{directory}/{name}", None)
+        return True
+
+    def repair_provider_key_permissions(self, directory, *, uid=65532, gid=65532):
+        """Keys held in memory have no permissions to repair."""
+
     def guarded_config(self, base, models, targets, **options):
         self.applied = {"base": deepcopy(base), "models": deepcopy(models)}
         return deepcopy(self.applied)
+
+    def require_private_admin(self, base):
+        if base["config"].get("admin") != "private":
+            raise ValueError("The gateway's admin address must stay on loopback")
+
+    def retry_policy(self):
+        return ("1s", 1, "1ms")
+
+    def checked_copies(self, config):
+        return {config.get("copy")}
 
     def entry_check(self, host, path, model_expression, **options):
         return {"ask": host + path}
@@ -112,6 +167,39 @@ class MemoryGateway(Gateway):
         if applied_config != generated:
             raise ValueError("The generated checks are not applied")
 
+    def verify_applied_models(self, applied_config, definitions, models, targets):
+        if set(models) - {row["id"] for row in definitions}:
+            raise ValueError("A served model has no stored definition")
+
+    def model_targets(self, applied_config, model_ids):
+        return {model_id: "memory:" + model_id for model_id in model_ids}
+
+    def applied_config_digest(self, applied_config):
+        text = json.dumps(applied_config, sort_keys=True)
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def read_own_applied_config(self):
+        return self.read_applied_config()
+
+    def loaded_config(self):
+        return 200, deepcopy(self.loaded)
+
+    def effective_config(self):
+        values = [deepcopy(row["value"]) for row in self.records.values()]
+        return 200, {**deepcopy(self.loaded), "models": values}
+
+    def server_address(self):
+        return "memory:"
+
+    def next_key_answer(self, kind):
+        return None
+
+    def certificate_authority_file(self):
+        return ""
+
+    def server_certificate(self, now, warning_days):
+        return None
+
     def check_compatibility(self):
         return True, "In memory"
 
@@ -120,6 +208,12 @@ class MemoryGateway(Gateway):
 
     def no_other_copies(self):
         return MemoryCopies()
+
+    def names_copy(self, value):
+        return bool(value) and value == value.lower() and value.replace("-", "").isalnum()
+
+    def is_own_loopback(self):
+        return False
 
     def developer_address(self, value):
         if not value:
@@ -130,17 +224,27 @@ class MemoryGateway(Gateway):
     def read_model_serving(self, model_id, key_choice):
         return (model_id, key_choice, deepcopy(self.records[model_id]))
 
+    def definition_to_publish(self, value, generation):
+        return {**deepcopy(value), "only_generation": generation}
+
+    def publish_definition(self, model_id, value):
+        return self.change_model(model_id, value)
+
     def limit_admin_writes(self, config, *, environ=None, key_directory=None):
-        return {**config, "limited": True}
+        return {**config, "limit": install_values(environ or {}, key_directory)}
 
     def require_admin_limit(self, config, *, environ=None, key_directory=None):
-        if not config.get("limited"):
-            raise ValueError("The gateway's admin interface is not limited yet")
+        if config.get("limit") != install_values(environ or {}, key_directory):
+            raise ValueError("The gateway's admin interface is not limited as set")
 
     def admin_write_limit(self):
-        return 200, {"limited": False, "http_addresses": None}
+        limit = self.loaded.get("limit")
+        return 200, {
+            "limited": limit is not None,
+            "http_addresses": tuple(limit["http_addresses"]) if limit else None,
+        }
 
-    def list_stored_rows(self):
+    def list_stored_rows(self, timeout=10, **limits):
         return 200, {
             "resources": [
                 {"kind": "llm.model", **row} for row in deepcopy(self.records).values()
@@ -148,4 +252,23 @@ class MemoryGateway(Gateway):
         }
 
     def stored_row_problems(self, row, *, environ=None, key_directory=None):
-        return [] if row.get("kind") == "llm.model" else ["only model rows"]
+        if row.get("source") == "file":
+            return []
+        if row.get("kind") != "llm.model":
+            return ["only model rows may be stored"]
+        values = install_values(environ or {}, key_directory)
+        value, problems = row["value"], []
+        if set(value) - ROW_KEYS:
+            problems.append("it has a field other than the ones Keeplane writes")
+        if value.get("id") != value.get("name"):
+            problems.append("its id and name differ")
+        address = value.get("params", {}).get("baseUrl", "https:")
+        if not address.startswith("https:") and address not in values["http_addresses"]:
+            problems.append("its address is not https, nor a listed http address")
+        path = self.provider_key_file(value)
+        if path and not (
+            path.startswith(values["key_directory"] + "/")
+            and self.names_provider_key(path.rsplit("/", 1)[1])
+        ):
+            problems.append("its key is not a Keeplane key file")
+        return problems

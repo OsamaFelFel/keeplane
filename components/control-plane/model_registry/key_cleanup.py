@@ -14,24 +14,7 @@ def unlink_managed(directory, name):
     gateway = configured_gateway()
     if not Path(directory).is_absolute() or not gateway.names_provider_key(name):
         return False
-    try:
-        root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except (OSError, ValueError):
-        return False
-    try:
-        try:
-            os.unlink(name, dir_fd=root)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return False
-        try:
-            os.fsync(root)
-        except OSError:
-            return False
-        return True
-    finally:
-        os.close(root)
+    return gateway.discard_provider_key(directory, name)
 
 
 def cleanup_pending(*, ids=None, limit=100):

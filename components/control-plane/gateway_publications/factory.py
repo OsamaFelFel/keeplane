@@ -8,20 +8,10 @@ from dataclasses import dataclass, field
 
 from common.storage import settings_change, storage_service
 from django.db import transaction
+from integrations.gateway.interface import DEFINITION_HEADER as HEADER  # noqa: F401
+from integrations.gateway.selection import configured_gateway
 
 from .models import DefinitionGeneration
-
-HEADER = "x-keeplane-definition-generation"
-REMOVE_HEADERS = [
-    HEADER,
-    "x-keeplane-project-id",
-    "x-keeplane-gateway-credential",
-    "x-keeplane-actor-id",
-    "x-keeplane-workload-id",
-    "x-api-key",
-    "x-provider-authorization",
-]
-
 
 class GenerationUnavailable(ValueError):
     pass
@@ -46,21 +36,7 @@ class NativeDefinitionCandidate:
 
 
 def envelope(definition, generation):
-    value = deepcopy(definition.value)
-    value["authorization"] = {
-        "rules": [
-            {
-                "require": (
-                    '(request.method == "GET" && request.path == "/v1/models") || '
-                    f'request.headers["{HEADER}"] == "{generation.hex}"'
-                )
-            }
-        ]
-    }
-    # Authorization must be overwritten by the final trusted key callback.
-    # Removing it here would also remove that server-selected provider key.
-    value["requestHeaders"] = {"remove": list(REMOVE_HEADERS)}
-    return value
+    return configured_gateway().definition_to_publish(definition.value, generation.hex)
 
 
 @storage_service

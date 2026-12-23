@@ -44,15 +44,11 @@ import json
 import logging
 import time
 from dataclasses import dataclass
+from functools import partial
 
 from common.storage import storage_service
-from integrations.gateway.agentgateway.runtime_config import (
-    ATTEMPT_TIMEOUT,
-    RETRY_ATTEMPTS,
-    RETRY_BACKOFF,
-    RuntimeInstallationUnavailable,
-    callback_copies,
-)
+from integrations.gateway.interface import RuntimeInstallationUnavailable
+from integrations.gateway.selection import as_gateway, configured_gateway
 
 from .fingerprints import fingerprint
 from .installed_runtime import (
@@ -77,6 +73,7 @@ RECORD = "served.json"
 # The longest a request can keep an old backend snapshot before its last final
 # check: each native attempt may wait for the provider's headers, plus the
 # backoffs between attempts and a margin for the entry check.
+ATTEMPT_TIMEOUT, RETRY_ATTEMPTS, RETRY_BACKOFF = configured_gateway().retry_policy()
 if ATTEMPT_TIMEOUT != "60s" or RETRY_BACKOFF != "500ms":
     raise ImportError("Recalculate the enroller's hold for the new retry policy")
 HOLD_SECONDS = (RETRY_ATTEMPTS + 1) * 60 + RETRY_ATTEMPTS * 0.5 + 15
@@ -120,8 +117,12 @@ class DjangoModelEnroller:
     def directory(self):
         return self.installation.directory
 
-    def _read(self, path):
-        return self.installation._read(path)
+    @property
+    def facade(self):
+        return as_gateway(self.installation.gateway)
+
+    def _read(self, read):
+        return self.installation._read(read)
 
     def plan(self, resources, file_models):
         """The guard declaration rows for every model that may be enrolled now.
@@ -177,7 +178,7 @@ class DjangoModelEnroller:
             config = json.loads((self.directory / "gateway.json").read_bytes())
         except (OSError, ValueError, RecursionError):
             return None
-        if callback_copies(config) != {self.installation.gateway_copy}:
+        if self.facade.checked_copies(config) != {self.installation.gateway_copy}:
             return None
         gate = DjangoInstalledRuntimeGate(
             self.installation.gateway, str(active), self.installation.key_directory
@@ -194,7 +195,7 @@ class DjangoModelEnroller:
         config_file = self.directory / "gateway.json"
         try:
             if json.loads(config_file.read_bytes()) == base and digest(
-                self._read("/api/config")
+                self._read(self.facade.loaded_config)
             ) == digest(base):
                 applied = self.installation.read_applied()
                 if not any(
@@ -210,7 +211,7 @@ class DjangoModelEnroller:
                 applied = self.installation.read_applied()
                 if not any(
                     bind.get("key") == PROTECTED_BIND for bind in applied["binds"]
-                ) and digest(self._read("/api/config")) == digest(base):
+                ) and digest(self._read(self.facade.loaded_config)) == digest(base):
                     return True
             except (RuntimeInstallationUnavailable, KeyError, TypeError):
                 pass
@@ -250,12 +251,15 @@ class DjangoModelEnroller:
         installation = self.installation
         if (
             installation.gateway_mode != "managed"
-            or installation.gateway.base_url != "http://127.0.0.1:4000"
+            or not self.facade.is_own_loopback()
         ):
             raise RuntimeInstallationUnavailable("Use the managed gateway enroller")
         with private_lock(self.directory, installation.trusted_file):
             base, _ = trusted_base(installation.trusted_file)
-            resources = self._read("/api/config/resources")["resources"]
+            stored = partial(
+                self.facade.list_stored_rows, timeout=5, connection_retries=0
+            )
+            resources = self._read(stored)["resources"]
             if not isinstance(resources, list) or any(
                 not isinstance(row, dict) or row.get("kind") != "llm.model"
                 for row in resources

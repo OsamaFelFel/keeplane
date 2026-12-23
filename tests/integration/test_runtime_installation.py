@@ -101,12 +101,15 @@ def installation(db, tmp_path, monkeypatch):
         if f.fault:
             f.fault()
 
-    monkeypatch.setattr(runtime_installation, "require_applied_overlay", barrier)
     monkeypatch.setattr(
-        runtime_installation, "require_applied_models", lambda *args: None
+        "integrations.gateway.agentgateway.strategy.require_applied_overlay", barrier
     )
     monkeypatch.setattr(
-        installed_runtime, "read_applied", lambda gateway: deepcopy(dump)
+        "integrations.gateway.agentgateway.strategy.require_applied_models",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        "integrations.gateway.agentgateway.applied.read_applied", lambda gateway: deepcopy(dump)
     )
     f.service = runtime_installation.DjangoRuntimeInstallation(
         f.gateway,

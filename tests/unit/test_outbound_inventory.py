@@ -591,14 +591,13 @@ def test_egr_17_the_coding_runtime_starts_with_its_own_connections_off(
 OUTBOUND_POINT = "common/outbound/"
 
 # The one exception to it, for now: code that faces the gateway, which is the
-# files of the gateway's product package that open connections and the other
-# file ADR 038 D8 lists. This list may only shrink. Never add a file or a
+# files of the gateway's product package that open connections. This list may
+# only shrink. Never add a file or a
 # module to it: outside calls belong in the outbound point.
 GATEWAY_FACING = {
     "integrations/gateway/agentgateway/adapter.py": {"ssl", "urllib.request"},
     "integrations/gateway/agentgateway/applied.py": {"urllib.request"},
     "integrations/gateway/agentgateway/preflight.py": {"ssl", "urllib.request"},
-    "model_registry/runtime_installation.py": {"urllib.request"},
 }
 
 # Network-capable imports that are not calls of the running server to an
@@ -683,7 +682,11 @@ def test_egr_20_no_undeclared_network_import_outside_the_outbound_point():
             "import urllib.request",
             set(),
         ),
-        ("model_registry/runtime_installation.py", "import urllib.request", set()),
+        (
+            "model_registry/runtime_installation.py",
+            "import urllib.request",
+            {"urllib.request"},
+        ),
         ("projects/views.py", "from urllib.parse import urlsplit", set()),
     ],
 )

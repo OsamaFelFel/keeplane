@@ -281,8 +281,7 @@ def test_er10_which_admin_answers_count_as_out_of_reach(monkeypatch, answer, unu
         return answer
 
     monkeypatch.setattr(
-        runtime_installation,
-        "build_opener",
+        "integrations.gateway.agentgateway.applied.build_opener",
         lambda *handlers: SimpleNamespace(open=open_),
     )
     with pytest.raises(RuntimeInstallationUnavailable) as refused:

@@ -5,6 +5,7 @@ import json
 import re
 from copy import deepcopy
 
+from ..interface import RuntimeInstallationUnavailable
 from .applied import private_applied_route
 
 MARKER = "x-keeplane-installed-runtime"
@@ -95,10 +96,6 @@ PROMPT_CACHE_FIELD = ', "prompt_cache": ' + " || ".join(
     'string(request.body).contains("' + needle + '")'
     for needle in PROMPT_CACHE_NEEDLES
 )
-
-
-class RuntimeInstallationUnavailable(ValueError):
-    pass
 
 
 def model_backends(dump, model_ids):

@@ -5,8 +5,11 @@ routes, or to the module of this package that does it.
 """
 
 import os
+from copy import deepcopy
+from pathlib import Path
+from urllib.parse import quote
 
-from ..interface import Gateway
+from ..interface import DEFINITION_HEADER, Gateway
 from . import (
     admin_limit,
     applied,
@@ -16,10 +19,37 @@ from . import (
     runtime_binding,
     runtime_config,
 )
-from .adapter import AgentgatewayModelAdapter
-from .runtime_readback import require_applied_overlay
+from .adapter import GATEWAY_CA_FILE, AgentgatewayModelAdapter, gateway_tls_context
+from .runtime_readback import require_applied_models, require_applied_overlay
 
 DEFINITIONS = "/api/config/resources/llm.model"
+# The admin address a managed gateway's own config must keep, and the model
+# address of the gateway beside a process in its network namespace.
+ADMIN_ADDRESS = "127.0.0.1:15000"
+OWN_ADDRESS = "http://127.0.0.1:4000"
+# Kind of key -> (the key file the next one stands in for, a path that needs it).
+NEXT_KEYS = {
+    "admin": ("admin_key_file", "/api/runtime"),
+    "runtime": ("runtime_key_file", "/v1/models"),
+}
+# Headers a published definition strips before the request reaches its provider.
+REMOVE_HEADERS = [
+    DEFINITION_HEADER,
+    "x-keeplane-project-id",
+    "x-keeplane-gateway-credential",
+    "x-keeplane-actor-id",
+    "x-keeplane-workload-id",
+    "x-api-key",
+    "x-provider-authorization",
+]
+
+
+def _next_key_file(current):
+    """The next key mounted beside a current key file, or "" when none is."""
+    if not current:
+        return ""
+    candidate = Path(current).with_name(Path(current).name + "-next")
+    return str(candidate) if candidate.is_file() else ""
 
 
 def _values(environ, key_directory):
@@ -86,11 +116,37 @@ class AgentgatewayFeatures(Gateway):
     def names_provider_key(self, name):
         return bool(keys.KEY_NAME.fullmatch(name))
 
+    def read_private_provider_key(self, directory, name):
+        return keys.read_private(directory, name)
+
+    def read_managed_provider_key(self, directory, path):
+        return keys.read_managed(directory, path)
+
+    def discard_provider_key(self, directory, name):
+        return keys.discard(directory, name)
+
+    def repair_provider_key_permissions(self, directory, *, uid=65532, gid=65532):
+        keys.repair_permissions(directory, uid=uid, gid=gid)
+
     def guarded_config(self, base, models, targets, **options):
         return runtime_config.overlay(base, models, targets, **options)
 
+    def require_private_admin(self, base):
+        if base["config"].get("adminAddr") != ADMIN_ADDRESS:
+            raise ValueError("The gateway's admin address must stay on loopback")
+
+    def retry_policy(self):
+        return (
+            runtime_config.ATTEMPT_TIMEOUT,
+            runtime_config.RETRY_ATTEMPTS,
+            runtime_config.RETRY_BACKOFF,
+        )
+
     def entry_check(self, host, path, model_expression, **options):
         return runtime_config.callback(host, path, model_expression, **options)
+
+    def checked_copies(self, config):
+        return runtime_config.callback_copies(config)
 
     def developer_key_exchange(self, host, model_id, fingerprint, provider, **options):
         return runtime_config.personal_exchange(
@@ -103,10 +159,62 @@ class AgentgatewayFeatures(Gateway):
     def verify_applied_config(self, applied_config, generated, models, targets):
         require_applied_overlay(applied_config, generated, models, targets)
 
+    def verify_applied_models(self, applied_config, definitions, models, targets):
+        require_applied_models(applied_config, definitions, models, targets)
+
+    def model_targets(self, applied_config, model_ids):
+        return runtime_config.model_backends(applied_config, model_ids)
+
+    def applied_config_digest(self, applied_config):
+        return applied.applied_fingerprint(applied_config)
+
+    def read_own_applied_config(self):
+        return applied.read_local_applied()
+
+    def loaded_config(self):
+        return self.request("/api/config", timeout=5, connection_retries=0)
+
+    def effective_config(self):
+        return self.request("/api/config/effective", timeout=5, connection_retries=0)
+
     def check_compatibility(self):
         # Not this instance's address or keys: the preflight module reads the
         # preflight Job's own environment (GATEWAY_URL and the key files).
         return preflight.check()
+
+    def server_address(self):
+        return self.base_url
+
+    def next_key_answer(self, kind):
+        attribute, path = NEXT_KEYS[kind]
+        files = {
+            "runtime_key_file": getattr(self, "runtime_key_file", ""),
+            "admin_key_file": getattr(self, "admin_key_file", ""),
+        }
+        files[attribute] = _next_key_file(files[attribute])
+        if not files[attribute]:
+            return None
+        candidate = AgentgatewayModelAdapter(self.base_url, **files)
+        return candidate.request(path, timeout=10)
+
+    def certificate_authority_file(self):
+        return os.environ.get(GATEWAY_CA_FILE, "")
+
+    def server_certificate(self, now, warning_days):
+        from common import certificates
+
+        address = certificates.https_address(self.base_url)
+        if address is None:
+            return None
+        try:
+            context = gateway_tls_context()
+        except (OSError, ValueError):
+            return {
+                "address": "%s:%s" % address,
+                "trusted": False,
+                "problem": "the gateway CA file cannot be loaded",
+            }
+        return certificates.server_certificate(*address, context, now, warning_days)
 
     def limit_admin_writes(self, config, *, environ=None, key_directory=None):
         return admin_limit.limited_base(config, _values(environ, key_directory))
@@ -124,8 +232,8 @@ class AgentgatewayFeatures(Gateway):
             "http_addresses": admin_limit.listed_addresses(rule),
         }
 
-    def list_stored_rows(self):
-        return self.request("/api/config/resources", timeout=10)
+    def list_stored_rows(self, timeout=10, **limits):
+        return self.request("/api/config/resources", timeout=timeout, **limits)
 
     def stored_row_problems(self, row, *, environ=None, key_directory=None):
         # The listing can include what the configuration file itself says.
@@ -143,6 +251,12 @@ class AgentgatewayFeatures(Gateway):
     def no_other_copies(self):
         return copies.GatewayCopies([])
 
+    def names_copy(self, value):
+        return bool(runtime_config.COPY_NAME.fullmatch(value))
+
+    def is_own_loopback(self):
+        return self.base_url == OWN_ADDRESS
+
     def developer_address(self, value):
         from common.gateway_address import public_gateway_url
 
@@ -151,11 +265,38 @@ class AgentgatewayFeatures(Gateway):
     def read_model_serving(self, model_id, key_choice):
         return runtime_binding.read_model_binding(self, model_id, key_choice)
 
+    def definition_to_publish(self, value, generation):
+        value = deepcopy(value)
+        value["authorization"] = {
+            "rules": [
+                {
+                    "require": (
+                        '(request.method == "GET" && request.path == "/v1/models") || '
+                        f'request.headers["{DEFINITION_HEADER}"] == "{generation}"'
+                    )
+                }
+            ]
+        }
+        # Authorization must be overwritten by the final trusted key callback.
+        # Removing it here would also remove that server-selected provider key.
+        value["requestHeaders"] = {"remove": list(REMOVE_HEADERS)}
+        return value
+
+    def publish_definition(self, model_id, value):
+        return self.request(
+            DEFINITIONS + "/" + quote(model_id, safe=""),
+            {"value": value},
+            method="PUT",
+            timeout=5,
+            connection_retries=0,
+        )
+
 
 class AgentgatewayGateway(AgentgatewayFeatures, AgentgatewayModelAdapter):
     """The running app's gateway.
 
-    It is also the adapter itself, for the callers not yet moved to the facade.
+    It is also the adapter itself, so it can be passed where a connection is
+    taken.
     """
 
 

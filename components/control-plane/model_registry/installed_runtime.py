@@ -9,11 +9,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from common.storage import storage_service
-from integrations.gateway.agentgateway.applied import (
-    AppliedStateUnavailable,
-    applied_fingerprint,
-    read_applied,
-)
+from integrations.gateway.interface import AppliedStateUnavailable
+from integrations.gateway.selection import as_gateway, configured_gateway
 
 from .authorization import ModelAccessDenied
 from .fingerprints import fingerprint
@@ -112,7 +109,7 @@ def valid_declaration(value):
                     row["key_choice"] == "shared"
                     and (
                         not isinstance(row["key_name"], str)
-                        or not re.fullmatch(r"key-[a-f0-9]{32}", row["key_name"])
+                        or not configured_gateway().names_provider_key(row["key_name"])
                         or not isinstance(row["key_digest"], str)
                         or not HEX.fullmatch(row["key_digest"])
                     )
@@ -142,19 +139,16 @@ class DjangoInstalledRuntimeGate:
         )
         self.declaration = declaration or (lambda: manifest(self.manifest_file))
 
-    def _read(self, path):
+    def _read(self, read, *, wiring=False):
         try:
-            status, body = self.gateway.request(path, timeout=5, connection_retries=0)
+            status, body = read()
         except (OSError, ValueError, RecursionError):
             raise ModelPolicyUnavailable(
                 "Runtime configuration is unavailable"
             ) from None
         if status != 200 or not isinstance(body, dict):
             raise ModelPolicyUnavailable("Runtime configuration is unavailable")
-        if (
-            path in ("/api/config", "/api/config/effective")
-            and not {"config", "gateways", "binds", "policies"} <= body.keys()
-        ):
+        if wiring and not {"config", "gateways", "binds", "policies"} <= body.keys():
             raise ModelPolicyUnavailable("Complete runtime wiring is unavailable")
         return body
 
@@ -166,15 +160,16 @@ class DjangoInstalledRuntimeGate:
                 403, "This model is not installed for runtime access"
             )
         self.require_definition(model_id, expected, selected_fingerprint)
-        for path, key in (
-            ("/api/config", "file_digest"),
-            ("/api/config/effective", "effective_digest"),
+        gateway = as_gateway(self.gateway)
+        for read, key in (
+            (gateway.loaded_config, "file_digest"),
+            (gateway.effective_config, "effective_digest"),
         ):
-            if digest(self._read(path)) != declaration[key]:
+            if digest(self._read(read, wiring=True)) != declaration[key]:
                 raise ModelPolicyUnavailable("Installed runtime wiring changed")
         try:
             if (
-                applied_fingerprint(read_applied(self.gateway))
+                gateway.applied_config_digest(gateway.read_applied_config())
                 != declaration["applied_digest"]
             ):
                 raise AppliedStateUnavailable()
@@ -185,7 +180,8 @@ class DjangoInstalledRuntimeGate:
     def require_definition(self, model_id, expected, selected_fingerprint=None):
         """Installer preflight only; this alone never authorizes inference."""
         resources = registry_rows(
-            self._read("/api/config/resources/llm.model"), "resources"
+            self._read(as_gateway(self.gateway).current_model_definitions),
+            "resources",
         )
         row = next((row for row in resources if row["id"] == model_id), None)
         if row is None or type(row.get("revision")) is not int:

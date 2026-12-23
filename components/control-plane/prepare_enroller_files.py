@@ -71,7 +71,6 @@ HASH_VARIABLES = (
     "GATEWAY_RUNTIME_KEY_HASH_NEXT",
 )
 REQUIRED_HASHES = HASH_VARIABLES[:2]
-ADMIN_ADDRESS = "127.0.0.1:15000"
 DISABLED = b'{"enabled":false,"version":2}'
 STALE = ("served.json", "candidate.json")
 
@@ -197,10 +196,9 @@ def runtime_plan(environ):
         raise Unprepared(f"{PREFIX}RUNTIME_BASE is not JSON") from None
     if not isinstance(base, dict) or not isinstance(base.get("config"), dict):
         raise Unprepared(f"{PREFIX}RUNTIME_BASE is not a gateway configuration")
-    if base["config"].get("adminAddr") != ADMIN_ADDRESS:
-        raise Unprepared("The gateway's admin address must stay on loopback")
-    # The gateway's own limit on admin writes, from this install's values.
     try:
+        configured_gateway(environ).require_private_admin(base)
+        # The gateway's own limit on admin writes, from this install's values.
         base = configured_gateway(environ).limit_admin_writes(base, environ=environ)
     except ValueError as error:
         raise Unprepared(str(error)) from None

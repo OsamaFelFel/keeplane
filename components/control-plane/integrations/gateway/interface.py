@@ -16,10 +16,33 @@ also read these shapes, so a second product has to give them:
 - health: ``{"build": {"version"}}``;
 - a model the gateway does not know yet: 404 with
   ``{"error": {"code": "model_not_found"}}``;
-- a chat answer: ``{"choices": [{"message": {"content"}}]}``.
+- a chat answer: ``{"choices": [{"message": {"content"}}]}``;
+- the loaded and the effective config: ``{"config", "gateways", "binds",
+  "policies"}``, with the models the config file defines in
+  ``llm.models[].name``;
+- the applied config: its listeners in ``binds[].key``, the protected one named
+  ``bind/5000``;
+- the store's listing: ``{"resources": [{"kind": "llm.model", ...}]}``.
 """
 
 from abc import ABC, abstractmethod
+
+# Keeplane's header naming the published definition a request must carry.
+DEFINITION_HEADER = "x-keeplane-definition-generation"
+# The most bytes of a gateway configuration Keeplane reads.
+MAX_CONFIG_BYTES = 1024 * 1024
+
+
+class RuntimeInstallationUnavailable(ValueError):
+    """The protected runtime cannot be generated, installed or confirmed."""
+
+
+class AdminAnswerUnusable(RuntimeInstallationUnavailable):
+    """The admin service answered, but what it sent cannot be used."""
+
+
+class AppliedStateUnavailable(ValueError):
+    """What the gateway is serving cannot be read or understood."""
 
 
 class Gateway(ABC):
@@ -103,17 +126,56 @@ class Gateway(ABC):
     def names_provider_key(self, name):
         """Whether this file name, with no folder, is one Keeplane gives its key files."""
 
+    @abstractmethod
+    def read_private_provider_key(self, directory, name):
+        """The bytes of one developer's key file, only if nobody else can reach it.
+
+        The folder and the file must belong to this process, closed to everyone
+        else; ``OSError`` or ``ValueError`` otherwise.
+        """
+
+    @abstractmethod
+    def read_managed_provider_key(self, directory, path):
+        """The first 2049 bytes of the shared key file at ``path`` in ``directory``.
+
+        None when it is not a regular file; ``OSError`` or ``ValueError`` when
+        it cannot be opened.
+        """
+
+    @abstractmethod
+    def discard_provider_key(self, directory, name):
+        """Delete a retired key file for good; True also when it is already gone."""
+
+    @abstractmethod
+    def repair_provider_key_permissions(self, directory, *, uid=65532, gid=65532):
+        """Give the key folder and its key files to the server's user, closed to others.
+
+        ``ValueError`` for an entry it is not safe to change.
+        """
+
     # Generated config
 
     @abstractmethod
     def guarded_config(self, base, models, targets, **options):
         """The complete config that puts Keeplane's checks on the starting file's models."""
 
+    @abstractmethod
+    def require_private_admin(self, base):
+        """``ValueError`` unless the starting file keeps the admin address private."""
+
+    @abstractmethod
+    def retry_policy(self):
+        """How the guarded config retries a model: ``(attempt_timeout, attempts, backoff)``."""
+
     # The entry check the gateway calls
 
     @abstractmethod
     def entry_check(self, host, path, model_expression, **options):
         """Tell the gateway to ask Keeplane before a request, and to refuse without an answer."""
+
+    @abstractmethod
+    def checked_copies(self, config):
+        """The gateway copies the config's checks name; ``{None}`` when they name none."""
 
     # The developer-key exchange the gateway calls
 
@@ -131,6 +193,34 @@ class Gateway(ABC):
     def verify_applied_config(self, applied_config, generated, models, targets):
         """Refuse unless the served config holds exactly the generated checks."""
 
+    @abstractmethod
+    def verify_applied_models(self, applied_config, definitions, models, targets):
+        """Refuse unless the served models are the stored definitions, checked."""
+
+    @abstractmethod
+    def model_targets(self, applied_config, model_ids):
+        """``{model_id: target}``: where the served config routes each of these models."""
+
+    @abstractmethod
+    def applied_config_digest(self, applied_config):
+        """A digest of the served config that request traffic and restarts don't change."""
+
+    @abstractmethod
+    def read_own_applied_config(self):
+        """The served config, read by a process beside the gateway, with no key.
+
+        ``AdminAnswerUnusable`` when it answers with something unusable,
+        ``RuntimeInstallationUnavailable`` when it can't be reached.
+        """
+
+    @abstractmethod
+    def loaded_config(self):
+        """The config the gateway loaded, read once: ``(status, body)``."""
+
+    @abstractmethod
+    def effective_config(self):
+        """The loaded config together with what the store adds: ``(status, body)``."""
+
     # Preflight and key checks of the gateway itself
 
     @abstractmethod
@@ -140,6 +230,25 @@ class Gateway(ABC):
         The gateway checked is the one the preflight Job's environment names,
         not the one this instance connects to.
         """
+
+    @abstractmethod
+    def server_address(self):
+        """The address this instance connects to the gateway on."""
+
+    @abstractmethod
+    def next_key_answer(self, kind):
+        """``(status, body)`` to the next ``admin`` or ``runtime`` key, during a rotation.
+
+        None when no next key is mounted beside the current one.
+        """
+
+    @abstractmethod
+    def certificate_authority_file(self):
+        """The mounted CA file trusted for the gateway, or ""."""
+
+    @abstractmethod
+    def server_certificate(self, now, warning_days):
+        """The report row for the certificate the gateway presents; None without TLS."""
 
     # The limit on the gateway's admin interface
 
@@ -163,7 +272,7 @@ class Gateway(ABC):
         """
 
     @abstractmethod
-    def list_stored_rows(self):
+    def list_stored_rows(self, timeout=10, **limits):
         """Every row in the gateway's store, of any kind: ``{"resources": [...]}``."""
 
     @abstractmethod
@@ -186,6 +295,14 @@ class Gateway(ABC):
     def no_other_copies(self):
         """The copies of a gateway that has only its one address."""
 
+    @abstractmethod
+    def names_copy(self, value):
+        """Whether this is a name a gateway copy's Pod can have."""
+
+    @abstractmethod
+    def is_own_loopback(self):
+        """Whether this instance connects to the gateway beside it, on loopback."""
+
     # The gateway's public address given to developers
 
     @abstractmethod
@@ -197,6 +314,14 @@ class Gateway(ABC):
     @abstractmethod
     def read_model_serving(self, model_id, key_choice):
         """A snapshot of everything that decides how one model is served."""
+
+    @abstractmethod
+    def definition_to_publish(self, value, generation):
+        """``value`` answering only requests that carry this generation (hex)."""
+
+    @abstractmethod
+    def publish_definition(self, model_id, value):
+        """Replace one stored definition once, with a short limit and no retry."""
 
 
 # The features, as ADR 038 decision 8 lists them, and the methods of each.
@@ -221,15 +346,31 @@ ROWS = {
         "provider_key_file",
         "manages_provider_key",
         "names_provider_key",
+        "read_private_provider_key",
+        "read_managed_provider_key",
+        "discard_provider_key",
+        "repair_provider_key_permissions",
     ),
-    "Generated config": ("guarded_config",),
-    "The entry check the gateway calls": ("entry_check",),
+    "Generated config": ("guarded_config", "require_private_admin", "retry_policy"),
+    "The entry check the gateway calls": ("entry_check", "checked_copies"),
     "The developer-key exchange the gateway calls": ("developer_key_exchange",),
     "Read-back of the applied config": (
         "read_applied_config",
         "verify_applied_config",
+        "verify_applied_models",
+        "model_targets",
+        "applied_config_digest",
+        "read_own_applied_config",
+        "loaded_config",
+        "effective_config",
     ),
-    "Preflight and key checks of the gateway itself": ("check_compatibility",),
+    "Preflight and key checks of the gateway itself": (
+        "check_compatibility",
+        "server_address",
+        "next_key_answer",
+        "certificate_authority_file",
+        "server_certificate",
+    ),
     "The limit on the gateway's admin interface": (
         "limit_admin_writes",
         "require_admin_limit",
@@ -237,9 +378,16 @@ ROWS = {
         "list_stored_rows",
         "stored_row_problems",
     ),
-    "Gateway copies and guard status": ("serving_copies", "no_other_copies"),
+    "Gateway copies and guard status": (
+        "serving_copies",
+        "no_other_copies",
+        "names_copy",
+        "is_own_loopback",
+    ),
     "The gateway's public address given to developers": ("developer_address",),
     "Publishing a changed model definition, and reading how a model is served": (
         "read_model_serving",
+        "definition_to_publish",
+        "publish_definition",
     ),
 }

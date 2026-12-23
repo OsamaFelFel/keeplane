@@ -8,27 +8,17 @@ import tempfile
 import time
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import ProxyHandler, build_opener
 
 from common.storage import storage_service
 from django.conf import settings
-from integrations.gateway.selection import as_gateway
-from integrations.gateway.agentgateway.applied import (
-    MAX_APPLIED_BYTES,
-    NoRedirect,
-    applied_fingerprint,
-)
-from integrations.gateway.agentgateway.runtime_config import (
+from integrations.gateway.interface import (
+    MAX_CONFIG_BYTES,
+    AdminAnswerUnusable,  # noqa: F401 - the commands take it from here
     RuntimeInstallationUnavailable,
-    model_backends,
-    overlay,
 )
-from integrations.gateway.agentgateway.runtime_readback import (
-    require_applied_models,
-    require_applied_overlay,
-)
+from integrations.gateway.selection import as_gateway, configured_gateway
 
 from .fingerprints import fingerprint
 from .installed_runtime import (
@@ -43,10 +33,6 @@ from .provider_keys import managed_key_digest
 
 class AdminLimitMissing(RuntimeInstallationUnavailable):
     """The trusted base doesn't limit the gateway's admin writes as built here."""
-
-
-class AdminAnswerUnusable(RuntimeInstallationUnavailable):
-    """The admin service answered, but what it sent cannot be used."""
 
 
 def atomic_private(path, value):
@@ -109,8 +95,8 @@ def private_lock(directory, trusted_file):
 def trusted_base(trusted_file):
     """The installer's trusted base configuration, parsed and as raw bytes."""
     with Path(trusted_file).open("rb") as source:
-        trusted_bytes = source.read(MAX_APPLIED_BYTES + 1)
-    if len(trusted_bytes) > MAX_APPLIED_BYTES:
+        trusted_bytes = source.read(MAX_CONFIG_BYTES + 1)
+    if len(trusted_bytes) > MAX_CONFIG_BYTES:
         raise RuntimeInstallationUnavailable("The trusted base is too large")
     try:
         trusted = json.loads(trusted_bytes, object_pairs_hook=unique_pairs)
@@ -123,32 +109,7 @@ def trusted_base(trusted_file):
 
 def local_applied():
     """The installer runs in the gateway network namespace; admin stays loopback."""
-    unreachable = "The applied gateway is unavailable"
-    unusable = "The applied gateway answered, but its answer cannot be used"
-    try:
-        opener = build_opener(ProxyHandler({}), NoRedirect())
-        with opener.open("http://127.0.0.1:15000/config_dump", timeout=3) as response:
-            if (
-                response.status != 200
-                or response.headers.get_content_type() != "application/json"
-            ):
-                raise AdminAnswerUnusable(unusable)
-            raw = response.read(MAX_APPLIED_BYTES + 1)
-    except AdminAnswerUnusable:
-        raise
-    except HTTPError as error:
-        error.close()
-        raise AdminAnswerUnusable(unusable) from None
-    except (OSError, ValueError):
-        raise RuntimeInstallationUnavailable(unreachable) from None
-    try:
-        if len(raw) > MAX_APPLIED_BYTES:
-            raise ValueError()
-        value = json.loads(raw, object_pairs_hook=unique_pairs)
-        applied_fingerprint(value)
-        return value
-    except (ValueError, TypeError, RecursionError):
-        raise AdminAnswerUnusable(unusable) from None
+    return configured_gateway().read_own_applied_config()
 
 
 @storage_service
@@ -180,8 +141,8 @@ class DjangoRuntimeInstallation:
         # every protected check so the app reads this copy's guard status.
         self.gateway_copy = gateway_copy
 
-    def _read(self, path):
-        status, value = self.gateway.request(path, timeout=5, connection_retries=0)
+    def _read(self, read):
+        status, value = read()
         if status != 200 or not isinstance(value, dict):
             raise RuntimeInstallationUnavailable("Runtime management is unavailable")
         return value
@@ -239,7 +200,7 @@ class DjangoRuntimeInstallation:
     def install(self, identifiers):
         if (
             self.gateway_mode != "managed"
-            or self.gateway.base_url != "http://127.0.0.1:4000"
+            or not as_gateway(self.gateway).is_own_loopback()
         ):
             raise RuntimeInstallationUnavailable("Use the managed gateway installer")
         with private_lock(self.directory, self.trusted_file):
@@ -267,7 +228,8 @@ class DjangoRuntimeInstallation:
             raise RuntimeInstallationUnavailable(
                 "Start a fresh gateway with the trusted base first"
             )
-        base = self._read("/api/config")
+        gateway = as_gateway(self.gateway)
+        base = self._read(gateway.loaded_config)
         if digest(base) != digest(trusted):
             raise RuntimeInstallationUnavailable(
                 "The loaded base differs from the trusted file"
@@ -277,7 +239,8 @@ class DjangoRuntimeInstallation:
             raise RuntimeInstallationUnavailable(
                 "Start a fresh gateway before enrollment"
             )
-        resources = self._read("/api/config/resources")["resources"]
+        stored = partial(gateway.list_stored_rows, timeout=5, connection_retries=0)
+        resources = self._read(stored)["resources"]
         if any(row.get("kind") != "llm.model" for row in resources):
             raise RuntimeInstallationUnavailable(
                 "This fixed installation supports model resources only"
@@ -287,7 +250,7 @@ class DjangoRuntimeInstallation:
             raise RuntimeInstallationUnavailable("File-owned models cannot be enrolled")
         expected = deepcopy(base)
         expected["llm"]["models"].extend(deepcopy([row["value"] for row in resources]))
-        if digest(self._read("/api/config/effective")) != digest(expected):
+        if digest(self._read(gateway.effective_config)) != digest(expected):
             raise RuntimeInstallationUnavailable(
                 "The complete desired baseline changed"
             )
@@ -307,13 +270,14 @@ class DjangoRuntimeInstallation:
         gate = DjangoInstalledRuntimeGate(self.gateway, str(active), self.key_directory)
         for identifier, model in models.items():
             gate.require_definition(identifier, model)
-        targets = model_backends(initial, identifiers)
+        gateway = as_gateway(self.gateway)
+        targets = gateway.model_targets(initial, identifiers)
         providers = {
             row["id"]: row["value"]["provider"]
             for row in resources
             if row["id"] in models and models[row["id"]]["key_choice"] == "personal"
         }
-        generated = overlay(
+        generated = gateway.guarded_config(
             base,
             models,
             targets,
@@ -341,8 +305,8 @@ class DjangoRuntimeInstallation:
         while True:
             try:
                 applied = self.read_applied()
-                require_applied_overlay(applied, generated, models, targets)
-                require_applied_models(applied, resources, models, targets)
+                gateway.verify_applied_config(applied, generated, models, targets)
+                gateway.verify_applied_models(applied, resources, models, targets)
                 break
             except (RuntimeInstallationUnavailable, KeyError, TypeError, StopIteration):
                 if time.monotonic() >= deadline:
@@ -350,8 +314,8 @@ class DjangoRuntimeInstallation:
                         "The complete guard has not applied"
                     ) from None
                 time.sleep(0.1)
-        if digest(self._read("/api/config")) != digest(generated) or digest(
-            self._read("/api/config/effective")
+        if digest(self._read(gateway.loaded_config)) != digest(generated) or digest(
+            self._read(gateway.effective_config)
         ) != digest(expected):
             raise RuntimeInstallationUnavailable(
                 "The published desired topology changed"
@@ -361,7 +325,7 @@ class DjangoRuntimeInstallation:
             "enabled": True,
             "file_digest": digest(generated),
             "effective_digest": digest(expected),
-            "applied_digest": applied_fingerprint(applied),
+            "applied_digest": gateway.applied_config_digest(applied),
             "models": models,
         }
         candidate = self.directory / "candidate.json"

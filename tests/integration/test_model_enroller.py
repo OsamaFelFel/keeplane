@@ -182,11 +182,16 @@ def gateway(db, tmp_path, monkeypatch):
 
     for module in (runtime_installation, model_enroller):
         monkeypatch.setattr(module, "atomic_private", recording)
-    monkeypatch.setattr(runtime_installation, "require_applied_overlay", readback)
     monkeypatch.setattr(
-        runtime_installation, "require_applied_models", lambda *args: None
+        "integrations.gateway.agentgateway.strategy.require_applied_overlay", readback
     )
-    monkeypatch.setattr(installed_runtime, "read_applied", lambda gateway: dump())
+    monkeypatch.setattr(
+        "integrations.gateway.agentgateway.strategy.require_applied_models",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        "integrations.gateway.agentgateway.applied.read_applied", lambda gateway: dump()
+    )
     f.gateway = SimpleNamespace(base_url="http://127.0.0.1:4000", request=request)
     f.gate = installed_runtime.DjangoInstalledRuntimeGate(
         f.gateway, str(directory / "manifest.json"), str(directory)
