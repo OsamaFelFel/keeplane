@@ -598,7 +598,6 @@ GATEWAY_FACING = {
     "integrations/gateway/agentgateway/adapter.py": {"ssl", "urllib.request"},
     "integrations/gateway/agentgateway/applied.py": {"urllib.request"},
     "integrations/gateway/agentgateway/preflight.py": {"ssl", "urllib.request"},
-    "model_registry/runtime_installation.py": {"urllib.request"},
 }
 
 # Network-capable imports that are not calls of the running server to an
@@ -683,7 +682,11 @@ def test_egr_20_no_undeclared_network_import_outside_the_outbound_point():
             "import urllib.request",
             set(),
         ),
-        ("model_registry/runtime_installation.py", "import urllib.request", set()),
+        (
+            "model_registry/runtime_installation.py",
+            "import urllib.request",
+            {"urllib.request"},
+        ),
         ("projects/views.py", "from urllib.parse import urlsplit", set()),
     ],
 )

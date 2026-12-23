@@ -1,8 +1,6 @@
 """Verify local availability of a server-managed shared provider key."""
 
 import hashlib
-import os
-import stat
 from pathlib import Path
 
 from common.storage import storage_service
@@ -15,38 +13,24 @@ from .policy import ModelPolicyUnavailable, registry_rows
 
 def managed_key_digest(directory, path):
     """Read a bounded valid managed key; return only its content digest."""
-    if (
-        not directory
-        or not Path(directory).is_absolute()
-        or not configured_gateway().manages_provider_key(directory, path)
-    ):
+    if not directory or not Path(directory).is_absolute():
+        return False
+    gateway = configured_gateway()
+    if not gateway.manages_provider_key(directory, path):
         return False
     try:
-        root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            descriptor = os.open(
-                Path(path).name,
-                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                dir_fd=root,
-            )
-            with os.fdopen(descriptor, "rb") as source:
-                if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                    return False
-                # Existing storage accepts up to 512 UTF-8 characters.
-                raw = source.read(2049)
-                if len(raw) > 2048:
-                    return False
-                value = raw.decode("utf-8")
-                # Preserve storage's character limit, including padding. Native
-                # injection trims it; a blank secret or invalid HTTP field cannot work.
-                valid = (
-                    12 <= len(value) <= 512
-                    and bool(value.strip())
-                    and all(byte == 9 or (byte >= 32 and byte != 127) for byte in raw)
-                )
-                return hashlib.sha256(raw).hexdigest() if valid else None
-        finally:
-            os.close(root)
+        raw = gateway.read_managed_provider_key(directory, path)
+        if raw is None or len(raw) > 2048:
+            return False
+        value = raw.decode("utf-8")
+        # Preserve storage's character limit, including padding. Native
+        # injection trims it; a blank secret or invalid HTTP field cannot work.
+        valid = (
+            12 <= len(value) <= 512
+            and bool(value.strip())
+            and all(byte == 9 or (byte >= 32 and byte != 127) for byte in raw)
+        )
+        return hashlib.sha256(raw).hexdigest() if valid else None
     except (OSError, UnicodeDecodeError, ValueError):
         return False
 

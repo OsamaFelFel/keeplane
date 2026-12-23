@@ -1,6 +1,6 @@
 """The gateway behind one facade (ADR 038 decision 8).
 
-Cases GWF-02 to GWF-08 in tests/unit/gateway-facade-cases.md; GWF-01 is in
+Cases GWF-02 to GWF-11 in tests/unit/gateway-facade-cases.md; GWF-01 is in
 test_gateway_bytes.py.
 """
 
@@ -107,6 +107,13 @@ class AgentgatewayHttp:
         if path == "v1/models":
             assert method == "GET", method
             return store.served_models()
+        if path in ("api/config", "api/config/effective"):
+            assert method == "GET", method
+            read = store.loaded_config if path == "api/config" else store.effective_config
+            return read()
+        if path == "api/config/resources":
+            assert method == "GET", method
+            return store.list_stored_rows()
         if path == "api/runtime":
             assert method == "GET", method
             return store.runtime_health()
@@ -126,12 +133,27 @@ class AgentgatewayHttp:
 
 
 @pytest.fixture(params=["agentgateway", "memory"])
-def gateway(request, monkeypatch):
+def backend(request, monkeypatch):
+    """A gateway, and what holds its state: the config it loaded and its store."""
+    monkeypatch.delenv("KEEPLANE_GATEWAY_CA_FILE", raising=False)
     if request.param == "memory":
-        return MemoryGateway()
-    monkeypatch.setattr(adapter, "urlopen", AgentgatewayHttp())
+        memory = MemoryGateway()
+        return memory, memory
+    http = AgentgatewayHttp()
+    http.store.loaded = {
+        "config": {"adminAddr": "127.0.0.1:15000"},
+        "gateways": {},
+        "binds": [],
+        "policies": [],
+    }
+    monkeypatch.setattr(adapter, "urlopen", http)
     monkeypatch.setattr(keys.os, "fchown", lambda *args: None, raising=False)
-    return strategy.configured({})
+    return strategy.configured({}), http.store
+
+
+@pytest.fixture
+def gateway(backend):
+    return backend[0]
 
 
 def definition(model_id, upstream="first"):
@@ -250,6 +272,118 @@ def test_gwf_05_a_gateway_is_used_as_it_is_and_a_connection_is_wrapped():
     connection = adapter.AgentgatewayModelAdapter("http://gateway.invalid", "", "")
     wrapped = as_gateway(connection)
     assert isinstance(wrapped, Gateway) and wrapped.base_url == connection.base_url
+
+
+def test_gwf_09_the_admin_limit_on_both(backend, tmp_path):
+    gateway, state = backend
+    directory = str(tmp_path / "keys")
+    install = {"PREVIEW_RUNNER_URLS": "http://runner.invalid:8080"}
+    listed = ("http://runner.invalid:8080", "http://runner.invalid:8080/v1")
+
+    assert gateway.admin_write_limit() == (
+        200,
+        {"limited": False, "http_addresses": None},
+    )
+    base = gateway.loaded_config()[1]
+    with pytest.raises(ValueError):
+        gateway.require_admin_limit(base, environ=install, key_directory=directory)
+    limited = gateway.limit_admin_writes(
+        base, environ=install, key_directory=directory
+    )
+    gateway.require_admin_limit(limited, environ=install, key_directory=directory)
+    with pytest.raises(ValueError):
+        gateway.require_admin_limit(limited, environ={}, key_directory=directory)
+    with pytest.raises(ValueError):
+        gateway.require_admin_limit(limited, environ=install, key_directory="/other")
+    state.loaded = limited
+    assert gateway.admin_write_limit() == (
+        200,
+        {"limited": True, "http_addresses": listed},
+    )
+
+    path = gateway.save_provider_key(directory, "not-a-real-key-000")
+    good = definition("one")
+    good["params"]["baseUrl"] = listed[1]
+    good["auth"] = {"key": {"value": {"file": path}}}
+    gateway.register_models([good])
+    status, listing = gateway.list_stored_rows()
+    assert status == 200
+    [row] = listing["resources"]
+    assert row["kind"] == "llm.model"
+
+    def problems(row):
+        return gateway.stored_row_problems(
+            row, environ=install, key_directory=directory
+        )
+
+    def changed(**changes):
+        return dict(row, value=dict(row["value"], **changes))
+
+    https = {"model": "first", "baseUrl": "https://provider.invalid/v1"}
+    assert problems(row) == []
+    assert problems(changed(params=https)) == []
+    assert problems(dict(changed(extra=True), source="file")) == []
+    for refused in (
+        dict(row, kind="llm.policy"),
+        changed(extra=True),
+        changed(name="two"),
+        changed(params={"model": "first", "baseUrl": "http://other.invalid/v1"}),
+        changed(auth={"key": {"value": {"file": "/elsewhere/key"}}}),
+    ):
+        assert problems(refused), refused
+
+
+def test_gwf_10_config_reads_publication_and_checks_on_both(backend):
+    gateway, state = backend
+    gateway.register_models([definition("one")])
+    for read in (gateway.loaded_config, gateway.effective_config):
+        status, config = read()
+        assert status == 200
+        assert {"config", "gateways", "binds", "policies"} <= config.keys()
+    loaded = gateway.loaded_config()[1]
+    assert loaded == state.loaded
+
+    gateway.require_private_admin(loaded)
+    with pytest.raises(ValueError, match="admin address must stay on loopback"):
+        gateway.require_private_admin({"config": {}})
+    attempt_timeout, attempts, backoff = gateway.retry_policy()
+    assert attempt_timeout and attempts >= 1 and backoff
+    assert not gateway.is_own_loopback()
+    assert gateway.server_address()
+    assert gateway.next_key_answer("admin") is None
+    assert gateway.next_key_answer("runtime") is None
+    assert gateway.certificate_authority_file() == ""
+    assert gateway.server_certificate(None, 30) is None
+    assert gateway.names_copy("keeplane-gateway-0")
+    for name in ("", "Keeplane", "a_b", "a.b"):
+        assert not gateway.names_copy(name), name
+
+    value = definition("one")
+    published = gateway.definition_to_publish(value, "a" * 32)
+    assert value == definition("one") and published != value
+    assert published != gateway.definition_to_publish(value, "b" * 32)
+    before = stored(gateway)["one"]["revision"]
+    assert gateway.publish_definition("one", published)[0] == 200
+    assert stored(gateway)["one"]["value"] == published
+    assert stored(gateway)["one"]["revision"] != before
+
+
+def test_gwf_11_key_files_on_both(gateway, tmp_path):
+    directory = tmp_path / "keys"
+    secret = "not-a-real-key-000"
+    path = gateway.save_provider_key(str(directory), secret)
+    name = Path(path).name
+    assert gateway.read_managed_provider_key(str(directory), path) == secret.encode()
+    assert gateway.read_private_provider_key(str(directory), name) == secret.encode()
+    gateway.repair_provider_key_permissions(
+        directory, uid=os.geteuid(), gid=os.getegid()
+    )
+    assert gateway.discard_provider_key(str(directory), name)
+    assert gateway.discard_provider_key(str(directory), name)
+    with pytest.raises(OSError):
+        gateway.read_managed_provider_key(str(directory), path)
+    with pytest.raises(OSError):
+        gateway.read_private_provider_key(str(directory), name)
 
 
 # GWF-06
@@ -391,48 +525,12 @@ def server_offences():
 
 # The files still to move: the features (ROWS) each reaches the gateway for,
 # and exactly how it does. The list may only shrink: move a file behind the
-# facade, then drop it, or drop the way it no longer uses.
-DEFINITION = "Read a model's current definition before a developer's key is checked or used"
+# facade, then drop it, or drop the way it no longer uses. The one entry left
+# is explained in the package's README.
 KEYS = "Shared provider keys the gateway reads"
-CONFIG = "Generated config"
-ENTRY = "The entry check the gateway calls"
-READBACK = "Read-back of the applied config"
 CHECKS = "Preflight and key checks of the gateway itself"
-COPIES = "Gateway copies and guard status"
-PUBLISHING = "Publishing a changed model definition, and reading how a model is served"
 STILL_TO_MOVE = {
     "common/certificates.py": ({CHECKS}, {OPENS}),
-    "common/credential_check.py": (
-        {CHECKS},
-        {"imports adapter", TEXT, CONNECTION, OPENS},
-    ),
-    "gateway_publications/factory.py": ({PUBLISHING}, {TEXT}),
-    "gateway_publications/publication.py": ({PUBLISHING}, {TEXT, CONNECTION}),
-    "model_registry/guard_status.py": ({COPIES}, {"imports runtime_config"}),
-    "model_registry/installed_runtime.py": (
-        {ENTRY, READBACK, DEFINITION},
-        {"imports applied", TEXT, CONNECTION},
-    ),
-    "model_registry/management/commands/configure_guard_status_access.py": (
-        {COPIES},
-        {"imports runtime_config"},
-    ),
-    "model_registry/model_enroller.py": (
-        {CONFIG, READBACK},
-        {"imports runtime_config", TEXT, CONNECTION},
-    ),
-    "model_registry/runtime_installation.py": (
-        {CONFIG, READBACK},
-        {
-            "imports applied",
-            "imports runtime_config",
-            "imports runtime_readback",
-            TEXT,
-            CONNECTION,
-            OPENS,
-        },
-    ),
-    "prepare_enroller_files.py": ({CONFIG}, {TEXT}),
 }
 
 

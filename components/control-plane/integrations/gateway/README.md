@@ -14,28 +14,43 @@ in `selection.py`, and the conformance test
 (`tests/unit/test_gateway_facade.py`) run against it. The files still to move
 and the shapes named in `interface.py` are part of that work too.
 
-Not all server code calls the facade yet. The test lists each file that still
-reaches agentgateway directly, with the feature it belongs to. The list is meant
-only to shrink. What the test cannot see is in
-`tests/unit/gateway-facade-cases.md`.
+The running server reaches the gateway only through the facade. The test keeps
+a list of files that still reach it directly, meant only to shrink. One file is
+on it:
+
+- `common/certificates.py` opens the TLS connection that reads a certificate.
+  The same code serves the database, so it stays outside the package. It holds
+  no gateway address, path or key: the gateway's `server_certificate` hands it
+  the address and the trust.
+
+What the test cannot see is in `tests/unit/gateway-facade-cases.md`.
+
+## The limit on the gateway's admin interface
+
+Keeplane depends on three things of the gateway's here, all in
+`agentgateway/admin_limit.py`:
+
+- an authorization rule on the admin interface
+  (`ui.policies.authorization`), written for the layout of its admin routes;
+- three frontend policies pinned in the config so no stored row can replace
+  them: `connect`, `networkAuthorization` and `http`;
+- the layout of the gateway's store, listed row by row with its `kind` and
+  `source`.
 
 ## Features and methods
 
-"Not yet" means no server code outside this package calls the method. Why
-differs by row:
+"Not yet" means no server code outside this package calls the method:
 
-- `guarded_config`, `read_applied_config` and `verify_applied_config`: the
-  files the test lists still use agentgateway's modules directly.
 - `entry_check` and `developer_key_exchange`: only agentgateway's own config
   generation calls what these methods call, as part of the guarded config. The
   server code that answers those two calls from the gateway does not build them.
 - `check_compatibility`: the preflight Job runs the product's check through
-  `selection.preflight_main`. The files the test lists check the gateway's
-  certificate and key directly.
-- `read_model_serving`: the running app has no caller. `gateway_publications/`,
-  also listed, publishes a changed definition with its own requests. Its write
-  is not in use: the gateway's admin limit refuses it, and wiring it up needs
-  the limit extended and reviewed first.
+  `selection.preflight_main`.
+- `read_model_serving`: the running app has no caller.
+
+`gateway_publications/` calls the facade but is not in use: the gateway's admin
+limit refuses its write, and wiring it up needs the limit extended and reviewed
+first.
 
 | Gateway feature | Method of `Gateway` | Server calls it through the facade |
 | --- | --- | --- |
@@ -55,12 +70,29 @@ differs by row:
 | Shared provider keys the gateway reads | `provider_key_file` | yes |
 | Shared provider keys the gateway reads | `manages_provider_key` | yes |
 | Shared provider keys the gateway reads | `names_provider_key` | yes |
-| Generated config | `guarded_config` | not yet |
+| Shared provider keys the gateway reads | `read_private_provider_key` | yes |
+| Shared provider keys the gateway reads | `read_managed_provider_key` | yes |
+| Shared provider keys the gateway reads | `discard_provider_key` | yes |
+| Shared provider keys the gateway reads | `repair_provider_key_permissions` | yes |
+| Generated config | `guarded_config` | yes |
+| Generated config | `require_private_admin` | yes |
+| Generated config | `retry_policy` | yes |
 | The entry check the gateway calls | `entry_check` | not yet |
+| The entry check the gateway calls | `checked_copies` | yes |
 | The developer-key exchange the gateway calls | `developer_key_exchange` | not yet |
-| Read-back of the applied config | `read_applied_config` | not yet |
-| Read-back of the applied config | `verify_applied_config` | not yet |
+| Read-back of the applied config | `read_applied_config` | yes |
+| Read-back of the applied config | `verify_applied_config` | yes |
+| Read-back of the applied config | `verify_applied_models` | yes |
+| Read-back of the applied config | `model_targets` | yes |
+| Read-back of the applied config | `applied_config_digest` | yes |
+| Read-back of the applied config | `read_own_applied_config` | yes |
+| Read-back of the applied config | `loaded_config` | yes |
+| Read-back of the applied config | `effective_config` | yes |
 | Preflight and key checks of the gateway itself | `check_compatibility` | not yet |
+| Preflight and key checks of the gateway itself | `server_address` | yes |
+| Preflight and key checks of the gateway itself | `next_key_answer` | yes |
+| Preflight and key checks of the gateway itself | `certificate_authority_file` | yes |
+| Preflight and key checks of the gateway itself | `server_certificate` | yes |
 | The limit on the gateway's admin interface | `limit_admin_writes` | yes |
 | The limit on the gateway's admin interface | `require_admin_limit` | yes |
 | The limit on the gateway's admin interface | `admin_write_limit` | yes |
@@ -68,5 +100,9 @@ differs by row:
 | The limit on the gateway's admin interface | `stored_row_problems` | yes |
 | Gateway copies and guard status | `serving_copies` | yes |
 | Gateway copies and guard status | `no_other_copies` | yes |
+| Gateway copies and guard status | `names_copy` | yes |
+| Gateway copies and guard status | `is_own_loopback` | yes |
 | The gateway's public address given to developers | `developer_address` | yes |
 | Publishing a changed model definition, and reading how a model is served | `read_model_serving` | not yet |
+| Publishing a changed model definition, and reading how a model is served | `definition_to_publish` | yes |
+| Publishing a changed model definition, and reading how a model is served | `publish_definition` | yes |

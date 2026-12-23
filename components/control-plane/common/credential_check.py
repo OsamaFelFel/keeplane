@@ -18,21 +18,17 @@ docs/guide/guard-status-roles.md.
 It only reads; it never prints a password, key, key hash or provider key.
 """
 
-from pathlib import Path
-
 from django.db import DatabaseError, connection
+from integrations.gateway.selection import as_gateway, configured_gateway
 from model_registry.fingerprints import fingerprint
 
 KEY_REFUSED = (
     "The gateway refused Keeplane's admin key. After a key change, restart the "
     "gateway copies so they load the new key hashes, or check gateway.keysSecret."
 )
-CHECKS = {"admin_key": "/api/runtime", "runtime_key": "/v1/models"}
-# Report name -> (the key file it stands in for, the path that needs that key).
-NEXT_CHECKS = {
-    "admin_key_next": ("admin_key_file", "/api/runtime"),
-    "runtime_key_next": ("runtime_key_file", "/v1/models"),
-}
+CHECKS = ("admin_key", "runtime_key")
+# Report name -> the kind of next key, mounted during a rotation.
+NEXT_CHECKS = {"admin_key_next": "admin", "runtime_key_next": "runtime"}
 
 
 def key_status(status, body):
@@ -71,49 +67,25 @@ def database_status():
     return "connected"
 
 
-def next_key_file(current):
-    """The next key mounted beside a current key file, or "" when none is."""
-    if not current:
-        return ""
-    candidate = Path(current).with_name(Path(current).name + "-next")
-    return str(candidate) if candidate.is_file() else ""
-
-
-def next_key_status(gateway, attribute, path):
-    """A copy's answer to the next key, or None when no next key is mounted."""
-    from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
-
-    files = {
-        "runtime_key_file": getattr(gateway, "runtime_key_file", ""),
-        "admin_key_file": getattr(gateway, "admin_key_file", ""),
-    }
-    files[attribute] = next_key_file(files[attribute])
-    if not files[attribute]:
-        return None
-    candidate = AgentgatewayModelAdapter(gateway.base_url, **files)
-    return key_status(*candidate.request(path, timeout=10))
-
-
 def gateway_status(gateways):
     rows = []
-    for gateway in gateways:
+    for connected in gateways:
+        gateway = as_gateway(connected)
         row = {
-            "address": gateway.base_url,
-            **{
-                name: key_status(*gateway.request(path, timeout=10))
-                for name, path in CHECKS.items()
-            },
+            "address": gateway.server_address(),
+            "admin_key": key_status(*gateway.runtime_health()),
+            "runtime_key": key_status(*gateway.served_models(timeout=10)),
         }
-        for name, (attribute, path) in NEXT_CHECKS.items():
-            status = next_key_status(gateway, attribute, path)
-            if status is not None:
-                row[name] = status
+        for name, kind in NEXT_CHECKS.items():
+            answer = gateway.next_key_answer(kind)
+            if answer is not None:
+                row[name] = key_status(*answer)
         rows.append(row)
     return rows
 
 
 def gateway_models(gateway):
-    status, body = gateway.resources()
+    status, body = as_gateway(gateway).list_model_definitions()
     rows = body.get("resources") if status == 200 and isinstance(body, dict) else None
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         return None
@@ -152,11 +124,9 @@ def certificate_report(gateways, warning_days, now=None):
     valid, unreadable or untrusted certificate; a warning is one that expires
     within warning_days.
     """
-    import os
     from datetime import datetime, timezone
 
     from common import certificates
-    from integrations.gateway.agentgateway.adapter import GATEWAY_CA_FILE, gateway_tls_context
 
     now = now or datetime.now(timezone.utc)
     report, refusals, warnings = {}, [], []
@@ -185,21 +155,15 @@ def certificate_report(gateways, warning_days, now=None):
             add("database_server", certificates.server_certificate(
                 settings["HOST"], int(settings.get("PORT") or 5432), context, now,
                 warning_days, postgres=True), "Database server")
-    if os.environ.get(GATEWAY_CA_FILE):
-        add("gateway_ca", certificates.ca_file(os.environ[GATEWAY_CA_FILE], now, warning_days),
+    authority = configured_gateway().certificate_authority_file()
+    if authority:
+        add("gateway_ca", certificates.ca_file(authority, now, warning_days),
             "Gateway CA")
     rows = []
     for gateway in gateways:
-        address = certificates.https_address(gateway.base_url)
-        if address is None:
+        row = as_gateway(gateway).server_certificate(now, warning_days)
+        if row is None:
             continue
-        try:
-            context = gateway_tls_context()
-        except (OSError, ValueError):
-            row = {"address": "%s:%s" % address, "trusted": False,
-                   "problem": "the gateway CA file cannot be loaded"}
-        else:
-            row = certificates.server_certificate(*address, context, now, warning_days)
         found, soon = certificates.problems(row, "Gateway " + row["address"])
         refusals.extend(found)
         warnings.extend(soon)

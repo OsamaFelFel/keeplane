@@ -9,12 +9,15 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from ..interface import (
+    MAX_CONFIG_BYTES,
+    AdminAnswerUnusable,
+    AppliedStateUnavailable,
+    RuntimeInstallationUnavailable,
+)
+
 APPLIED_PATH = "/internal/keeplane/applied"
-MAX_APPLIED_BYTES = 1024 * 1024
-
-
-class AppliedStateUnavailable(ValueError):
-    pass
+MAX_APPLIED_BYTES = MAX_CONFIG_BYTES
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -89,6 +92,36 @@ def read_applied(gateway):
         raise AppliedStateUnavailable(
             "Applied runtime configuration is unavailable"
         ) from None
+
+
+def read_local_applied():
+    """The installer runs in the gateway network namespace; admin stays loopback."""
+    unreachable = "The applied gateway is unavailable"
+    unusable = "The applied gateway answered, but its answer cannot be used"
+    try:
+        opener = build_opener(ProxyHandler({}), NoRedirect())
+        with opener.open("http://127.0.0.1:15000/config_dump", timeout=3) as response:
+            if (
+                response.status != 200
+                or response.headers.get_content_type() != "application/json"
+            ):
+                raise AdminAnswerUnusable(unusable)
+            raw = response.read(MAX_APPLIED_BYTES + 1)
+    except AdminAnswerUnusable:
+        raise
+    except HTTPError as error:
+        error.close()
+        raise AdminAnswerUnusable(unusable) from None
+    except (OSError, ValueError):
+        raise RuntimeInstallationUnavailable(unreachable) from None
+    try:
+        if len(raw) > MAX_APPLIED_BYTES:
+            raise ValueError()
+        value = json.loads(raw, object_pairs_hook=unique_pairs)
+        applied_fingerprint(value)
+        return value
+    except (ValueError, TypeError, RecursionError):
+        raise AdminAnswerUnusable(unusable) from None
 
 
 def unique_pairs(pairs):

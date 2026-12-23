@@ -22,7 +22,7 @@ still has more. ``manage.py check_credentials`` reports the same checks
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connections, transaction
-from integrations.gateway.agentgateway.runtime_config import COPY_NAME
+from integrations.gateway.selection import configured_gateway
 
 from model_registry import guard_status_access as access
 from model_registry.guard_status_access import (
@@ -43,7 +43,11 @@ UNSAFE_ROLES = (
 
 def copy_role(value):
     copy_name, separator, role = value.partition("=")
-    if not separator or not COPY_NAME.fullmatch(copy_name) or not ROLE.fullmatch(role):
+    if (
+        not separator
+        or not configured_gateway().names_copy(copy_name)
+        or not ROLE.fullmatch(role)
+    ):
         raise ValueError()
     return copy_name, role
 

@@ -185,8 +185,8 @@ CALL_SITES = {
     ),
     "common/credential_check.py": (
         {"ssl"},
-        {"database", "gateway"},
-        "check_credentials builds the trust used for those handshakes",
+        {"database"},
+        "check_credentials builds the trust used for the database handshake",
     ),
     "prepare_trust_bundle.py": (
         {"ssl"},
@@ -200,8 +200,8 @@ CALL_SITES = {
     ),
     "integrations/gateway/agentgateway/applied.py": (
         {"urllib.request"},
-        {"gateway"},
-        "Reads a gateway copy's applied configuration; never through a proxy",
+        {"gateway", "gateway-loopback"},
+        "Reads a gateway copy's applied configuration, and the enroller's own copy's on loopback; never through a proxy",
     ),
     "integrations/gateway/agentgateway/preflight.py": (
         {"ssl", "urllib.request"},
@@ -258,11 +258,6 @@ CALL_SITES = {
         {"preview-runners"},
         "Docker preview only: the demo runner's and guarded provider's health",
     ),
-    "model_registry/runtime_installation.py": (
-        {"urllib.request"},
-        {"gateway-loopback"},
-        "The enroller reads its own copy's admin port on loopback",
-    ),
     "common/outbound/fetch.py": (
         {"http.client", "socket", "ssl"},
         {"web-destinations"},
@@ -304,7 +299,6 @@ CALL_SITE_USERS = {
     "common/credential_check.py": {
         "common/certificates.py",
         "common/postgresql/base.py",
-        "integrations/gateway/agentgateway/adapter.py",
     },
     "common/management/commands/check_credentials.py": {"common/credential_check.py"},
     "common/web.py": {"common/credential_check.py"},
@@ -318,6 +312,7 @@ CALL_SITE_USERS = {
         "integrations/gateway/agentgateway/adapter.py",
         "integrations/gateway/agentgateway/applied.py",
         "integrations/gateway/agentgateway/preflight.py",
+        "common/certificates.py",
     },
     "integrations/gateway/selection.py": {
         "integrations/gateway/agentgateway/preflight.py"
@@ -327,14 +322,6 @@ CALL_SITE_USERS = {
     "model_registry/cost_key_usage.py": {"common/outbound/key_usage_http.py"},
     "usage/reading_views.py": {"model_registry/cost_key_usage.py"},
     "model_registry/developer_keys.py": {"model_registry/key_validation.py"},
-    "model_registry/installed_runtime.py": {"integrations/gateway/agentgateway/applied.py"},
-    "model_registry/management/commands/install_runtime_guard.py": {
-        "model_registry/runtime_installation.py"
-    },
-    "model_registry/management/commands/run_model_enroller.py": {
-        "model_registry/runtime_installation.py"
-    },
-    "model_registry/model_enroller.py": {"model_registry/runtime_installation.py"},
     "model_registry/personal_dispatch.py": {"model_registry/key_validation.py"},
     "integrations/runners.py": {"common/outbound/runners.py"},
     "model_registry/registration.py": {
@@ -343,7 +330,6 @@ CALL_SITE_USERS = {
         "model_registry/provider_probe.py",
     },
     "model_registry/resolved_keys.py": {"common/outbound/provider_key_http.py"},
-    "model_registry/runtime_installation.py": {"integrations/gateway/agentgateway/applied.py"},
     "model_registry/runtime_keys.py": {"model_registry/key_validation.py"},
     "model_registry/use_cases.py": {"model_registry/registration.py"},
     "model_registry/views.py": {"integrations/runners.py"},

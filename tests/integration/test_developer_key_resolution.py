@@ -232,7 +232,7 @@ def test_foreign_ownership_is_refused(owned, monkeypatch, directory):
             )
         return info
 
-    monkeypatch.setattr(resolved_keys.os, "fstat", foreign)
+    monkeypatch.setattr(gateway_keys.os, "fstat", foreign)
     with pytest.raises(StorageUnavailable):
         resolve(owned.a, owned.digest)
 

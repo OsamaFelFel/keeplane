@@ -3,10 +3,10 @@
 import re
 from copy import deepcopy
 from dataclasses import dataclass, field
-from urllib.parse import quote
 
 from common.storage import storage_service
 from django.db import transaction
+from integrations.gateway.selection import as_gateway
 from model_registry.fingerprints import fingerprint
 from model_registry.models import ModelApproval, ProviderKeyChoice
 
@@ -72,20 +72,20 @@ class DjangoNativePublication:
         self.controlled = frozenset(controlled_model_ids)
 
     @staticmethod
-    def _read(target, path):
-        status, value = target.gateway.request(path, timeout=5, connection_retries=0)
+    def _read(read):
+        status, value = read()
         if status != 200 or not isinstance(value, dict):
             raise PublicationUnavailable("Native readback is unavailable")
         return value
 
     def _wiring(self, target):
-        current = self._read(target, "/api/config")
+        current = self._read(as_gateway(target.gateway).loaded_config)
         if digest(current) != digest(target.expected_wiring):
             raise PublicationUnavailable("Native wiring changed")
         return digest(current)
 
     def _resource(self, target, model_id):
-        body = self._read(target, "/api/config/resources/llm.model")
+        body = self._read(as_gateway(target.gateway).current_model_definitions)
         rows = body.get("resources")
         if not isinstance(rows, list):
             raise PublicationUnavailable("Native resource readback is incomplete")
@@ -194,7 +194,7 @@ class DjangoNativePublication:
                 if fingerprint(candidate.model_id, [raw]) != candidate.raw_fingerprint:
                     raise PublicationUnavailable("Target raw definition changed")
                 initial[name] = raw["revision"]
-                effective = self._read(target, "/api/config/effective")
+                effective = self._read(as_gateway(target.gateway).effective_config)
                 if digest(effective) != digest(target.expected_effective):
                     raise PublicationUnavailable("Native effective baseline changed")
                 expected[name] = self._expected_effective(
@@ -206,13 +206,8 @@ class DjangoNativePublication:
                 observations[name].update(state="submitted", wiring_digest=wiring)
                 self._persist(attempt, "started", observations)
                 wrote = True
-                status, _ = target.gateway.request(
-                    "/api/config/resources/llm.model/"
-                    + quote(candidate.model_id, safe=""),
-                    {"value": deepcopy(candidate.value)},
-                    method="PUT",
-                    timeout=5,
-                    connection_retries=0,
+                status, _ = as_gateway(target.gateway).publish_definition(
+                    candidate.model_id, deepcopy(candidate.value)
                 )
                 if status != 200:
                     raise PublicationUnavailable("Native write was not confirmed")
@@ -222,7 +217,9 @@ class DjangoNativePublication:
                 self._still_prepared(candidate)
                 wiring = self._wiring(target)
                 row = self._resource(target, candidate.model_id)
-                effective = digest(self._read(target, "/api/config/effective"))
+                effective = digest(
+                    self._read(as_gateway(target.gateway).effective_config)
+                )
                 if (
                     row.get("value") != candidate.value
                     or row["revision"] <= initial[name]
