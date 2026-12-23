@@ -101,7 +101,9 @@ With `gateway.enroller.enabled=true` the trusted base also limits the gateway's
 admin interface to Keeplane's model writes, and an `http://` model address must
 be in `app.runnerUrls`. Before an upgrade a `pre-upgrade` Job checks the
 gateway's stored rows; if it fails, nothing is upgraded. It needs an app image
-of the chart's own release. Upgrade from an earlier release as above: new base,
+of the chart's own release, and a gateway that answers:
+`gateway.storeCheck.enabled=false` leaves it out of
+[one upgrade that repairs a gateway that does not](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason). Upgrade from an earlier release as above: new base,
 restart, new enrolment. See [the admin limit and recovery](gateway-recovery.md).
 
 A rollback restores the
@@ -811,11 +813,13 @@ agentgateway-standalone:
       value: "false"
 ```
 
-If a first install already failed this way, `helm upgrade` cannot add the entry
-while the enroller is on: its
-[store check](gateway-recovery.md#before-an-upgrade) needs a gateway copy that
-answers. Run `helm uninstall <release> -n <namespace>`, then install again with
-the entry.
+While no copy answers, `helm upgrade` cannot add the entry with the
+[store check](gateway-recovery.md#before-an-upgrade) on. For an install that
+already has data, follow
+[A gateway that is not answering for another reason](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason).
+For a failed first install only, you can instead run
+`helm uninstall <release> -n <namespace>` and install again with the entry:
+uninstalling keeps the databases, Secrets and claims you created for it.
 
 ### When a gateway copy stops
 

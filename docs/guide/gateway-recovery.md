@@ -52,8 +52,11 @@ store. It never prints a value or a key.
   upgrade from a release without the limit with two gateway copies. Replacing
   the admin key afterwards is not in those tests. During that upgrade from
   before the limit, model calls went unanswered for about half a minute.
-- While the gateway cannot be reached, `helm upgrade` fails until you have
-  followed [A gateway that is cut off](#a-gateway-that-is-cut-off).
+- While the gateway cannot be reached, `helm upgrade` fails at this check. If
+  stored rows cut the gateway off, follow
+  [A gateway that is cut off](#a-gateway-that-is-cut-off). If it is down for a
+  setting your upgrade corrects, follow
+  [A gateway that is not answering for another reason](#a-gateway-that-is-not-answering-for-another-reason).
 - A stored `http://` address that is not in `app.runnerUrls` stops an upgrade.
 - With `networkPolicy.gatewayIngressEnabled` or `networkPolicy.egressEnabled`,
   the check has its own NetworkPolicies, and they stay after the upgrade. The
@@ -144,23 +147,19 @@ release:
 helm get values <release> -n <namespace> --all
 ```
 
-Stop every gateway copy:
-
-```sh
-kubectl -n <namespace> scale statefulset <release>-gateway --replicas=0
-```
-
 On a machine or pod that can reach the database and has `psql` and `kubectl`,
-put the password in a private
+connect while the gateway is still as it was, so that a password or network
+problem shows before you stop anything. Put the password in a private
 [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html), so it
-is neither shown nor typed. The file takes the decoded password: if the Secret's
-value is URL-encoded (`%` followed by two digits), or holds `:` or `\`, write
-the file by hand, with a `\` before each `:` and `\`.
+is neither shown nor typed. The file takes the decoded password, with a `\`
+before each `:` and `\`, which the `sed` below adds. If the Secret's value is
+URL-encoded (`%` followed by two hexadecimal digits, such as `%2F`), write the
+file by hand instead.
 
 ```sh
 umask 077
 printf '%s:%s:%s:%s:%s\n' <host> <port> <database> <user> \
-  "$(kubectl -n <namespace> get secret <database-secret> -o jsonpath='{.data.<key>}' | base64 -d)" \
+  "$(kubectl -n <namespace> get secret <database-secret> -o jsonpath='{.data.<key>}' | base64 -d | sed 's/[\\:]/\\&/g')" \
   > gateway.pgpass
 ```
 
@@ -171,7 +170,13 @@ Connect. The address is the URL without its `:${NAME}` part; keep anything after
 PGPASSFILE=gateway.pgpass psql "postgresql://<user>@<host>:<port>/<database>"
 ```
 
-At its prompt, run the two statements above. The copies share the database, so
+Leave that prompt open and stop every gateway copy from another terminal:
+
+```sh
+kubectl -n <namespace> scale statefulset <release>-gateway --replicas=0
+```
+
+Back at the `psql` prompt, run the two statements above. The copies share the database, so
 one delete serves all. Leave `psql`, remove the password file:
 
 ```sh
@@ -189,6 +194,87 @@ Each copy's enroller enrols again. Replace the admin key as in
 [rotate the gateway keys](gateway-configuration.md#rotate-the-gateway-keys),
 which keeps the copies answering while the key changes. Only then run the
 `helm upgrade` you were making: its store check needs a copy that answers.
+
+## A gateway that is not answering for another reason
+
+A working install can stop answering for a reason no stored row causes: a wrong
+or moved database address, an image that does not start, or a missing setting
+such as `IPV6_ENABLED=false`. The upgrade that would correct it is stopped by the
+store check, which needs a gateway that answers.
+
+### Kubernetes
+
+If one copy still answers, the check passes and an ordinary upgrade with the
+corrected setting works. That is the usual result of one wrong chart value,
+because a rolling update stops at the first copy that does not start. When no
+copy answers, leave the check out of that one upgrade. Do not use `--no-hooks`:
+it also skips the database migration.
+
+The risk: without the check, a stored row that the new base refuses is found
+only after the copies restart, and then
+[A gateway that is cut off](#a-gateway-that-is-cut-off) applies. Change only
+what repairs the gateway in that upgrade, and do not move to another release
+with it. With the check off, the NetworkPolicies it had from an earlier upgrade
+stay in the cluster; [Before an upgrade](#before-an-upgrade) gives the
+`kubectl delete networkpolicy` command that removes them.
+
+1. Confirm the cause from the copies' status and log, and from the check's own
+   log if an upgrade has already failed:
+
+   ```sh
+   kubectl -n <namespace> get pods
+   kubectl -n <namespace> logs <release>-gateway-0 -c agentgateway --tail=20
+   kubectl -n <namespace> logs job/<release>-gateway-store-check
+   ```
+
+2. Correct the setting in your values file and upgrade once with the check off:
+
+   ```sh
+   helm upgrade <release> <chart> -n <namespace> -f <values-file> \
+     --set gateway.storeCheck.enabled=false --wait
+   ```
+
+3. Wait until every copy answers:
+
+   ```sh
+   kubectl -n <namespace> rollout status statefulset/<release>-gateway
+   ```
+
+4. Run the same check by hand, in an app pod, which has the same image,
+   gateway address, admin key and model addresses as the check's Job. It needs
+   the [operations Role](kubernetes-namespace-permissions.md#operations-role):
+
+   ```sh
+   kubectl -n <namespace> exec deploy/<release>-app -c app -- python manage.py check_gateway_store
+   ```
+
+   If it lists rows, see [Rows the check lists](#rows-the-check-lists).
+
+5. Turn the check back on. Say so in the command: an upgrade that is given no
+   values keeps those of the one before.
+
+   ```sh
+   helm upgrade <release> <chart> -n <namespace> -f <values-file> \
+     --set gateway.storeCheck.enabled=true --wait
+   ```
+
+### Docker preview
+
+After you have corrected the setting, `python3 deploy/local/up.py` can still stop
+at "Checking the gateway's store", because it checks through the gateway
+container that does not answer. Remove only that container, then start again with
+the options you use:
+
+```sh
+docker compose --env-file "<printed configuration file>" rm --stop --force gateway
+python3 deploy/local/up.py
+```
+
+The volumes stay, and with them the accounts, models and keys. `up.py` starts a
+new gateway and then runs the check, so the new gateway starts before its rows
+are checked, as with the check off on Kubernetes. If the check then lists rows or
+cannot read the store, see [Rows the check lists](#rows-the-check-lists) and
+[A gateway that is cut off](#a-gateway-that-is-cut-off).
 
 ## Going back to an earlier release
 

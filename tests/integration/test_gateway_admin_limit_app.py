@@ -4,6 +4,9 @@ Cases GAA-01 to GAA-05 in gateway-admin-limit-app-cases.md.
 """
 
 import json
+from pathlib import Path
+import re
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +27,8 @@ from tests.integration.test_model_enroller import (  # noqa: F401
 )
 
 VALUES = admin_limit.install_values({})
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def answering(status, body):
@@ -106,3 +111,31 @@ def test_gaa_04_the_store_check_names_rows_and_never_their_values(
 def test_gaa_05_an_unreadable_store_stops_the_upgrade(monkeypatch, status, body):
     with pytest.raises(CommandError, match="could not be read"):
         checked(monkeypatch, status, body)
+
+
+@pytest.mark.parametrize("status, body", [(503, {"error": "secret-token"}), (401, {})])
+def test_gaa_06_an_unreadable_store_names_both_ways_forward(monkeypatch, status, body):
+    with pytest.raises(CommandError) as failed:
+        checked(monkeypatch, status, body)
+    said = str(failed.value)
+    guide = (ROOT / check_gateway_store.GUIDE).read_text()
+    for heading in ("A gateway that is cut off",
+                    "A gateway that is not answering for another reason"):
+        assert f"'{heading}'" in said and f"\n## {heading}\n" in guide
+    assert "gateway.storeCheck.enabled=false" in said
+    assert "remove only the gateway container" in said
+    assert "\n### Docker preview\n" in guide.split(
+        "\n## A gateway that is not answering for another reason\n")[1]
+    # A fixed sentence: nothing of the gateway's answer, no address, no key.
+    assert said == check_gateway_store.UNREADABLE and "://" not in said
+
+
+def test_gaa_07_the_guides_escaping_of_the_password_file():
+    guide = (ROOT / check_gateway_store.GUIDE).read_text()
+    (program,) = set(re.findall(r"\| base64 -d \| sed '([^']+)'", guide))
+    written = subprocess.run(
+        ["sed", program], input="a:b\\c%2F&d\n", capture_output=True,
+        text=True, check=True,
+    ).stdout  # fmt: skip
+    # A "\" before each ":" and "\" and nothing else changed.
+    assert written == "a\\:b\\\\c%2F&d\n"

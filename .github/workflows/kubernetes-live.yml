@@ -323,6 +323,11 @@ jobs:
           KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
             .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_store_check.py \
             --junitxml="$RESULTS/store-check-junit.xml"
+      - name: Repair a gateway that is not answering with an upgrade
+        run: |
+          KEEPLANE_UPGRADE_CHART="$CHART" \
+            .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_repair.py \
+            --junitxml="$RESULTS/repair-junit.xml"
       - name: Record the cluster state
         if: ${{ !cancelled() }}
         run: |

@@ -52,3 +52,5 @@ closed and the copy's protected models stay refused. A live install, the
 files the kubelet writes, a NetworkPolicy that a plugin enforces, and a run on
 the real gateway image have not run.
 | GSC-01 | Render with the enroller; with it and both NetworkPolicy switches; without it. | One `pre-upgrade` Job runs `check_gateway_store` with the admin key and the install's addresses, before the migration Job; with the policies on it has a way to the gateway's port 4000. Without the enroller there is none. |
+| GSC-02 | Render with the enroller and both NetworkPolicy switches, with `gateway.storeCheck.enabled` false, true and absent; without the enroller and with a customer-run gateway. | False leaves out the check Job and its two NetworkPolicies and changes nothing else; true and absent keep them; a text value is refused, and keeps them when schema validation is skipped. The other installs render the same either way. |
+| GSC-03 | Install dry run with the check off and on. | Helm prints a note only when a check is left out. |

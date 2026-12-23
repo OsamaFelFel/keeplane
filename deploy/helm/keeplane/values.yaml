@@ -98,6 +98,13 @@ gateway:
   # See docs/guide/kubernetes-installation-reference.md#secrets.
   extraVolumes: []
   extraVolumeMounts: []
+  # Managed mode with gateway.enroller: before each upgrade a Job checks that
+  # the gateway's admin limit accepts every stored row, and a failing check
+  # stops the upgrade. It needs a gateway that answers. Set false only for one
+  # upgrade that repairs a gateway that is not answering, then true again. See
+  # docs/guide/gateway-recovery.md.
+  storeCheck:
+    enabled: true
   # With gateway.enroller and ingress.enabled, the protected model path
   # /v1/chat/completions has its own Ingress, <release>-gateway-runtime, on
   # ingress.host with ingress.className and ingress.tlsSecretName. Its
