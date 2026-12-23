@@ -57,10 +57,18 @@ def admin_rule(values):
 """
 # Seconds a copy may take to load a change before the case fails.
 LIMIT = 60
+# The start of each report a copy's model enroller writes. The shared helper
+# reads only the first three; the last is what a pass that failed logs.
+ENROLLER_REPORTS = (
+    "No model is enrolled",
+    "Protected access is",
+    "A model change is waiting",
+    "Model enrolment did not complete",
+)
 
 # Run in the app container with its gateway address (the gateway Service) and
 # admin key. It sends one admin write there, then reads two things from each
-# copy every 0.2 s until both show what is wanted:
+# copy, pausing 20 ms between rounds, until both show what is wanted:
 # - /api/costs/models, the price list the copy has loaded and prices with;
 # - /api/config/effective, which a copy builds from the shared store on each
 #   read, so on its own it says nothing about what that copy has loaded.
@@ -92,7 +100,7 @@ def watch(url, result, began):
                 has = given['marker'] in json.dumps(priced)
                 result.setdefault('first_answer_loaded_it', has == wanted)
                 if has == wanted:
-                    result['loaded'] = round(time.monotonic() - began, 2)
+                    result['loaded'] = round(time.monotonic() - began, 3)
             elif 'first_answer_loaded_it' not in result:
                 result['unanswered_reads'] = result.get('unanswered_reads', 0) + 1
         if result['effective'] is None:
@@ -101,18 +109,18 @@ def watch(url, result, began):
                 found = (config.get('config') or {}).get('modelCatalog')
                 if (given['marker'] in json.dumps(found)) == wanted and (
                         given['want'] != 'gone' or not found):
-                    result['effective'] = round(time.monotonic() - began, 2)
+                    result['effective'] = round(time.monotonic() - began, 3)
                     result['reads_back_as'] = found
         done = result['loaded'] is not None and result['effective'] is not None
         if done or time.monotonic() - began > given['timeout']:
             return
-        time.sleep(0.2)
+        time.sleep(0.02)
 
 began = time.monotonic()
 out = {'copies': [{} for _ in given['urls']]}
 out['status'] = send(os.environ['GATEWAY_URL'] + given['path'], given['method'],
     given['body'])[0]
-out['write_seconds'] = round(time.monotonic() - began, 2)
+out['write_seconds'] = round(time.monotonic() - began, 3)
 threads = [threading.Thread(target=watch, args=(url, result, began))
     for url, result in zip(given['urls'], out['copies'])]
 for thread in threads:
@@ -175,20 +183,21 @@ def price_list(marker):
 
 def watch(marker, want, method, body=None, timeout=LIMIT):
     """One write through the gateway Service, then each copy's own read."""
-    return release.in_app(
-        WRITE_AND_WATCH,
-        data=json.dumps(
-            {
-                "urls": release.copy_urls(4000),
-                "marker": marker,
-                "want": want,
-                "method": method,
-                "path": ROWS + ("/default" if method == "DELETE" else ""),
-                "body": body,
-                "timeout": timeout,
-            }
-        ),
-    )
+    given = {
+        "urls": release.copy_urls(4000),
+        "marker": marker,
+        "want": want,
+        "method": method,
+        "path": ROWS + ("/default" if method == "DELETE" else ""),
+        "body": body,
+        "timeout": timeout,
+    }
+    # kubectl outlasts the script's own wait, so that wait is the real one.
+    result = release.kubectl(
+        "exec", "-i", "deploy/" + release.RELEASE + "-app", "-c", "app", "--",
+        "python", "-c", WRITE_AND_WATCH, data=json.dumps(given), timeout=timeout + 60,
+    )  # fmt: skip
+    return json.loads(result.stdout.splitlines()[-1])
 
 
 def put(marker, timeout=LIMIT):
@@ -224,8 +233,24 @@ def statuses(rows):
     return [status for status, _ in rows]
 
 
+def enroller_report(copy):
+    """This copy's latest enroller report, a failed pass's included."""
+    logs = release.kubectl("logs", copy, "-c", "model-enroller").stdout
+    for line in reversed(logs.splitlines()):
+        for start in ENROLLER_REPORTS:
+            if start in line:
+                return line[line.index(start) :].strip()
+    return None
+
+
 def enroller_lines():
-    return [(protected.enroller_reports(copy) or [None])[-1] for copy in COPIES]
+    """Each copy's latest report, waiting up to 60 s for a copy's first one."""
+    deadline = time.monotonic() + 60
+    found = [enroller_report(copy) for copy in COPIES]
+    while None in found and time.monotonic() < deadline:
+        time.sleep(2)
+        found = [enroller_report(copy) for copy in COPIES]
+    return found
 
 
 def rolled_out():
