@@ -1,7 +1,7 @@
 """Strict applied native readback for the opt-in managed installation."""
 
+import base64
 import re
-import ssl
 from copy import deepcopy
 from fractions import Fraction
 from urllib.parse import urlsplit
@@ -16,6 +16,21 @@ from .runtime_config import (
 )
 
 MAX_CA_BYTES = 256 * 1024
+CERTIFICATE = re.compile(
+    r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----"
+)
+
+
+def whole_certificate(body):
+    """Whether a PEM body is one complete DER sequence, as a certificate is."""
+    der = base64.b64decode("".join(body.split()), validate=True)
+    if len(der) < 2 or der[0] != 0x30:
+        return False
+    length, start = der[1], 2
+    if length & 0x80:
+        start += length & 0x7F
+        length = int.from_bytes(der[2:start], "big")
+    return start + length == len(der)
 
 
 def ca_text(path):
@@ -27,7 +42,9 @@ def ca_text(path):
             raise ValueError()
         text = raw.decode("ascii")
         # A damaged file loads in the gateway, and every call then fails.
-        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
+        bodies = CERTIFICATE.findall(text)
+        if not bodies or not all(map(whole_certificate, bodies)):
+            raise ValueError()
     except (OSError, ValueError):
         raise RuntimeInstallationUnavailable(
             "The app's CA file cannot be used"

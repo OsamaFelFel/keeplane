@@ -290,7 +290,9 @@ def test_atl_06_each_call_reads_back_with_the_tls_row_first(app, kind):
     }
 
 
-@pytest.mark.parametrize("fault", ["missing", "empty", "damaged", "too large"])
+@pytest.mark.parametrize(
+    "fault", ["missing", "empty", "damaged", "not base64", "a key", "too large"]
+)
 def test_atl_07_an_unusable_ca_file_is_refused(app, fault):
     dump, generated = over_tls(app)
     path = app.ca_file
@@ -302,6 +304,8 @@ def test_atl_07_an_unusable_ca_file_is_refused(app, fault):
             {
                 "empty": "",
                 "damaged": text[:80] + "\n-----END CERTIFICATE-----\n",
+                "not base64": text[:40] + "=" + text[41:],
+                "a key": Path(path + ".key").read_text(),
                 "too large": text * (runtime_readback.MAX_CA_BYTES // len(text) + 1),
             }[fault]
         )
