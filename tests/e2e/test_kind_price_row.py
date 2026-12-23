@@ -298,8 +298,9 @@ def shipped_rule_and_no_row(marker, session, failures):
             "delete", "configmap", CONFIGMAP, "--ignore-not-found"
         ) and None,
     )  # fmt: skip
-    attempt("enrol again", lambda: protected.wait_for_enrollers(1, timeout=300))
-    attempt("serve again", lambda: session.served() == release.ANSWER)
+    if session:
+        attempt("enrol again", lambda: protected.wait_for_enrollers(1, timeout=300))
+        attempt("serve again", lambda: session.served() == release.ANSWER)
     attempt(
         "the shipped rule is back",
         lambda: all(PRICE_CLAUSE not in copy["rule"] for copy in state()),
@@ -461,21 +462,21 @@ def run_cases():
 
     marker = "kprc-" + uuid.uuid4().hex[:8]
     with tempfile.TemporaryDirectory(prefix="keeplane-kprc-") as folder:
-        session = release.Session(folder)
+        session = None
         try:
-            assert session.served() == release.ANSWER, "No answer before the test"
             add_price_clause()
             rolled_out()
-            assert protected.wait_for_enrollers(1, timeout=300), (
-                "Not every copy enrolled from the base with the price lines"
-            )
+            # The model and developer come after the restart: freshly started
+            # enrollers enrol a new model at once.
+            session = release.Session(folder)
             assert session.served() == release.ANSWER, "No answer before the write"
             measure(session, marker, record)
         finally:
             shipped_rule_and_no_row(marker, session, failures)
-            protected.restore(
-                session.admin, session.admin_password, session.state, failures
-            )
+            if session:
+                protected.restore(
+                    session.admin, session.admin_password, session.state, failures
+                )
     cleanup = "complete" if not failures else "; ".join(failures)
     report = {
         "suite": "One price list on every gateway copy, PRC-01 to PRC-06",
