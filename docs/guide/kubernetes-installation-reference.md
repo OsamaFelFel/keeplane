@@ -794,6 +794,29 @@ Each copy's Pod name is also its name in the gateway guard-status table, which
 the private model enroller for that copy writes; see
 [model enroller](#model-enroller).
 
+### A gateway copy that exits at start on a host without IPv6
+
+On a node whose kernel has no IPv6, the gateway container exits as it starts and
+keeps restarting. Its log
+(`kubectl -n <namespace> logs <release>-gateway-0 -c agentgateway --previous`)
+says `Address family not supported by protocol`. Tell the gateway not to use
+IPv6, by adding one entry to the list you already have under
+`agentgateway-standalone.extraEnv`, before you install:
+
+```yaml
+agentgateway-standalone:
+  extraEnv:
+    # ...your existing entries stay here...
+    - name: IPV6_ENABLED
+      value: "false"
+```
+
+If a first install already failed this way, `helm upgrade` cannot add the entry
+while the enroller is on: its
+[store check](gateway-recovery.md#before-an-upgrade) needs a gateway copy that
+answers. Run `helm uninstall <release> -n <namespace>`, then install again with
+the entry.
+
 ### When a gateway copy stops
 
 With two or more managed copies, one copy stopping (a crash, a deleted Pod, a

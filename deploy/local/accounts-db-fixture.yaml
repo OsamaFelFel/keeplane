@@ -49,6 +49,12 @@ spec:
             - ssl_key_file=/tls/tls.key
             - -c
             - hba_file=/hba/pg_hba.conf
+            # The server logs no failed statement or its detail: both can hold
+            # a password hash, and a run's pod logs are kept as an artifact.
+            - -c
+            - log_min_error_statement=panic
+            - -c
+            - log_error_verbosity=terse
           env:
             - name: POSTGRES_PASSWORD
               valueFrom:

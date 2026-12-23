@@ -44,10 +44,14 @@ store. It never prints a value or a key.
 - Docker preview: `deploy/local/up.py` runs it before it recreates anything.
 - Kubernetes: the chart runs it as a `pre-upgrade` Job. A failing Job stops
   `helm upgrade` before the migration and before any copy restarts. Read its
-  output with `kubectl logs job/<release>-gateway-store-check`. It runs only
-  with the enroller on. It does not run on `helm rollback`. In a cluster, only a
-  check that passes has been run so far, in the project's own tests; one that
-  stops an upgrade has not.
+  output with
+  `kubectl -n <namespace> logs job/<release>-gateway-store-check`. It runs only
+  with the enroller on. It does not run on `helm rollback`. In a cluster, the
+  project's own tests run a check that stops an upgrade, recovery by
+  [the PostgreSQL steps](#postgresql-kubernetes-several-gateway-copies), and an
+  upgrade from a release without the limit with two gateway copies. Replacing
+  the admin key afterwards is not in those tests. During that upgrade from
+  before the limit, model calls went unanswered for about half a minute.
 - While the gateway cannot be reached, `helm upgrade` fails until you have
   followed [A gateway that is cut off](#a-gateway-that-is-cut-off).
 - A stored `http://` address that is not in `app.runnerUrls` stops an upgrade.
@@ -59,7 +63,7 @@ store. It never prints a value or a key.
   them again):
 
   ```sh
-  kubectl -n keeplane delete networkpolicy --ignore-not-found \
+  kubectl -n <namespace> delete networkpolicy --ignore-not-found \
     <release>-gateway-store-check-ingress <release>-gateway-store-check-egress
   ```
 
@@ -128,17 +132,57 @@ file in the runtime folder, then run `python3 deploy/local/up.py`.
 
 ### PostgreSQL (Kubernetes, several gateway copies)
 
+The gateway's database is the one in your values at
+`agentgateway-standalone.database.postgres.url`, written as
+`postgresql://<user>:${NAME}@<host>:<port>/<database>`. Its password is in the
+Secret that the `agentgateway-standalone.extraEnv` entry called `NAME` reads,
+under that entry's `key` (see
+[gateway database Secret](gateway-database-secret.md)). Read both from the
+release:
+
 ```sh
-kubectl -n keeplane scale statefulset <release>-gateway --replicas=0
+helm get values <release> -n <namespace> --all
 ```
 
-Run the two statements above with `psql` against the gateway's database (the one
-`gateway.databaseSecret` names). The copies share it, so one delete serves all.
-Then, in this order:
+Stop every gateway copy:
 
 ```sh
-kubectl -n keeplane scale statefulset <release>-gateway --replicas=<gateway.copies>
-kubectl -n keeplane rollout status statefulset/<release>-gateway
+kubectl -n <namespace> scale statefulset <release>-gateway --replicas=0
+```
+
+On a machine or pod that can reach the database and has `psql` and `kubectl`,
+put the password in a private
+[password file](https://www.postgresql.org/docs/current/libpq-pgpass.html), so it
+is neither shown nor typed. The file takes the decoded password: if the Secret's
+value is URL-encoded (`%` followed by two digits), or holds `:` or `\`, write
+the file by hand, with a `\` before each `:` and `\`.
+
+```sh
+umask 077
+printf '%s:%s:%s:%s:%s\n' <host> <port> <database> <user> \
+  "$(kubectl -n <namespace> get secret <database-secret> -o jsonpath='{.data.<key>}' | base64 -d)" \
+  > gateway.pgpass
+```
+
+Connect. The address is the URL without its `:${NAME}` part; keep anything after
+`?` (a file it names, such as `sslrootcert`, is then your own copy):
+
+```sh
+PGPASSFILE=gateway.pgpass psql "postgresql://<user>@<host>:<port>/<database>"
+```
+
+At its prompt, run the two statements above. The copies share the database, so
+one delete serves all. Leave `psql`, remove the password file:
+
+```sh
+rm gateway.pgpass
+```
+
+Then start the copies again:
+
+```sh
+kubectl -n <namespace> scale statefulset <release>-gateway --replicas=<gateway.copies>
+kubectl -n <namespace> rollout status statefulset/<release>-gateway
 ```
 
 Each copy's enroller enrols again. Replace the admin key as in
