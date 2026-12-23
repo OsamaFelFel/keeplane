@@ -52,9 +52,9 @@ are published together from one commit.
   on that port on any host, over `https` and a listed `http` address alike; the
   port is kept for the TLS port of Keeplane's app. An outside provider on port
   3443 can no longer be added. A model already stored on it stops the upgrade
-  until it is moved, and a listed runner address on it is refused, so change that
-  before you upgrade. An existing install takes
-  this with the same new trusted base and enrolment as the admin limit below. A
+  until it is moved. The check before an upgrade also reads the listed runner
+  addresses: one on this port, on a gateway port or on loopback stops the
+  upgrade, even with nothing stored. An existing install takes this with the same new trusted base and enrolment as the admin limit below. A
   customer-run gateway needs nothing. See
   [the admin limit and recovery](gateway-recovery.md).
 - **The protected gateway limits what its admin key may write.** Its admin

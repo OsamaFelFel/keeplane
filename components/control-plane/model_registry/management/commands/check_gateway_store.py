@@ -1,6 +1,7 @@
-"""Before an upgrade: would the gateway's admin limit accept what is stored?
+"""Before an upgrade: would the gateway's admin limit accept this install?
 
-Read only. The new limit judges new writes, so a row stored earlier would
+It reads the install's listed model addresses, as the new gateway will, and
+what is stored. Read only. The new limit judges new writes, so a row stored earlier would
 survive an upgrade, and a stored setting that the new trusted base also pins
 stops the gateway at start. See docs/guide/gateway-recovery.md.
 """
@@ -22,6 +23,16 @@ UNREADABLE = (
 )
 
 
+# Added to the sentence that says why a setting cannot be used. Neither names the
+# address, which could hold credentials.
+CORRECT_SETTING = (
+    "Do not upgrade yet: change or remove that setting first. Listed addresses "
+    "are app.runnerUrls on Kubernetes, and PREVIEW_RUNNER_URLS and "
+    "KEEPLANE_FIXED_MODEL_URLS in deploy/local/gateway-limit.env on the Docker "
+    "preview; see 'Model addresses' in " + GUIDE + "."
+)
+
+
 def shown(value):
     """An identifier as stored, made safe for one line of a terminal."""
     text = "".join(char if char.isprintable() else "?" for char in str(value))
@@ -29,7 +40,10 @@ def shown(value):
 
 
 class Command(BaseCommand):
-    help = "Check that the gateway's store holds only rows its admin limit allows"
+    help = (
+        "Check that the gateway's admin limit accepts the listed model addresses "
+        "and every stored row"
+    )
     requires_system_checks = []
 
     def add_arguments(self, parser):
@@ -41,6 +55,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        try:
+            # The new gateway needs these even when nothing is stored.
+            MODEL_GATEWAY.limit_admin_writes({})
+        except ValueError as error:
+            raise CommandError(f"{error}. {CORRECT_SETTING}") from None
         deadline = time.monotonic() + options["wait"]
         status, body = MODEL_GATEWAY.list_stored_rows()
         while status != 200 and time.monotonic() < deadline:
@@ -51,11 +70,7 @@ class Command(BaseCommand):
             raise CommandError(UNREADABLE)
         refused = []
         for row in rows:
-            try:
-                problems = MODEL_GATEWAY.stored_row_problems(row)
-            except ValueError as error:
-                # An install value the limit cannot accept.
-                raise CommandError(f"{error}.") from None
+            problems = MODEL_GATEWAY.stored_row_problems(row)
             if problems:
                 entry = row if isinstance(row, dict) else {}
                 refused.append(

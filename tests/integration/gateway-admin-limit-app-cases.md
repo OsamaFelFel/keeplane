@@ -11,3 +11,4 @@ Run: `python -m pytest tests/integration/test_gateway_admin_limit_app.py`.
 | GAA-05 | Run it when the store cannot be read. | Fails and says not to upgrade. |
 | GAA-06 | Run it when the gateway does not answer. | The fixed message names the two recovery sections of the guide and the chart value, and repeats nothing of the answer. |
 | GAA-07 | Pass a password holding `:` and `\` through the recovery guide's `sed`. | A `\` stands before each, and nothing else changes. |
+| GAA-08 | Run it over an empty store with a listed `http` address the gateway would refuse (the app's TLS port, a gateway port, loopback, credentials), then with a good list. | The bad list fails, naming the setting and what to do, never the address; the good one passes. |

@@ -1,6 +1,6 @@
 """What the server does about the limit on the gateway's admin interface.
 
-Cases GAA-01 to GAA-05 in gateway-admin-limit-app-cases.md.
+Cases GAA-01 to GAA-08 in gateway-admin-limit-app-cases.md.
 """
 
 import json
@@ -137,6 +137,38 @@ def test_gaa_06_an_unreadable_store_names_both_ways_forward(monkeypatch, status,
         "\n## A gateway that is not answering for another reason\n")[1]
     # A fixed sentence: nothing of the gateway's answer, no address, no key.
     assert said == check_gateway_store.UNREADABLE and "://" not in said
+
+
+@pytest.mark.parametrize(
+    "setting, address",
+    [
+        ("PREVIEW_RUNNER_URLS", "http://secret-host:3443"),
+        ("PREVIEW_RUNNER_URLS", "http://secret-host:4000/v1"),
+        ("PREVIEW_RUNNER_URLS", "http://127.0.0.1:8080"),
+        ("PREVIEW_RUNNER_URLS", "http://someone:secret-word@secret-host:8080"),
+        ("KEEPLANE_FIXED_MODEL_URLS", "http://secret-host:15000"),
+    ],
+)
+def test_gaa_08_a_listed_address_the_gateway_would_refuse_stops_the_upgrade(
+    monkeypatch, setting, address
+):
+    monkeypatch.setenv(setting, "http://qwen:8080," + address)
+    # Nothing is stored: the listed address alone stops it.
+    with pytest.raises(CommandError) as failed:
+        checked(monkeypatch, 200, {"resources": []})
+    said = str(failed.value)
+    assert said.startswith("A listed http model address cannot be used: ")
+    assert said.endswith(check_gateway_store.CORRECT_SETTING)
+    assert "app.runnerUrls" in said and setting in said
+    assert "secret" not in said and address not in said
+    assert "\n## Model addresses\n" in (ROOT / check_gateway_store.GUIDE).read_text()
+
+
+def test_gaa_08_a_good_list_over_an_empty_store_passes(monkeypatch, capsys):
+    monkeypatch.setenv("PREVIEW_RUNNER_URLS", "http://qwen:8080,http://runner:8081")
+    monkeypatch.setenv("KEEPLANE_FIXED_MODEL_URLS", "http://model:18080/v1")
+    checked(monkeypatch, 200, {"resources": []})
+    assert "passes the check" in capsys.readouterr().out
 
 
 def test_gaa_07_the_guides_escaping_of_the_password_file():

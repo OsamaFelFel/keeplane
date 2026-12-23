@@ -1,8 +1,10 @@
-"""The upgrade check on Kubernetes: UPG-04 to UPG-06.
+"""The upgrade check on Kubernetes: UPG-04 to UPG-06 and UPG-08.
 
 Runs against the protected developer release that
 ``deploy/local/kind_protected.py`` installs on the kind cluster, after
-test_kind_upgrade_rollback.py. UPG-04 and UPG-05 put a stored row the gateway's
+test_kind_upgrade_rollback.py. UPG-08 runs first, while nothing is stored: a
+listed runner address the gateway would refuse must stop ``helm upgrade``.
+UPG-04 and UPG-05 put a stored row the gateway's
 admin limit would not accept in the gateway's database: ``helm upgrade`` must
 stop before it changes anything, and succeed once the row is removed with the
 recovery guide's Kubernetes steps, whose commands are read from
@@ -44,7 +46,7 @@ from tests.support.reporting import report_path
 pytestmark = [pytest.mark.live, pytest.mark.kubernetes]
 
 REPORT = report_path("kind-upgrade-store-check.json")
-CASES = ("UPG-04", "UPG-05", "UPG-06")
+CASES = ("UPG-08", "UPG-04", "UPG-05", "UPG-06")
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = protected.NAMESPACE
 RELEASE = upgrade.RELEASE
@@ -370,6 +372,43 @@ def check_refuses(url, row):
     return result.returncode != 0 and row in result.stderr
 
 
+def refused_runner(chart, image, record):
+    """UPG-08: a listed address the gateway would refuse, with nothing stored."""
+    stored = database(
+        "SELECT count(*) FROM agw_config_resources"
+        " WHERE kind = 'llm.model' AND deleted_at IS NULL;"
+    )
+    # The rollback before this suite may still be settling.
+    upgrade.rolled_out()
+    before = pods()
+    code, message, seconds = upgrade_release(
+        chart, image, "http://qwen:8080,http://second-runner:3443"
+    )
+    job = json.loads(kubectl("get", "job", CHECK_JOB, "-o", "json").stdout)
+    said = kubectl("logs", "job/" + CHECK_JOB).stdout
+    after = pods()
+    named = "app.runnerUrls" in said and "A listed http model address" in said
+    record(
+        "UPG-08",
+        stored == "0"
+        and code != 0
+        and "pre-upgrade" in message
+        and job.get("status", {}).get("failed") == 1
+        and named
+        and "second-runner" not in said
+        and before == after
+        and len(before) == 4,
+        {
+            "stored_models": stored,
+            "helm_exit": code,
+            "seconds": seconds,
+            "job_failed": job.get("status", {}).get("failed"),
+            "setting_named": named,
+            "pods_unchanged": before == after,
+        },
+    )
+
+
 def stopped_upgrade(session, chart, image, stray, record):
     """UPG-04: a stored row the limit would not accept stops the upgrade."""
     value = {
@@ -679,6 +718,8 @@ def run_cases():
         print(identifier, cases[-1]["verdict"], json.dumps(observed), flush=True)
 
     with tempfile.TemporaryDirectory(prefix="keeplane-kupg-") as folder:
+        # First, while nothing is stored.
+        refused_runner(chart, image, record)
         session = Session(folder)
         stray = "kupg-stray-" + uuid.uuid4().hex[:8]
         stopped_upgrade(session, chart, image, stray, record)
@@ -692,7 +733,7 @@ def run_cases():
         )
     cleanup = "complete" if not failures else "; ".join(failures)
     report = {
-        "suite": "The upgrade check on Kubernetes, UPG-04 to UPG-06",
+        "suite": "The upgrade check on Kubernetes, UPG-04 to UPG-06 and UPG-08",
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "cases": cases,
         "cleanup": cleanup,

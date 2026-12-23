@@ -29,9 +29,12 @@ list, and can never be on loopback or one of those ports.
 
 Port 3443 is refused on every host, not only on Keeplane's own. So an outside
 provider on port 3443 can no longer be added, and a model already stored on
-that port stops the upgrade until it is moved to another port. A runner address
-on port 3443 in the list is refused, as one on the gateway's own ports is:
-change it to another port before you upgrade, or the new gateway does not start.
+that port stops the upgrade until it is moved to another port.
+
+The check before an upgrade reads the list too. A listed `http` address on
+loopback or on one of those ports stops the upgrade, even when nothing is stored:
+change or remove it first. With that check off
+(`gateway.storeCheck.enabled=false`), the new gateway does not start instead.
 
 | Install | The list | After a change |
 | --- | --- | --- |
@@ -45,8 +48,9 @@ before it writes anything.
 
 `python manage.py check_gateway_store` reads the gateway's stored rows through
 its admin interface and changes nothing. It fails, naming each row by kind and
-id, when a row is one the limit would not accept, and when it cannot read the
-store. It never prints a value or a key.
+id, when a row is one the limit would not accept, when a listed `http` address
+is one the new gateway would refuse, and when it cannot read the store. It never
+prints a value or a key.
 
 - Docker preview: `deploy/local/up.py` runs it before it recreates anything.
 - Kubernetes: the chart runs it as a `pre-upgrade` Job. A failing Job stops
