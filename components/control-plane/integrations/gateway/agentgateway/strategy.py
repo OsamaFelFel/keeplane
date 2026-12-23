@@ -295,7 +295,8 @@ class AgentgatewayFeatures(Gateway):
 class AgentgatewayGateway(AgentgatewayFeatures, AgentgatewayModelAdapter):
     """The running app's gateway.
 
-    It is also the adapter itself, for the callers not yet moved to the facade.
+    It is also the adapter itself, so it can be passed where a connection is
+    taken.
     """
 
 
