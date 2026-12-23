@@ -168,6 +168,12 @@ jobs:
           if failed:
               sys.exit("Failed live checks: " + ", ".join(failed))
           PY
+      # Its own run, last: it restarts the protected release's gateway copies
+      # from a test base and puts them back (kubernetes-price-row-cases.md).
+      - name: Write one price list and read it on every gateway copy
+        run: |
+          .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_price_row.py \
+            --junitxml="$RESULTS/price-row-junit.xml"
       - name: Record the cluster state
         if: ${{ !cancelled() }}
         run: |
