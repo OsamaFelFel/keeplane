@@ -1,12 +1,15 @@
 """The limit on the gateway's admin interface: the rule, the pins and their checks.
 
-Cases GAL-01 to GAL-08 in gateway-admin-limit-cases.md.
+Cases GAL-01 to GAL-09 in gateway-admin-limit-cases.md.
 """
 
 import json
+import uuid
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
+from gateway_publications.factory import envelope
 from integrations.gateway.agentgateway import admin_limit, runtime_readback
 from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
@@ -199,6 +202,21 @@ def pinned_dump():
 def test_gal_07_the_read_back_takes_exactly_the_pinned_rows():
     dump, generated = pinned_dump()
     runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+@pytest.mark.parametrize("provider", ["openAI", "anthropic", CUSTOM])
+def test_gal_09_the_publish_write_is_outside_the_admin_limit(provider):
+    """``gateway_publications`` is not in use; wiring it up needs a wider limit."""
+    model = row(provider=provider)
+    # publication.py writes {"value": candidate.value}, built by envelope().
+    value = envelope(SimpleNamespace(value=model), uuid.UUID(int=1))
+
+    assert admin_limit.row_problems(model, VALUES) == []
+    assert set(value) - set(admin_limit.ROW_KEYS) == {
+        "authorization",
+        "requestHeaders",
+    }
+    assert admin_limit.row_problems(value, VALUES)
 
 
 @pytest.mark.parametrize("fault", ["missing", "changed", "unpinned"])

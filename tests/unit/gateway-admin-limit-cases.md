@@ -13,3 +13,4 @@ are sent to a real gateway in `tests/e2e/test_gateway_admin_limit_live.py`.
 | GAL-06 | Offer bases for enrolment. | Only one with this install's rule and pins; a base that already sets one of them otherwise is not overwritten. |
 | GAL-07 | Read back a gateway with the pinned settings. | Exactly one row per pin; a missing, changed or unexpected one fails. |
 | GAL-08 | Check the rows of the gateway's listing. | A stored setting is named; what the listing says comes from the configuration file is not checked. |
+| GAL-09 | Build the row the unused publish code would write, for each kind of model. | The publish write is outside the admin limit: it adds `authorization` and `requestHeaders`, which the limit does not allow. |

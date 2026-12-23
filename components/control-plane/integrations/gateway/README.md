@@ -33,7 +33,9 @@ differs by row:
   `selection.preflight_main`. The files the test lists check the gateway's
   certificate and key directly.
 - `read_model_serving`: the running app has no caller. `gateway_publications/`,
-  also listed, publishes a changed definition with its own requests.
+  also listed, publishes a changed definition with its own requests. Its write
+  is not in use: the gateway's admin limit refuses it, and wiring it up needs
+  the limit extended and reviewed first.
 
 | Gateway feature | Method of `Gateway` | Server calls it through the facade |
 | --- | --- | --- |

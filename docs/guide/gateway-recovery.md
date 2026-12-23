@@ -45,7 +45,22 @@ store. It never prints a value or a key.
 - Kubernetes: the chart runs it as a `pre-upgrade` Job. A failing Job stops
   `helm upgrade` before the migration and before any copy restarts. Read its
   output with `kubectl logs job/<release>-gateway-store-check`. It runs only
-  with the enroller on. It does not run on `helm rollback`.
+  with the enroller on. It does not run on `helm rollback`. It has not yet been
+  run in a cluster.
+- While the gateway cannot be reached, `helm upgrade` fails until you have
+  followed [A gateway that is cut off](#a-gateway-that-is-cut-off).
+- A stored `http://` address that is not in `app.runnerUrls` stops an upgrade.
+- With `networkPolicy.gatewayIngressEnabled` or `networkPolicy.egressEnabled`,
+  the check has its own NetworkPolicies, and they stay after the upgrade. The
+  ingress one lets any pod in the namespace labelled
+  `app: <release>-gateway-store-check` reach gateway port 4000; the admin key is
+  still needed there. To remove both after an upgrade (the next upgrade makes
+  them again):
+
+  ```sh
+  kubectl -n keeplane delete networkpolicy --ignore-not-found \
+    <release>-gateway-store-check-ingress <release>-gateway-store-check-egress
+  ```
 
 Until an install that was upgraded runs a new trusted base, it keeps serving what
 it had enrolled, Keeplane enrols nothing new, and **Models and routing** says
