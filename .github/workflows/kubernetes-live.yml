@@ -200,7 +200,8 @@ jobs:
   # pushed to a local registry and read by the node by digest, the chart
   # stamped with that image and packaged as a .tgz, and the private files made
   # by `kind_protected.py prepare` (not by kind-up.sh), then the install and an
-  # upgrade and rollback. Mirrors the "Build and test" job of release.yml.
+  # upgrade and rollback. Mirrors the "Build and test" job of release.yml, and
+  # then runs the upgrade check's cases, which release.yml does not.
   release-path:
     name: Release install path on a kind cluster
     runs-on: ubuntu-24.04
@@ -217,6 +218,8 @@ jobs:
       IMAGE_TARGET: server
       IMAGE_NAME: keeplane-server
       RESULTS: test-results/release-path
+      # The commit before the gateway's admin limit (test_kind_upgrade_store_check).
+      PRELIMIT_COMMIT: 47d40ba13179113a4ccc429cd0c6576d2349331b
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -299,6 +302,27 @@ jobs:
           KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
             .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_rollback.py \
             --junitxml="$RESULTS/junit.xml"
+      - name: Build the release before the gateway's admin limit and push it
+        run: |
+          git fetch --no-tags --depth 1 origin "$PRELIMIT_COMMIT"
+          old="$RUNNER_TEMP/before-limit"
+          mkdir "$old"
+          git archive "$PRELIMIT_COMMIT" | tar -x -C "$old"
+          (cd "$old/components/admin-ui" && npm ci && npm run build)
+          docker build -f "$old/components/control-plane/Dockerfile" --target "$IMAGE_TARGET" \
+            -t "127.0.0.1:5001/$IMAGE_NAME:before-limit" "$old"
+          docker push "127.0.0.1:5001/$IMAGE_NAME:before-limit" | tee "$RUNNER_TEMP/push-before.log"
+          digest=$(grep -o 'digest: sha256:[0-9a-f]\{64\}' "$RUNNER_TEMP/push-before.log" | tail -n 1 | cut -d' ' -f2)
+          [ -n "$digest" ]
+          {
+            echo "KEEPLANE_PRELIMIT_CHART=$old/deploy/helm/keeplane"
+            echo "KEEPLANE_PRELIMIT_APP_IMAGE=keeplane-registry:5000/$IMAGE_NAME@$digest"
+          } >> "$GITHUB_ENV"
+      - name: Stop an upgrade with the store check, and upgrade from before the admin limit
+        run: |
+          KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
+            .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_store_check.py \
+            --junitxml="$RESULTS/store-check-junit.xml"
       - name: Record the cluster state
         if: ${{ !cancelled() }}
         run: |
