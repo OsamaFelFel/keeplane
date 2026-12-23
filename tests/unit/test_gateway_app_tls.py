@@ -172,6 +172,48 @@ def test_atl_03_the_read_back_takes_exactly_the_tls_form(app):
     )
 
 
+def with_exchange(app):
+    """The TLS dump and config with one personal-key exchange added to both.
+
+    The recorded gateway serves no personal model, so the row is made here.
+    """
+    dump, generated = over_tls(app)
+    row = next(
+        row for row in generate(app_tls=app)["policies"] if "backendAuth" in row["policy"]
+    )
+    exchange = row["policy"]["backendAuth"]["oauthTokenExchange"]
+    name = row["name"]["name"]
+    generated["policies"].append(row)
+    served_row = {
+        "key": "/" + name,
+        "name": {"kind": "Local", "name": name, "namespace": ""},
+        "target": row["target"],
+        "policy": {
+            "backend": {
+                "backendAuth": {
+                    "oauthTokenExchange": runtime_readback.compiled_exchange(exchange, app)
+                }
+            }
+        },
+    }
+    dump["policies"].append(served_row)
+    return dump, generated, served_row["policy"]["backend"]["backendAuth"]["oauthTokenExchange"]
+
+
+def test_atl_03_a_served_key_exchange_over_tls_is_read_back(app):
+    dump, generated, call = with_exchange(app)
+    assert [list(row) for row in call["policies"]] == [["backendTLS"], ["backendAuth"]]
+    read_back(dump, generated, app)
+
+
+@pytest.mark.parametrize("change", ["plain", "another CA", "another name", "another port"])
+def test_atl_04_a_served_key_exchange_that_differs_is_refused(app, change):
+    dump, generated, call = with_exchange(app)
+    CHANGES[change](call)
+    with pytest.raises(RuntimeInstallationUnavailable, match=NOT_APPLIED):
+        read_back(dump, generated, app)
+
+
 def tls_row(call):
     return call["policies"][0]["backendTLS"]
 
@@ -290,8 +332,31 @@ def test_atl_06_each_call_reads_back_with_the_tls_row_first(app, kind):
     }
 
 
+@pytest.mark.parametrize("kind", ["entry", "selected", "exchange"])
+def test_atl_06_a_tls_call_is_refused_when_tls_was_not_asked_for(app, kind):
+    compile_call = (
+        runtime_readback.compiled_exchange
+        if kind == "exchange"
+        else runtime_readback.compiled_callback
+    )
+    with pytest.raises(RuntimeInstallationUnavailable, match=NOT_APPLIED):
+        compile_call(calls(generate(app_tls=app))[kind][0], None)
+
+
 @pytest.mark.parametrize(
-    "fault", ["missing", "empty", "damaged", "not base64", "a key", "too large"]
+    "fault",
+    [
+        "missing",
+        "empty",
+        "damaged",
+        "not base64",
+        "a key",
+        "with a key",
+        "joined without a newline",
+        "a good one then a damaged one",
+        "a byte order mark",
+        "too large",
+    ],
 )
 def test_atl_07_an_unusable_ca_file_is_refused(app, fault):
     dump, generated = over_tls(app)
@@ -306,6 +371,12 @@ def test_atl_07_an_unusable_ca_file_is_refused(app, fault):
                 "damaged": text[:80] + "\n-----END CERTIFICATE-----\n",
                 "not base64": text[:40] + "=" + text[41:],
                 "a key": Path(path + ".key").read_text(),
+                "with a key": text + Path(path + ".key").read_text(),
+                "joined without a newline": text.strip() + text,
+                "a good one then a damaged one": text
+                + text[:80]
+                + "\n-----END CERTIFICATE-----\n",
+                "a byte order mark": "\ufeff" + text,
                 "too large": text * (runtime_readback.MAX_CA_BYTES // len(text) + 1),
             }[fault]
         )
@@ -314,9 +385,30 @@ def test_atl_07_an_unusable_ca_file_is_refused(app, fault):
 
 
 @pytest.mark.parametrize(
+    "accepted", ["two", "two, the other order", "CRLF", "comments", "not UTF-8 comment"]
+)
+def test_atl_07_a_file_of_whole_certificates_is_accepted(app, tmp_path, accepted):
+    first = Path(app.ca_file).read_bytes()
+    second = certificate(tmp_path / "second.pem").encode()
+    raw = {
+        "two": first + second,
+        "two, the other order": second + first,
+        "CRLF": first.replace(b"\n", b"\r\n"),
+        "comments": "# f\u00fcr die App\n".encode() + first + b"# end\n",
+        "not UTF-8 comment": b"# f\xfcr\n" + first,
+    }[accepted]
+    Path(app.ca_file).write_bytes(raw)
+    # The running state shows the file's text as the gateway decodes it.
+    assert runtime_readback.ca_text(app.ca_file) == raw.decode("utf-8", "replace")
+
+
+@pytest.mark.parametrize(
     "values",
     [
         ("", "app", "/ca.pem"),
+        ("app_tls", "app", "/ca.pem"),
+        ("app", "app", "/certs/../ca.pem"),
+        ("app", "app", "/.."),
         ("app:3443", "app", "/ca.pem"),
         ("https://app", "app", "/ca.pem"),
         ("app/x", "app", "/ca.pem"),
@@ -331,6 +423,11 @@ def test_atl_07_an_unusable_ca_file_is_refused(app, fault):
 def test_atl_08_settings_that_cannot_be_used_are_refused(values):
     with pytest.raises(RuntimeInstallationUnavailable):
         AppTls(*values)
+
+
+def test_atl_08_names_the_pinned_gateway_takes_are_accepted():
+    # "_" in a certificate name; dots that are not a ".." segment in a path.
+    AppTls("app-tls", "app_internal", "/certs_1/..ca/ca..pem")
 
 
 def test_atl_08_the_in_memory_gateway_follows_the_same_interface(app):

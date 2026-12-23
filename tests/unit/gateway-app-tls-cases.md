@@ -11,5 +11,5 @@ the gateway facade only; nothing in the product sets it.
 | ATL-04 | Read back one where a served check has another TLS setting, CA, name, host or port, or none. | Refused. |
 | ATL-05 | Ask for TLS and read back a plain gateway, or the reverse. | Refused. |
 | ATL-06 | Compile the expected form of each call. | Only the exact TLS form is accepted, shown with the TLS row first. |
-| ATL-07 | The CA file is missing, empty, damaged or too large. | Refused. |
+| ATL-07 | The CA file is missing, empty, damaged, too large, holds anything but certificates (a key), or two joined on one line. | Refused. One or two whole certificates, with comments or CRLF, are accepted. |
 | ATL-08 | Give settings that cannot be used; use the in-memory gateway. | Refused; the second implementation behaves the same way. |
