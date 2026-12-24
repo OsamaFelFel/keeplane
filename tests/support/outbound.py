@@ -188,6 +188,11 @@ CALL_SITES = {
         {"database", "gateway", "app-tls-loopback"},
         "check_credentials reads the certificate the database and an https gateway present; readiness asks the app's own TLS server for an answer",
     ),
+    "common/certificate_chain.py": (
+        {"ctypes"},
+        set(),
+        "Calls the image's OpenSSL library to check a certificate against a CA, in memory; opens no connection",
+    ),
     "config/app_tls.py": (
         {"os.process", "subprocess"},
         set(),
@@ -305,6 +310,8 @@ CALL_SITES = {
 # destinations are those of the call sites they import; a new direct user of
 # a call site fails EGR-01 until it is listed here.
 CALL_SITE_USERS = {
+    "common/certificate_chain.py": {"common/certificates.py"},
+    "common/link_check.py": {"common/certificate_chain.py", "common/certificates.py"},
     "collect_cli_auth_sources.py": {"collect_runtime_sources.py"},
     "common/credential_check.py": {
         "common/certificates.py",

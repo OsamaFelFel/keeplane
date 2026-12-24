@@ -1,0 +1,28 @@
+{{- /*
+The app's TLS listener for the gateway: its own ClusterIP Service, so that it
+is never a NodePort or an Ingress backend, and the CA certificate the gateway,
+the enroller and the app read. See _gatewaylink.tpl.
+*/ -}}
+{{- if include "keeplane.link.on" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "keeplane.link.service" . }}
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ .Release.Name }}-app
+    {{- include "keeplane.link.podLabel" . | nindent 4 }}
+  ports:
+    - name: tls-gateway
+      port: 3443
+      targetPort: 3443
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-app-tls-ca
+data:
+  ca.crt: |
+    {{- .Values.gatewayLink.ca | trim | nindent 4 }}
+{{- end }}

@@ -1,0 +1,5 @@
+{{- /*
+Renders no object: refuses unsafe or incomplete settings of the app's TLS link
+(see _gatewaylink.tpl), before the templates that use them.
+*/ -}}
+{{- include "keeplane.link.check" . }}

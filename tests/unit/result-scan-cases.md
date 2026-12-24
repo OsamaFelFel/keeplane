@@ -25,3 +25,4 @@ Automated in `test_result_scan.py`; the script is
 | RS-18 | The local application's first preview | Checked before it is removed; a finding holds the upload |
 | RS-19 | Browser runs in CI | No trace or page snapshot |
 | RS-20 | The kind trial's kubeconfig | Checked as a secret file |
+| RS-21 | The kind jobs that hold the app link's CA key, and a `*-secret` file of the runtime folder | Each checks before it uploads and uploads only after a pass; the value is looked for |

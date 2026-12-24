@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 REMOVED = "[removed]"
-SECRET_FILES = ("first-admin-password", "*-key", "*-password", "*.key")
+SECRET_FILES = ("first-admin-password", "*-key", "*-password", "*-secret", "*.key")
 # What a client's call log or a diagnostic can hold, whoever made the value.
 # The group named "value" is removed; the rest stays.
 SHAPES = {

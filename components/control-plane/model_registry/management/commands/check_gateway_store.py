@@ -6,8 +6,10 @@ survive an upgrade, and a stored setting that the new trusted base also pins
 stops the gateway at start. See docs/guide/gateway-recovery.md.
 """
 
+import os
 import time
 
+from common import link_check
 from common.api import MODEL_GATEWAY
 from django.core.management.base import BaseCommand, CommandError
 
@@ -55,6 +57,13 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        if os.environ.get(link_check.CERTIFICATE_FILE):
+            try:
+                for sentence in link_check.check(os.environ):
+                    self.stderr.write("Warning: " + sentence)
+            except link_check.LinkRefused as refusal:
+                raise CommandError(str(refusal)) from None
+            self.stdout.write("The app's certificate passes against the CA.")
         try:
             # The new gateway needs these even when nothing is stored.
             MODEL_GATEWAY.limit_admin_writes({})

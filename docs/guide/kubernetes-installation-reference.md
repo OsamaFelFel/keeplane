@@ -436,6 +436,7 @@ app and preflight Job the keys that gateway accepts.
 | --- | --- | --- |
 | App, PostgreSQL mode | `GET /health/ready` on 3000 every 5 s; returns 503 while the database is unavailable or a known migration is pending | Liveness `GET /health/app` every 20 s, which does not depend on the database |
 | App, local trial | `GET /health/app` on 3000 every 5 s | Same liveness check |
+| App, with [`gatewayLink`](certificate-operations.md#kubernetes) | `/health/ready` also needs the TLS server on 3443 to answer | The container stops if either server stops |
 | App, with `app.personalDataDetection.enabled` | `GET /health/ready` in both modes; also returns 503 while the detector's language model loads for the first time, for at most 300 s | Same liveness check, which never waits for the model |
 | Managed gateway | `GET /healthz/ready` on 15021 every 10 s | Startup probe allows up to 60 s. A stopping copy keeps accepting new calls for 5 s after it is told to stop, while its readiness check already fails (`CONNECTION_MIN_TERMINATION_DEADLINE`, `5s`), so calls your nodes still route to it while they catch up are answered |
 
@@ -563,6 +564,7 @@ retention for a production installation are **not decided**.
 | Port | Component | Reachable through |
 | --- | --- | --- |
 | 3000 | App | Service `<release>-app` (`ClusterIP` by default) and the optional Ingress |
+| 3443 | App, TLS, for the gateway's checks, only with [`gatewayLink`](certificate-operations.md#kubernetes) | Service `<release>-app-tls` (`ClusterIP`); never a `NodePort` or an Ingress backend |
 | 4000 | Managed gateway: model calls and management | Service `<release>` (`ClusterIP`), and each copy's own address through the headless Service `<release>-gateway-copies` |
 | 5000 | Managed gateway's protected model access, with the [model enroller](#model-enroller) only | Service `<release>-gateway-runtime` (`ClusterIP`, port 5000 only) and the optional Ingress path `/v1/chat/completions`; with `gatewayIngressEnabled` the gateway ingress policy admits only `publicEntry` there |
 | 15000 | Gateway admin | No Service; the chart keeps the gateway's loopback default |
@@ -610,9 +612,9 @@ are not admitted.
 | Setting | Policy | Pods selected | Allows only |
 | --- | --- | --- | --- |
 | `gatewayIngressEnabled` (managed mode) | `<release>-gateway-ingress` | Gateway copies | In: this release's app pods, TCP 4000; with the [model enroller](#model-enroller) also the pods matching `publicEntry`, TCP 5000 only |
-| `appIngressEnabled` | `<release>-app-ingress` | App pods | In: the pods matching `publicEntry`, TCP 3000; with the [model enroller](#model-enroller) also the gateway copies, TCP 3000 |
+| `appIngressEnabled` | `<release>-app-ingress` | App pods | In: the pods matching `publicEntry`, TCP 3000; with the [model enroller](#model-enroller) also the gateway copies, TCP 3000, and 3443 with [`gatewayLink`](certificate-operations.md#kubernetes) |
 | `egressEnabled` | `<release>-app-egress` | App pods | Out (also, when an admin approves [web destinations](web-access.md), TCP 443 to each, which needs a policy of your own: the chart has no setting for it): DNS; the gateway copies on TCP 4000 (managed) or `egress.suppliedGateway` (existing); `egress.postgres`; `egress.modelEndpoints`; `egress.runners` |
-| `egressEnabled` (managed mode) | `<release>-gateway-egress` | Gateway copies | Out: DNS; `egress.gatewayDatabase` (database mode); `egress.modelEndpoints`; with the [model enroller](#model-enroller), `egress.postgres` and this release's app pods on TCP 3000 |
+| `egressEnabled` (managed mode) | `<release>-gateway-egress` | Gateway copies | Out: DNS; `egress.gatewayDatabase` (database mode); `egress.modelEndpoints`; with the [model enroller](#model-enroller), `egress.postgres` and this release's app pods on TCP 3000, and 3443 with `gatewayLink` |
 | `egressEnabled` (PostgreSQL with the chart's migration Job) | `<release>-accounts-migrate-egress` | Migration Job | Out: DNS; `egress.postgres` |
 | `egressEnabled` (existing mode) | `<release>-gateway-preflight-egress` | Preflight Job | Out: DNS; `egress.suppliedGateway` |
 

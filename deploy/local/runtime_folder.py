@@ -37,6 +37,7 @@ SECRET_ENTRIES = (
     "app-link-*",
     "kind-protected",
     "kind-protected/*",
+    "kind-protected/*/*",
 )
 OTHER_FOLDER = (
     "Use a folder of your own: set KEEPLANE_RUNTIME_DIR (or up.py's --runtime-dir)."

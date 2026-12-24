@@ -22,6 +22,7 @@ key is deleted once it has signed. The CA certificate stays in
     python3 deploy/local/kind_protected.py check
     python3 deploy/local/kind_protected.py prepare   # only when kind-up.sh did not run
     python3 deploy/local/kind_protected.py install
+    python3 deploy/local/kind_protected.py link      # a CA and certificate for gatewayLink
 
 A release check installs from a registry instead: KEEPLANE_KIND_APP_IMAGE is an
 image by digest that the node pulls (nothing is built or loaded), and
@@ -370,6 +371,60 @@ class Installer:
         ca.write_bytes(self.tls["ca.pem"])
         ca.chmod(0o644)
 
+    def link_certificates(self):
+        """A CA for the app's TLS link, kept, and a new app certificate from it.
+
+        In <runtime>/kind-protected/app-link. The CA's private key stays on
+        this machine: only the certificate, its key and the CA's certificate
+        are ever given to the cluster.
+        """
+        folder = self.state / "app-link"
+        for private in (self.state, folder):
+            private.mkdir(mode=0o700, exist_ok=True)
+            private.chmod(0o700)
+        name = f"{RELEASE}-app-tls.{NAMESPACE}.svc"
+
+        def openssl(*arguments):
+            self.run("openssl", *arguments, timeout=60)
+
+        mask = os.umask(0o077)
+        try:
+            if not (folder / "ca.pem").exists():
+                (folder / "ca.cnf").write_text(
+                    TLS_CONFIG.format(name="Keeplane kind app link test CA", names="")
+                )
+                openssl(
+                    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256",
+                    "-keyout", str(folder / "ca.key"), "-out", str(folder / "ca.pem"),
+                    "-days", "30", "-config", str(folder / "ca.cnf"), "-extensions", "ca",
+                )  # fmt: skip
+            (folder / "leaf.cnf").write_text(
+                TLS_CONFIG.format(name=name, names="DNS:" + name)
+            )
+            openssl(
+                "req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256",
+                "-keyout", str(folder / "tls.key"), "-out", str(folder / "tls.csr"),
+                "-config", str(folder / "leaf.cnf"),
+            )  # fmt: skip
+            openssl(
+                "x509", "-req", "-in", str(folder / "tls.csr"),
+                "-CA", str(folder / "ca.pem"), "-CAkey", str(folder / "ca.key"),
+                "-CAcreateserial", "-out", str(folder / "tls.crt"), "-days", "20",
+                "-sha256", "-extfile", str(folder / "leaf.cnf"), "-extensions", "leaf",
+            )  # fmt: skip
+        finally:
+            os.umask(mask)
+        return folder
+
+    def link_secret(self, name="keeplane-app-tls"):
+        folder = self.link_certificates()
+        self.secret(
+            name,
+            {key: (folder / key).read_bytes() for key in ("tls.crt", "tls.key")},
+            kind="kubernetes.io/tls",
+        )
+        return folder
+
     def image(self):
         prebuilt = os.environ.get("KEEPLANE_KIND_APP_IMAGE", "")
         if prebuilt:
@@ -639,7 +694,7 @@ class Installer:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("action", choices=("check", "prepare", "install"))
+    parser.add_argument("action", choices=("check", "prepare", "install", "link"))
     arguments = parser.parse_args(argv)
     if not resolves_here():
         print(HOSTS_MISSING, file=sys.stderr)
@@ -654,6 +709,16 @@ def main(argv=None):
         checked_runtime(os.environ["KEEPLANE_RUNTIME_DIR"]),
         os.environ.get("KEEPLANE_HELM_BIN", "helm"),
     )
+    if arguments.action == "link":
+        installer.own_cluster()
+        folder = installer.link_secret()
+        print(
+            "Secret keeplane-app-tls is made. To use the link, upgrade with "
+            "gatewayLink.certificateSecret=keeplane-app-tls and "
+            f"--set-file gatewayLink.ca={folder / 'ca.pem'}; see "
+            "docs/guide/certificate-operations.md, Kubernetes."
+        )
+        return 0
     installer.install()
     print(
         f"Keeplane protected developer release: {PUBLIC_URL} "

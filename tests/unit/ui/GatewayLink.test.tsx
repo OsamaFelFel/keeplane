@@ -59,8 +59,8 @@ test('GL-UI-04: a link not turned on says where it can be', async () => {
   })))
   render(<LinkSection customerRun={false} />)
   expect(await screen.findByText('Not encrypted: TLS is not turned on for this connection.')).toBeTruthy()
-  expect(screen.getByText('The Docker preview turns it on when you run up.py. On Kubernetes there is no setting for it yet.')).toBeTruthy()
-  expect(screen.queryByText(/certificate operations guide/)).toBeNull()
+  expect(screen.getByText('The Docker preview turns it on when you run up.py. On Kubernetes, set the chart values gatewayLink.certificateSecret and gatewayLink.ca, then gatewayLink.gatewayCalls; see the certificate operations guide.')).toBeTruthy()
+  expect(screen.queryByText(/certificate operations guide in the documentation/)).toBeNull()
 })
 
 test('GL-UI-05: one copy that cannot be read is not said to be an install with no model', async () => {

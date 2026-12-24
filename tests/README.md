@@ -132,6 +132,14 @@ places, and the node restarts once more. Both run the
 the runner's firewall, so run it only there. The job fails on any skipped or
 missing case and uploads the `kubernetes-isolated-<commit>` artifact.
 
+The workflow's job **The TLS link to the app on a kind cluster** also runs
+alongside: its own kind cluster with Calico, so that NetworkPolicy is enforced,
+the protected developer release installed from the last released chart, then
+`e2e/test_kind_app_link.py`
+([cases](e2e/kubernetes-app-link-cases.md)), which upgrades it to the link,
+renews the certificate and goes back, with a developer's protected calls
+running. It uploads the `app-link-<commit>` artifact.
+
 The kind tests take their kubeconfig from `KEEPLANE_KUBECONFIG` (default
 `kind-kubeconfig` in the trial's runtime folder, which they check first) and the trial's first-admin password from `KEEPLANE_RUNTIME_DIR`
 (see `support/client.py`). They refuse any context other than `kind-keeplane`.
