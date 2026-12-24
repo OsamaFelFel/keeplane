@@ -35,7 +35,8 @@ from .policy import ModelPolicyUnavailable
 # A request waits this long for the copies; a copy that has not answered by
 # then counts as not read.
 ASK_SECONDS = 8.0
-VIEW_SECONDS = 9.0
+# Long enough for three store reads that each run into the read's own limit.
+VIEW_SECONDS = 22.0
 # A copy that fails this many reads of the store in a row, this far apart,
 # cannot read the store.
 STORE_READS = 3

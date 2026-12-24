@@ -343,7 +343,7 @@ docker compose --env-file "<printed configuration file>" \
   'from common.api import MODEL_GATEWAY as g; print(g.remove_model("NAME")[0])'
 ```
 
-It prints `200` when the model is removed.
+The last line it prints is `200` when the model is removed.
 
 ## Going back to an earlier release
 

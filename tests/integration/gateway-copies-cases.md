@@ -23,3 +23,7 @@ own. A later time stands for the waiting. No running gateway is used.
 | GC-15 | A check model cannot be removed. | Named in the log and in the view. |
 | GC-16 | Retry a gateway write on a protected install and elsewhere. | Tried again on a protected install; once elsewhere. |
 | GC-17 | Replace a key while one removal and one write back are lost. | On a protected install the check model is removed and the earlier definition is back. |
+| GC-18 | A replacement is refused and undone; the next one's write back is lost once. | On a protected install the earlier definition is still the approved one. With one attempt it is not: replacing answers 409, and removing the model in the gateway and adding it again works. |
+| GC-19 | Customer-run, and the check off, with one copy behind: Ask, Models and the view through their routes. | Ask answers as before and reads no copy; Models has no view; the view does not apply. |
+| GC-20 | A developer asks the view. | 403. |
+

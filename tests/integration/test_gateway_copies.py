@@ -1,6 +1,6 @@
 """The gateway copies view, what Ask needs from every copy, and check cleanup.
 
-Cases GC-01 to GC-16 in tests/integration/gateway-copies-cases.md. Every gateway
+Cases GC-01 to GC-20 in tests/integration/gateway-copies-cases.md. Every gateway
 here is the in-memory one, over the copies of tests/unit/test_loaded_confirm.py;
 the records are the app's own.
 """
@@ -12,7 +12,7 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 from integrations.gateway.agentgateway.copies import CopyReadback
-from model_registry import copy_state, key_checks, views
+from model_registry import copy_state, key_checks, use_cases, views
 from model_registry.chat import NOT_READY, ask_model
 from model_registry.copy_state import ProtectedInstall, protected_install, report
 from model_registry.fingerprints import fingerprint
@@ -426,3 +426,97 @@ def test_gc_17_a_replacement_survives_one_lost_write(copies, monkeypatch, step):
     # before: the check model stays and the replacement stops there.
     assert (restored, checks == []) == (True, step)
     assert len(writes) == (3 if step else 0)
+
+
+@pytest.mark.parametrize("step", [True, False], ids=["protected", "check off"])
+def test_gc_18_a_restored_approval_then_a_lost_write_back(copies, monkeypatch, step):
+    monkeypatch.setattr(key_checks, "ATTEMPT_WAITS", (0, 0, 0))
+    copies.step = step
+    body = {"name": "m", "model": "u", "source": "openai", "key_choice": "shared"}
+    assert copies.management().add({**body, "shared_key": KEY})[0] == 200
+    complete = [False]
+    copies.copies.confirm = lambda *args: CopyReadback(2, 2 if complete[0] else 1)
+    change, writes = copies.store.change_model, []
+    # The second request's write back, the fourth write, is lost once.
+    copies.store.change_model = lambda model_id, value: (
+        writes.append(1) or ((503, {}) if len(writes) == 4 else change(model_id, value))
+    )
+
+    def replace():
+        return copies.management().setup(
+            "m", {"key_choice": "shared", "replace_shared_key": NEW_KEY}
+        )
+
+    def pinned_is_stored():
+        rows = copies.store.list_model_definitions()[1]["resources"]
+        approval = copies.catalog.get("m")
+        return approval["gateway_fingerprint"] == fingerprint("m", rows)
+
+    assert replace()[0] == 503 and pinned_is_stored()
+    assert replace()[0] == 503
+    assert pinned_is_stored() is step
+    if step:
+        return
+    # The state without the retry, and the recovery guide's way out of it.
+    assert replace()[0] == 409
+    complete[0] = True
+    assert copies.store.remove_model("m")[0] == 200
+    assert copies.management().add({**body, "shared_key": NEW_KEY})[0] == 200
+    assert pinned_is_stored()
+
+
+@pytest.mark.parametrize("mode", ["existing", "managed"])
+def test_gc_19_customer_run_and_check_off_routes_are_as_before(
+    copies, domain_services, monkeypatch, settings, mode
+):
+    copies.add()
+    copies.behind()
+    settings.GUARD_STATUS_CHECK = mode == "existing"
+    settings.RUNTIME_GUARD_MANIFEST_FILE = ""
+    monkeypatch.setenv("GATEWAY_MODE", mode)
+    monkeypatch.delenv("GATEWAY_FILE_CONFIG", raising=False)
+    monkeypatch.setattr("common.api.IDENTITY", domain_services.identity)
+    for module in (use_cases, views):
+        monkeypatch.setattr(module, "MODEL_GATEWAY", copies.store)
+        monkeypatch.setattr(module, "CATALOG", domain_services.catalog)
+    monkeypatch.setattr(use_cases, "MODEL_GATEWAY_COPIES", copies.copies)
+    monkeypatch.setattr(views, "MODEL_GATEWAY_COPIES", copies.copies, raising=False)
+    answer = {"choices": [{"message": {"content": "OK"}}]}
+    copies.store.call_model = lambda body, **limits: (200, answer)
+    client = Client()
+    client.cookies["keeplane_session"] = domain_services.identity.login(
+        "first-admin", "first-test-password-123"
+    )
+    before = copies.reads()
+
+    asked = client.post(
+        "/api/ask",
+        {"model": MODEL, "prompt": "Hello"},
+        content_type="application/json",
+        HTTP_X_KEEPLANE_ACTION="1",
+    )
+
+    assert (asked.status_code, asked.json()) == (200, {"model": MODEL, "answer": "OK"})
+    assert "gateway_copies" not in client.get("/api/models").json()
+    assert client.get("/api/gateway-copies").json() == {"applies": False}
+    assert copies.reads() == before
+
+
+def test_gc_20_a_developer_cannot_read_the_view(domain_services, monkeypatch):
+    identity = domain_services.identity
+    monkeypatch.setattr("common.api.IDENTITY", identity)
+    admin = identity.login("first-admin", "first-test-password-123")
+    identity.create_user(
+        {
+            "username": "dev-one",
+            "password": "developer-password-123",
+            "role": "developer",
+        },
+        identity.authenticated_user(admin).pk,
+    )
+    client = Client()
+    client.cookies["keeplane_session"] = identity.login(
+        "dev-one", "developer-password-123"
+    )
+
+    assert client.get("/api/gateway-copies").status_code == 403
