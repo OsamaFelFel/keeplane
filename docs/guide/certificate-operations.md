@@ -398,8 +398,8 @@ and refuses it until the app serves the port and has rolled out. The account
 that runs Helm needs `get` on Deployments and StatefulSets, which the
 [installer Role](kubernetes-namespace-permissions.md#installer-role) has.
 **Where the chart is rendered without the cluster** (`helm template`,
-`--dry-run`, a GitOps tool that renders for itself) it cannot check: run the
-command above yourself first. If the gateway is moved while no app pod serves
+`--dry-run`, a GitOps tool that renders for itself) it cannot check: run
+`kubectl -n keeplane rollout status deployment/keeplane-app` yourself first. If the gateway is moved while no app pod serves
 port 3443, protected calls are refused until one does; they are never sent over
 plain HTTP instead.
 
