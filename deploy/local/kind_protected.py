@@ -171,15 +171,24 @@ def with_provider_host(corefile, address):
     return "\n".join(lines[: ready + 1] + block + lines[ready + 1 :])
 
 
+def checked_runtime(runtime, create=False):
+    """The same folder check as up.py's, before anything in it is used."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from runtime_folder import RuntimeFolderError, check
+
+    try:
+        return check(runtime, create=create, tighten=True)
+    except RuntimeFolderError as error:
+        raise SystemExit(str(error)) from None
+
+
 def prepare_runtime(runtime):
     """Make the private files the install reads, where they don't exist yet.
 
     kind-up.sh makes the same files for the SQLite trial. A run that installs
     only the protected release (the release workflow) makes them here.
     """
-    runtime = Path(runtime)
-    runtime.mkdir(mode=0o700, exist_ok=True)
-    runtime.chmod(0o700)
+    runtime = checked_runtime(runtime, create=True)
 
     def write(name, value, end="\n"):
         path = runtime / name
@@ -642,7 +651,7 @@ def main(argv=None):
         return 0
     installer = Installer(
         os.environ["KEEPLANE_KUBECONFIG"],
-        os.environ["KEEPLANE_RUNTIME_DIR"],
+        checked_runtime(os.environ["KEEPLANE_RUNTIME_DIR"]),
         os.environ.get("KEEPLANE_HELM_BIN", "helm"),
     )
     installer.install()

@@ -15,6 +15,10 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runtime_folder import check as check_runtime_folder
+from runtime_folder import read_private, write_private
+
 REPO = Path(__file__).resolve().parents[2]
 LEGACY_RUNTIME = Path("/private/tmp/keeplane-accounts-trial")
 RUNTIME = LEGACY_RUNTIME if LEGACY_RUNTIME.is_dir() else REPO / ".keeplane/local"
@@ -31,8 +35,7 @@ MODEL_URL = (
 
 
 def save_private(path, content):
-    path.write_text(content)
-    path.chmod(0o600)
+    write_private(path, content)
 
 
 def run(command, *, cwd=REPO, verbose=False, env=None):
@@ -161,10 +164,7 @@ def preview_tls(directory, days=90):
             ("provider.pem", 0o644),
             ("ca.pem", 0o644),
         ):
-            target = directory / name
-            target.touch(mode=mode)
-            target.chmod(mode)
-            target.write_bytes((work / name).read_bytes())
+            write_private(directory / name, (work / name).read_bytes(), mode)
 
 
 def prerequisites(verbose=False):
@@ -261,7 +261,6 @@ def app_link_step(runtime, accept_expired_ca=False):
     A problem on a preview that never had the link leaves it off and says why;
     on one that had it, the start stops.
     """
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from app_link import LinkProblem, ensure
 
     try:
@@ -289,7 +288,7 @@ def set_app_link(on):
     path = RUNTIME / ".env"
     lines = [
         line
-        for line in path.read_text().splitlines()
+        for line in read_private(path).splitlines()
         if not line.startswith("KEEPLANE_APP_TLS=")
     ]
     save_private(path, "\n".join([*lines, f"KEEPLANE_APP_TLS={int(on)}"]) + "\n")
@@ -337,7 +336,7 @@ def prepare(port=3000, context_size=4096, runtime_port=5000, real_providers=Fals
             save_private(path, secrets.token_urlsafe(32) + "\n")
     preview_tls(RUNTIME / "cloud-provider-tls")
     key_hashes = {
-        name: hashlib.sha256((RUNTIME / name).read_text().strip().encode()).hexdigest()
+        name: hashlib.sha256(read_private(RUNTIME / name).strip().encode()).hexdigest()
         for name in ("gateway-runtime-key", "gateway-admin-key")
     }
     save_private(
@@ -399,8 +398,7 @@ def wait_preview(base="http://127.0.0.1:3000", timeout=120):
                         "/api/session",
                         {
                             "username": "first-admin",
-                            "password": (RUNTIME / "first-admin-password")
-                            .read_text()
+                            "password": read_private(RUNTIME / "first-admin-password")
                             .strip(),
                         },
                     ):
@@ -551,7 +549,7 @@ def compose_environment():
     return {
         **os.environ,
         **dict(
-            line.split("=", 1) for line in (RUNTIME / ".env").read_text().splitlines()
+            line.split("=", 1) for line in read_private(RUNTIME / ".env").splitlines()
         ),
     }
 
@@ -638,12 +636,14 @@ def main(argv=None):
         parser.error(
             "--runtime-port must be between 1 and 65535 and different from --port"
         )
-    RUNTIME = Path(args.runtime_dir).expanduser().resolve()
+    RUNTIME = Path(args.runtime_dir).expanduser()
     if args.real_providers:
         print(REAL_PROVIDERS_NOTICE, flush=True)
     refuse_host_overrides(os.environ)
     print("Checking Python, Node.js and Docker…", flush=True)
     prerequisites(args.verbose)
+    # Before anything in the runtime folder is read or written.
+    RUNTIME = check_runtime_folder(RUNTIME, create=True, tighten=True)
     # The check of the TLS link's certificates, before any container changes.
     app_link = app_link_step(RUNTIME, args.accept_expired_ca)
     # With a gateway to keep working, check before prepare() renews the test
