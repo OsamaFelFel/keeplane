@@ -2,8 +2,8 @@
 # Start the disposable Kubernetes integration trial. Every Kubernetes command
 # uses this project's isolated kubeconfig, never the workstation default.
 #
-# KEEPLANE_KUBECONFIG: kubeconfig file (default /private/tmp/... on macOS,
-#   /tmp/keeplane-kind-kubeconfig elsewhere).
+# KEEPLANE_KUBECONFIG: kubeconfig file (default kind-kubeconfig in the
+#   private credential folder below).
 # KEEPLANE_RUNTIME_DIR: private credential folder (default
 #   /private/tmp/keeplane-accounts-trial on macOS, .keeplane/local elsewhere,
 #   the folder the Docker preview and the tests use there).
@@ -19,13 +19,12 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ -d /private/tmp ]; then
-  DEFAULT_KUBECONFIG=/private/tmp/keeplane-kind-kubeconfig
+  EARLIER_KUBECONFIG=/private/tmp/keeplane-kind-kubeconfig
   DEFAULT_RUNTIME_DIR=/private/tmp/keeplane-accounts-trial
 else
-  DEFAULT_KUBECONFIG=/tmp/keeplane-kind-kubeconfig
+  EARLIER_KUBECONFIG=/tmp/keeplane-kind-kubeconfig
   DEFAULT_RUNTIME_DIR="$ROOT/.keeplane/local"
 fi
-KUBECONFIG_PATH=${KEEPLANE_KUBECONFIG:-$DEFAULT_KUBECONFIG}
 QWEN=${KEEPLANE_KIND_QWEN:-on}
 LOAD_PUBLIC_IMAGES=${KEEPLANE_KIND_LOAD_IMAGES:-on}
 PROTECTED=${KEEPLANE_KIND_PROTECTED:-off}
@@ -36,6 +35,7 @@ GATEWAY_IMAGE=cr.agentgateway.dev/agentgateway@sha256:d6298255637ec9712b02287d7e
 QWEN_MODEL=models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf
 QWEN_SHA256=1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32
 RUNTIME_DIR=${KEEPLANE_RUNTIME_DIR:-$DEFAULT_RUNTIME_DIR}
+KUBECONFIG_PATH=${KEEPLANE_KUBECONFIG:-$RUNTIME_DIR/kind-kubeconfig}
 FIRST_ADMIN_PASSWORD="$RUNTIME_DIR/first-admin-password"
 
 cd "$ROOT"
@@ -96,6 +96,21 @@ if [ "$QWEN" = on ]; then
   fi
 fi
 python3 deploy/local/runtime_folder.py "$RUNTIME_DIR"
+python3 - "$KUBECONFIG_PATH" <<'PY'
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+if os.path.lexists(path):
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        sys.exit(f"The kubeconfig {path} must be a file of your own that no one else can open (mode 0600), not a link. Remove it or name another.")
+PY
+if [ -z "${KEEPLANE_KUBECONFIG:-}" ] && [ -e "$EARLIER_KUBECONFIG" ]; then
+  printf 'The kubeconfig an earlier run left at %s is not used. This run writes %s. Delete the old file.\n' \
+    "$EARLIER_KUBECONFIG" "$KUBECONFIG_PATH" >&2
+fi
 if [ ! -f "$FIRST_ADMIN_PASSWORD" ]; then
   python3 -c 'import os,pathlib,secrets,sys; os.umask(0o077); p=pathlib.Path(sys.argv[1]); p.write_text(secrets.token_urlsafe(32)+"\n"); p.chmod(0o600)' "$FIRST_ADMIN_PASSWORD"
 fi
@@ -144,14 +159,14 @@ if [ "$PROTECTED" = on ]; then
   KIND_CONFIG=deploy/local/kind-protected.yaml
 fi
 if kind get clusters | grep -qx keeplane; then
-  kind export kubeconfig --name keeplane --kubeconfig "$KUBECONFIG_PATH"
+  (umask 077 && kind export kubeconfig --name keeplane --kubeconfig "$KUBECONFIG_PATH")
   if [ "$PROTECTED" = on ] && ! docker port keeplane-control-plane 443/tcp >/dev/null 2>&1; then
     printf 'The keeplane kind cluster has no HTTPS port for the protected release. Delete it with `kind delete cluster --name keeplane` and run again.\n' >&2
     exit 1
   fi
 else
-  kind create cluster --name keeplane --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 \
-    --config "$KIND_CONFIG" --kubeconfig "$KUBECONFIG_PATH" --wait 120s
+  (umask 077 && kind create cluster --name keeplane --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 \
+    --config "$KIND_CONFIG" --kubeconfig "$KUBECONFIG_PATH" --wait 120s)
 fi
 python3 - "$KUBECONFIG_PATH" "$RUNTIME_DIR" <<'PY'
 import base64
