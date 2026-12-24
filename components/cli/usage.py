@@ -197,10 +197,8 @@ def payloads(project_id, counts, timed_out=False, provider_kind=None, tool_stats
             payload[ESTIMATED] = row[ESTIMATED]
         if row.get(CHARGE) is not None and row.get(CHARGE_REQUESTS):
             payload[CHARGE], payload[CHARGE_REQUESTS] = rounded(row[CHARGE]), row[CHARGE_REQUESTS]
-        # One kind for the turn, or a kind for each model (a pair's two models).
-        kind = provider_kind.get(model) if isinstance(provider_kind, dict) else provider_kind
-        if kind is not None:
-            payload["provider_kind"] = kind
+        if provider_kind is not None:
+            payload["provider_kind"] = provider_kind
         # Left out when the turn didn't count them: the server reads that as not recorded.
         payload.update({n: row[n] for n in SAVINGS_COUNTS if n in row})
         # The mode trimming ran in (ADR 034 section 4); left out when trimming was off.

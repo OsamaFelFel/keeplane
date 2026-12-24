@@ -666,7 +666,7 @@ def test_km_16_the_setup_turns_the_reading_on_in_a_request_of_its_own(tmp_path):
     key.write_text("sk-test-0123456789\n")
     options = SimpleNamespace(connection_key_file=key, connection_url="https://openrouter.ai/api/v1",
                               state=tmp_path / "state.json")
-    state = {"models": [], "users": [], "pairs": [], "connection_names": []}
+    state = {"models": [], "users": [], "connection_names": []}
     live_setup.add_connection(Admin(), options, state, [
         {"name": "ergo", "model": "amazon/ergo-1.0", "rates": {"input": "1", "output": "2"}}])
     assert sent[-1] == ("/api/connections/c-1", {"usage_reading": {
@@ -793,7 +793,7 @@ def test_km_21_a_comparison_is_shown_only_when_every_half_that_sent_requests_was
 
 # ---- the comparison as one allow-list (KM-22 to KM-30) ----------------------------------
 
-ROWS_BENCH = {"executor": "ex-model", "advisor": "ad-model"}
+ROWS_BENCH = {"first": "ex-model", "second": "ad-model"}
 
 
 def row(key, usd, at):
@@ -950,7 +950,7 @@ def scenario(kind, state):
         target = doc_half("with", "0.20", usage, build=build)
         companion = doc_half("without", "0.30", span(A, "1.00", "2.00"))
         return key_movement_of_documents([target, companion])
-    other = {"executor": "advisor", "advisor": "executor"}[kind]
+    other = {"first": "second", "second": "first"}[kind]
     names = ROWS_BENCH
     reading = {names[other]: (span(A, "1.00", "2.00")["start"], span(A, "1.00", "2.00")["end"])}
     costs = {names[other]: "0.30"}
@@ -969,7 +969,7 @@ def key_movement_of_documents(documents):
     return knowledge_backtest.key_comparison(documents)
 
 
-KINDS = ["half", "build", "executor", "advisor"]
+KINDS = ["half", "build", "first", "second"]
 STATES = {
     "ok": (D("1.20"), D("2.00"), D("0.80")),
     "other key": (D("0.80"), D("1.60"), D("0.80")),
@@ -1149,43 +1149,6 @@ def test_km_30_nothing_outside_compare_works_out_the_figure():
                      "a cost is not known."]
 
 
-def test_km_31_a_pair_run_stores_a_figure_with_both_models_read_and_none_with_one_unread(
-        tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_KEEPLANE_STATE", str(tmp_path / "state.json"))
-    monkeypatch.delenv("FAKE_KEEPLANE_MODE", raising=False)
-
-    def drive(readings, **given):
-        monkeypatch.setenv("FAKE_KEEPLANE_READINGS", readings)
-        (tmp_path / "state.json.readings").unlink(missing_ok=True)
-        (tmp_path / "state.json").unlink(missing_ok=True)
-        return benchmark_run.run(benchmark_run.Options(
-            model=None, pair="duo", turn_command=[sys.executable, str(FAKE)],
-            keep_privileges=True, timeout=60,
-            **{"tasks": ["fix-chunk-bug"], "max_usd": D("5"), **given}))[0]
-
-    # Asked in order: the executor and the advisor at the start, and again after the task.
-    both = drive(f"{A}=1.00,{A}=1.00,{A}=1.20,{A}=1.20")
-    block = both["key_usage"]
-    assert set(block["by_model"]) == {"claude-sonnet-5-5", "claude-opus-5"}
-    # The key moved $0.20; the two models cost $0.004 and $0.0011 between them.
-    assert block["movement_usd"] == "0.20" and block["unexplained_usd"] == "0.1949"
-    assert block["not_compared_reason"] is None
-    assert "moved $0.1949 more than this run's requests explain" in benchmark_report.markdown(both)
-    # The advisor could not be read at the start: nothing is compared, and the reason says so.
-    unread = drive(f"{A}=1.00,fail,{A}=1.20")
-    block = unread["key_usage"]
-    assert block["movement_usd"] == "0.20" and block["unexplained_usd"] is None
-    assert block["not_compared_reason"] == "the model claude-opus-5 has no reading at its start"
-    text = benchmark_report.markdown(unread)
-    assert ("The key's usage was not compared with this run's requests: the model "
-            "claude-opus-5 has no reading at its start.") in text
-    assert "more than this run's requests explain" not in text
-    # The key behind the advisor changes mid-run: its end is lost, so not compared.
-    changed = drive(f"{A}=1.00,{A}=1.00,{A}=1.20,{B}=7.00")
-    assert changed["key_usage"]["unexplained_usd"] is None
-    assert "claude-opus-5" in changed["key_usage"]["not_compared_reason"]
-
-
 HALVES11 = [
     # A start handed in (no time) of $0.50 in one half, $0.10 at T0 in the other: the key's
     # usage never goes down, so the lowest start and the highest end are the window.
@@ -1242,11 +1205,11 @@ def test_km_33_shipped_switched_off_no_output_carries_a_figure_or_the_comparison
     text = benchmark_report.markdown(shown)
     assert "moved $0.0600 during the run" in text
     assert "explain" not in text and "not compared" not in text
-    # A pair run on the stand-in command stores no figure either.
+    # A run on the stand-in command stores no figure either.
     monkeypatch.setenv("FAKE_KEEPLANE_STATE", str(tmp_path / "state.json"))
-    monkeypatch.setenv("FAKE_KEEPLANE_READINGS", f"{A}=1.00,{A}=1.00,{A}=1.20,{A}=1.20")
+    monkeypatch.setenv("FAKE_KEEPLANE_READINGS", f"{A}=1.00,{A}=1.20")
     report = benchmark_run.run(benchmark_run.Options(
-        model=None, pair="duo", turn_command=[sys.executable, str(FAKE)], keep_privileges=True,
+        model="claude-sonnet-5-5", turn_command=[sys.executable, str(FAKE)], keep_privileges=True,
         timeout=60, tasks=["fix-chunk-bug"], max_usd=D("5")))[0]
     assert report["key_usage"]["unexplained_usd"] is None
     assert report["key_usage"]["not_compared_reason"] == key_movement.SWITCHED_OFF

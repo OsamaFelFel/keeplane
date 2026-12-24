@@ -160,8 +160,6 @@ def benchmark_command(options, model, report_file):
         command += ["--max-usd", options.max_usd]
     if getattr(options, "max_task_usd", None):
         command += ["--max-task-usd", options.max_task_usd]
-    if getattr(options, "pair", None):
-        command += ["--pair", options.pair]
     return command
 
 

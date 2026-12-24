@@ -16,7 +16,6 @@ if __package__:
         knowledge_map,
         knowledge_turn_notes,
         knowledge_turn_record,
-        model_pair,
         opencode_adapter,
         project_identity,
         provider_keys,
@@ -55,7 +54,6 @@ else:
     import knowledge_map
     import knowledge_turn_notes
     import knowledge_turn_record
-    import model_pair
     import opencode_adapter
     import project_identity
     import provider_keys
@@ -224,8 +222,6 @@ def not_allowed(message):
     """Keeplane's own refusal of a model; a benchmark that asked is told it was not the provider's."""
     benchmark_answers.mark("not_allowed")
     return ConnectionError(message)
-PAIR_AND_MODEL = ("--pair chooses the executor model, so --model can't be used with it. "
-                  "Nothing was sent.")
 
 TASK_MODEL_FIELDS = {"project_id", "requested_model_id", "persona", "level",
                      "model_id", "chosen_by", "reason"}
@@ -825,7 +821,7 @@ def store_installed():
 def run(profile_path, project_id, name, model, binary, directory, gateway, prompt,
         timeout=300, *, cancelled=None, instructions=(), state_dir=None, session=None,
         notify=None, knowledge=None, index=None, trim=None, use_case="coding",
-        stored_answers=None, tool_result_cache=None, pair=None,
+        stored_answers=None, tool_result_cache=None,
         require_knowledge_tools=False, max_usd=None, cost_rates=None):
     """One coding turn. Only the profile and prompt are needed (Spec 009 ST30).
 
@@ -838,10 +834,6 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     from the developer's `keeplane use` switch or the server's task-model
     route, and the runtime from the settings file or PATH; each given value
     overrides.
-
-    ``pair`` names a pair of an executor and an advisor model (ADR 035 section 5, ``model_pair``):
-    the pair's executor is the model, and the advisor is asked for a plan and when the
-    executor is stuck. `keeplane benchmark run --pair` passes its pair here too.
     """
     if gateway is not None:
         gateway = gateway_endpoint(gateway)
@@ -918,21 +910,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 if notify:
                     notify(message)
 
-            pair_turn = None
-            if pair is not None:
-                if model is not None:
-                    raise ConnectionError(PAIR_AND_MODEL)
-                # The server checks both models for this project and developer; the
-                # executor is never swapped for another model (ADR 035 section 5).
-                chosen = model_pair.start(credential.issuer, project_id, pair,
-                                          credential.access_token)
-                if chosen.executor not in allowed or chosen.advisor not in allowed:
-                    raise not_allowed(NOT_ALLOWED)
-                if chosen.note:
-                    report(chosen.note)
-                model = chosen.executor
-                pair_turn = model_pair.Turn(chosen, project_id)
-            elif model is None:
+            if model is None:
                 # The developer's `keeplane use` switch, else Keeplane's pick (ST17).
                 model = routed_model(credential.issuer, project_id,
                                      credential.access_token, allowed, report)
@@ -954,12 +932,6 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                                         credential.access_token)
             cache, kind = answer[0], answer[1]
             window = getattr(answer, "window", None)
-            kinds = kind
-            if pair_turn is not None:
-                # Each model's own provider kind goes with its usage report.
-                kinds = {model: kind, pair_turn.advisor: turn_cache_adapter(
-                    credential.issuer, project_id, pair_turn.advisor,
-                    credential.access_token)[1]}
             cache = cache and settings.on("provider_caching")
             if base is not None and not settings.on("knowledge_layers"):
                 if require_knowledge_tools:
@@ -1007,8 +979,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         rates = None
         if max_usd is not None:
             rates = cap_rates(credential.issuer, credential.access_token,
-                              [model] + ([pair_turn.advisor] if pair_turn is not None else []),
-                              cost_rates)
+                              [model], cost_rates)
             own = rates.get(model)
             if own is None:
                 # Nothing to count the turn's cost by: refuse before the first request.
@@ -1026,7 +997,6 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 timeout, cancelled=cancelled, instructions=instructions,
                 prompt_cache=cache, provider_kind=kind, context_window=window,
                 state_dir=state_dir, session=session,
-                **({} if pair_turn is None else {"pair": pair_turn}),
                 account_context={"issuer": credential.issuer, "actor_id": actor["id"],
                                  "project_id": project_id},
                 journal=journal,
@@ -1051,13 +1021,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                 getattr(stopped, "usage", None),
                 timed_out=(isinstance(stopped, opencode_adapter.TimedOut)
                            and not isinstance(stopped, opencode_adapter.CostCapped)),
-                provider_kind=kinds)
+                provider_kind=kind)
             journal.close(remove=accepted)
             if warning and notify:
                 notify(warning.rstrip("\n"))
-            if pair_turn is not None and notify:
-                notify(model_pair.report(pair_turn.summary(),
-                                         getattr(stopped, "usage", None)).rstrip("\n"))
             if isinstance(stopped, opencode_adapter.TimedOut):
                 # The closing note of installed packages still goes to the developer.
                 notes = turn_notes(base, index_path, prompt, notify)
@@ -1129,14 +1096,10 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             result.stderr += problem_message(problem, model, alternatives) + "\n"
         elif not result.returncode:
             result.stderr += answered_by(result.stdout, model, allowed) + "\n"
-        if pair_turn is not None:
-            # The executor and the advisor on their own lines, each with its role.
-            result.stderr += model_pair.report(pair_turn.summary(),
-                                               getattr(result, "usage", None))
         # ADR 029: one usage report per model, from the gateway's answers.
         warning, accepted = usage_journal.report(
             journal, credential.issuer, project_id, credential.access_token,
-            getattr(result, "usage", None), provider_kind=kinds,
+            getattr(result, "usage", None), provider_kind=kind,
             tool_stats=getattr(result, "tool_stats", None),
             trimming=trimming is not None, stored=answers is not None)
         result.stderr += warning
