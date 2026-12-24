@@ -48,6 +48,10 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The Docker preview's gateway calls the app over TLS.** `up.py` makes a
+  private CA and a certificate for the app, keeps them, and sends the gateway's
+  checks to port 3443; port 3000 stays open. Approved models keep their approval. See
+  [the preview guide](local-preview.md#the-gateways-calls-to-keeplane-are-on-tls).
 - **Admins can see what each gateway copy shows.** With the managed gateway and
   its protected runtime, **Models and routing** has a **Gateway copies** section,
   and **Ask** uses a model only when every copy shows it; for a few minutes

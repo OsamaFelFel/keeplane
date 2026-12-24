@@ -17,6 +17,49 @@ ENROLLER_REPORTS = (
     "Model enrolment did not complete.",
     "A model change is waiting",
 )
+# Asked from the gateway's own network, with its CA and the name it expects.
+# The certificate's dates are checked before; an expired CA is accepted as the
+# gateway accepts it.
+LINK_PROBE = """
+import socket, ssl, sys, time
+
+context = ssl.create_default_context(cafile="/run/app-link-ca/ca.pem")
+context.verify_flags |= ssl.VERIFY_X509_STRICT | ssl.VerifyFlags(0x200000)
+deadline = time.monotonic() + 60
+while True:
+    try:
+        with socket.create_connection(("app", 3443), timeout=3) as raw:
+            with context.wrap_socket(raw, server_hostname="app") as tls:
+                tls.sendall(b"GET / HTTP/1.1\\r\\nHost: app\\r\\n"
+                            b"Connection: close\\r\\n\\r\\n")
+                if tls.recv(12) == b"HTTP/1.1 404":
+                    sys.exit(0)
+    except OSError:
+        pass
+    if time.monotonic() > deadline:
+        sys.exit(1)
+    time.sleep(0.5)
+"""
+
+
+class Stopped(RuntimeError):
+    """A refusal whose own words reach the operator."""
+
+
+class LinkUnavailable(Stopped):
+    """The app did not answer over TLS as the gateway would ask it."""
+
+
+def shown_check(stderr):
+    """The store check's own lines, without Compose's; nothing of a crash."""
+    if "Traceback (most recent call last)" in stderr:
+        return ""
+    lines = [
+        line
+        for line in stderr.strip().splitlines()
+        if not line.lstrip().startswith(("Container ", "Network ", "Volume "))
+    ]
+    return "\n".join(lines[-20:])
 
 
 def compose_command(repo, runtime):
@@ -32,9 +75,11 @@ def compose_command(repo, runtime):
     ]
 
 
-def install(repo, runtime, models, port, *, env, wait_ready):
+def install(repo, runtime, models, port, *, env, wait_ready, linked=lambda: None):
     compose = compose_command(repo, runtime)
     environment = dict(env, KEEPLANE_RUNTIME_PORT=str(port))
+    # The one install value: the app's listener and the callbacks follow it.
+    app_link = environment.get("KEEPLANE_APP_TLS") == "1"
 
     def run(arguments):
         result = subprocess.run(
@@ -72,6 +117,28 @@ def install(repo, runtime, models, port, *, env, wait_ready):
         current = run(["ps", "-q", "gateway"])
         if not current or current == old:
             raise RuntimeError("A fresh managed gateway is required for enrollment.")
+        if app_link:
+            # No older gateway is left to accept a model row on the app's TLS
+            # port, so look again before anything listens there.
+            checked = subprocess.run(
+                compose
+                + ["run", "--rm", "--no-deps", "runtime-install", "python",
+                   "manage.py", "check_gateway_store", "--wait", "60"],
+                cwd=repo,
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if checked.returncode:
+                raise Stopped(
+                    "The check of the gateway's store did not pass, so the app's "
+                    "TLS listener was not turned on. Keeplane and the gateway are "
+                    "stopped. To remove a listed row, follow 'The second check of "
+                    "a preview' in docs/guide/gateway-recovery.md.\n"
+                    + shown_check(checked.stderr)
+                )
         run(
             [
                 "run",
@@ -109,6 +176,19 @@ def install(repo, runtime, models, port, *, env, wait_ready):
             ]
         )
         wait_ready()
+        if app_link:
+            try:
+                run(
+                    ["run", "--rm", "--no-deps", "runtime-install", "python", "-c",
+                     LINK_PROBE]
+                )
+            except RuntimeError:
+                raise LinkUnavailable(
+                    "The app did not answer over TLS on port 3443 with its "
+                    "certificate. See the app's log."
+                ) from None
+            # Before the enroller sends the callbacks there.
+            linked()
         if models:
             command = [
                 "run",
@@ -136,7 +216,7 @@ def install(repo, runtime, models, port, *, env, wait_ready):
                 "model-enroller",
             ]
         )
-    except (OSError, subprocess.TimeoutExpired, RuntimeError):
+    except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
         # Even a failed manifest rollback must not leave a serving endpoint.
         # This targets only the Compose project the operator explicitly started.
         try:
@@ -156,6 +236,8 @@ def install(repo, runtime, models, port, *, env, wait_ready):
             raise RuntimeError(
                 "Runtime setup failed and stopping its managed gateway could not be confirmed. Stop it before continuing."
             ) from None
+        if isinstance(error, Stopped):
+            raise error
         raise RuntimeError(
             "Runtime setup failed; its managed gateway is stopped. Start a fresh instance before trying enrollment again."
         ) from None

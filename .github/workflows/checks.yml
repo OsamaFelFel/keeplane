@@ -223,6 +223,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # The upgrade step below starts an earlier commit.
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22.22.2
@@ -259,6 +261,19 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/browser/results.json
         # Existing image baselines are macOS-specific; behavior runs on Linux.
         run: npm test -- --workers=1 --grep-invert 'BR-03|MO-UI-01|DC-UI-01|AU-UI-03' --reporter=list,json
+      # Last: it removes the preview above, then starts the release before the
+      # TLS link and upgrades it in one folder.
+      - name: Upgrade a preview to the gateway's TLS link
+        env:
+          EARLIER_RELEASE: 84ac29c7d4b15deda66715d37fa140136a5d329c
+        run: |
+          docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
+            --profile qwen --profile runtime down --volumes
+          docker volume rm keeplane-accounts-trial_model-approvals
+          rm -rf "$KEEPLANE_RUNTIME_DIR"
+          git worktree add --detach "$RUNNER_TEMP/earlier" "$EARLIER_RELEASE"
+          KEEPLANE_UPGRADE_FROM="$RUNNER_TEMP/earlier" KEEPLANE_TEST_REPORT_DIR=test-results/tls-upgrade \
+            .venv/bin/python -m pytest tests/e2e/test_preview_tls_upgrade_live.py -m live -rs --junitxml=test-results/tls-upgrade/junit.xml
       - name: Collect container diagnostics
         if: failure()
         run: docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" --profile qwen logs --no-color account-volume-init app-migrate app gateway qwen > test-results/containers.log

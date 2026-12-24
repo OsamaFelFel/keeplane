@@ -7,8 +7,12 @@ Both are off unless set, and only the installer sets them:
   and answers only the gateway's installed runtime paths. This process then
   supervises both servers and stops if either stops.
 - ``KEEPLANE_APP_TLS_CLOSE_PLAIN=1`` makes the plain port answer nothing under
-  ``/internal/runtime/`` for a managed gateway. It is independent of the
-  listener, so removing the listener never opens those paths again.
+  ``/internal/runtime/`` for a managed gateway.
+
+A customer-run gateway (``GATEWAY_MODE=existing``) calls the plain port, so it
+takes neither setting, and closing needs the listener: the app does not start
+with a combination that says otherwise, so removing the listener never opens
+closed paths again.
 
 Which server a request reached is fixed by the WSGI module that server loads
 (``config.wsgi`` or ``config.tls_wsgi``), never by anything in the request.
@@ -92,6 +96,18 @@ def tls_application(application):
     return installed_only
 
 
+def refuse_contradiction(environ):
+    """Refuse settings that cannot both be meant."""
+    on, closed = enabled(environ, ON), enabled(environ, CLOSE_PLAIN)
+    if (on or closed) and environ.get("GATEWAY_MODE", "managed") == "existing":
+        raise SettingRefused(
+            f"{ON} and {CLOSE_PLAIN} cannot be set with GATEWAY_MODE=existing: the "
+            "gateway you run calls the plain port"
+        )
+    if closed and not on:
+        raise SettingRefused(f"{CLOSE_PLAIN} needs {ON}")
+
+
 def refuse_asgi(environ):
     """No ASGI server applies these settings, so it must not seem to."""
     if enabled(environ, CLOSE_PLAIN) or enabled(environ, ON):
@@ -101,13 +117,13 @@ def refuse_asgi(environ):
 def on_starting(environ=None):
     """Called by the Gunicorn config before it listens.
 
-    With the listener off this checks the two settings and returns. With it on,
+    With the listener off this checks the settings and returns. With it on,
     this process is replaced by the supervisor, which starts the same Gunicorn
     command again beside the TLS server.
     """
     environ = os.environ if environ is None else environ
     try:
-        enabled(environ, CLOSE_PLAIN)
+        refuse_contradiction(environ)
         if not enabled(environ, ON) or environ.get(SUPERVISED) == "1":
             return
     except SettingRefused as refusal:

@@ -15,6 +15,7 @@ from common.errors import StorageUnavailable
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import Error, connections
+from integrations.gateway.interface import RuntimeInstallationUnavailable
 
 from model_registry.guard_status import (
     STATUS_DATABASE,
@@ -26,6 +27,7 @@ from model_registry.model_enroller import DjangoModelEnroller
 from model_registry.runtime_installation import (
     AdminAnswerUnusable,
     DjangoRuntimeInstallation,
+    gateway_app_tls,
 )
 
 FAILURES = (
@@ -149,6 +151,10 @@ class Command(BaseCommand):
         if not 1.0 <= options["interval"] <= 60.0:
             raise CommandError("Choose an interval from 1 to 60 seconds")
         copy_name, status = guard_status_recorder()
+        try:
+            app_tls = gateway_app_tls(os.environ, options["callback_host"])
+        except RuntimeInstallationUnavailable:
+            raise CommandError("The app's TLS settings are not valid") from None
         enroller = DjangoModelEnroller(
             DjangoRuntimeInstallation(
                 MODEL_GATEWAY,
@@ -158,6 +164,7 @@ class Command(BaseCommand):
                 gateway_mode=os.environ.get("GATEWAY_MODE", "managed"),
                 callback_host=options["callback_host"],
                 gateway_copy=copy_name,
+                app_tls=app_tls,
             ),
             status=status,
         )

@@ -27,7 +27,9 @@ spec.loader.exec_module(up)
 @pytest.fixture
 def started(monkeypatch, tmp_path):
     """Run up.main() with every outside effect recorded instead of done."""
-    f = SimpleNamespace(steps=[], installs=[], fail=None)
+    f = SimpleNamespace(
+        steps=[], installs=[], fail=None, probe_fails=False, cut_off=False
+    )
 
     def prepare(port, context_size, runtime_port, real_providers):
         f.steps.append(("prepare", port, context_size, runtime_port))
@@ -37,19 +39,28 @@ def started(monkeypatch, tmp_path):
             f"KEEPLANE_RUNTIME_PORT={runtime_port}\n"
         )
 
-    def install(repo, runtime, models, port, *, env, wait_ready):
+    def install(repo, runtime, models, port, *, env, wait_ready, linked):
         f.installs.append({"models": models, "port": port, "env": env})
         if f.fail:
             raise RuntimeError(f.fail)
+        if env.get("KEEPLANE_APP_TLS") == "1":
+            if f.probe_fails:
+                raise guarded.LinkUnavailable("no answer over TLS")
+            linked()
+            if f.cut_off:
+                raise KeyboardInterrupt
         wait_ready()
         return f"http://127.0.0.1:{port}/v1"
 
     guarded = ModuleType("guarded_runtime")
     guarded.install = install
+    guarded.LinkUnavailable = type("LinkUnavailable", (RuntimeError,), {})
     guarded.enroller_report = lambda repo, runtime, *, env: (
         "No model is enrolled for protected access."
     )
     monkeypatch.setitem(sys.modules, "guarded_runtime", guarded)
+    # The TLS link is off here; test_preview_tls_link.py covers it.
+    monkeypatch.setattr(up, "app_link_step", lambda runtime, accept: False)
     monkeypatch.setattr(up, "prerequisites", lambda verbose: f.steps.append("check"))
     monkeypatch.setattr(up, "prepare", prepare)
     monkeypatch.setattr(up, "build_admin_ui", lambda verbose: f.steps.append("ui"))
@@ -144,6 +155,48 @@ def test_a_failed_runtime_start_is_reported(started, capsys):
     with pytest.raises(RuntimeError, match="gateway is stopped"):
         started.main()
     assert "Keeplane is ready" not in capsys.readouterr().out
+
+
+def linking(started, monkeypatch):
+    monkeypatch.setattr(up, "app_link_step", lambda runtime, accept: True)
+    started.marker = lambda: up.app_link_marker(up.RUNTIME).exists()
+    started.value = lambda: [env["KEEPLANE_APP_TLS"] for env in (
+        install["env"] for install in started.installs)]  # fmt: skip
+
+
+# PSL-12
+def test_a_first_link_that_gets_no_answer_starts_without_it(
+    started, monkeypatch, capsys
+):
+    linking(started, monkeypatch)
+    started.probe_fails = True
+    started.main()
+    assert started.value() == ["1", "0"] and not started.marker()
+    assert "KEEPLANE_APP_TLS=0\n" in (up.RUNTIME / ".env").read_text()
+    assert "not encrypted" in capsys.readouterr().out
+
+
+# PSL-13
+def test_a_linked_preview_stops_when_the_link_gets_no_answer(started, monkeypatch):
+    linking(started, monkeypatch)
+    started.main()
+    assert started.marker()
+    started.installs.clear()
+    started.probe_fails = True
+    with pytest.raises(RuntimeError, match="no answer over TLS"):
+        started.main()
+    assert started.value() == ["1"] and started.marker()
+
+
+# PSL-14
+def test_a_first_start_cut_off_after_the_probe_is_already_marked(
+    started, monkeypatch
+):
+    linking(started, monkeypatch)
+    started.cut_off = True
+    with pytest.raises(KeyboardInterrupt):
+        started.main()
+    assert started.marker()
 
 
 def test_prepare_saves_the_gateway_port(tmp_path, monkeypatch):

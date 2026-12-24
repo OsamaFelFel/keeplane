@@ -45,8 +45,29 @@ def prepare_database_folder():
         print(earlier_database_notice(earlier), flush=True)
 
 
+def copy_app_link():
+    """The CA certificate for the gateway and the enroller, the pair for the app."""
+    for source, target, names, mode in (
+        ("/host-link/ca", "/app-link-ca", ("ca.pem",), 0o444),
+        ("/host-link/server", "/app-link-key", ("tls.crt", "tls.key"), 0o400),
+    ):
+        source, target = Path(source), Path(target)
+        if not all((source / name).is_file() for name in names):
+            continue
+        for name in names:
+            partial = target / (name + ".part")
+            partial.unlink(missing_ok=True)
+            shutil.copyfile(source / name, partial)
+            partial.chmod(mode)
+            os.chown(partial, 65532, 65532)
+            os.replace(partial, target / name)
+        os.chown(target, 65532, 65532)
+        target.chmod(0o700 if mode == 0o400 else 0o755)
+
+
 def prepare():
     prepare_database_folder()
+    copy_app_link()
     for name in ("/state", "/provider-keys"):
         directory = Path(name)
         for path in (directory, *directory.rglob("*")):

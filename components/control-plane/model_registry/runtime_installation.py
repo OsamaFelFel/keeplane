@@ -14,6 +14,7 @@ from pathlib import Path
 from common.storage import storage_service
 from django.conf import settings
 from integrations.gateway.interface import (
+    AppTls,
     MAX_CONFIG_BYTES,
     AdminAnswerUnusable,  # noqa: F401 - the commands take it from here
     RuntimeInstallationUnavailable,
@@ -112,6 +113,27 @@ def local_applied():
     return configured_gateway().read_own_applied_config()
 
 
+# The install's one value for the app's TLS listener (config.app_tls), and the CA
+# of its certificate at the path the gateway reads it from.
+APP_TLS_ON = "KEEPLANE_APP_TLS"
+APP_TLS_CA_FILE = "KEEPLANE_APP_TLS_CA_FILE"
+
+
+def gateway_app_tls(environ, callback_host):
+    """The app's TLS listener as the guard's calls name it, or None without one.
+
+    The install turns it on with the same setting as the app's listener, and
+    gives the CA file at the path the gateway reads it from.
+    """
+    on = environ.get(APP_TLS_ON, "")
+    if on in ("", "0"):
+        return None
+    if on != "1":
+        raise RuntimeInstallationUnavailable("The app's TLS settings are not valid")
+    host = callback_host.rsplit(":", 1)[0]
+    return AppTls(host, host, environ.get(APP_TLS_CA_FILE, ""))
+
+
 @storage_service
 class DjangoRuntimeInstallation:
     def __init__(
@@ -125,6 +147,7 @@ class DjangoRuntimeInstallation:
         callback_host="app:3000",
         read_applied=local_applied,
         gateway_copy=None,
+        app_tls=None,
     ):
         self.gateway, self.directory, self.trusted_file, self.key_directory = (
             gateway,
@@ -140,6 +163,8 @@ class DjangoRuntimeInstallation:
         # Kubernetes (ADR 027): this copy's StatefulSet Pod name, sent with
         # every protected check so the app reads this copy's guard status.
         self.gateway_copy = gateway_copy
+        # Given to the guard and to its read-back alike; nothing without it.
+        self.tls = {} if app_tls is None else {"app_tls": app_tls}
 
     def _read(self, read):
         status, value = read()
@@ -297,6 +322,7 @@ class DjangoRuntimeInstallation:
                 # organisation's own: it gets no session header.
                 and not row["value"].get("auth")
             },
+            **self.tls,
         )
         expected = deepcopy(generated)
         expected["llm"]["models"].extend(deepcopy([row["value"] for row in resources]))
@@ -305,7 +331,9 @@ class DjangoRuntimeInstallation:
         while True:
             try:
                 applied = self.read_applied()
-                gateway.verify_applied_config(applied, generated, models, targets)
+                gateway.verify_applied_config(
+                    applied, generated, models, targets, **self.tls
+                )
                 gateway.verify_applied_models(applied, resources, models, targets)
                 break
             except (RuntimeInstallationUnavailable, KeyError, TypeError, StopIteration):

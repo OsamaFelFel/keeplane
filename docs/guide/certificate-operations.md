@@ -270,20 +270,20 @@ holds the CA that issued the endpoint's certificate, then restart both.
 ## The app's TLS listener
 
 The app image can serve the gateway's calls to Keeplane over TLS on port 3443.
-**No install method turns this on yet:** the chart and the Docker preview have
-no setting for it, and the gateway is not set up to call that port. Leave these
+**The Docker preview turns it on** ([below](#the-docker-preview)). The chart has
+no setting for it yet: on Kubernetes and in customer-run installs leave these
 settings unset.
 
 | Setting | Effect |
 | --- | --- |
 | `KEEPLANE_APP_TLS=1` | A second server process serves port 3443 over TLS. It answers only the four installed runtime checks; everything else is 404. No client certificate is asked for |
 | `KEEPLANE_APP_TLS_CERT_FILE`, `KEEPLANE_APP_TLS_KEY_FILE` | The certificate (with any intermediates) and its unencrypted key, as PEM files. Keeplane does not create them |
-| `KEEPLANE_APP_TLS_CLOSE_PLAIN=1` | For a managed gateway, port 3000 answers 404 to everything under `/internal/runtime/`. A customer-run gateway's paths are never closed |
+| `KEEPLANE_APP_TLS_CLOSE_PLAIN=1` | For a managed gateway, port 3000 answers 404 to everything under `/internal/runtime/`. For a managed gateway only |
 
 Both `1` settings are off when unset or `0`; any other value stops the start.
-Set the closing only after every gateway copy calls port 3443. It does not
-depend on the listener: with the closing set and the listener off, every
-gateway check is refused.
+Set the closing only after every gateway copy calls port 3443. The app refuses
+to start, and says which setting, when the closing is set without the listener,
+or either is set for a customer-run gateway.
 
 With the listener on:
 
@@ -302,6 +302,26 @@ With the listener on:
 - The second server and the process that supervises both need about 85 MB of
   memory more, with personal-data detection off. With detection on, the second
   server loads its own detector; that was not measured.
+
+### The Docker preview
+
+`python3 deploy/local/up.py` sets these settings itself and refuses them from
+your environment. It keeps a private CA and the app's certificate under
+`app-link/` in the credential directory and checks them before it changes any
+container: the certificate and key match, the dates, the name `app`, and that
+the CA signed it. The closing is not set, so port 3000 stays open.
+
+| What `up.py` says | Step |
+| --- | --- |
+| The app's certificate expired or does not match its key | Remove `app-link/server` and run `up.py` again: a new certificate under the same CA |
+| The app's certificate does not pass against the CA, or could not be signed with it; the CA certificate expired, is missing or cannot be read, or its key is missing | Remove `app-link` and run `up.py` again: a new CA and certificate |
+| A certificate is not valid yet | Check the computer's clock |
+
+`ca/ca.pem` must hold the CA's certificate and nothing else. Without the CA's
+key the certificate cannot be renewed; `up.py` says so in its last 30 days.
+
+An expired CA stops the start until it is replaced. `--accept-expired-ca` starts
+with it for one run.
 
 ## What these checks prove
 
