@@ -203,6 +203,8 @@ kubectl -n <namespace> scale statefulset <release>-gateway --replicas=<gateway.c
 kubectl -n <namespace> rollout status statefulset/<release>-gateway
 ```
 
+The gateway's address can refuse connections for a second or two after this; try again.
+
 Each copy's enroller enrols again. Replace the admin key as in
 [rotate the gateway keys](gateway-configuration.md#rotate-the-gateway-keys),
 which keeps the copies answering while the key changes. Only then run the
