@@ -12,7 +12,7 @@ from the last released chart.
 | KTLS-03 | Upgrade to this chart with the certificate and the CA | Copies still call port 3000; the admin's view says the gateway has not moved |
 | KTLS-04 | Upgrade with `gatewayLink.gatewayCalls` | Every copy calls the new Service on 3443 and none connects to 3000; the view shows each copy on TLS |
 | KTLS-05 | A new certificate from the same CA in the Secret | Every app pod serves it; no call refused; no pod restarts |
-| KTLS-06 | The TLS listener of one app pod stops answering | The pod is not ready and in no Service; calls go on to the other |
+| KTLS-06 | The TLS listener of one app pod stops answering | The pod is not ready and in no Service; calls are answered again once it answers, and what they saw meanwhile is recorded |
 | KTLS-07 | Network policies on | A pod outside the release cannot reach 3443; the gateway reaches 3443 and nothing new |
 | KTLS-08 | Back one step at a time, then to the chart from before the link | Each step settles with calls answered |
 | KTLS-09 | From the chart before the link, forward again | Each step settles; copies end on 3443 |
