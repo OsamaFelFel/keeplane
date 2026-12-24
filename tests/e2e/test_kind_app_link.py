@@ -62,10 +62,12 @@ POLICIES = {
 
 # TCP connections to this app pod by local port, from the given addresses.
 CONNECTIONS = """
-import json, sys
+import json, os, sys
 given = set(json.loads(sys.argv[1]))
 found = {3000: 0, 3443: 0}
 for table in ('/proc/net/tcp', '/proc/net/tcp6'):
+    if not os.path.exists(table):  # no IPv6 on this node
+        continue
     for line in open(table).read().splitlines()[1:]:
         local, remote = line.split()[1:3]
         port = int(local.rsplit(':', 1)[1], 16)
@@ -142,16 +144,22 @@ def copy_addresses():
 
 def connections():
     """For each gateway copy, its connections to the app's two ports."""
-    totals = {}
-    for copy, address in zip(COPIES, copy_addresses()):
-        found = {"3000": 0, "3443": 0}
-        for pod in app_pods():
-            row = json.loads(
-                in_pod(pod["metadata"]["name"], "app", CONNECTIONS, json.dumps([address]))
-            )
-            for port, count in row.items():
-                found[port] += count
-        totals[copy] = found
+    addresses, names = copy_addresses(), [p["metadata"]["name"] for p in app_pods()]
+    totals = {copy: {"3000": 0, "3443": 0} for copy in COPIES}
+    # The most seen at once: a connection is open only while calls need it.
+    for _ in range(5):
+        for copy, address in zip(COPIES, addresses):
+            found = {"3000": 0, "3443": 0}
+            for name in names:
+                row = json.loads(
+                    in_pod(name, "app", CONNECTIONS, json.dumps([address]))
+                )
+                for port, count in row.items():
+                    found[port] += count
+            totals[copy] = {
+                port: max(count, found[port]) for port, count in totals[copy].items()
+            }
+        time.sleep(1)
     return totals
 
 
