@@ -33,6 +33,8 @@ from usage import totals
 
 from tests.support.record_posts import attributes, post
 
+from .test_held_request_records import PROMPT, with_detection
+
 
 pytest_plugins = (
     "tests.integration.test_runtime_callback",
@@ -162,6 +164,19 @@ def test_rr_07_refused_final_and_operator_checks_get_no_id(installed, records):
     )
     assert HEADER not in operator
     assert not IssuedRequestId.objects.exists()
+
+
+def test_rr_07_a_request_held_back_gets_an_id_only_when_it_is_allowed(
+    installed, records, monkeypatch
+):
+    with_detection(installed, monkeypatch)
+    text = [{"role": "user", "content": PROMPT}]
+    refused = entry(installed, records, model_id="public", messages=text)
+    assert refused.status_code == 403 and HEADER not in refused
+    assert not IssuedRequestId.objects.exists()
+    allowed = entry(installed, records, messages=text)
+    assert allowed.status_code == 200 and allowed[HEADER]
+    assert IssuedRequestId.objects.count() == 1
 
 
 @pytest.mark.parametrize("state", ["not wrapped", "gate closed", "no reader"])
