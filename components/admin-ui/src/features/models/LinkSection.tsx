@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/app/api'
 import { Button } from '@/components/ui/button'
 
@@ -26,6 +26,14 @@ export function LinkSection({ customerRun }: { customerRun: boolean }) {
   }, [])
   // oxlint-disable-next-line react/set-state-in-effect -- Reading updates state after a remote API request.
   useEffect(() => { if (!customerRun) void read() }, [customerRun, read])
+
+  // Another reader's first read is still running: ask again, a few times.
+  const retries = useRef(0)
+  useEffect(() => {
+    if (report?.state !== 'reading' || retries.current >= 10) return
+    const timer = setTimeout(() => { retries.current += 1; void read() }, 2000)
+    return () => clearTimeout(timer)
+  }, [report, read])
 
   return <section className="mt-6 rounded-[8px] border border-border bg-card p-5 md:p-6" aria-labelledby="link-heading">
     <h2 id="link-heading" className="text-[18px] font-semibold">Gateway connection</h2>

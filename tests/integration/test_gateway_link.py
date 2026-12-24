@@ -8,6 +8,7 @@ gateway copies are the in-memory one.
 import importlib.util
 import json
 import logging
+import re
 import runpy
 import socket
 import socketserver
@@ -124,12 +125,16 @@ def test_gl_01_an_encrypted_link_shows_both_dates_and_the_open_port(make):
     assert report["authority"]["days_left"] in (3649, 3650)
     text = json.dumps(report)
     assert str(link.base) not in text and "BEGIN" not in text and "sha256" not in text
+    # The answer says when it was read.
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", report["read_at"])
 
 
 @pytest.mark.parametrize(
     "later, expected",
     [(334, "ok"), (336, "warning"), (366, "error")],
 )
+
+
 def test_gl_02_a_certificate_warns_from_30_days_and_is_an_error_after(
     make, later, expected
 ):

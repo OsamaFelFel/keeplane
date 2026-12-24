@@ -183,3 +183,5 @@ kind off; the 1280px and 320px looks are in the
 | GL-UI-04 | A link that was never turned on. | Says TLS is not turned on and where it can be; names no guide. |
 | GL-UI-05 | One copy calls over TLS and one cannot be read. | Says not every copy shows how it calls. |
 | GL-UI-06 | Check connection is used. | A fresh answer is asked for; the time it was read is shown. |
+| GL-UI-07 | A gateway left on TLS while the app has no listener. | An alert with the repair. |
+| GL-UI-08 | The page loads while a first read is running. | Asks again by itself and shows the answer. |

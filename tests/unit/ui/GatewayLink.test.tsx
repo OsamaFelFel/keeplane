@@ -83,3 +83,22 @@ test('GL-UI-06: Check connection asks anew, and the view says when it was read',
   fireEvent.click(await screen.findByRole('button', { name: 'Check connection' }))
   await vi.waitFor(() => expect(request.mock.calls.map(call => call[0])).toEqual(['/api/gateway-link', '/api/gateway-link?fresh=1']))
 })
+
+test('GL-UI-07: a gateway left on TLS with no listener is shown as an error with the repair', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => answer({
+    applies: true, state: 'error', encrypted: false, plain_port: 'open', off_reason: 'app_not_listening', problems: ['listener_off'],
+  })))
+  render(<LinkSection customerRun={false} />)
+  expect((await screen.findByRole('alert')).textContent).toContain('A gateway copy calls Keeplane over TLS, but Keeplane has no TLS listener. The gateway\'s checks are refused until this is repaired. On the Docker preview, run up.py again.')
+  expect(screen.getByText("Not encrypted: Keeplane's own TLS listener is off.")).toBeTruthy()
+})
+
+test('GL-UI-08: while a first read runs, the view asks again by itself', async () => {
+  const request = vi.fn()
+    .mockImplementationOnce(async () => answer({ applies: true, state: 'reading' }))
+    .mockImplementation(async () => answer({ applies: true, state: 'ok', encrypted: true, plain_port: 'open', problems: [] }))
+  vi.stubGlobal('fetch', request)
+  render(<LinkSection customerRun={false} />)
+  expect(await screen.findByText(/Keeplane is reading the connection/)).toBeTruthy()
+  expect(await screen.findByText('Encrypted: the gateway calls Keeplane over TLS.', {}, { timeout: 4000 })).toBeTruthy()
+})
