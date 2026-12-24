@@ -13,6 +13,8 @@ The rules:
   keeps the same distance from a rewrite. There is at most one rewrite a pass.
 - After ``QUICK`` rewrites without the expected state the log says the copy is
   behind, and rewrites go on every ``SLOW`` seconds.
+- Only a file that keeps everything the trusted base sets is rewritten. A
+  missing, empty or other file is left for the next guard write to replace.
 - While the stored rows cannot be read through the copy, nothing is rewritten.
   The first read that succeeds again counts as a change.
 - A wake is complete when, in a later pass than its last rewrite, the rows
@@ -55,17 +57,46 @@ BEHIND = (
     "This gateway copy is behind: %d rewrites have not shown the stored models "
     "on it. Rewrites continue every %d seconds."
 )
+UNFIT = (
+    "This gateway copy's guard file is missing or is not one the enroller "
+    "wrote; it is not rewritten. The next guard write replaces it."
+)
 CAUGHT_UP = "This gateway copy has caught up with the stored models."
 
 log = logging.getLogger(__name__)
 
 
-def replace_unchanged(path):
-    """Replace a file atomically with exactly the bytes it holds now."""
+def _keeps(value, base):
+    """Whether ``value`` still holds everything ``base`` sets.
+
+    A guard is the trusted base with entries added: more keys in a mapping and
+    more items after a list's own.
+    """
+    if isinstance(base, dict):
+        return isinstance(value, dict) and all(
+            key in value and _keeps(value[key], item) for key, item in base.items()
+        )
+    if isinstance(base, list):
+        return (
+            isinstance(value, list)
+            and len(value) >= len(base)
+            and all(map(_keeps, value, base))
+        )
+    return type(value) is type(base) and value == base
+
+
+def replace_unchanged(path, base):
+    """Replace a guard file atomically with exactly the bytes it holds now.
+
+    Returns False, writing nothing, when there is no file that keeps ``base``.
+    """
     path = Path(path)
-    content = path.read_bytes()
-    if not content:
-        raise RuntimeInstallationUnavailable("The guard file is empty")
+    try:
+        content = path.read_bytes()
+        if not _keeps(json.loads(content), base):
+            return False
+    except (FileNotFoundError, ValueError, RecursionError):
+        return False
     descriptor, temporary = tempfile.mkstemp(prefix=".guard-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as output:
@@ -80,6 +111,7 @@ def replace_unchanged(path):
             os.close(directory)
     finally:
         Path(temporary).unlink(missing_ok=True)
+    return True
 
 
 def stored_state(rows):
@@ -135,6 +167,8 @@ class GatewayWake:
         self.wake = None
         self.started = False
         self.read_failed = False
+        self.unfit = False
+        self.base = None
         # When the guard file was last replaced, by a rewrite or a guard write.
         self.written_at = None
 
@@ -154,8 +188,10 @@ class GatewayWake:
     def wrote(self):
         self.written_at = self.now()
 
-    def step(self, rows, file_models):
+    def step(self, rows, base):
         """One pass, after the stored rows were read through this copy."""
+        self.base = base
+        file_models = {row["name"] for row in base.get("llm", {}).get("models", [])}
         state = stored_state(rows)
         previous = self.wake.rows if self.wake else self._kept()
         reason = None
@@ -197,7 +233,12 @@ class GatewayWake:
                     return
         if self.written_at is not None and now - self.written_at < SPACING:
             return
-        replace_unchanged(self.directory / "gateway.json")
+        if not replace_unchanged(self.directory / "gateway.json", self.base):
+            if not self.unfit:
+                log.warning(UNFIT)
+            self.unfit = True
+            return
+        self.unfit = False
         self.wrote()
         wake.count, wake.last = wake.count + 1, self.written_at
 

@@ -22,9 +22,12 @@ from django.db import OperationalError
 from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
 )
+from integrations.gateway.agentgateway.runtime_readback import require_applied_models
 from integrations.gateway.selection import configured_gateway
 from model_registry import installed_runtime, model_enroller, runtime_installation
+from model_registry.authorization import ModelAccessDenied
 from model_registry.fingerprints import fingerprint
+from model_registry.management.commands import run_model_enroller as command
 from model_registry.installed_runtime import ModelPolicyUnavailable, digest
 from model_registry.models import ModelApproval
 
@@ -120,9 +123,14 @@ def gateway(db, tmp_path, monkeypatch):
 
     def dump():
         # The native gateway applies its watched file; the fake does so on read.
-        if f.apply:
-            f.loaded = f.file()
-        replaced = (directory / "gateway.json").stat().st_ino
+        guard = directory / "gateway.json"
+        # The native gateway keeps what it has when the file is gone or unfit.
+        try:
+            if f.apply:
+                f.loaded = f.file()
+        except (OSError, ValueError):
+            pass
+        replaced = guard.stat().st_ino if guard.exists() else f.seen
         if replaced != f.seen and not f.refused:
             f.seen = replaced
             f.missed.clear()
@@ -348,6 +356,146 @@ def test_a_completed_wake_is_kept_and_then_nothing_is_written(gateway):
         assert f.enroller.reconcile().state == "unchanged"
         f.clock += 2
     assert f.writes == [] and guard.stat().st_ino == before
+
+
+def finish_wake(f):
+    for _ in range(6):
+        f.enroller.reconcile()
+        f.clock += 2
+        if f.enroller.wake.wake is None:
+            return
+    raise AssertionError("the wake did not complete")
+
+
+@pytest.mark.parametrize("content", [None, b"", b'{"llm":', b"{}"])
+@pytest.mark.parametrize("when", ["at start", "between passes"])
+def test_an_unfit_guard_file_is_written_again_and_then_woken(gateway, when, content):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    f.resources.append(model("unapproved"))
+    if when == "between passes":
+        finish_wake(f)
+    if content is None:
+        guard.unlink()
+    else:
+        guard.write_bytes(content)
+    # The same pass goes on to the normal check and writes a good file.
+    assert f.enroller.reconcile().state == "enrolled"
+    assert f.swaps[-1] == {"demo": fingerprint("demo", f.resources)}
+    assert f.gate.require_installed("demo")
+    assert set(declaration(f)["models"]) == {"demo"}
+    with pytest.raises(ModelAccessDenied):
+        f.gate.require_installed("unapproved")
+    written = guard.read_bytes()
+    inodes = [guard.stat().st_ino]
+    for _ in range(4):
+        f.clock += 2
+        assert f.enroller.reconcile().state == "unchanged"
+        inodes.append(guard.stat().st_ino)
+    rewrites = sum(a != b for a, b in zip(inodes, inodes[1:]))
+    if when == "at start":
+        # Two rewrites of exactly those bytes, then the wake is complete.
+        assert rewrites == 2
+    assert guard.read_bytes() == written and f.enroller.wake.wake is None
+
+
+def test_a_file_removed_during_a_wake_is_written_and_the_wake_completes(gateway):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    f.enroller.reconcile()  # enrolled, one of the two rewrites done
+    assert f.enroller.wake.wake.count == 1
+    guard.unlink()
+    f.clock += 2
+    assert f.enroller.reconcile().state == "enrolled"
+    written, inode = guard.read_bytes(), guard.stat().st_ino
+    assert f.enroller.wake.wake.count == 1
+    finish_wake(f)
+    assert guard.stat().st_ino != inode and guard.read_bytes() == written
+
+
+def test_a_store_read_that_fails_brings_a_wake_once_it_succeeds(gateway):
+    f = gateway
+    finish_wake(f)
+    guard = f.directory / "gateway.json"
+    before = guard.stat().st_ino
+    f.refused = True
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    f.refused = False
+    f.clock += 2
+    f.enroller.reconcile()
+    # Nothing differs: the failed read alone rewrites the file.
+    assert guard.stat().st_ino != before
+
+
+def test_a_loaded_definition_that_differs_wakes_the_copy(gateway, monkeypatch):
+    f = gateway
+    finish_wake(f)
+    monkeypatch.setattr(
+        "integrations.gateway.agentgateway.strategy.require_applied_models",
+        require_applied_models,
+    )
+    read = f.enroller.installation.read_applied
+    loaded = {"model": "fixture"}
+
+    def with_provider():
+        applied = read()
+        endpoint = {
+            "name": "demo",
+            "provider": {"openAI": {"model": loaded["model"]}},
+            "hostOverride": None,
+            "pathOverride": None,
+            "pathPrefix": None,
+            "tokenize": False,
+        }
+        group = {"active": {"demo": {"endpoint": endpoint, "capacity": 1}}}
+        group["rejected"] = {}
+        backend = {"name": "llm:model:demo", "target": {"providers": [group]}}
+        applied["backends"].append(
+            {"backend": {"ai": backend}, "inlinePolicies": [{"ai": {}}]}
+        )
+        return applied
+
+    f.enroller.installation.read_applied = with_provider
+    guard = f.directory / "gateway.json"
+    before = guard.stat().st_ino
+    f.enroller.reconcile()
+    assert guard.stat().st_ino == before
+    loaded["model"] = "an-older-one"
+    f.clock += 2
+    f.enroller.reconcile()
+    assert guard.stat().st_ino != before
+
+
+class Stop(Exception):
+    pass
+
+
+def test_a_failed_pass_drops_the_database_connections(db, settings, monkeypatch):
+    settings.RUNTIME_GUARD_MANIFEST_FILE = "/installed/manifest.json"
+    settings.RUNTIME_AUTHORIZER_KEY_FILE = "/installed/callback-key"
+    events = []
+
+    def failing(self):
+        events.append("pass")
+        raise StorageUnavailable("synthetic")
+
+    def stop(_seconds):
+        raise Stop
+
+    connection = SimpleNamespace(close=lambda: events.append("closed"))
+    monkeypatch.setattr(model_enroller.DjangoModelEnroller, "reconcile", failing)
+    monkeypatch.setattr(command, "guard_status_recorder", lambda: (None, None))
+    monkeypatch.setattr(command.Command, "_admin_readable", lambda self, e: True)
+    monkeypatch.setattr(
+        command,
+        "connections",
+        SimpleNamespace(all=lambda initialized_only: [connection]),
+    )
+    monkeypatch.setattr(command.time, "sleep", stop)
+    with pytest.raises(Stop):
+        call_command("run_model_enroller")
+    assert events == ["pass", "closed"]
 
 
 def test_adding_a_model_keeps_serving_the_others_without_a_restart(gateway):
