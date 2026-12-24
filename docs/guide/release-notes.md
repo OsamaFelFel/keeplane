@@ -55,6 +55,9 @@ are published together from one commit.
   credential directory, does. The admin view shows open or
   closed as the port answers. See
   [the preview guide](local-preview.md#close-port-3000-to-the-gateway).
+- **The local kind trial keeps its kubeconfig with its other credentials.**
+  `kind-up.sh` writes `kind-kubeconfig` in the private credential folder. A
+  file left at the earlier temporary path is not used; delete it.
 - **Model pairs are removed.** This includes the advisor and executor roles, and
   `--pair` on `keeplane code` and `keeplane benchmark run`. No release had them.
   An install that ran an unreleased `main` loses the pairs it had set up:

@@ -90,7 +90,8 @@ test('EE-01: case B, the request is held and dropped; Check does not find the us
 
     await dialog.getByRole('button', { name: 'Check' }).click()
     await expect(dialog.getByLabel('Username', { exact: true })).toHaveValue(username)
-    await expect(dialog.getByLabel('Password', { exact: true })).toHaveValue(password)
+    // Compared here, so that a failure does not show the password.
+    await expect.poll(async () => (await dialog.getByLabel('Password', { exact: true }).inputValue()) === password).toBe(true)
     await expect(dialog.getByRole('button', { name: 'Create user' })).toBeVisible()
 
     await dialog.getByRole('button', { name: 'Create user' }).click()

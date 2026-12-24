@@ -8,10 +8,11 @@ import subprocess
 import sys
 
 from tests.support.client import Browser, RUNTIME
+from tests.support.kind_trial import kind_kubeconfig
 
 
 ROOT = Path(__file__).resolve().parents[2]
-KUBECONFIG = "/private/tmp/keeplane-kind-kubeconfig"
+KUBECONFIG = kind_kubeconfig()
 FINGERPRINT = """
 import hashlib, json
 from pathlib import Path

@@ -1,17 +1,15 @@
 """Restart only the selected local preview for persistence cases."""
 
-import os
 from pathlib import Path
 import subprocess
 import time
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from tests.support.kind_trial import kind_kubeconfig
+
 
 ROOT = Path(__file__).resolve().parents[2]
-KUBECONFIG = os.environ.get(
-    "KEEPLANE_KUBECONFIG", "/private/tmp/keeplane-kind-kubeconfig"
-)
 
 
 def restart_app(base):
@@ -25,7 +23,7 @@ def restart_app(base):
             text=True,
         )
     elif base == "http://127.0.0.1:13000":
-        command = ["kubectl", "--kubeconfig", KUBECONFIG]
+        command = ["kubectl", "--kubeconfig", kind_kubeconfig()]
         context = subprocess.check_output(
             command + ["config", "current-context"], text=True
         ).strip()

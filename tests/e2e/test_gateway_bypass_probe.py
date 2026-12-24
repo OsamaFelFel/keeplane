@@ -5,7 +5,6 @@ import pytest
 import argparse
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,9 +15,10 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKER = (ROOT / "tests/fixtures/gateway_bypass_worker.py").read_text()
-KUBECONFIG = os.environ.get(
-    "KEEPLANE_KUBECONFIG", "/private/tmp/keeplane-kind-kubeconfig"
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.support.kind_trial import kind_kubeconfig  # noqa: E402
+
+KUBECONFIG = kind_kubeconfig()
 PYTHON_IMAGE = (
     "python@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a"
 )
