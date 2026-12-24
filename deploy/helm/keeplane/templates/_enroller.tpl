@@ -182,6 +182,7 @@ libraries decode it (pass%77ord is password). */ -}}
 {{- end -}}
 {{- /* The enroller's own volumes; installer volumes may not reuse their names. */ -}}
 {{- $reserved := list "keeplane-guard" "keeplane-enroller-files" "keeplane-enroller-provider-keys" -}}
+{{- if include "keeplane.link.calls" . }}{{- $reserved = append $reserved "app-tls-ca" -}}{{- end -}}
 {{- range .Values.gateway.extraVolumes -}}
 {{- if and (kindIs "map" .) (has (toString .name) $reserved) -}}
 {{- fail (printf "gateway.extraVolumes uses the name %s, which the model enroller needs; rename that volume" .name) -}}
@@ -358,7 +359,11 @@ listed in the gateway values are kept. */ -}}
     - /app/manage.py
     - run_model_enroller
     - --callback-host
+    {{- if include "keeplane.link.calls" . }}
+    - {{ printf "%s:3443" (include "keeplane.link.host" .) | quote }}
+    {{- else }}
     - {{ printf "%s-app:3000" .Release.Name | quote }}
+    {{- end }}
   env:
     - name: GATEWAY_URL
       value: http://127.0.0.1:4000
@@ -409,6 +414,11 @@ listed in the gateway values are kept. */ -}}
       value: {{ $files }}/signing-secret
     - name: PYTHONDONTWRITEBYTECODE
       value: "1"
+    {{- if include "keeplane.link.calls" . }}
+    - name: KEEPLANE_APP_TLS
+      value: "1"
+    {{- include "keeplane.link.caEnv" . | nindent 4 }}
+    {{- end }}
   volumeMounts:
     - name: keeplane-guard
       mountPath: /installed
@@ -419,6 +429,9 @@ listed in the gateway values are kept. */ -}}
     - name: keeplane-enroller-provider-keys
       mountPath: /provider-keys
       readOnly: true
+    {{- if include "keeplane.link.calls" . }}
+    {{- include "keeplane.link.caMount" . | nindent 4 }}
+    {{- end }}
   securityContext:
     {{- include "keeplane.enroller.securityContext" . | nindent 4 }}
   resources:
