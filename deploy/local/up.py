@@ -211,8 +211,13 @@ PREVIEW_PROVIDER_NAMES = (
     "KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL",
     "KEEPLANE_PREVIEW_CA_FILE",
 )
-# The TLS link's settings: the launcher writes the first and never the second.
-APP_LINK_NAMES = ("KEEPLANE_APP_TLS", "KEEPLANE_APP_TLS_CLOSE_PLAIN")
+# The TLS link's settings: the launcher writes the first and the last, and never
+# the second.
+APP_LINK_NAMES = (
+    "KEEPLANE_APP_TLS",
+    "KEEPLANE_APP_TLS_CLOSE_PLAIN",
+    "KEEPLANE_APP_TLS_OFF",
+)
 
 
 def provider_env(real_providers=False):
@@ -262,7 +267,7 @@ def app_link_step(runtime, accept_expired_ca=False):
     on one that had it, the start stops.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from app_link import LinkProblem, ensure
+    from app_link import LinkProblem, authority_warning, ensure
 
     try:
         row = ensure(runtime, accept_expired_ca=accept_expired_ca)
@@ -281,18 +286,27 @@ def app_link_step(runtime, accept_expired_ca=False):
             raise RuntimeError(problem) from None
         without_app_link(problem)
         return False
+    warning = authority_warning(runtime)
+    if warning:
+        print(warning, flush=True)
     return True
 
 
-def set_app_link(on):
-    """The one install value for the listener and the callbacks, in .env."""
+def set_app_link(on, off_reason="certificates"):
+    """The one install value for the listener and the callbacks, in .env.
+
+    ``off_reason`` is the word the app shows its admin when ``on`` is false.
+    """
     path = RUNTIME / ".env"
     lines = [
         line
         for line in path.read_text().splitlines()
-        if not line.startswith("KEEPLANE_APP_TLS=")
+        if not line.startswith(("KEEPLANE_APP_TLS=", "KEEPLANE_APP_TLS_OFF="))
     ]
-    save_private(path, "\n".join([*lines, f"KEEPLANE_APP_TLS={int(on)}"]) + "\n")
+    values = [f"KEEPLANE_APP_TLS={int(on)}"]
+    if not on:
+        values.append(f"KEEPLANE_APP_TLS_OFF={off_reason}")
+    save_private(path, "\n".join([*lines, *values]) + "\n")
 
 
 def prepare(port=3000, context_size=4096, runtime_port=5000, real_providers=False):
@@ -710,7 +724,7 @@ def main(argv=None):
         if app_link_marker(RUNTIME).exists():
             raise
         without_app_link(error)
-        set_app_link(False)
+        set_app_link(False, "no_answer")
         compose_env = compose_environment()
         app_link = False
         gateway = start()

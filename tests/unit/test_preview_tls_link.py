@@ -1,6 +1,6 @@
 """The preview's TLS link from the gateway to the app: certificates and order.
 
-Cases PTL-01 to PTL-12 in preview-tls-link-cases.md. Certificates are made with
+Cases PTL-01 to PTL-19 in preview-tls-link-cases.md. Certificates are made with
 openssl in a temporary folder; Docker is a stand-in.
 """
 
@@ -276,8 +276,13 @@ def test_ptl_09_a_problem_leaves_a_preview_without_the_link_off_and_stops_one_wi
 def test_ptl_10_the_one_value_is_written_to_the_settings_file(launcher, tmp_path):
     (tmp_path / ".env").write_text("KEEPLANE_PORT=3000\nKEEPLANE_APP_TLS=1\n")
     launcher.set_app_link(False)
-    assert (tmp_path / ".env").read_text() == "KEEPLANE_PORT=3000\nKEEPLANE_APP_TLS=0\n"
-    for name in ("KEEPLANE_APP_TLS", "KEEPLANE_APP_TLS_CLOSE_PLAIN"):
+    off = "KEEPLANE_PORT=3000\nKEEPLANE_APP_TLS=0\nKEEPLANE_APP_TLS_OFF="
+    assert (tmp_path / ".env").read_text() == off + "certificates\n"
+    launcher.set_app_link(False, "no_answer")
+    assert (tmp_path / ".env").read_text() == off + "no_answer\n"
+    launcher.set_app_link(True)
+    assert (tmp_path / ".env").read_text() == "KEEPLANE_PORT=3000\nKEEPLANE_APP_TLS=1\n"
+    for name in launcher.APP_LINK_NAMES:
         with pytest.raises(RuntimeError, match=name):
             launcher.refuse_host_overrides({name: "1"})
 
@@ -339,7 +344,7 @@ def test_ptl_12_each_container_reads_only_its_part():
 
     assert reading("app-link-key") == ["account-volume-init", "app"]
     assert reading("app-link-ca") == [
-        "account-volume-init", "gateway", "model-enroller", "runtime-install",
+        "account-volume-init", "app", "gateway", "model-enroller", "runtime-install",
     ]  # fmt: skip
     # The step that copies them sees single files and folders, not the runtime
     # folder, which holds the CA's key.
@@ -492,3 +497,20 @@ def test_ptl_18_the_installer_and_the_read_back_get_the_tls_settings(
         with pytest.raises(SystemExit):
             command.Command().handle(**options)
         assert given == [app]
+
+
+def test_ptl_19_each_start_warns_about_an_authority_near_or_past_its_end(
+    launcher, tmp_path, capsys
+):
+    app_link.make_folders(tmp_path)
+    app_link.make_ca(tmp_path, days=20)
+    app_link.make_server(tmp_path, days=20)
+    (tmp_path / "app-link/ca-key/ca.key").unlink()
+
+    assert launcher.app_link_step(tmp_path) is True
+
+    said = capsys.readouterr().out
+    assert "certificate authority" in said and "expires on" in said
+    later = NOW + timedelta(days=21)
+    assert "expired on" in app_link.authority_warning(tmp_path, now=later)
+    assert app_link.authority_warning(tmp_path, now=NOW - timedelta(days=20)) is None

@@ -11,4 +11,5 @@ urlpatterns = [
     path("api/runners/models", views.runner_models),
     path("api/ask", views.ask),
     path("api/gateway-copies", views.gateway_copies),
+    path("api/gateway-link", views.gateway_link),
 ]

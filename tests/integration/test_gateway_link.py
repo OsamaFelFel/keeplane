@@ -1,0 +1,313 @@
+"""The admin's view of the link from the gateway to the app.
+
+Cases GL-01 to GL-12 in gateway-link-cases.md. Certificates are made with
+openssl in a temporary folder, the listener is a TLS server on loopback and the
+gateway copies are the in-memory one.
+"""
+
+import importlib.util
+import json
+import logging
+import socketserver
+import ssl
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from django.test import Client
+from integrations.gateway.agentgateway import applied, runtime_readback
+from integrations.gateway.agentgateway.runtime_config import APP_TLS_PORT
+from integrations.gateway.interface import AppTls
+from model_registry import gateway_link, use_cases, views
+
+from tests.support.memory_gateway import MemoryGateway
+
+REPO = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "gl_app_link", REPO / "deploy/local/app_link.py"
+)
+app_link = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(app_link)
+
+
+class Listener(socketserver.ThreadingTCPServer):
+    """A TLS server that answers 404, as the app's TLS listener does to GET /."""
+
+    daemon_threads = True
+
+    def __init__(self, certificate, key):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                try:
+                    with context.wrap_socket(self.request, server_side=True) as tls:
+                        if tls.recv(1024):
+                            tls.sendall(b"HTTP/1.1 404 Not Found\r\n\r\n")
+                except (OSError, ssl.SSLError):
+                    pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class Link:
+    def __init__(self, runtime, monkeypatch, *, days=365, ca_days=3650, name="app"):
+        app_link.make_folders(runtime)
+        app_link.make_ca(runtime, days=ca_days)
+        app_link.make_server(runtime, days=days, name=name)
+        self.base = app_link.folder(runtime)
+        self.server = Listener(
+            self.base / "server/tls.crt", self.base / "server/tls.key"
+        )
+        monkeypatch.setattr(
+            gateway_link,
+            "configured_gateway",
+            lambda environ: SimpleNamespace(
+                app_tls_port=lambda: self.server.server_address[1]
+            ),
+        )
+        self.gateway = MemoryGateway()
+        self.gateway.records = {"m": {"id": "m", "value": {"name": "m"}}}
+        self.gateway.app_calls = [("app", self.ca())]
+        self.environ = {
+            "GATEWAY_MODE": "managed",
+            "KEEPLANE_APP_TLS": "1",
+            "KEEPLANE_APP_TLS_CERT_FILE": str(self.base / "server/tls.crt"),
+            "KEEPLANE_APP_TLS_CA_FILE": str(self.base / "ca/ca.pem"),
+        }
+
+    def ca(self):
+        return (self.base / "ca/ca.pem").read_text()
+
+    def report(self, *, later=0, copies=None):
+        now = datetime.now(timezone.utc) + timedelta(days=later)
+        install = SimpleNamespace(targets=copies or [(None, self.gateway)])
+        return gateway_link.report(self.environ, install, now=now)
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    made = []
+
+    def build(**options):
+        link = Link(tmp_path / str(len(made)), monkeypatch, **options)
+        made.append(link)
+        return link
+
+    yield build
+    for link in made:
+        link.server.shutdown()
+        link.server.server_close()
+
+
+def told(report):
+    return report["state"], report["encrypted"], report["problems"]
+
+
+def test_gl_01_an_encrypted_link_shows_both_dates_and_the_open_port(make):
+    link = make()
+
+    report = link.report()
+
+    assert told(report) == ("ok", True, [])
+    assert report["plain_port"] == "open" and report["off_reason"] is None
+    assert report["copies"] == [{"name": "The gateway", "calls": "tls"}]
+    assert set(report["app_certificate"]) == {"expires", "days_left", "status"}
+    assert report["app_certificate"]["days_left"] in (364, 365)
+    assert report["authority"]["days_left"] in (3649, 3650)
+    text = json.dumps(report)
+    assert str(link.base) not in text and "BEGIN" not in text and "sha256" not in text
+
+
+@pytest.mark.parametrize(
+    "later, expected",
+    [(334, "ok"), (336, "warning"), (366, "error")],
+)
+def test_gl_02_a_certificate_warns_from_30_days_and_is_an_error_after(
+    make, later, expected
+):
+    report = make().report(later=later)
+
+    assert report["state"] == expected
+    assert report["problems"] == (
+        ["app_certificate_expired"] if expected == "error" else []
+    )
+
+
+def test_gl_03_an_authority_warns_and_then_shows_as_expired(make):
+    link = make(days=20, ca_days=20)
+    assert link.report()["state"] == "warning"
+
+    report = link.report(later=21)
+
+    assert report["authority"]["status"] == "expired"
+    assert "authority_expired" in report["problems"]
+
+
+def test_gl_04_a_name_the_certificate_does_not_carry_is_an_error(make):
+    link = make(name="other")
+
+    assert told(link.report()) == ("error", True, ["wrong_name"])
+
+
+def test_gl_05_a_gateway_that_trusts_another_authority_is_an_error(make):
+    other, link = make(), make()
+    link.gateway.app_calls = [("app", other.ca())]
+
+    assert told(link.report()) == ("error", True, ["other_authority"])
+
+
+def test_gl_06_a_listener_that_does_not_answer_is_an_error(make):
+    link = make()
+    link.server.shutdown()
+    link.server.server_close()
+
+    report = link.report()
+
+    assert told(report) == ("error", True, ["listener_not_answering"])
+    # The date still comes from the certificate's file.
+    assert report["app_certificate"]["status"] == "valid"
+
+
+@pytest.mark.parametrize(
+    "calls, way",
+    [
+        ([(None, None)], "plain"),
+        ([(None, None), ("app", "CA")], "mixed"),
+    ],
+)
+def test_gl_07_a_copy_that_calls_over_plain_http_is_not_encrypted(make, calls, way):
+    link = make()
+    moved = MemoryGateway()
+    moved.records, moved.app_calls = link.gateway.records, [("app", link.ca())]
+    link.gateway.app_calls = [
+        (name, link.ca() if ca else None) for name, ca in calls
+    ]
+
+    report = link.report(copies=[("gateway-0", moved), ("gateway-1", link.gateway)])
+
+    assert told(report) == ("off", False, [])
+    assert report["off_reason"] == "gateway_not_moved"
+    assert [copy["calls"] for copy in report["copies"]] == ["tls", way]
+
+
+@pytest.mark.parametrize("fault, way", [("unreadable", "unknown"), ("empty", "none")])
+def test_gl_08_a_copy_that_shows_no_call_is_not_claimed_as_encrypted(
+    make, fault, way
+):
+    link = make()
+    if fault == "unreadable":
+        link.gateway.readable = False
+    else:
+        link.gateway.enrolled = False
+
+    report = link.report()
+
+    assert told(report) == ("unknown", None, [])
+    assert report["copies"][0]["calls"] == way
+
+
+@pytest.mark.parametrize(
+    "written, reason",
+    [
+        ("certificates", "certificates"),
+        ("no_answer", "no_answer"),
+        ("", "not_set_up"),
+        ("/a/path or any text", "not_set_up"),
+    ],
+)
+def test_gl_09_a_link_left_off_says_why_in_known_words_only(written, reason):
+    report = gateway_link.report(
+        {"KEEPLANE_APP_TLS": "0", "KEEPLANE_APP_TLS_OFF": written}, None
+    )
+
+    assert told(report) == ("off", False, [])
+    assert report["off_reason"] == reason and report["plain_port"] == "open"
+
+
+def test_gl_09b_a_closed_plain_port_and_a_gateway_you_run():
+    closed = gateway_link.report({"KEEPLANE_APP_TLS_CLOSE_PLAIN": "1"}, None)
+    assert closed["plain_port"] == "closed"
+    assert gateway_link.report({"GATEWAY_MODE": "existing"}, None) == {
+        "applies": False
+    }
+
+
+@pytest.mark.parametrize("tls", [False, True])
+def test_gl_10_the_applied_config_shows_how_each_call_reaches_the_app(tmp_path, tls):
+    ca = tmp_path / "ca.pem"
+    app_link.make_folders(tmp_path)
+    app_link.make_ca(tmp_path)
+    ca.write_bytes((app_link.folder(tmp_path) / "ca/ca.pem").read_bytes())
+    app_tls = AppTls("app", "app", str(ca)) if tls else None
+    call = {
+        "host": f"app:{APP_TLS_PORT}" if tls else "app:3000",
+        "policies": {"backendAuth": {"key": {"value": {"file": "/k"}}}},
+        "protocol": {"http": {}},
+    }
+    if tls:
+        call["policies"]["backendTLS"] = {"root": str(ca), "hostname": "app"}
+    loaded = {"routes": [{"extAuthz": runtime_readback.compiled_callback(call, app_tls)}]}
+
+    expected = ("app", ca.read_text()) if tls else (None, None)
+    assert applied.app_calls(loaded) == {expected}
+
+
+@pytest.mark.parametrize("who, status", [("admin", 200), ("developer", 403), ("", 401)])
+def test_gl_11_only_an_admin_reads_the_view(
+    domain_services, monkeypatch, who, status
+):
+    identity = domain_services.identity
+    monkeypatch.setattr("common.api.IDENTITY", identity)
+    admin = identity.login("first-admin", "first-test-password-123")
+    identity.create_user(
+        {
+            "username": "dev-one",
+            "password": "developer-password-123",
+            "role": "developer",
+        },
+        identity.authenticated_user(admin).pk,
+    )
+    monkeypatch.setenv("GATEWAY_MODE", "managed")
+    monkeypatch.delenv("KEEPLANE_APP_TLS", raising=False)
+    monkeypatch.setattr(views, "copies_install", lambda: None)
+    monkeypatch.setattr(use_cases, "MODEL_GATEWAY", MemoryGateway())
+    gateway_link._cache.clear()
+    client = Client()
+    if who == "admin":
+        client.cookies["keeplane_session"] = admin
+    elif who:
+        client.cookies["keeplane_session"] = identity.login(
+            "dev-one", "developer-password-123"
+        )
+
+    answered = client.get("/api/gateway-link")
+
+    assert answered.status_code == status
+    assert ("plain_port" in answered.json()) == (who == "admin")
+
+
+def test_gl_12_the_apps_log_warns_once_a_day(make, caplog):
+    link = make(days=10, ca_days=10)
+    waits = []
+
+    class Stop(Exception):
+        pass
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            raise Stop
+
+    with caplog.at_level(logging.WARNING, "keeplane.app_tls"), pytest.raises(Stop):
+        gateway_link.log_expiry_daily(link.environ, sleep=sleep)
+
+    assert waits == [86400, 86400]
+    lines = [record.getMessage() for record in caplog.records]
+    assert len(lines) == 4
+    assert all("expires on" in line and str(link.base) not in line for line in lines)
+    assert gateway_link.expiry_warnings(make().environ) == []

@@ -157,6 +157,40 @@ def drop_start_times(backend):
         del model["created"]
 
 
+# Where the applied dump holds a call to the app.
+APP_CALLS = ("extAuthz", "oauthTokenExchange")
+
+
+def app_calls(value):
+    """``(name, ca)`` of each call to the app; ``(None, None)`` for plain HTTP."""
+    found, waiting = set(), [value]
+    while waiting:
+        item = waiting.pop()
+        if isinstance(item, list):
+            waiting.extend(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        for key, child in item.items():
+            if key not in APP_CALLS or not (
+                isinstance(child, dict) and "inlineBackend" in child
+            ):
+                waiting.append(child)
+                continue
+            rows = child.get("policies")
+            tls = next(
+                (
+                    row["backendTLS"]
+                    for row in (rows if isinstance(rows, list) else [])
+                    if isinstance(row, dict)
+                    and isinstance(row.get("backendTLS"), dict)
+                ),
+                {},
+            )
+            found.add((tls.get("hostname"), tls.get("root")))
+    return found
+
+
 def applied_fingerprint(value):
     """Bind the complete dump, except request measurements and start times."""
     try:

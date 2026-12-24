@@ -56,6 +56,8 @@ class MemoryGateway(Gateway):
         # definitions of a copy that is behind, or one of the two states.
         self.holds, self.enrolled, self.readable = None, True, True
         self.loaded_reads = 0
+        # How what this copy has loaded calls the app: (name, CA text) rows.
+        self.app_calls = []
         self.loaded = {
             "config": {"admin": "private"},
             "gateways": {},
@@ -245,6 +247,9 @@ class MemoryGateway(Gateway):
         text = json.dumps(held, sort_keys=True)
         digest = hashlib.sha256(text.encode()).hexdigest()
         return LoadedModels(frozenset(held), deepcopy(held), digest)
+
+    def loaded_app_calls(self, applied_config):
+        return set(self.app_calls)
 
     def loaded_definition_matches(self, loaded, definition):
         if loaded.applied is None:

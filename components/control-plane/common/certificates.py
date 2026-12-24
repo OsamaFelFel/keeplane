@@ -26,6 +26,8 @@ PEM = re.compile(
 )
 COMMON_NAME = bytes.fromhex("550403")
 POSTGRES_SSL_REQUEST = struct.pack("!II", 8, 80877103)
+# OpenSSL's X509_V_FLAG_NO_CHECK_TIME, which Python does not name.
+NO_CHECK_TIME = 0x200000
 
 
 class CertificateError(ValueError):
@@ -234,6 +236,48 @@ def listener_answers(port, timeout):
                 return tls.recv(12) == b"HTTP/1.1 404"
     except (OSError, ssl.SSLError):
         return False
+
+
+def _ask_listener(port, name, context, timeout):
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=name) as tls:
+            der = tls.getpeercert(binary_form=True)
+            tls.sendall(
+                b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            )
+            return der, tls.recv(12) == b"HTTP/1.1 404"
+
+
+def listener_presents(port, name, ca, timeout):
+    """Check this container's TLS server as a gateway's call would.
+
+    ``ca`` is a CA's PEM text and ``name`` the name asked for on the
+    certificate, or None when neither is known to be asked. Returns a word for
+    what is wrong, or None, and the certificate served, or None. The dates are
+    not judged here: the gateway accepts an expired CA.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = name is not None
+    context.verify_flags |= ssl.VERIFY_X509_STRICT | ssl.VerifyFlags(NO_CHECK_TIME)
+    try:
+        context.load_verify_locations(cadata=ca or "")
+    except (ssl.SSLError, ValueError, TypeError):
+        return "authority_unreadable", None
+    try:
+        der, answered = _ask_listener(port, name, context, timeout)
+    except ssl.SSLCertVerificationError as error:
+        # 62: X509_V_ERR_HOSTNAME_MISMATCH.
+        problem = "wrong_name" if error.verify_code == 62 else "other_authority"
+        unverified = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        unverified.check_hostname = False
+        unverified.verify_mode = ssl.CERT_NONE
+        try:
+            return problem, _ask_listener(port, name, unverified, timeout)[0]
+        except (OSError, ValueError):
+            return problem, None
+    except (OSError, ValueError):
+        return "listener_not_answering", None
+    return (None if answered else "listener_not_answering"), der
 
 
 def https_address(url):

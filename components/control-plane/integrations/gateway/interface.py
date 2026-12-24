@@ -314,6 +314,14 @@ class Gateway(ABC):
         """
 
     @abstractmethod
+    def loaded_app_calls(self, applied_config):
+        """How a loaded config calls the app: a set of ``(name, ca)``.
+
+        ``name`` and ``ca`` are the name asked for on the app's certificate and
+        the CA's PEM text; both are None for a call over plain HTTP.
+        """
+
+    @abstractmethod
     def loaded_definition_matches(self, loaded, definition):
         """Whether ``loaded`` holds this stored definition; None when that cannot be told.
 
@@ -467,6 +475,7 @@ ROWS = {
         "loaded_config",
         "effective_config",
         "read_loaded_models",
+        "loaded_app_calls",
         "loaded_definition_matches",
     ),
     "Preflight and key checks of the gateway itself": (

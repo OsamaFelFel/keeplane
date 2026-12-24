@@ -1,0 +1,20 @@
+# The admin's view of the gateway's link to Keeplane
+
+Run `python -m pytest tests/integration/test_gateway_link.py`. Certificates are
+made with openssl, the TLS listener is a server on loopback and the gateway
+copies are in memory. More than one copy is not run on a cluster.
+
+| Case | What is done | Expected |
+| --- | --- | --- |
+| GL-01 | The copy calls over TLS with the right CA and name. | Encrypted, port 3000 open, both expiry dates; no path, certificate or fingerprint in the answer. |
+| GL-02 | The same, 334, 336 and 366 days later. | Fine, then a warning, then an error: the app's certificate expired. |
+| GL-03 | A CA 20 days from its end, then past it. | A warning, then an error that names the CA. |
+| GL-04 | The certificate does not carry the name the gateway asks for. | Error: wrong name. |
+| GL-05 | The gateway trusts another CA. | Error: the certificate does not pass against it. |
+| GL-06 | The TLS listener does not answer. | Error; the app certificate's date comes from its file. |
+| GL-07 | One of two copies calls over plain HTTP, or partly. | Not encrypted: the gateway has not moved; each copy says how it calls. |
+| GL-08 | A copy cannot be read, or nothing is enrolled on it. | Not known; never shown as encrypted. |
+| GL-09 | The link is left off; the plain port closed; a gateway you run. | The reason in known words only; closed; does not apply. |
+| GL-10 | A loaded config with a plain or a TLS call. | The name and CA each call uses, or none. |
+| GL-11 | An admin, a developer and no session read `/api/gateway-link`. | 200, 403, 401. |
+| GL-12 | The app's daily log with certificates near their end. | One warning for each, once a day. |
