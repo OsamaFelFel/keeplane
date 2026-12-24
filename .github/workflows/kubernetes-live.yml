@@ -363,6 +363,171 @@ jobs:
           path: test-results/release-path/
           retention-days: 30
 
+  app-link:
+    name: The TLS link to the app on a kind cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+      KUBECTL_VERSION: v1.37.0
+      KUBECTL_SHA256: 6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f
+      HELM_VERSION: v3.19.0
+      HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+      REGISTRY_IMAGE: registry:3.1.1@sha256:325b4b29b041e82803abeb703e201655e4e23ab83264ec1a7c9ddb0a5b14a6e0
+      IMAGE_TARGET: server
+      IMAGE_NAME: keeplane-server
+      # Calico (Apache-2.0), the enforcing network plugin: the release manifest
+      # and the digests of the three images it names by tag.
+      CALICO_VERSION: v3.33.0
+      CALICO_SHA256: 2de8f47595fb9c41b3f47d7b767a1f8e72ecf84057af834738ff12689a234da5
+      CALICO_DIGEST_CALICO: sha256:4ebc20730127bc9e8bf1db5f5a2d8b58cf37fe0e891b3c7b5471992221d213e5
+      CALICO_DIGEST_NODE: sha256:565d8db3200e443955557f8f28ff44ab8a4a456754bc74a19c4f2f3444af9b1c
+      CALICO_DIGEST_CNI_PLUGINS: sha256:0f32f48279484c0d6f0e0d0e767b2d0e1a6c6ca34cb3421a61b989d992f3df41
+      RESULTS: test-results/app-link
+      # The released chart the cases start from, and a commit of main from
+      # before the chart's values for the link.
+      RELEASED_VERSION: 0.1.2
+      BEFORE_LINK_COMMIT: d04f6eac8eba5b4e0f0434e8ca0365d8644317bc
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: components/admin-ui/package-lock.json
+      - name: Keep the trial's kubeconfig and credentials in the runner's temporary folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RESULTS" dist
+          {
+            echo "KEEPLANE_KUBECONFIG=$RUNNER_TEMP/keeplane-kind-kubeconfig"
+            echo "KEEPLANE_RUNTIME_DIR=$RUNNER_TEMP/keeplane-kind-runtime"
+            echo "KEEPLANE_HELM_BIN=$RUNNER_TEMP/bin/helm"
+            echo "KEEPLANE_TEST_REPORT_DIR=$GITHUB_WORKSPACE/$RESULTS/reports"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "127.0.0.1 keeplane.kind.test" | sudo tee -a /etc/hosts
+      - name: Install pinned kind, kubectl and Helm and check their checksums
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location -sS --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  bin/kind" | sha256sum --check
+          curl --fail --location -sS --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          echo "$KUBECTL_SHA256  bin/kubectl" | sha256sum --check
+          curl --fail --location -sS --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          echo "$HELM_SHA256  helm.tar.gz" | sha256sum --check
+          tar -xzf helm.tar.gz linux-amd64/helm
+          mv linux-amd64/helm bin/helm
+          chmod 755 bin/kind bin/kubectl bin/helm
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r tests/requirements.txt
+      - name: Build the app image
+        run: |
+          (cd components/admin-ui && npm ci && npm run build)
+          docker build -f components/control-plane/Dockerfile --target "$IMAGE_TARGET" -t keeplane-release:local .
+      - name: Start a kind cluster and a registry its node can pull from
+        run: |
+          curl --fail --location -sS --output "$RUNNER_TEMP/calico.yaml" \
+            "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml"
+          echo "$CALICO_SHA256  $RUNNER_TEMP/calico.yaml" | sha256sum --check
+          sed -i \
+            -e "s|quay.io/calico/calico:$CALICO_VERSION\$|quay.io/calico/calico:$CALICO_VERSION@$CALICO_DIGEST_CALICO|" \
+            -e "s|quay.io/calico/node:$CALICO_VERSION\$|quay.io/calico/node:$CALICO_VERSION@$CALICO_DIGEST_NODE|" \
+            -e "s|quay.io/calico/third-party-cni-plugins:$CALICO_VERSION\$|quay.io/calico/third-party-cni-plugins:$CALICO_VERSION@$CALICO_DIGEST_CNI_PLUGINS|" \
+            "$RUNNER_TEMP/calico.yaml"
+          # Every image the manifest names must now be pinned by digest.
+          if grep -hE '^\s*image:' "$RUNNER_TEMP/calico.yaml" | grep -v '@sha256:[0-9a-f]\{64\}'; then
+            echo "An image above is not pinned by digest" >&2
+            exit 1
+          fi
+          kind create cluster --name keeplane --image "$KIND_NODE_IMAGE" \
+            --config tests/fixtures/app-link/kind.yaml --kubeconfig "$KEEPLANE_KUBECONFIG"
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" apply -f "$RUNNER_TEMP/calico.yaml"
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" wait --for=condition=Ready node --all --timeout=300s
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n kube-system rollout status daemonset/calico-node --timeout=300s
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n kube-system rollout status deployment/coredns --timeout=180s
+          docker run -d --name keeplane-registry --network kind \
+            -p 127.0.0.1:5001:5000 "$REGISTRY_IMAGE"
+          for attempt in $(seq 1 30); do
+            curl --fail -sS -o /dev/null http://127.0.0.1:5001/v2/ && break
+            [ "$attempt" = 30 ] && exit 1
+            sleep 1
+          done
+          docker exec keeplane-control-plane mkdir -p /etc/containerd/certs.d/keeplane-registry:5000
+          printf '%s\n' 'server = "http://keeplane-registry:5000"' \
+            '[host."http://keeplane-registry:5000"]' '  capabilities = ["pull", "resolve"]' |
+            docker exec -i keeplane-control-plane tee /etc/containerd/certs.d/keeplane-registry:5000/hosts.toml > /dev/null
+      - name: Push the image to the local registry and package the chart with its digest
+        run: |
+          docker tag keeplane-release:local "127.0.0.1:5001/$IMAGE_NAME:pr"
+          docker push "127.0.0.1:5001/$IMAGE_NAME:pr" | tee "$RUNNER_TEMP/push.log"
+          digest=$(grep -o 'digest: sha256:[0-9a-f]\{64\}' "$RUNNER_TEMP/push.log" | tail -n 1 | cut -d' ' -f2)
+          [ -n "$digest" ]
+          published="ghcr.io/osamafelfel/$IMAGE_NAME@$digest"
+          python3 deploy/release_tools.py stamp-chart --image "$published" \
+            --output "$RUNNER_TEMP/stamped/keeplane"
+          helm package "$RUNNER_TEMP/stamped/keeplane" --destination dist
+          chart=$(ls "$GITHUB_WORKSPACE"/dist/keeplane-*.tgz)
+          test "$(python3 deploy/release_tools.py chart-image "$chart")" = "$published"
+          {
+            echo "CHART=$chart"
+            echo "NODE_IMAGE=keeplane-registry:5000/$IMAGE_NAME@$digest"
+          } >> "$GITHUB_ENV"
+      - name: Fetch the released chart, and build the app from before the link
+        run: |
+          helm pull oci://ghcr.io/osamafelfel/charts/keeplane --version "$RELEASED_VERSION" \
+            --destination "$RUNNER_TEMP/released"
+          released="$RUNNER_TEMP/released/keeplane-$RELEASED_VERSION.tgz"
+          git fetch --no-tags --depth 1 origin "$BEFORE_LINK_COMMIT"
+          old="$RUNNER_TEMP/before-link"
+          mkdir "$old"
+          git archive "$BEFORE_LINK_COMMIT" | tar -x -C "$old"
+          (cd "$old/components/admin-ui" && npm ci && npm run build)
+          docker build -f "$old/components/control-plane/Dockerfile" --target "$IMAGE_TARGET" \
+            -t "127.0.0.1:5001/$IMAGE_NAME:before-link" "$old"
+          docker push "127.0.0.1:5001/$IMAGE_NAME:before-link" | tee "$RUNNER_TEMP/push-before.log"
+          digest=$(grep -o 'digest: sha256:[0-9a-f]\{64\}' "$RUNNER_TEMP/push-before.log" | tail -n 1 | cut -d' ' -f2)
+          [ -n "$digest" ]
+          {
+            echo "KEEPLANE_RELEASED_CHART=$released"
+            echo "KEEPLANE_RELEASED_APP_IMAGE=$(python3 deploy/release_tools.py chart-image "$released")"
+            echo "KEEPLANE_MAIN_CHART=$old/deploy/helm/keeplane"
+            echo "KEEPLANE_MAIN_APP_IMAGE=keeplane-registry:5000/$IMAGE_NAME@$digest"
+          } >> "$GITHUB_ENV"
+      - name: Turn the link on, renew, and go back, with calls running
+        run: |
+          python3 -B deploy/local/kind_protected.py prepare
+          KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
+            .venv/bin/python -m pytest -m live -rA -s tests/e2e/test_kind_app_link.py \
+            --junitxml="$RESULTS/junit.xml"
+      - name: Record the cluster state
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RESULTS/cluster"
+          mkdir -p "$out"
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" get pods,deployments,statefulsets,services -A -o wide > "$out/resources.txt" 2>&1 || true
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" get events -A --sort-by=.lastTimestamp > "$out/events.txt" 2>&1 || true
+          kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected describe pods > "$out/describe-pods.txt" 2>&1 || true
+          for pod in $(kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected get pods -o name 2>/dev/null); do
+            kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --tail=300 \
+              >> "$out/logs.txt" 2>&1 || true
+            kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=300 \
+              >> "$out/logs-previous.txt" 2>&1 || true
+          done
+          cat "$out/resources.txt"
+          tail -n 40 "$out/events.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: app-link-${{ github.sha }}
+          path: test-results/app-link/
+          retention-days: 30
+
   # A second cluster that enforces NetworkPolicy (Calico) behind an ingress
   # controller: it installs the chart twice while the registry is reachable
   # (the local-trial release, and the protected developer release with
