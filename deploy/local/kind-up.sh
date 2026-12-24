@@ -308,6 +308,9 @@ kubectl --kubeconfig "$KUBECONFIG_PATH" -n keeplane-existing rollout status depl
 if [ "$PROTECTED" = on ]; then
   KEEPLANE_KUBECONFIG="$KUBECONFIG_PATH" KEEPLANE_RUNTIME_DIR="$RUNTIME_DIR" KEEPLANE_HELM_BIN="$HELM_BIN" \
     python3 -B deploy/local/kind_protected.py install
+  # A throwaway CA and app certificate for trying the TLS link (not turned on).
+  KEEPLANE_KUBECONFIG="$KUBECONFIG_PATH" KEEPLANE_RUNTIME_DIR="$RUNTIME_DIR" \
+    python3 -B deploy/local/kind_protected.py link
 fi
 
 printf 'Keeplane local Kubernetes trial: http://127.0.0.1:13000\n'
