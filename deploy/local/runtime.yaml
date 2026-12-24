@@ -20,6 +20,8 @@ services:
     command: ["-f", "/installed/gateway.json"]
     volumes:
       - runtime-installation:/installed:ro
+      # The CA of its calls to the app, named only in those calls.
+      - app-link-ca:/run/app-link-ca:ro
     ports:
       - 127.0.0.1:${KEEPLANE_RUNTIME_PORT:-5000}:5000
 
@@ -39,8 +41,14 @@ services:
       # and the enroller get the same value, so every guard they write sends
       # each request's messages to Keeplane's check.
       KEEPLANE_PERSONAL_DATA_DETECTION: ${KEEPLANE_PERSONAL_DATA_DETECTION:-0}
+      # The TLS listener for the gateway's calls (up.py sets it).
+      KEEPLANE_APP_TLS: ${KEEPLANE_APP_TLS:-0}
+      KEEPLANE_APP_TLS_CERT_FILE: /run/app-link/tls.crt
+      KEEPLANE_APP_TLS_KEY_FILE: /run/app-link/tls.key
     volumes:
       - runtime-installation:/installed:ro
+      # The app's certificate and key: no other service gets this volume.
+      - app-link-key:/run/app-link:ro
 
   runtime-install:
     profiles: ["runtime"]
@@ -61,12 +69,15 @@ services:
       KEEPLANE_CLI_OAUTH_ENABLED: "1"
       KEEPLANE_SQLITE_PATH: /state/database/keeplane.sqlite3
       KEEPLANE_PERSONAL_DATA_DETECTION: ${KEEPLANE_PERSONAL_DATA_DETECTION:-0}
+      KEEPLANE_APP_TLS: ${KEEPLANE_APP_TLS:-0}
+      KEEPLANE_APP_TLS_CA_FILE: /run/app-link-ca/ca.pem
     volumes:
       - ./components/control-plane:/app:ro
       - runtime-installation:/installed
       - account-data:/state
       - app-secrets:/run/secrets:ro
       - provider-keys:/provider-keys:ro
+      - app-link-ca:/run/app-link-ca:ro
 
   # ADR 027: the only writer of the guard after enrollment. It has no port,
   # reads approvals from a read-only database connection and shares the
@@ -93,9 +104,12 @@ services:
       KEEPLANE_DATABASE_READ_ONLY: "1"
       KEEPLANE_SQLITE_PATH: /state/database/keeplane.sqlite3
       KEEPLANE_PERSONAL_DATA_DETECTION: ${KEEPLANE_PERSONAL_DATA_DETECTION:-0}
+      KEEPLANE_APP_TLS: ${KEEPLANE_APP_TLS:-0}
+      KEEPLANE_APP_TLS_CA_FILE: /run/app-link-ca/ca.pem
     volumes:
       - ./components/control-plane:/app:ro
       - runtime-installation:/installed
+      - app-link-ca:/run/app-link-ca:ro
       # The whole folder, not the file alone: SQLite keeps its journal beside
       # the database, and a reader that can't see it can read a half-written
       # change.
@@ -122,3 +136,5 @@ services:
 
 volumes:
   runtime-installation:
+  app-link-ca:
+  app-link-key:

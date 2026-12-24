@@ -48,6 +48,10 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The Docker preview's gateway calls the app over TLS.** `up.py` makes a
+  private CA and a certificate for the app, keeps them, and sends the gateway's
+  checks to port 3443; port 3000 stays open. Approved models keep their approval. See
+  [the preview guide](local-preview.md#the-gateways-calls-to-keeplane-are-on-tls).
 - **A model change is confirmed from what each gateway copy has loaded.** With
   the managed gateway and its protected runtime, Keeplane no longer reports an
   add, change or removal as done while a copy has not loaded it: the message

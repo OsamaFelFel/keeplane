@@ -211,6 +211,8 @@ PREVIEW_PROVIDER_NAMES = (
     "KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL",
     "KEEPLANE_PREVIEW_CA_FILE",
 )
+# The TLS link's settings: the launcher writes the first and never the second.
+APP_LINK_NAMES = ("KEEPLANE_APP_TLS", "KEEPLANE_APP_TLS_CLOSE_PLAIN")
 
 
 def provider_env(real_providers=False):
@@ -222,7 +224,7 @@ def provider_env(real_providers=False):
 
 
 def refuse_host_overrides(environ):
-    set_here = [n for n in PREVIEW_PROVIDER_NAMES if n in environ]
+    set_here = [n for n in (*PREVIEW_PROVIDER_NAMES, *APP_LINK_NAMES) if n in environ]
     if set_here:
         raise RuntimeError(
             f"{', '.join(set_here)} is set in your environment. The launcher "
@@ -238,6 +240,52 @@ def real_providers_requested(flag, environ=os.environ):
             "(the fixture provider)."
         )
     return bool(flag) or value == "1"
+
+
+def app_link_marker(runtime):
+    """Written once a start with the TLS link has succeeded, and kept."""
+    return runtime / "app-link-in-use"  # beside the folder a repair removes
+
+
+def without_app_link(problem):
+    print(
+        "The connection from the gateway to Keeplane is not encrypted: the TLS "
+        f"link could not be set up, so Keeplane starts without it. {problem}",
+        flush=True,
+    )
+
+
+def app_link_step(runtime, accept_expired_ca=False):
+    """Make and check the link's certificates; whether this start uses the link.
+
+    A problem on a preview that never had the link leaves it off and says why;
+    on one that had it, the start stops.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from app_link import LinkProblem, ensure
+
+    try:
+        ensure(runtime, accept_expired_ca=accept_expired_ca)
+    except (LinkProblem, OSError) as error:
+        problem = str(error) if isinstance(error, LinkProblem) else (
+            f"The files under {runtime / 'app-link'} could not be used."
+        )
+        if app_link_marker(runtime).exists():
+            raise RuntimeError(problem) from None
+        without_app_link(problem)
+        return False
+    return True
+
+
+def set_app_link(on):
+    """The one install value for the listener and the callbacks, in .env."""
+    path = RUNTIME / ".env"
+    lines = [
+        line
+        for line in path.read_text().splitlines()
+        if not line.startswith("KEEPLANE_APP_TLS=")
+    ]
+    save_private(path, "\n".join([*lines, f"KEEPLANE_APP_TLS={int(on)}"]) + "\n")
 
 
 def prepare(port=3000, context_size=4096, runtime_port=5000, real_providers=False):
@@ -565,6 +613,11 @@ def main(argv=None):
         help="Send cloud models to OpenAI and Anthropic themselves, with keys "
         "entered in Add model or 'keeplane keys set' (or KEEPLANE_REAL_PROVIDERS=1)",
     )
+    parser.add_argument(
+        "--accept-expired-ca",
+        action="store_true",
+        help="Go on with an expired CA of the gateway's link to Keeplane for now",
+    )
     args = parser.parse_args(argv)
     try:
         args.real_providers = real_providers_requested(args.real_providers)
@@ -584,6 +637,8 @@ def main(argv=None):
     refuse_host_overrides(os.environ)
     print("Checking Python, Node.js and Docker…", flush=True)
     prerequisites(args.verbose)
+    # The check of the TLS link's certificates, before any container changes.
+    app_link = app_link_step(RUNTIME, args.accept_expired_ca)
     # With a gateway to keep working, check before prepare() renews the test
     # certificate. Without one, after: the new containers need current keys.
     checked = (RUNTIME / ".env").is_file() and bool(
@@ -593,6 +648,7 @@ def main(argv=None):
         check_gateway_store(compose_environment(), args.verbose)
     print("Preparing the demo model and local credentials…", flush=True)
     prepare(args.port, args.context_size, args.runtime_port, args.real_providers)
+    set_app_link(app_link)
     print("Installing dependencies and building the web UI…", flush=True)
     build_admin_ui(args.verbose)
     retire_old_preview()
@@ -626,17 +682,32 @@ def main(argv=None):
     wait_preview(base)
     # ADR 028: CLI sign-in, the guarded gateway and the model enroller, which
     # enrols every model saved in Models; a fresh gateway on every start.
-    from guarded_runtime import enroller_report, install
+    from guarded_runtime import LinkUnavailable, enroller_report, install
 
     print("Starting CLI sign-in and the guarded model gateway…", flush=True)
-    gateway = install(
-        REPO,
-        RUNTIME,
-        [],
-        args.runtime_port,
-        env=compose_env,
-        wait_ready=lambda: wait_preview(base),
-    )
+
+    def start():
+        return install(
+            REPO,
+            RUNTIME,
+            [],
+            args.runtime_port,
+            env=compose_env,
+            wait_ready=lambda: wait_preview(base),
+        )
+
+    try:
+        gateway = start()
+    except LinkUnavailable as error:
+        if app_link_marker(RUNTIME).exists():
+            raise
+        without_app_link(error)
+        set_app_link(False)
+        compose_env = compose_environment()
+        app_link = False
+        gateway = start()
+    if app_link:
+        app_link_marker(RUNTIME).touch(mode=0o600)
     report = enroller_report(REPO, RUNTIME, env=compose_env)
     print(
         report

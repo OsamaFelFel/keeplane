@@ -60,10 +60,11 @@ sequenceDiagram
   participant L as up.py
   participant D as Docker
   L->>L: Make the fixture provider's test certificate
+  L->>L: Make or check the private CA and the app's certificate
   L->>D: Build the app image (with the sign-in packages) and start it
   L->>D: Check the admin sign-in and the gateway
   L->>D: Fresh guarded gateway, migrate, register the CLI clients
-  L->>D: Start the app with CLI sign-in, check it again
+  L->>D: Start the app with CLI sign-in and its TLS listener, check both
   L->>D: Start the model enroller
   D-->>L: Enroller report (models enrolled)
   L-->>L: Print the server and gateway addresses
@@ -78,6 +79,33 @@ ignores. Earlier installations reuse `/private/tmp/keeplane-accounts-trial/`
 when it exists. Accounts and registered models live in Docker volumes and are
 kept between restarts. Preserve both the credential files and the volumes when
 keeping an installation.
+
+### The gateway's calls to Keeplane are on TLS
+
+Before it lets a request through, the guarded gateway asks Keeplane whether it
+may. The preview sends those calls over TLS to port 3443 of the app, and checks
+the app's certificate against a private CA of this installation.
+
+`up.py` makes the CA and the certificate on the first start and keeps them under
+`app-link/` in the credential directory, using the `openssl` command. It renews
+the certificate (valid one year) in the 30 days before it expires, when you run
+it; the CA is valid ten years. The CA's key is mounted into no container. The
+app gets the certificate and its key, the gateway and the model enroller only
+the CA certificate.
+
+Port 3000 still answers those calls as before.
+
+If the link cannot be set up on an installation that does not have it yet,
+`up.py` says `The connection from the gateway to Keeplane is not encrypted`,
+gives the reason and starts without it. Once an installation has had the link, a
+problem stops the start and names the step to take; see
+[replace the preview's certificate](certificate-operations.md#the-docker-preview).
+
+**Running an older `up.py` on this installation** starts it without the link:
+the calls go over port 3000 again. An older release may accept a model address
+on port 3443, and does not check for one when you go back to it. The current
+`up.py` checks the stored models before it turns the link on again, and names
+any to move; see [the admin limit and recovery](gateway-recovery.md).
 
 ### Earlier preview data
 
@@ -146,6 +174,7 @@ between containers stay the same.
 | `--runtime-port` | Loopback port of the guarded model gateway | `5000` |
 | `--context-size` / `QWEN_CONTEXT_TOKENS` | Bundled runner context, in tokens | `4096` |
 | `--real-providers` / `KEEPLANE_REAL_PROVIDERS=1` | Send cloud models to their real providers (see [Use real model providers](#use-real-model-providers)) | Off: the fixture provider |
+| `--accept-expired-ca` | Start although the private CA of the gateway's link has expired | Off |
 | `--verbose` | Show dependency and container build output | Off |
 
 Command-line options override environment variables. Keep using the same

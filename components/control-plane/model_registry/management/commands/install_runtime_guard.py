@@ -7,12 +7,14 @@ from common.api import MODEL_GATEWAY
 from common.errors import StorageUnavailable
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from integrations.gateway.interface import RuntimeInstallationUnavailable
 
 from model_registry.guard_status import valid_copy_name
 from model_registry.installed_runtime import ModelPolicyUnavailable
 from model_registry.runtime_installation import (
     AdminLimitMissing,
     DjangoRuntimeInstallation,
+    gateway_app_tls,
 )
 
 
@@ -39,6 +41,10 @@ class Command(BaseCommand):
         if copy_name is not None and not valid_copy_name(copy_name):
             raise CommandError("The gateway copy name is not a valid Pod name")
         try:
+            app_tls = gateway_app_tls(os.environ, options["callback_host"])
+        except RuntimeInstallationUnavailable:
+            raise CommandError("The app's TLS settings are not valid") from None
+        try:
             DjangoRuntimeInstallation(
                 MODEL_GATEWAY,
                 directory,
@@ -47,6 +53,7 @@ class Command(BaseCommand):
                 gateway_mode=os.environ.get("GATEWAY_MODE", "managed"),
                 callback_host=options["callback_host"],
                 gateway_copy=copy_name,
+                app_tls=app_tls,
             ).install(options["model"])
         except AdminLimitMissing as error:
             # Refused before anything changed.

@@ -19,7 +19,15 @@ services:
       - account-data:/state
       - provider-keys:/provider-keys
       - app-secrets:/secrets
-      - ${KEEPLANE_RUNTIME_DIR:-/private/tmp/keeplane-accounts-trial}:/host-secrets:ro
+      - app-link-ca:/app-link-ca
+      - app-link-key:/app-link-key
+      # Only the files this step copies: the folder also holds the key of the
+      # CA for the gateway's link to the app, which no container gets.
+      - ${KEEPLANE_RUNTIME_DIR:-/private/tmp/keeplane-accounts-trial}/first-admin-password:/host-secrets/first-admin-password:ro
+      - ${KEEPLANE_RUNTIME_DIR:-/private/tmp/keeplane-accounts-trial}/gateway-runtime-key:/host-secrets/gateway-runtime-key:ro
+      - ${KEEPLANE_RUNTIME_DIR:-/private/tmp/keeplane-accounts-trial}/gateway-admin-key:/host-secrets/gateway-admin-key:ro
+      - ${KEEPLANE_RUNTIME_DIR:-/private/tmp/keeplane-accounts-trial}/app-link/ca:/host-link/ca:ro
+      - ${KEEPLANE_RUNTIME_DIR:-/private/tmp/keeplane-accounts-trial}/app-link/server:/host-link/server:ro
       - ./deploy/local/prepare_volumes.py:/prepare_volumes.py:ro
 
   model:
@@ -161,6 +169,8 @@ services:
     restart: unless-stopped
 
 volumes:
+  app-link-ca:
+  app-link-key:
   app-secrets:
   gateway-data:
   provider-keys:

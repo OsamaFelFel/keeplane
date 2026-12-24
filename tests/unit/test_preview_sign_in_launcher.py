@@ -46,10 +46,13 @@ def started(monkeypatch, tmp_path):
 
     guarded = ModuleType("guarded_runtime")
     guarded.install = install
+    guarded.LinkUnavailable = type("LinkUnavailable", (RuntimeError,), {})
     guarded.enroller_report = lambda repo, runtime, *, env: (
         "No model is enrolled for protected access."
     )
     monkeypatch.setitem(sys.modules, "guarded_runtime", guarded)
+    # The TLS link is off here; test_preview_tls_link.py covers it.
+    monkeypatch.setattr(up, "app_link_step", lambda runtime, accept: False)
     monkeypatch.setattr(up, "prerequisites", lambda verbose: f.steps.append("check"))
     monkeypatch.setattr(up, "prepare", prepare)
     monkeypatch.setattr(up, "build_admin_ui", lambda verbose: f.steps.append("ui"))
