@@ -34,6 +34,7 @@ SECRET_ENTRIES = (
     "app-link",
     "app-link/*",
     "app-link/*/*",
+    "app-link-*",
     "kind-protected",
     "kind-protected/*",
     "kind-protected/*/*",

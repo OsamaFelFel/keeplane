@@ -4,7 +4,7 @@ export type LinkReport = {
   state?: 'ok' | 'warning' | 'error' | 'off' | 'unknown' | 'reading'
   read_at?: string
   encrypted?: boolean | null
-  plain_port?: 'open' | 'closed'
+  plain_port?: 'open' | 'closed' | 'unknown'
   app_certificate?: CertificateDates | null
   authority?: CertificateDates | null
   off_reason?: 'certificates' | 'no_answer' | 'not_set_up' | 'gateway_not_moved' | 'app_not_listening' | null

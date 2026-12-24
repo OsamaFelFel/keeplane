@@ -211,8 +211,7 @@ PREVIEW_PROVIDER_NAMES = (
     "KEEPLANE_PREVIEW_ANTHROPIC_BASE_URL",
     "KEEPLANE_PREVIEW_CA_FILE",
 )
-# The TLS link's settings: the launcher writes the first and the last, and never
-# the second.
+# The TLS link's settings, which only the launcher writes.
 APP_LINK_NAMES = (
     "KEEPLANE_APP_TLS",
     "KEEPLANE_APP_TLS_CLOSE_PLAIN",
@@ -252,6 +251,59 @@ def app_link_marker(runtime):
     return runtime / "app-link-in-use"  # beside the folder a repair removes
 
 
+def app_link_closed(runtime):
+    """Written when an admin closes the plain port, and kept: it never reopens."""
+    return runtime / "app-link-closed"
+
+
+def app_link_kept(runtime):
+    """Whether this preview must stop rather than start without the link."""
+    return app_link_marker(runtime).exists() or app_link_closed(runtime).exists()
+
+
+def restore_closing_record(runtime):
+    """Write a lost record again while the settings file still says closed.
+
+    Without it, this start would open the port again.
+    """
+    settings, record = runtime / ".env", app_link_closed(runtime)
+    if record.exists() or not settings.is_file():
+        return
+    if "KEEPLANE_APP_TLS_CLOSE_PLAIN=1" in read_private(settings).splitlines():
+        write_private(record, "closed\n")
+        print(
+            f"The record that port 3000 is closed, {record}, was missing and was "
+            "written again. The port stays closed.",
+            flush=True,
+        )
+
+
+def close_plain_port(app_link):
+    """Record the closing, once the running preview shows nothing needs the port.
+
+    A refusal changes nothing.
+    """
+    if app_link_closed(RUNTIME).exists():
+        print("Port 3000 is already closed to the gateway.", flush=True)
+        return
+    print("Checking that port 3000 can be closed…", flush=True)
+    refusal = None
+    if not app_link or not app_link_marker(RUNTIME).exists():
+        refusal = (
+            "The gateway's calls are not on TLS yet. Run up.py without this option "
+            "and read what it says."
+        )
+    elif not (RUNTIME / ".env").is_file():
+        refusal = "The preview is not running. Start it with up.py first."
+    else:
+        from guarded_runtime import closing_refusal
+
+        refusal = closing_refusal(REPO, RUNTIME, env=compose_environment())
+    if refusal:
+        raise RuntimeError(f"Port 3000 was not closed, and nothing changed. {refusal}")
+    write_private(app_link_closed(RUNTIME), "closed\n")
+
+
 def without_app_link(problem):
     print(
         "The connection from the gateway to Keeplane is not encrypted: the TLS "
@@ -281,7 +333,7 @@ def app_link_step(runtime, accept_expired_ca=False):
         problem = str(error) if isinstance(error, LinkProblem) else (
             f"The files under {runtime / 'app-link'} could not be used."
         )
-        if app_link_marker(runtime).exists():
+        if app_link_kept(runtime):
             raise RuntimeError(problem) from None
         without_app_link(problem)
         return False
@@ -300,9 +352,11 @@ def set_app_link(on, off_reason="certificates"):
     lines = [
         line
         for line in read_private(path).splitlines()
-        if not line.startswith(("KEEPLANE_APP_TLS=", "KEEPLANE_APP_TLS_OFF="))
+        if not line.startswith(tuple(f"{name}=" for name in APP_LINK_NAMES))
     ]
     values = [f"KEEPLANE_APP_TLS={int(on)}"]
+    if app_link_closed(RUNTIME).exists():
+        values.append("KEEPLANE_APP_TLS_CLOSE_PLAIN=1")
     if not on:
         values.append(f"KEEPLANE_APP_TLS_OFF={off_reason}")
     save_private(path, "\n".join([*lines, *values]) + "\n")
@@ -637,6 +691,12 @@ def main(argv=None):
         action="store_true",
         help="Go on with an expired CA of the gateway's link to Keeplane for now",
     )
+    parser.add_argument(
+        "--close-plain-port",
+        action="store_true",
+        help="On a running preview: stop answering the gateway's calls on port "
+        "3000 for good, and replace the key the gateway shows Keeplane",
+    )
     args = parser.parse_args(argv)
     try:
         args.real_providers = real_providers_requested(args.real_providers)
@@ -658,8 +718,11 @@ def main(argv=None):
     prerequisites(args.verbose)
     # Before anything in the runtime folder is read or written.
     RUNTIME = check_runtime_folder(RUNTIME, create=True, tighten=True)
+    restore_closing_record(RUNTIME)
     # The check of the TLS link's certificates, before any container changes.
     app_link = app_link_step(RUNTIME, args.accept_expired_ca)
+    if args.close_plain_port:
+        close_plain_port(app_link)
     # With a gateway to keep working, check before prepare() renews the test
     # certificate. Without one, after: the new containers need current keys.
     checked = (RUNTIME / ".env").is_file() and bool(
@@ -721,7 +784,7 @@ def main(argv=None):
     try:
         gateway = start()
     except LinkUnavailable as error:
-        if app_link_marker(RUNTIME).exists():
+        if app_link_kept(RUNTIME):
             raise
         without_app_link(error)
         set_app_link(False, "no_answer")
@@ -734,6 +797,8 @@ def main(argv=None):
         or "The model enroller has not reported yet. "
         "Check it with 'docker compose -f compose.yaml -f deploy/local/runtime.yaml logs model-enroller'."
     )
+    if app_link_closed(RUNTIME).exists():
+        print("Port 3000 answers none of the gateway's calls.")
     print(f"Keeplane is ready: {base}")
     print(f"Guarded model gateway for the CLI: {gateway}")
     print(f"Sign in from the CLI: keeplane login --server {base} --profile PROFILE")

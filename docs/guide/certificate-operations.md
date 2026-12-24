@@ -310,7 +310,10 @@ With the listener on:
 your environment. It keeps a private CA and the app's certificate under
 `app-link/` in the credential directory and checks them before it changes any
 container: the certificate and key match, the dates, the name `app`, and that
-the CA signed it. The closing is not set, so port 3000 stays open.
+the CA signed it. Port 3000 stays open until you
+[close it](local-preview.md#close-port-3000-to-the-gateway) with
+`up.py --close-plain-port`; a closed preview is repaired by the same steps and
+stays closed.
 
 | What `up.py` says | Step |
 | --- | --- |
@@ -446,7 +449,9 @@ copy is listed. Where the table says to run `up.py`, follow
 | It says | Meaning | Step on the Docker preview |
 | --- | --- | --- |
 | Encrypted, and two expiry dates | The gateway's checks go over TLS | None. Within 30 days of the app certificate's date, run `up.py`: it renews it |
-| Port 3000 is still open to the gateway | The app also answers those checks over plain HTTP | None: the preview does not close it |
+| Port 3000 is still open to the gateway | The app also answers those checks over plain HTTP | [Close it](local-preview.md#close-port-3000-to-the-gateway) |
+| Port 3000 is closed to the gateway | The app answers no gateway check over plain HTTP. The app asks its own port; it does not read the setting | None |
+| Not known: port 3000 did not answer the check | The app's own request to the port got no answer | Check connection again |
 | Not known | No copy shows how it calls Keeplane, as while no model is set up | Set up a model |
 | Not known: not every gateway copy shows it | A copy cannot be read, or has nothing loaded | Check connection again |
 | Not encrypted, with the reason | The link was left off, or a copy still calls over plain HTTP | Run `up.py` and read what it says |

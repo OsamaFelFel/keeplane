@@ -20,3 +20,4 @@ credentials and disabled enrollment before file validation.
 `docker compose -f compose.yaml -f deploy/local/runtime.yaml config --quiet`
 checks the schema without starting anything. The live start is covered by the
 [preview sign-in cases](../e2e/preview-sign-in-live-cases.md).
+| GRL-07 | Prepare the installation with the plain port closed, twice, and cut off before the new key is placed. | Each preparation that finishes leaves a new callback key; one cut off keeps the old one, and the next replaces it. |

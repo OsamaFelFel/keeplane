@@ -185,3 +185,4 @@ kind off; the 1280px and 320px looks are in the
 | GL-UI-06 | Check connection is used. | A fresh answer is asked for; the time it was read is shown. |
 | GL-UI-07 | A gateway left on TLS while the app has no listener. | An alert with the repair. |
 | GL-UI-08 | The page loads while a first read is running. | Asks again by itself and shows the answer. |
+| GL-UI-09 | Port 3000 is closed, then does not answer the check. | Says closed, then not known. |

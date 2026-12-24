@@ -19,3 +19,12 @@ substituted, reads the Dockerfile, and renders the Compose files with
 | PSL-12 | A first start with the TLS link, and the app does not answer over TLS. | It says the connection is not encrypted and starts without the link; no mark. |
 | PSL-13 | The same on a preview that had the link. | The start stops; the setting and the mark stay. |
 | PSL-14 | A first linked start cut off after the TLS probe. | The preview is already marked as linked. |
+| PSL-15 | Start without and then with `--close-plain-port`. | Only the option closes; the setting and the record are written. |
+| PSL-16 | The running preview says a gateway copy has not moved. | The start stops with the reason; nothing changed. |
+| PSL-17 | Close a preview that is not marked linked, whose certificates failed, or with no settings file. | Refused; the running preview is not even asked. |
+| PSL-18 | Start again after the settings file was rewritten without the closing; give the option again. | Still closed; no second check. |
+| PSL-19 | The closing cut off at each later step. | The next start finishes it. |
+| PSL-20 | A closed preview whose app does not answer over TLS, without the linked mark. | The start stops and never turns the link off. |
+| PSL-21 | Start a closed preview whose record is missing. | The record is written again and said so; the port stays closed. |
+| PSL-22 | Start with the record as a link, remove it as told, start again. | Refused first; then still closed. |
+| PSL-23 | Set the closing in your own environment and start. | Refused before anything happens. |

@@ -5,6 +5,11 @@ import { Button } from '@/components/ui/button'
 import { copyText, datesText, encryptionText, linkProblemText, type LinkReport } from './link'
 
 const date = (value: string) => new Date(value).toLocaleDateString()
+const portText = {
+  open: 'Port 3000 is still open to the gateway.',
+  closed: 'Port 3000 is closed to the gateway.',
+  unknown: 'Not known: port 3000 did not answer the check.',
+}
 
 // Read when the page opens and on request only; nothing polls.
 export function LinkSection({ customerRun }: { customerRun: boolean }) {
@@ -47,7 +52,7 @@ export function LinkSection({ customerRun }: { customerRun: boolean }) {
     {report?.applies && report.state !== 'reading' && <div className="mt-3 space-y-1 text-[15px]" data-state={report.state}>
       <p>{encryptionText(report)}</p>
       {report.copies?.map(copy => <p key={copy.name}>{copyText(copy)}</p>)}
-      <p>{report.plain_port === 'closed' ? 'Port 3000 is closed to the gateway.' : 'Port 3000 is still open to the gateway.'}</p>
+      {report.plain_port && <p>{portText[report.plain_port]}</p>}
       {report.app_certificate && <p>{datesText("The app's certificate", report.app_certificate, date)}</p>}
       {report.authority && <p>{datesText('The certificate authority', report.authority, date)}</p>}
       {report.problems?.map(problem => <p key={problem} role="alert">{linkProblemText(problem)}</p>)}

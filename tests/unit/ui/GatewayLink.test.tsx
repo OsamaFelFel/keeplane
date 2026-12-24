@@ -102,3 +102,15 @@ test('GL-UI-08: while a first read runs, the view asks again by itself', async (
   expect(await screen.findByText(/Keeplane is reading the connection/)).toBeTruthy()
   expect(await screen.findByText('Encrypted: the gateway calls Keeplane over TLS.', {}, { timeout: 4000 })).toBeTruthy()
 })
+
+test('GL-UI-09: port 3000 is shown closed, or not known', async () => {
+  const report = { applies: true, state: 'ok', encrypted: true, problems: [] }
+  const request = vi.fn()
+    .mockImplementationOnce(async () => answer({ ...report, plain_port: 'closed' }))
+    .mockImplementation(async () => answer({ ...report, plain_port: 'unknown' }))
+  vi.stubGlobal('fetch', request)
+  render(<LinkSection customerRun={false} />)
+  expect(await screen.findByText('Port 3000 is closed to the gateway.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
+  expect(await screen.findByText('Not known: port 3000 did not answer the check.')).toBeTruthy()
+})

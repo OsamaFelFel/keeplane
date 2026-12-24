@@ -134,7 +134,40 @@ it; the CA is valid ten years. The CA's key is mounted into no container. The
 app gets the certificate and its key, the gateway and the model enroller only
 the CA certificate.
 
-Port 3000 still answers those calls as before.
+Port 3000 still answers those calls until you close it.
+
+#### Close port 3000 to the gateway
+
+With the preview running and at least one model set up, run:
+
+```
+python3 deploy/local/up.py --close-plain-port
+```
+
+From then on port 3000 answers every path under `/internal/runtime/` with "not
+found", and each start makes a new key that the gateway shows Keeplane, so the
+key that once went over plain HTTP stops working. Sign-in, the admin pages and
+model requests work as before. The provider keys and developer credentials that
+went over plain HTTP before are not replaced: replace the provider keys.
+
+Before it changes anything, `up.py` asks the running preview, and refuses when:
+
+| It says | Step |
+| --- | --- |
+| The gateway's calls are not on TLS yet | Run `up.py` without the option and read what it says |
+| The preview is not running | Start it with `up.py` |
+| The app does not answer over TLS | Read the app's log |
+| The gateway has loaded no check that calls Keeplane | Set up a model in **Models and routing**, wait until it is ready, and run it again |
+| The gateway still calls Keeplane over plain HTTP, or could not be read | Run `up.py`, wait until the models are ready, and run it again |
+
+**It stays closed.** No option opens it again. `up.py` records the closing as
+`app-link-closed` in the credential directory, keeps it on every later start, and
+stops rather than start a closed preview without TLS. If that file is missing
+while the settings file still says closed, `up.py` writes it again and says so.
+Restoring a copy of the credential directory from before the closing opens port
+3000 again. Run `up.py --close-plain-port` again. While `up.py` is starting,
+before the app has its settings, those paths refuse every request but do not yet
+answer "not found".
 
 An admin sees the link's state, and both expiry dates, under **Gateway
 connection** on **Models and routing**; see
@@ -146,8 +179,13 @@ gives the reason and starts without it. Once an installation has had the link, a
 problem stops the start and names the step to take; see
 [replace the preview's certificate](certificate-operations.md#the-docker-preview).
 
-**Running an older `up.py` on this installation** starts it without the link:
-the calls go over port 3000 again. An older release may accept a model address
+**Running an older `up.py` on this installation** undoes this without saying
+so. A release from before the link starts without it: the calls go over port
+3000 again. A release that has the link but not the closing keeps the calls on
+TLS. Either way **a closed port 3000 answers again**, with the key of the last
+start. **Models and routing** shows the port as open, if that release has the
+**Gateway connection** view. Run the current `up.py` afterwards: it closes the port again and makes a
+new key. An older release may accept a model address
 on port 3443, and does not check for one when you go back to it. The current
 `up.py` checks the stored models before it turns the link on again, and names
 any to move; see [the admin limit and recovery](gateway-recovery.md).

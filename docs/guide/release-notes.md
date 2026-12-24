@@ -53,6 +53,13 @@ are published together from one commit.
   `gatewayLink.gatewayCalls`. Off unless set; with them unset the chart renders
   as before. You bring the certificate and the CA. Port 3000 stays open. See
   [certificate operations](certificate-operations.md#kubernetes).
+- **The Docker preview can close port 3000 to the gateway.** `up.py
+  --close-plain-port` does it once the running gateway calls Keeplane over TLS;
+  every start then makes a new callback key. No later start of this release opens
+  it again, but running an older `up.py`, or restoring an earlier copy of the
+  credential directory, does. The admin view shows open or
+  closed as the port answers. See
+  [the preview guide](local-preview.md#close-port-3000-to-the-gateway).
 - **The local kind trial keeps its kubeconfig with its other credentials.**
   `kind-up.sh` writes `kind-kubeconfig` in the private credential folder. A
   file left at the earlier temporary path is not used; delete it.
