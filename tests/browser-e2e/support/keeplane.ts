@@ -47,9 +47,10 @@ export async function change(api: APIRequestContext, method: 'POST' | 'PUT' | 'D
 const NOT_READY = 'This model is not ready on every gateway copy. That is normal for a few minutes after a model that is set up is changed or removed; a further change, an add too, starts the wait again. If it goes on, check Gateway copies.'
 
 /**
- * Ask a model a question through Keeplane. After any model is added, changed or
- * removed, Ask can answer for a few minutes that the model is not ready on
- * every gateway copy; this waits that out and returns the answer that follows.
+ * Ask a model a question through Keeplane. After a model that is set up is
+ * changed or removed, Ask can answer for a few minutes that the model is not
+ * ready on every gateway copy; this waits that out and returns the answer that
+ * follows.
  */
 export async function ask(api: APIRequestContext, model: string) {
   const deadline = Date.now() + 330_000

@@ -42,4 +42,7 @@ own. A later time stands for the waiting. No running gateway is used.
 | GC-34 | A second change made outside Keeplane, long after the view saw the first and was not read in between. | Not yet shown; behind once the new state has been seen for 300 seconds. |
 | GC-35 | A copy has no confirmed guard, as while its enroller writes one, and the recorded changes are old. | Not yet shown; behind after 300 seconds. |
 | GC-36 | Key checks named 60 and 61 seconds ahead of this clock. | The first counts as running and stays; the second is removed. |
-| GC-37 | Ask gets a 200 from the model with an empty `choices` list. | 502: the model returned no answer. |
+| GC-37 | Ask gets a 200 from the model with an empty or null `choices` list. | 502: the model returned no answer. |
+| GC-38 | Ask on the protected install gets a 500 with a text body for the store read. | 503: not ready on every gateway copy; none of the gateway's text. |
+| GC-39 | Ask on the protected install gets another failed answer with a text body, from the store read or the model call. | The same status with a general message; the text is in the log only. |
+| GC-40 | The same 500 without the protected install. | Passed on as before. |

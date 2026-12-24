@@ -385,11 +385,12 @@ def view_and_ask(session):
         status, body, _ = session.admin.fetch(
             "/api/ask", {"model": session.model, "prompt": "Reply OK."}, method="POST"
         )
-        return status, body
+        error = body.get("error") if isinstance(body, dict) else None
+        return status, str(error)
 
     def refused():
-        status, body = ask()
-        not_ready = str(body.get("error", "")).startswith("This model is not ready")
+        status, error = ask()
+        not_ready = error.startswith("This model is not ready")
         return states().get(COPIES[BEHIND]) == "behind" and status == 503 and not_ready
 
     def clear():

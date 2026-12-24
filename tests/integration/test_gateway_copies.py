@@ -1,6 +1,6 @@
 """The gateway copies view, what Ask needs from every copy, and check cleanup.
 
-Cases GC-01 to GC-37 in tests/integration/gateway-copies-cases.md. Every gateway
+Cases GC-01 to GC-40 in tests/integration/gateway-copies-cases.md. Every gateway
 here is the in-memory one, over the copies of tests/unit/test_loaded_confirm.py;
 the records are the app's own.
 """
@@ -16,7 +16,12 @@ from django.utils import timezone
 from integrations.gateway.agentgateway.copies import CopyReadback
 from integrations.gateway.interface import LoadedModels
 from model_registry import copy_state, key_checks, use_cases, views
-from model_registry.chat import NO_ANSWER, NOT_READY, ask_model
+from model_registry.chat import (
+    GATEWAY_FAILED,
+    NO_ANSWER,
+    NOT_READY,
+    ask_model,
+)
 from model_registry.copy_state import ProtectedInstall, protected_install, report
 from model_registry.fingerprints import fingerprint
 from model_registry.key_checks import CHECK_GONE
@@ -864,16 +869,57 @@ def test_gc_36_a_check_a_little_ahead_of_this_clock_is_running(copies, monkeypat
     assert set(copies.store.records) == {near}
 
 
-def test_gc_37_an_answer_with_no_choices_says_there_is_no_answer(copies):
-    copies.add()
-    copies.store.call_model = lambda body, **limits: (200, {"choices": []})
-
-    status, body = ask_model(
+def asked(copies, install):
+    return ask_model(
         {"model": MODEL, "prompt": "Hello"},
         copies.catalog,
         copies.store,
         None,
-        copies.install(),
+        install,
     )
 
-    assert (status, body) == (502, {"error": NO_ANSWER})
+
+@pytest.mark.parametrize("choices", [[], None])
+def test_gc_37_an_answer_with_no_choices_says_there_is_no_answer(copies, choices):
+    copies.add()
+    copies.store.call_model = lambda body, **limits: (200, {"choices": choices})
+
+    assert asked(copies, copies.install()) == (502, {"error": NO_ANSWER})
+
+
+TEXT = "store error: synthetic gateway text"
+
+
+def test_gc_38_a_store_read_that_answers_500_is_not_ready(copies):
+    copies.add()
+    copies.store.list_model_definitions = lambda: (500, TEXT)
+
+    assert asked(copies, copies.install()) == (503, {"error": NOT_READY})
+
+
+@pytest.mark.parametrize(
+    "failing, status",
+    [
+        ("list_model_definitions", 502),
+        ("call_model", 500),
+        ("call_model", 404),
+    ],
+)
+def test_gc_39_gateway_text_is_logged_and_not_passed_on(
+    copies, caplog, failing, status
+):
+    copies.add()
+    setattr(copies.store, failing, lambda *args, **limits: (status, TEXT))
+
+    assert asked(copies, copies.install()) == (status, {"error": GATEWAY_FAILED})
+    assert TEXT in caplog.text
+
+
+@pytest.mark.parametrize("failing", ["list_model_definitions", "call_model"])
+def test_gc_40_without_the_protected_install_the_answer_is_unchanged(
+    copies, failing
+):
+    copies.add()
+    setattr(copies.store, failing, lambda *args, **limits: (500, TEXT))
+
+    assert asked(copies, None) == (500, TEXT)

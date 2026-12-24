@@ -1,5 +1,6 @@
 """Protected preview Ask use case; the gateway performs model transport."""
 
+import logging
 import time
 
 from integrations.gateway.selection import as_gateway
@@ -13,6 +14,22 @@ NOT_READY = (
     "copies."
 )
 NO_ANSWER = "The model returned no answer. Try again."
+GATEWAY_FAILED = "The gateway could not answer. Try again."
+log = logging.getLogger(__name__)
+
+
+def _from_gateway(status, result, install):
+    """A failed answer as Ask passes it on. On the protected install a body
+    that is not an error object goes to the log only."""
+    if (
+        not install
+        or status == 200
+        or isinstance(result, dict)
+        and isinstance(result.get("error"), (str, dict))
+    ):
+        return result
+    log.warning("The gateway answered %s: %.500r", status, result)
+    return {"error": GATEWAY_FAILED}
 
 
 def ask_model(body, catalog, gateway, file_config, install=None):
@@ -36,8 +53,12 @@ def ask_model(body, catalog, gateway, file_config, install=None):
         return 503, {"error": "Developer-owned provider keys are not available for local requests yet"}
     gateway = as_gateway(gateway)
     status, registry = gateway.list_model_definitions()
+    # A copy that cannot read its store answers 500.
+    if install and status == 500:
+        log.warning("The gateway answered %s: %.500r", status, registry)
+        return 503, {"error": NOT_READY}
     if status != 200:
-        return status, registry
+        return status, _from_gateway(status, registry, install)
     if approval["gateway_fingerprint"] != fingerprint(
         model, registry.get("resources", []), file_config
     ):
@@ -52,7 +73,11 @@ def ask_model(body, catalog, gateway, file_config, install=None):
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": 64,
     }
-    status, result = gateway.call_model(request_body, connection_retries=3)
+    def call():
+        status, result = gateway.call_model(request_body, connection_retries=3)
+        return status, _from_gateway(status, result, install)
+
+    status, result = call()
     # Another gateway replica may not have applied a registration yet. This
     # explicit not-found response has not reached a model and can be retried.
     if (
@@ -62,7 +87,7 @@ def ask_model(body, catalog, gateway, file_config, install=None):
     ):
         for delay in (0.1, 0.2, 0.4):
             time.sleep(delay)
-            status, result = gateway.call_model(request_body, connection_retries=3)
+            status, result = call()
             if (
                 status != 404
                 or not isinstance(result.get("error"), dict)
@@ -71,7 +96,7 @@ def ask_model(body, catalog, gateway, file_config, install=None):
                 break
     if status != 200:
         return status, result
-    if result.get("choices") == []:
+    if result.get("choices", [{}]) in ([], None):
         return 502, {"error": NO_ANSWER}
     choice = result.get("choices", [{}])[0]
     return 200, {"model": model, "answer": choice.get("message", {}).get("content", "")}
