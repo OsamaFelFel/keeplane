@@ -367,6 +367,116 @@ def finish_wake(f):
     raise AssertionError("the wake did not complete")
 
 
+@pytest.mark.parametrize("content", [None, b"", b'{"llm":', b"{}"])
+@pytest.mark.parametrize("when", ["at start", "between passes"])
+def test_an_unfit_guard_file_is_written_again_and_then_woken(gateway, when, content):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    f.resources.append(model("unapproved"))
+    if when == "between passes":
+        finish_wake(f)
+    if content is None:
+        guard.unlink()
+    else:
+        guard.write_bytes(content)
+    if when == "at start":
+        # Nothing is enabled yet, so calls are refused.
+        with pytest.raises(ModelPolicyUnavailable):
+            f.gate.require_installed("demo")
+    # The same pass goes on to the normal check and writes a good file.
+    assert f.enroller.reconcile().state == "enrolled"
+    assert f.swaps[-1] == {"demo": fingerprint("demo", f.resources)}
+    assert f.gate.require_installed("demo")
+    assert set(declaration(f)["models"]) == {"demo"}
+    with pytest.raises(ModelAccessDenied):
+        f.gate.require_installed("unapproved")
+    written = guard.read_bytes()
+    inodes = [guard.stat().st_ino]
+    for _ in range(4):
+        f.clock += 2
+        assert f.enroller.reconcile().state == "unchanged"
+        inodes.append(guard.stat().st_ino)
+    rewrites = sum(a != b for a, b in zip(inodes, inodes[1:]))
+    if when == "at start":
+        # Two rewrites of exactly those bytes, then the wake is complete.
+        assert rewrites == 2
+    assert guard.read_bytes() == written and f.enroller.wake.wake is None
+
+
+def test_a_missing_file_stays_missing_while_the_store_cannot_be_read(gateway):
+    # The native gateway's admin interface may not answer without its file.
+    f = gateway
+    finish_wake(f)
+    guard = f.directory / "gateway.json"
+    guard.unlink()
+    f.refused = True
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    assert not guard.exists()
+    with pytest.raises(ModelPolicyUnavailable):
+        f.gate.require_installed("demo")
+
+
+def test_a_file_removed_during_a_wake_is_written_and_the_wake_completes(gateway):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    f.enroller.reconcile()  # enrolled, one of the two rewrites done
+    assert f.enroller.wake.wake.count == 1
+    guard.unlink()
+    f.clock += 2
+    assert f.enroller.reconcile().state == "enrolled"
+    written, inode = guard.read_bytes(), guard.stat().st_ino
+    assert f.enroller.wake.wake.count == 1
+    finish_wake(f)
+    assert guard.stat().st_ino != inode and guard.read_bytes() == written
+
+
+def test_the_wake_counts_a_publish_as_a_guard_write(gateway):
+    f = gateway
+    guard = f.directory / "gateway.json"
+
+    def later():
+        # The guard is written well after the pass's own rewrite.
+        f.clock += 5
+
+    f.during = later
+    assert f.enroller.reconcile().state == "enrolled"
+    f.during = None
+    assert_spaced_from_now(f, guard)
+
+
+def test_the_wake_counts_a_withdrawal_as_a_guard_write(gateway, monkeypatch):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    finish_wake(f)
+    ModelApproval.objects.filter(pk="demo").delete()
+    assert f.enroller.reconcile().state == "held"
+    f.clock += model_enroller.HOLD_SECONDS
+    # A changed row starts a wake in the pass that withdraws.
+    f.resources[0]["revision"] += 1
+    original = model_enroller.atomic_private
+
+    def later(path, value):
+        if path == guard:
+            f.clock += 5
+        original(path, value)
+
+    monkeypatch.setattr(model_enroller, "atomic_private", later)
+    assert f.enroller.reconcile().state == "withdrawn"
+    assert_spaced_from_now(f, guard)
+
+
+def assert_spaced_from_now(f, guard):
+    """The next rewrite comes no sooner than a second after the guard write."""
+    written = guard.stat().st_ino
+    f.clock += 0.5
+    f.enroller.reconcile()
+    assert guard.stat().st_ino == written
+    f.clock += 1
+    f.enroller.reconcile()
+    assert guard.stat().st_ino != written
+
+
 def test_a_fit_file_is_left_while_a_saved_model_is_not_loaded(gateway, monkeypatch):
     f = gateway
     guard = f.directory / "gateway.json"
