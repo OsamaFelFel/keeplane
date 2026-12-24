@@ -5,6 +5,7 @@ value. A product's package is imported only when it is asked for, so this
 module is safe to load from Django's settings.
 """
 
+import importlib
 import os
 
 DEFAULT_PRODUCT = "agentgateway"
@@ -40,6 +41,17 @@ def configured_gateway(environ=None):
     """The gateway the server's environment names."""
     strategy, _ = _selected(environ)
     return strategy.configured(environ)
+
+
+def record_reader(environ=None):
+    """The reader of the configured gateway's export of request records.
+
+    Imported only here and only when asked for: it needs packages that nothing
+    else uses (see ``request_records``).
+    """
+    environ = os.environ if environ is None else environ
+    name = gateway_product(environ.get("GATEWAY_PRODUCT"))
+    return importlib.import_module(f"{__package__}.{name}.record_reader").read
 
 
 def as_gateway(value):

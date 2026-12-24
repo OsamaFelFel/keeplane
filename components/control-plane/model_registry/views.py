@@ -19,6 +19,7 @@ from integrations.gateway.selection import as_gateway
 from model_registry.chat import ask_model
 from model_registry.copy_state import cached_report
 from model_registry.gateway_link import cached_report as cached_link_report
+from request_records.notice import sentence as records_sentence
 from model_registry.levels import LevelError, complexity_levels
 from model_registry.listing import list_models
 from model_registry.persona_rules import (
@@ -264,14 +265,16 @@ def gateway_link(request):
     _, denied = admin(request)
     if denied:
         return denied
-    return Response(
-        cached_link_report(
-            os.environ,
-            copies_install(),
-            MODEL_GATEWAY,
-            fresh=request.GET.get("fresh") == "1",
-        )
+    report = cached_link_report(
+        os.environ,
+        copies_install(),
+        MODEL_GATEWAY,
+        fresh=request.GET.get("fresh") == "1",
     )
+    records_off = records_sentence(os.environ, report)
+    if records_off:
+        report = {**report, "records_off": records_off}
+    return Response(report)
 
 
 @api_view(["GET", "POST"])

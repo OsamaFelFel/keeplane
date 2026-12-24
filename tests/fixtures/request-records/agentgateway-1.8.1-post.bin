@@ -1,0 +1,68 @@
+
+Ó
+Ú
+!
+telemetry.sdk.version
+0.33.1
+%
+telemetry.sdk.name
+opentelemetry
+
+service.name
+agentgateway
+
+service.version
+1.8.1
+0
+	host.name#
+!default.default.svc.cluster.local
+ 
+telemetry.sdk.language
+rustó
+
+agentgateway.accessÙ	~Ë ÎÂJô	INFO*
+
+POST 2002
+gateway
+default/default2
+listener
+keeplane-runtime2 
+route
+default/keeplane-chat2
+endpoint
+172.30.99.1:180802
+http.request.method
+POST2!
+network.protocol.version
+1.12 
+http.response.status_codeÈ2
+protocol
+llm2
+gen_ai.operation.name
+chat2 
+gen_ai.provider.name
+custom2$
+gen_ai.request.model
+
+prov-model2*
+gen_ai.response.model
+resp-model-20262
+gen_ai.response.id
+x2,
+gen_ai.response.finish_reasons
+*
+
+stop2#
+agw.ai.original_model
+
+kp-model2
+gen_ai.usage.input_tokens2 
+gen_ai.usage.output_tokens2
+duration
+4ms2
+
+url.scheme
+http2
+server.portˆ'26
+keeplane_request"
+ 00000000000000000012360000000000Y´Í ÎÂJô
