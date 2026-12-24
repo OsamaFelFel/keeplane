@@ -252,6 +252,20 @@ def check(runtime, *, now=None, accept_expired_ca=False):
     return leaf
 
 
+def authority_warning(runtime, *, now=None):
+    """A sentence about a CA near or past its end, or None."""
+    now = now or datetime.now(timezone.utc)
+    row = _dates(folder(runtime) / "ca/ca.pem", now)
+    if row is None or row["status"] not in ("expires soon", "expired"):
+        return None
+    ends = "expires" if row["status"] == "expires soon" else "expired"
+    return (
+        f"The certificate authority of the gateway's link to Keeplane {ends} on "
+        f"{row['expires']}. To replace it, remove {folder(runtime)} and run up.py "
+        "again."
+    )
+
+
 def ensure(runtime, *, now=None, accept_expired_ca=False):
     """Make what is missing, check it, and renew a certificate close to its end.
 

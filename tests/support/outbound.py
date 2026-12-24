@@ -339,6 +339,10 @@ CALL_SITE_USERS = {
     "model_registry/developer_keys.py": {"model_registry/key_validation.py"},
     "model_registry/personal_dispatch.py": {"model_registry/key_validation.py"},
     "integrations/runners.py": {"common/outbound/runners.py"},
+    "model_registry/gateway_link.py": {
+        "common/certificates.py",
+        "config/app_tls.py",
+    },
     "model_registry/registration.py": {
         "common/outbound/preview.py",
         "integrations/runners.py",

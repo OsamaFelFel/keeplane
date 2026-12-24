@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConnectionsSection } from './ConnectionsSection'
 import { CopiesSection } from './CopiesSection'
+import { LinkSection } from './LinkSection'
 import { UnconfirmedDialog, type Unconfirmed } from './UnconfirmedDialog'
 import type { Connection } from './connections'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -79,6 +80,7 @@ export function ModelsPage() {
   const [editKeyChoice, setEditKeyChoice] = useState<ProviderKeyChoice>('none')
   const [customerRunGateway, setCustomerRunGateway] = useState(false)
   const [showCopies, setShowCopies] = useState(false)
+  const [showLink, setShowLink] = useState(false)
   const [adminInterfaceNotLimited, setAdminInterfaceNotLimited] = useState(false)
   const [duplicate, setDuplicate] = useState('')
   const [source, setSource] = useState<'runner' | 'openai' | 'anthropic' | 'connection'>('runner')
@@ -108,7 +110,7 @@ export function ModelsPage() {
   const refresh = useCallback(async () => {
     try {
       const [catalog, classListing] = await Promise.all([
-        api<{ models: Model[]; levels?: Level[]; persona_rules?: PersonaRule[]; personas?: Persona[]; customer_run_gateway?: boolean; admin_interface_not_limited?: boolean; gateway_copies?: boolean }>('/api/models'), api<Classes>('/api/data-classes'),
+        api<{ models: Model[]; levels?: Level[]; persona_rules?: PersonaRule[]; personas?: Persona[]; customer_run_gateway?: boolean; admin_interface_not_limited?: boolean; gateway_copies?: boolean; gateway_link?: boolean }>('/api/models'), api<Classes>('/api/data-classes'),
       ])
       setModels(catalog.models.filter(model => model.kind !== 'endpoint-trial' || model.approved !== undefined))
       setLevels(catalog.levels ?? [])
@@ -117,6 +119,7 @@ export function ModelsPage() {
       setCustomerRunGateway(catalog.customer_run_gateway === true)
       setAdminInterfaceNotLimited(catalog.admin_interface_not_limited === true)
       setShowCopies(catalog.gateway_copies === true)
+      setShowLink(catalog.gateway_link === true)
       setClasses(classListing)
       setError('')
       // The connections list is its own request: the models still load without it.
@@ -328,6 +331,8 @@ export function ModelsPage() {
     </section>
 
     <ConnectionsSection connections={connections} loadError={connectionsError} disabled={!!error} onChanged={async () => { await refresh() }} onNotice={setNotice} onUnconfirmed={setUnconfirmed} />
+
+    {(showLink || customerRunGateway) && <LinkSection customerRun={customerRunGateway} />}
 
     {showCopies && <CopiesSection />}
 
