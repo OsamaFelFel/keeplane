@@ -25,3 +25,6 @@ substituted, reads the Dockerfile, and renders the Compose files with
 | PSL-18 | Start again after the settings file was rewritten without the closing; give the option again. | Still closed; no second check. |
 | PSL-19 | The closing cut off at each later step. | The next start finishes it. |
 | PSL-20 | A closed preview whose app does not answer over TLS, without the linked mark. | The start stops and never turns the link off. |
+| PSL-21 | Start a closed preview whose record is missing. | The record is written again and said so; the port stays closed. |
+| PSL-22 | Start with the record as a link, remove it as told, start again. | Refused first; then still closed. |
+| PSL-23 | Set the closing in your own environment and start. | Refused before anything happens. |

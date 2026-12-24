@@ -261,6 +261,23 @@ def app_link_kept(runtime):
     return app_link_marker(runtime).exists() or app_link_closed(runtime).exists()
 
 
+def restore_closing_record(runtime):
+    """Write a lost record again while the settings file still says closed.
+
+    Without it, this start would open the port again.
+    """
+    settings, record = runtime / ".env", app_link_closed(runtime)
+    if record.exists() or not settings.is_file():
+        return
+    if "KEEPLANE_APP_TLS_CLOSE_PLAIN=1" in read_private(settings).splitlines():
+        write_private(record, "closed\n")
+        print(
+            f"The record that port 3000 is closed, {record}, was missing and was "
+            "written again. The port stays closed.",
+            flush=True,
+        )
+
+
 def close_plain_port(app_link):
     """Record the closing, once the running preview shows nothing needs the port.
 
@@ -701,6 +718,7 @@ def main(argv=None):
     prerequisites(args.verbose)
     # Before anything in the runtime folder is read or written.
     RUNTIME = check_runtime_folder(RUNTIME, create=True, tighten=True)
+    restore_closing_record(RUNTIME)
     # The check of the TLS link's certificates, before any container changes.
     app_link = app_link_step(RUNTIME, args.accept_expired_ca)
     if args.close_plain_port:

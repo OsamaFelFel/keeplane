@@ -162,7 +162,10 @@ Before it changes anything, `up.py` asks the running preview, and refuses when:
 
 **It stays closed.** No option opens it again. `up.py` records the closing as
 `app-link-closed` in the credential directory, keeps it on every later start, and
-stops rather than start a closed preview without TLS. While `up.py` is starting,
+stops rather than start a closed preview without TLS. If that file is missing
+while the settings file still says closed, `up.py` writes it again and says so.
+Restoring a copy of the credential directory from before the closing opens port
+3000 again. Run `up.py --close-plain-port` again. While `up.py` is starting,
 before the app has its settings, those paths refuse every request but do not yet
 answer "not found".
 
@@ -180,7 +183,8 @@ problem stops the start and names the step to take; see
 so. A release from before the link starts without it: the calls go over port
 3000 again. A release that has the link but not the closing keeps the calls on
 TLS. Either way **a closed port 3000 answers again**, with the key of the last
-start. Run the current `up.py` afterwards: it closes the port again and makes a
+start. **Models and routing** shows the port as open, if that release has the
+**Gateway connection** view. Run the current `up.py` afterwards: it closes the port again and makes a
 new key. An older release may accept a model address
 on port 3443, and does not check for one when you go back to it. The current
 `up.py` checks the stored models before it turns the link on again, and names

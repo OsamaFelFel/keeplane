@@ -1,6 +1,6 @@
 """The default preview starts CLI sign-in and the guarded gateway with no flags.
 
-Cases PSL-01 to PSL-20 in preview-sign-in-launcher-cases.md (Spec 009 ST29 and
+Cases PSL-01 to PSL-23 in preview-sign-in-launcher-cases.md (Spec 009 ST29 and
 ST30, ADR 028). Docker, Node.js and the containers are substituted; the
 Compose check renders the files with `docker compose config`, which starts
 nothing.
@@ -278,6 +278,52 @@ def test_a_closed_port_stays_closed_also_after_the_settings_are_rewritten(
     closing.main("--close-plain-port")
     assert closed_values(closing) == ["1", "1"] and closing.asked == 1
     assert "already closed" in capsys.readouterr().out
+
+
+# PSL-21
+def test_a_lost_record_is_written_again_and_the_port_stays_closed(closing, capsys):
+    closing.main("--close-plain-port")
+    record = up.app_link_closed(up.RUNTIME)
+    record.unlink()
+    closing.installs.clear()
+    capsys.readouterr()
+    closing.main()
+    assert closed_values(closing) == ["1"]
+    assert record.is_file() and not record.is_symlink()
+    assert record.stat().st_mode & 0o777 == 0o600
+    assert (
+        f"The record that port 3000 is closed, {record}, was missing and was "
+        "written again. The port stays closed."
+    ) in capsys.readouterr().out.splitlines()
+    closing.main()
+    assert "was missing" not in capsys.readouterr().out
+
+
+# PSL-22
+def test_removing_a_linked_record_as_told_leaves_the_port_closed(closing):
+    closing.main("--close-plain-port")
+    record = up.app_link_closed(up.RUNTIME)
+    record.unlink()
+    record.symlink_to(up.RUNTIME / "elsewhere")
+    closing.installs.clear()
+    with pytest.raises(RuntimeError, match="symbolic link. Remove the link"):
+        closing.main()
+    assert closing.installs == [] and not (up.RUNTIME / "elsewhere").exists()
+    record.unlink()
+    closing.main()
+    assert closed_values(closing) == ["1"]
+    assert record.is_file() and not record.is_symlink()
+
+
+# PSL-23
+@pytest.mark.parametrize("value", ["1", "0", ""])
+def test_a_closing_set_in_the_operators_environment_is_refused(
+    started, monkeypatch, value
+):
+    monkeypatch.setenv("KEEPLANE_APP_TLS_CLOSE_PLAIN", value)
+    with pytest.raises(RuntimeError, match="KEEPLANE_APP_TLS_CLOSE_PLAIN is set"):
+        started.main()
+    assert started.installs == [] and started.steps == []
 
 
 # PSL-19
