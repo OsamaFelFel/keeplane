@@ -8,12 +8,13 @@ The provider is the fixture.
 In CW-01 to CW-05 and CW-08 one copy cannot reach the gateway database while a stored row
 changes through the other, and is then let back. In CW-01 to CW-04 the test
 writes the row through the other copy's admin interface, without an approval.
-No container of a gateway copy may restart. CW-08 runs after CW-05.
+No container of a gateway copy may restart, and no enroller may report a guard
+file it cannot rewrite. CW-08 runs after CW-05.
 
 | Case | Given | Expected result |
 | --- | --- | --- |
 | CW-01 A missed add | A model row is added while the copy is cut off for longer than a pass | Its enroller reports that it cannot read the store; after access returns the copy lists the model. |
-| CW-02 A missed key change | Only the row's shared key changes meanwhile | The copy sends the old key until access returns, then the new one. |
+| CW-02 A missed key change | Only the row's shared key changes meanwhile | Once access returns the copy sends the new key. Its guard file has the same content before and after. The row has no approval, so this does not tell a rewrite from a guard write of the same content. |
 | CW-03 A missed removal | The row is removed meanwhile | The copy stops listing the model once access returns. |
 | CW-04 Lost again | Access returns, the wake starts, access is lost again and a second row is added | After access returns the copy lists both rows. |
 | CW-05 An approved add | A model is added in Keeplane, and the copy is let back as soon as the row is stored | Keeplane answers 200, after a refused attempt if the copy had not loaded the model yet, and both copies' enrollers enrol it. |

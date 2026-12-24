@@ -273,7 +273,7 @@ class DjangoModelEnroller:
             resources = self._stored_rows()
             # Before anything that needs Keeplane's database, so that a copy
             # is kept in step while that database is out of reach.
-            self.wake.step(resources, file_models)
+            self.wake.step(resources, base)
             if any(row.get("kind") != "llm.model" for row in resources):
                 raise RuntimeInstallationUnavailable(
                     "This fixed installation supports model resources only"

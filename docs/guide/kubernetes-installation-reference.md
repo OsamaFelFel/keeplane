@@ -1074,7 +1074,8 @@ change can go on running with the models it had. Its enroller keeps it in step:
 - It keeps a copy's guard as it is while the copy has not loaded every model to
   be enrolled.
 - It connects to Keeplane's database again by itself after the connection is
-  lost.
+  lost. A connection that stops answering without being closed is given up
+  after about 30 seconds at most.
 
 It reads a copy's loaded models and their definitions; which shared key a copy
 loaded cannot be read. Follow it with

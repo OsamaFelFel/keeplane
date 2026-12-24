@@ -219,6 +219,15 @@ if os.environ.get("KEEPLANE_DATABASE_READ_ONLY") == "1":
         database["OPTIONS"] = {"timeout": 20, "uri": True}
     else:
         database["OPTIONS"]["options"] = "-c default_transaction_read_only=on"
+        # Only the enroller reaches here. It is one loop with no request
+        # timeout, so a connection that stops answering is given up in about
+        # 15 to 30 s. The guard status connection below copies these options.
+        database["OPTIONS"].update(
+            keepalives_idle=10,
+            keepalives_interval=5,
+            keepalives_count=3,
+            tcp_user_timeout=15000,
+        )
 
 # ADR 027, Kubernetes: the enroller's one write, its own gateway copy's
 # guard-status row, goes through a second connection with a separate role

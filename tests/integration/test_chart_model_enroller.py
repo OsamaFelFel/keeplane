@@ -13,6 +13,8 @@ import re
 import shutil
 
 import pytest
+from integrations.gateway.agentgateway import runtime_config
+from model_registry import enroller_wake
 from prepare_enroller_files import Unprepared, install_runtime, runtime_plan
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -563,6 +565,18 @@ def runtime_base(chart, policy, output):
     return env_map(init)[BASE], init
 
 
+def assert_guards_are_rewritable(trusted):
+    """A guard built from this base keeps all of it, so a wake may rewrite it."""
+    for key_choice, providers in (("none", {}), ("shared", {}),
+                                  ("personal", {"demo": "openAI"})):
+        guard = runtime_config.overlay(
+            trusted, {"demo": {"fingerprint": "f" * 64, "key_choice": key_choice}},
+            {"demo": "llm:model:demo"}, personal_providers=providers,
+            gateway_copy="keeplane-gateway-0")
+        written = json.loads(json.dumps(guard, sort_keys=True))
+        assert enroller_wake._keeps(written, trusted), key_choice
+
+
 def test_me_12_each_copy_starts_from_the_charts_own_gateway_configuration(
         chart, policy, make, tmp_path):
     values = with_enroller(managed(chart))
@@ -598,6 +612,7 @@ def test_me_12_each_copy_starts_from_the_charts_own_gateway_configuration(
         {"keyHash": hashes["GATEWAY_RUNTIME_KEY_HASH"]}]
     assert trusted["config"]["database"]["url"] == GATEWAY_DATABASE_URL
     assert json.loads(files["manifest.json"]) == {"version": 2, "enabled": False}
+    assert_guards_are_rewritable(trusted)
     # A header the installation lists itself is kept beside them.
     own = with_enroller(managed(chart))
     own["agentgateway-standalone"]["config"]["config"] = {"sensitiveHeaders": ["x-own"]}

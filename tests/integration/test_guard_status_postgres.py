@@ -1,6 +1,6 @@
 """PostgreSQL roles for the guard-status table and the enroller (ADR 027).
 
-Cases GS-PG-01 to GS-PG-10 and GS-PG-15 in
+Cases GS-PG-01 to GS-PG-10, GS-PG-15 and GS-PG-16 in
 guard-status-cases.md. Each run creates its own
 roles and database on a disposable server named by ``KEEPLANE_TEST_POSTGRES_*``
 (CI's PostgreSQL job sets them; elsewhere these cases are skipped), migrates
@@ -515,6 +515,46 @@ def test_gs_pg_15_postgresql_the_enroller_reconnects_both_connections(cluster):
         {"approvals": "failed", "status": "failed"},
         {"approvals": "read", "status": "read"},
     ]
+
+
+# What the operating system holds for each connection's socket.
+SOCKET_PROBE = """
+import json, os, socket, django
+django.setup()
+from django.db import connections
+found = {}
+for alias in ("default", "guard_status"):
+    connections[alias].ensure_connection()
+    with socket.socket(fileno=os.dup(connections[alias].connection.fileno())) as s:
+        found[alias] = [s.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) != 0] + [
+            s.getsockopt(socket.IPPROTO_TCP, option)
+            for option in (
+                socket.TCP_KEEPIDLE,
+                socket.TCP_KEEPINTVL,
+                socket.TCP_KEEPCNT,
+                socket.TCP_USER_TIMEOUT,
+            )
+        ]
+print(json.dumps(found))
+"""
+
+
+@pytest.mark.skipif(
+    not hasattr(__import__("socket"), "TCP_USER_TIMEOUT"), reason="Linux socket options"
+)
+def test_gs_pg_16_postgresql_the_enroller_sockets_give_up_on_a_silent_server(cluster):
+    assert cluster.configure().returncode == 0
+    enroller = cluster.env(
+        "enroller",
+        KEEPLANE_DATABASE_READ_ONLY="1",
+        KEEPLANE_GUARD_STATUS_DATABASE_USER=cluster.roles["status0"],
+        KEEPLANE_GUARD_STATUS_DATABASE_PASSWORD_FILE=str(cluster.files / "password"),
+    )
+    expected = [True, 10, 5, 3, 15000]
+    assert run_probe(cluster, SOCKET_PROBE, enroller) == {
+        "default": expected,
+        "guard_status": expected,
+    }
 
 
 # --- check_credentials reports the guard-status roles (002-02, 004-01) ---
