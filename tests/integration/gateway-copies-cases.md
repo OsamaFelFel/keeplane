@@ -26,4 +26,16 @@ own. A later time stands for the waiting. No running gateway is used.
 | GC-18 | A replacement is refused and undone; the next one's write back is lost once. | On a protected install the earlier definition is still the approved one. With one attempt it is not: replacing answers 409, and removing the model in the gateway and adding it again works. |
 | GC-19 | Customer-run, and the check off, with one copy behind: Ask, Models and the view through their routes. | Ask answers as before and reads no copy; Models has no view; the view does not apply. |
 | GC-20 | A developer asks the view. | 403. |
+| GC-21 | A second model's key is replaced while the first one's check is at the provider. | Both answer 200 and both new key files exist. |
+| GC-22 | A model's key is replaced while a connection's new key is being checked, with and without models on the connection. | Both answer 200; the connection's new key file exists. |
+| GC-23 | Something else removes the check model during the check. | Nothing is changed and the answer says so; the new key file is dropped. |
+| GC-24 | Remove a request's own check with each kind of read and delete answer. | Removed only by its own delete, or after one with no clear answer. |
+| GC-25 | The new key file of a connection is gone before the key is saved. | Refused; the connection keeps its earlier key. |
+| GC-26 | A leftover check names a file that a developer's own key uses. | The check goes, the file stays. |
+| GC-27 | Clean up with a young, an old and a future-dated check, and the caller's own. | The young one stays; the caller's own goes. |
+| GC-28 | Two changes 171 seconds apart on a copy that has both loaded. | Not yet shown, counted from the later one, each with its own "since". |
+| GC-29 | A change made outside Keeplane; an empty table after an upgrade. | Not yet shown, since unknown; behind after it has been seen for 300 seconds. |
+| GC-30 | A copy lists a name that is not text, too long, or too many names. | Cannot be read; Ask sends nothing. |
+| GC-31 | A set-up model with a name the enroller leaves out. | Never enrolled; the copies are up to date. |
+| GC-32 | A model was removed over a day ago and every copy shows it. | Its saved time is removed. |
 

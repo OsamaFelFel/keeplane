@@ -1,24 +1,37 @@
 """The gateway copies view, what Ask needs from every copy, and check cleanup.
 
-Cases GC-01 to GC-20 in tests/integration/gateway-copies-cases.md. Every gateway
+Cases GC-01 to GC-32 in tests/integration/gateway-copies-cases.md. Every gateway
 here is the in-memory one, over the copies of tests/unit/test_loaded_confirm.py;
 the records are the app's own.
 """
 
+import time
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from django.test import Client
 from django.utils import timezone
 from integrations.gateway.agentgateway.copies import CopyReadback
+from integrations.gateway.interface import LoadedModels
 from model_registry import copy_state, key_checks, use_cases, views
 from model_registry.chat import NOT_READY, ask_model
 from model_registry.copy_state import ProtectedInstall, protected_install, report
 from model_registry.fingerprints import fingerprint
-from model_registry.models import ModelApproval
+from model_registry.key_checks import CHECK_GONE
+from model_registry.models import DeveloperProviderKey, ModelApproval, ModelChange
 
-from tests.unit.test_loaded_confirm import COPY_0, COPY_1, KEY, NEW_KEY, Install
+from tests.unit.test_loaded_confirm import (
+    CLOUD,
+    Catalog,
+    COPY_0,
+    COPY_1,
+    KEY,
+    NEW_KEY,
+    Connections,
+    Install,
+)
 
 MODEL = "team-model"
 UPSTREAM = "upstream-secret-marker"
@@ -31,6 +44,7 @@ class Copies(Install):
     def __init__(self, tmp_path, catalog):
         super().__init__(tmp_path)
         self.catalog = catalog
+        self.seen = {}
         for gateway in self.copies_of.values():
             gateway.runtime_health = lambda: (
                 200,
@@ -81,6 +95,7 @@ class Copies(Install):
             None,
             now=timezone.now() + timedelta(seconds=later),
             sleep=sleeps.append,
+            seen=self.seen,
         )
         self.sleeps = sleeps
         return result
@@ -520,3 +535,253 @@ def test_gc_20_a_developer_cannot_read_the_view(domain_services, monkeypatch):
     )
 
     assert client.get("/api/gateway-copies").status_code == 403
+
+
+# -- a second replacement while the first one's check is at the provider -----
+
+
+def key_path_of(copies, model_id):
+    value = copies.store.records[model_id]["value"]
+    return copies.store.provider_key_file(value)
+
+
+def cloud_model(copies, name):
+    body = {"name": name, "model": "u-" + name, "source": "openai", "key_choice": "shared"}
+    assert copies.management().add({**body, "shared_key": KEY})[0] == 200
+
+
+def replace_model_key(copies, name):
+    return copies.management().setup(
+        name, {"key_choice": "shared", "replace_shared_key": NEW_KEY}
+    )
+
+
+def while_the_first_check_is_answered(copies, second):
+    """Run ``second`` while the next provider call is being answered."""
+    real, result = copies.store.call_model, []
+
+    def call(body, **limits):
+        copies.store.call_model = real
+        result.append(second())
+        return real(body, **limits)
+
+    copies.store.call_model = call
+    return result
+
+
+def test_gc_21_two_model_replacements_at_once(copies):
+    cloud_model(copies, "first")
+    cloud_model(copies, "second")
+    other = while_the_first_check_is_answered(
+        copies, lambda: replace_model_key(copies, "second")
+    )
+
+    status, body = replace_model_key(copies, "first")
+
+    assert (status, other[0][0]) == (200, 200), body
+    for name in ("first", "second"):
+        assert copies.store.keys[key_path_of(copies, name)] == NEW_KEY
+
+
+@pytest.mark.parametrize("models", [0, 1], ids=["no models", "with a model"])
+def test_gc_22_a_connections_new_key_outlives_another_replacement(copies, models):
+    # The connection and its models are held in memory, so the approvals are too.
+    copies.catalog = Catalog()
+    cloud_model(copies, "other")
+    path = copies.store.save_provider_key(copies.keys, KEY)
+    copies.connections = Connections(CLOUD, Path(path).name)
+    if models:
+        assert copies.add_on_connection()[0] == 200
+    other = while_the_first_check_is_answered(
+        copies, lambda: replace_model_key(copies, "other")
+    )
+
+    # With no model on the connection, a model name to test the key on.
+    extra = {} if models else {"test_model": "u-test"}
+    status, body = copies.change_connection(
+        key="synthetic-connection-provider-key", base_url=CLOUD, **extra
+    )
+
+    assert status == 200, body
+    assert other[0][0] == 200
+    new_file = f"{copies.keys}/{copies.connections.row['key_name']}"
+    assert new_file != path and new_file in copies.store.keys
+
+
+def test_gc_23_a_check_removed_by_something_else_changes_nothing(copies):
+    cloud_model(copies, "first")
+    before = dict(copies.store.records["first"]["value"])
+    keys = set(copies.store.keys)
+
+    def remove_the_check():
+        for name in list(copies.store.records):
+            if key_checks.is_check_row(name):
+                copies.store.remove_model(name)
+
+    while_the_first_check_is_answered(copies, remove_the_check)
+
+    assert replace_model_key(copies, "first") == (503, {"error": CHECK_GONE})
+    assert copies.store.records["first"]["value"] == before
+    assert set(copies.store.keys) == keys
+
+
+@pytest.mark.parametrize(
+    "reads,statuses,outcome",
+    [
+        (["row"], [200], "removed"),
+        (["row", "gone"], [503], "removed"),
+        (["gone"], [], "gone"),
+        (["row", "gone"], [404], "gone"),
+        ([None, "row"], [200], "removed"),
+        (["other"], [], "left"),
+    ],
+)
+def test_gc_24_only_its_own_delete_counts(reads, statuses, outcome):
+    row = {"name": "check"}
+    seen = [{"row": row, "gone": {}, "other": {"name": "x"}, None: None}[r] for r in reads]
+
+    assert (
+        key_checks.remove_own_check(
+            lambda: seen.pop(0), lambda: statuses.pop(0), row, sleep=lambda _: None
+        )
+        == outcome
+    )
+
+
+def test_gc_25_a_new_key_whose_file_is_gone_is_not_saved(copies):
+    copies.catalog = Catalog()
+    path = copies.store.save_provider_key(copies.keys, KEY)
+    copies.connections = Connections(CLOUD, Path(path).name)
+    save = copies.store.save_provider_key
+    lost = []
+    copies.store.save_provider_key = lambda *args: (
+        lost.append(save(*args)) or lost[0]
+    )
+    while_the_first_check_is_answered(
+        copies, lambda: copies.store.keys.pop(lost[0])
+    )
+
+    status, body = copies.change_connection(
+        key="synthetic-connection-provider-key", base_url=CLOUD, test_model="u-test"
+    )
+
+    assert status == 503 and "file is gone" in body["error"], body
+    assert copies.connections.row["key_name"] == Path(path).name
+
+
+@pytest.mark.parametrize("field", ["key_name", "pending_key_name"])
+def test_gc_26_a_developers_key_file_is_kept(copies, domain_services, field):
+    token = domain_services.identity.login("first-admin", "first-test-password-123")
+    path = f"{copies.keys}/memory-99"
+    copies.store.put_key_entry(path, KEY, 0o600)
+    DeveloperProviderKey.objects.create(
+        owner_id=domain_services.identity.authenticated_user(token).pk,
+        model_id="own",
+        **{field: "memory-99"},
+    )
+    copies.store.register_models([check_row(1, path)[1]])
+
+    left = key_checks.remove_leftover_checks(
+        [copies.store], copies.keys, lambda _: False, sleep=lambda _: None
+    )
+
+    assert left == [] and copies.store.records == {} and path in copies.store.keys
+
+
+def test_gc_27_a_check_that_may_still_be_running_is_left(copies):
+    now = int(time.time())
+    young, old, ahead = (
+        f"keeplane-keycheck-{stamp:08x}{number:024x}"
+        for number, stamp in enumerate((now - 800, now - 1000, now + 5000))
+    )
+    mine = key_checks.new_check_name()
+    copies.store.register_models(
+        [{"id": name, "name": name, "params": {}} for name in (young, old, ahead, mine)]
+    )
+
+    def clean(**own):
+        key_checks.remove_leftover_checks(
+            [copies.store], copies.keys, lambda _: False, sleep=lambda _: None, **own
+        )
+        return set(copies.store.records)
+
+    assert key_checks.CHECK_NAME.fullmatch(mine)
+    assert clean() == {young, mine}
+    assert clean(own=mine) == {young}
+
+
+def test_gc_28_two_changes_close_together_count_from_the_latest(copies):
+    copies.add()
+    copies.add("second-model")
+    copies.frozen_guard[COPY_1] = copies.declaration(COPY_1)
+    copies.add("third-model")
+    copies.add("fourth-model")
+    ModelChange.objects.filter(pk="third-model").update(
+        changed_at=timezone.now() - timedelta(seconds=171)
+    )
+
+    # More than 300 seconds after the first change, less after the second.
+    row = copies.view(later=200)["copies"][1]
+
+    assert row["state"] == "not_yet_shown"
+    third, fourth = sorted(row["changes"], key=lambda item: item["model"], reverse=True)
+    assert third["since"] < fourth["since"]
+    assert third["seconds_left"] == fourth["seconds_left"] > 0
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["outside", "upgrade"])
+def test_gc_29_a_wait_with_no_recorded_change_is_not_late_at_once(copies, upgraded):
+    copies.add()
+    if upgraded:
+        copies.frozen_guard[COPY_1] = None
+        ModelChange.objects.all().delete()
+    else:
+        ModelChange.objects.all().update(
+            changed_at=timezone.now() - timedelta(days=2)
+        )
+        guard = copies.declaration(COPY_1)
+        copies.frozen_guard[COPY_1] = {**guard, "applied_digest": "0" * 64}
+
+    first = copies.view()
+
+    assert states(first)[COPY_1] == "not_yet_shown"
+    assert first["copies"][1]["changes"][0]["since"] is None
+    assert first["shown"] == []
+    assert states(copies.view(later=299))[COPY_1] == "not_yet_shown"
+    assert states(copies.view(later=301))[COPY_1] == "behind"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [["ok", 7], ["x" * 257], [f"m{number}" for number in range(1001)]],
+    ids=["not text", "too long", "too many"],
+)
+def test_gc_30_names_that_cannot_be_read_make_the_copy_unreadable(copies, names):
+    copies.add()
+    copies.copies_of[COPY_1].read_loaded_models = lambda timeout=3: LoadedModels(
+        frozenset(names)
+    )
+
+    assert states(copies.view())[COPY_1] == "unreadable"
+    assert copies.ask()[0::2] == (503, 0)
+
+
+def test_gc_31_a_name_the_enroller_leaves_out_is_never_enrolled(
+    copies, domain_services
+):
+    copies.add("with a space")
+
+    result = copies.view(later=1000)
+
+    assert result["never_enrolled"] == ["with a space"] and states(result) == BOTH_UP
+
+
+def test_gc_32_a_removed_models_time_goes_once_it_is_shown_gone(copies):
+    copies.add()
+    copies.catalog.remove(MODEL)
+    copies.store.remove_model(MODEL)
+    ModelChange.objects.update(changed_at=timezone.now() - timedelta(days=2))
+
+    copy_state.cached_report(copies.install(), None, clock=lambda: 10**9)
+
+    assert not ModelChange.objects.exists()

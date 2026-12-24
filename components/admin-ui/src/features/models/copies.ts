@@ -26,7 +26,7 @@ const changeNames = { added: 'was added', changed: 'was changed', removed: 'was 
 
 export function changeText(change: Change, format: (since: string) => string): string {
   const what = change.model ? `${change.model} ${change.kind ? changeNames[change.kind] : 'is not yet shown'}` : 'A change to the gateway'
-  const since = change.since ? `, ${format(change.since)}` : ''
+  const since = change.since ? `, ${format(change.since)}` : ', since unknown'
   const wait = change.seconds_left > 0
     ? ` This is normal for up to ${Math.ceil(change.seconds_left / 60)} more ${change.seconds_left > 60 ? 'minutes' : 'minute'}.`
     : ' It has taken too long.'

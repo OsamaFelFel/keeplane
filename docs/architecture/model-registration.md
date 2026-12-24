@@ -213,11 +213,16 @@ defines is never enrolled, so a copy has to read the store and list it.
 `GET /api/gateway-copies` (admin only) gives the state of each copy from the
 same reads; see [gateway copies](../guide/gateway-copies.md). Keeplane saves
 only when each model's setup last changed (`accounts_modelchange`), for "since
-when" and the 300-second wait. The [cases](../../tests/integration/gateway-copies-cases.md)
+when" and the 300-second wait, which counts from the latest change of any model
+because the enroller's hold starts again at every change. A wait with no saved
+change counts from when it was first seen. A removed model's time is dropped a
+day later, once every copy shows it gone. The [cases](../../tests/integration/gateway-copies-cases.md)
 cover both.
 
-A key replacement checks the new key with a `keeplane-keycheck-<32 hex>` model.
-Its removal and the writing back of an earlier definition are tried several
-times, and check models with no approval are removed at the start of the next
-replacement and at the end of a failed one.
+A key replacement checks the new key with a `keeplane-keycheck-<32 hex>` model,
+whose first 8 characters after the prefix are its start time. Its removal and
+the writing back of an earlier definition are tried several times. Check models
+with no approval, over 15 minutes old or the caller's own, are removed at the
+start of the next replacement and at the end of a failed one. A replacement goes
+on only when its own delete removed its check model.
 

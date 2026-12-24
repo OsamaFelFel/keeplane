@@ -20,6 +20,7 @@ from common.errors import StorageUnavailable
 from common.storage import settings_change, storage_service
 from django.db.models import ProtectedError
 
+from model_registry.key_checks import CHECK_GONE, GONE, REMOVED, new_check_name
 from model_registry.copy_messages import (
     behind_refused,
     key_not_changed,
@@ -636,7 +637,7 @@ class ConnectionManagement:
         if models or replacement is not None:
             # A unique model on the connection proves the new address and key
             # before any model in service is touched.
-            check_name = "keeplane-keycheck-" + uuid.uuid4().hex
+            check_name = new_check_name()
             check = (
                 json.loads(json.dumps(updated[0]))
                 if models
@@ -651,9 +652,13 @@ class ConnectionManagement:
                 if check_status == 200
                 else (None, None)
             )
-            check_removed = mgmt.remove_check(check_name, check)
+            outcome = mgmt.remove_check(check_name, check, check_status == 200)
+            if outcome == GONE:
+                drop_new_file()
+                raise ConnectionRefused(503, CHECK_GONE)
+            check_removed = outcome == REMOVED
             if checked is None or not check_removed:
-                mgmt.tidy_key_checks()
+                mgmt.tidy_key_checks(own=check_name)
                 if check_removed:
                     drop_new_file()
                 raise ConnectionRefused(
@@ -768,6 +773,8 @@ class ConnectionManagement:
                     self.store.models_of(connection["id"])
                 ) != sorted(model_id for model_id, _, _ in models):
                     raise ConnectionRefused(409, "The connection changed meanwhile.")
+                if new_path and not mgmt.key_file_there(new_path):
+                    raise ConnectionRefused(503, "The new key's file is gone.")
                 for model_id, approval, _ in models:
                     mgmt.catalog.approve(
                         model_id,

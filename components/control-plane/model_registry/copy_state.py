@@ -3,7 +3,7 @@
 Both read each copy through its own address with the app's own reads: the
 stored rows, the models it has loaded and, once models are enrolled, its
 applied config, and its confirmed guard declaration (the guard-status row, or
-the Docker preview's declaration file). Neither writes anything.
+the Docker preview's declaration file). Nothing is written to the gateway.
 
 Ask uses a model only when ``ready_everywhere``. The view (``report``) puts
 each copy in one state. Copies are named, never addressed, and nothing a
@@ -14,10 +14,12 @@ reach these reads: see ``protected_install``.
 """
 
 import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import DatabaseError
@@ -26,7 +28,7 @@ from integrations.gateway.selection import as_gateway
 
 from .fingerprints import fingerprint
 from .guard_status import copy_declaration, per_copy_check
-from .installed_runtime import manifest, supported_format
+from .installed_runtime import MODEL_ID, manifest, supported_format
 from .key_checks import is_check_row
 from .loaded_confirm import copy_name
 from .models import ModelApproval, ModelChange
@@ -47,6 +49,9 @@ FINGERPRINT_SECONDS = 300
 # A change that every copy has shown stays listed this long.
 RECENT_SECONDS = 24 * 60 * 60
 CACHE_SECONDS = 5.0
+# What a copy may list. More, or anything that isn't a name, is not read.
+MAX_NAMES = 1000
+MAX_NAME = 256
 
 UP_TO_DATE = "up_to_date"
 NOT_YET_SHOWN = "not_yet_shown"
@@ -109,6 +114,16 @@ def _declaration(read):
         return None
 
 
+def _named(names):
+    """``names`` when they are a believable list of model names, else an error."""
+    names = list(names)
+    if len(names) > MAX_NAMES or not all(
+        isinstance(name, str) and len(name) <= MAX_NAME for name in names
+    ):
+        raise ValueError("The copy's model names cannot be read")
+    return set(names)
+
+
 def _stored(gateway):
     """The copy's stored model rows, or None when it cannot read them."""
     try:
@@ -116,7 +131,8 @@ def _stored(gateway):
         if status != 200:
             return None
         rows = body["resources"]
-        return rows if all(isinstance(row["id"], str) for row in rows) else None
+        _named(row["id"] for row in rows)
+        return rows
     except Exception as error:  # noqa: BLE001 - unread is unread
         log.warning("A gateway copy's store read failed (%s)", type(error).__name__)
         return None
@@ -124,7 +140,9 @@ def _stored(gateway):
 
 def _loaded(gateway):
     try:
-        return gateway.read_loaded_models(timeout=3)
+        loaded = gateway.read_loaded_models(timeout=3)
+        _named(loaded.names)
+        return loaded
     except Exception as error:  # noqa: BLE001 - unread is unread
         log.warning("A gateway copy could not be read (%s)", type(error).__name__)
         return None
@@ -207,7 +225,7 @@ def _file_models(gateway):
         status, body = gateway.loaded_config()
         if status != 200:
             return None
-        return {row["name"] for row in (body.get("llm") or {}).get("models") or []}
+        return _named(row["name"] for row in (body.get("llm") or {}).get("models") or [])
     except Exception as error:  # noqa: BLE001 - unread is unread
         log.warning("A gateway copy's file was not read (%s)", type(error).__name__)
         return None
@@ -247,9 +265,14 @@ def _definition_matches(gateway, loaded, value):
         return False
 
 
-def report(install, file_config, *, now=None, sleep=time.sleep):
+# When a wait with no recorded change was first seen, by copy and model.
+_seen = {}
+
+
+def report(install, file_config, *, now=None, sleep=time.sleep, seen=None):
     """Each copy's state, from reads made now. Names only: see the module note."""
     now = now or timezone.now()
+    seen = _seen if seen is None else seen
     approvals = {
         row["model_id"]: row
         for row in ModelApproval.objects.values(
@@ -278,7 +301,9 @@ def report(install, file_config, *, now=None, sleep=time.sleep):
                 unenrolled.add(model_id)
             elif revision.startswith("file-owned:"):
                 unenrolled.add(model_id)
-            elif not supported_format(model_id, values[model_id]):
+            elif not MODEL_ID.fullmatch(model_id) or not supported_format(
+                model_id, values[model_id]
+            ):
                 unenrolled.add(model_id)
                 never.append(model_id)
         leftover = sorted(
@@ -287,6 +312,8 @@ def report(install, file_config, *, now=None, sleep=time.sleep):
             if is_check_row(model_id) and model_id not in approvals
         )
     copies, waiting = [], set()
+    # The enroller's hold starts again at every change, of any model.
+    latest = max((row["changed_at"] for row in changes.values()), default=None)
     for number, ((name, copy), read, declaration) in enumerate(
         zip(install.targets, reads, declarations, strict=True), start=1
     ):
@@ -320,10 +347,12 @@ def report(install, file_config, *, now=None, sleep=time.sleep):
             waiting.update(
                 item["model"] for item in problems if item.get("model") is not None
             )
-            pending = _pending(
-                approvals, unenrolled, declaration, loaded, changes, now
-            )
+            found = _pending(approvals, unenrolled, declaration, loaded, changes)
+            pending = _timed(name, found, latest, seen, now)
             waiting.update(item["model"] for item in pending if item["model"])
+            if any(item["model"] is None for item in pending):
+                # The guard is for another state: nothing is shown yet.
+                waiting.update(changes)
             late = any(item["seconds_left"] == 0 for item in pending)
             if problems or late:
                 state = BEHIND
@@ -360,22 +389,12 @@ def report(install, file_config, *, now=None, sleep=time.sleep):
     }
 
 
-def _pending(approvals, unenrolled, declaration, loaded, changes, now):
-    """The changes this copy's guard does not carry yet, with the time left."""
+def _pending(approvals, unenrolled, declaration, loaded, changes):
+    """What this copy's guard does not carry yet: ``(model, saved change)``.
 
-    def item(model_id, change):
-        since = change["changed_at"] if change else None
-        # A change with no recorded time is past its wait.
-        left = 0
-        if since is not None:
-            left = max(0, int(FINGERPRINT_SECONDS - (now - since).total_seconds()))
-        return {
-            "model": model_id,
-            "kind": change["kind"] if change else None,
-            "since": since.isoformat() if since else None,
-            "seconds_left": left,
-        }
-
+    The model is None when the guard is for another state of the gateway and
+    nothing Keeplane saved explains it.
+    """
     listed = declaration["models"] if declaration else {}
     pending, other = [], False
     for model_id, approval in sorted(approvals.items()):
@@ -387,23 +406,62 @@ def _pending(approvals, unenrolled, declaration, loaded, changes, now):
             or row["fingerprint"] != approval["gateway_fingerprint"]
             or row["key_choice"] != approval["key_choice"]
         ):
-            pending.append(item(model_id, changes.get(model_id)))
+            pending.append((model_id, changes.get(model_id)))
         elif loaded.applied is None or declaration["applied_digest"] != loaded.digest:
             other = True
     # A removed model the guard still lists.
     for model_id in sorted(set(listed) - set(approvals)):
         change = changes.get(model_id)
         pending.append(
-            item(model_id, change if change and change["kind"] == "removed" else None)
+            (model_id, change if change and change["kind"] == "removed" else None)
         )
     if other and not pending:
-        # The guard is for an earlier state of the gateway and no saved change
-        # explains it: it waits for the guard, from the latest change known.
-        latest = max(
-            changes.values(), key=lambda change: change["changed_at"], default=None
-        )
-        pending.append(item(None, latest))
+        pending.append((None, None))
     return pending
+
+
+def _timed(name, found, latest, seen, now):
+    """Each wait with its own "since" and the time left of the common wait.
+
+    The wait is counted from the latest saved change of any model. A wait with
+    no saved change of its own is also not late until it has been seen that
+    long: nobody knows when it began.
+    """
+    waits, unrecorded = [], set()
+    for model_id, change in found:
+        started = latest
+        if change is None:
+            unrecorded.add((name, model_id))
+            first = seen.setdefault((name, model_id), now)
+            started = max(first, latest) if latest else first
+        left = math.ceil(FINGERPRINT_SECONDS - (now - started).total_seconds())
+        waits.append(
+            {
+                "model": model_id,
+                "kind": change["kind"] if change else None,
+                "since": change["changed_at"].isoformat() if change else None,
+                "seconds_left": max(0, min(FINGERPRINT_SECONDS, left)),
+            }
+        )
+    for key in [key for key in seen if key[0] == name and key not in unrecorded]:
+        del seen[key]
+    return waits
+
+
+def _forget_shown_removals(result, now):
+    """Drop a removed model's saved time once every copy has shown it gone.
+
+    It stays listed as shown for a day first, so the table holds the models set
+    up and the removals of the last day.
+    """
+    if not result["copies"] or any(
+        row["state"] != UP_TO_DATE for row in result["copies"]
+    ):
+        return
+    ModelChange.objects.filter(
+        kind=ModelChange.REMOVED,
+        changed_at__lt=now - timedelta(seconds=RECENT_SECONDS),
+    ).delete()
 
 
 _cache_lock = threading.Lock()
@@ -419,6 +477,7 @@ def cached_report(install, file_config, *, clock=time.monotonic):
             return found[1]
         try:
             result = report(install, file_config)
+            _forget_shown_removals(result, timezone.now())
         except DatabaseError:
             return None
         _cache[key] = (clock(), result)

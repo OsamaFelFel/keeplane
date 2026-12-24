@@ -3,7 +3,6 @@
 import json
 import logging
 import time
-import uuid
 
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
@@ -23,7 +22,16 @@ from model_registry.copy_messages import (
     not_yet_confirmed,
 )
 from model_registry.fingerprints import fingerprint
-from model_registry.key_checks import persist, remove_leftover_checks
+from model_registry.key_checks import (
+    CHECK_GONE,
+    GONE,
+    LEFT,
+    REMOVED,
+    new_check_name,
+    persist,
+    remove_leftover_checks,
+    remove_own_check,
+)
 from model_registry.loaded_confirm import Expected
 from model_registry.provider_probe import provider_answers
 
@@ -296,11 +304,41 @@ class ModelManagement:
         """
         return attempt() if self.loaded is None else persist(attempt)
 
-    def remove_check(self, check_name, check_resource):
-        """Remove a replacement's temporary check model."""
-        return self.tried(lambda: self.undo_cloud_model(check_name, check_resource))
+    def remove_check(self, check_name, check_resource, registered):
+        """Remove a replacement's temporary check model: REMOVED, GONE or LEFT."""
+        if self.loaded is None:
+            removed = self.undo_cloud_model(check_name, check_resource)
+            return REMOVED if removed else LEFT
 
-    def tidy_key_checks(self):
+        def read():
+            status, resources = self.gateway_model_resources()
+            if status != 200:
+                return None
+            return next(
+                (
+                    item.get("value", {})
+                    for item in resources.get("resources", [])
+                    if item.get("id") == check_name
+                ),
+                {},
+            )
+
+        outcome = remove_own_check(
+            read,
+            lambda: self.facade.withdraw_model(check_name)[0],
+            check_resource,
+        )
+        # A registration that was refused may have left no row to remove.
+        return REMOVED if outcome == GONE and not registered else outcome
+
+    def key_file_there(self, path):
+        try:
+            found = self.facade.read_managed_provider_key(self.provider_key_dir, path)
+        except OSError:
+            return False
+        return found is not None
+
+    def tidy_key_checks(self, own=None):
         """Remove check models an earlier replacement could not; never blocks."""
         if self.loaded is None:
             return
@@ -309,6 +347,7 @@ class ModelManagement:
                 [self.facade, *(copy for _, copy in self.loaded.targets)],
                 self.provider_key_dir,
                 lambda model_id: self.catalog.get(model_id) is not None,
+                own=own,
             )
         except Exception as error:  # noqa: BLE001 - cleanup never blocks
             log.warning("Key check cleanup failed (%s)", type(error).__name__)
@@ -409,7 +448,7 @@ class ModelManagement:
             )
         updated = json.loads(json.dumps(resource))
         updated["auth"]["key"]["value"] = {"file": new_path}
-        check_name = "keeplane-keycheck-" + uuid.uuid4().hex
+        check_name = new_check_name()
         check_resource = json.loads(json.dumps(updated))
         check_resource["name"] = check_name
         check_resource["id"] = check_name
@@ -422,9 +461,13 @@ class ModelManagement:
             if check_status == 200
             else (None, None)
         )
-        check_removed = self.remove_check(check_name, check_resource)
+        outcome = self.remove_check(check_name, check_resource, check_status == 200)
+        if outcome == GONE:
+            self.facade.remove_provider_key(self.provider_key_dir, new_path)
+            return self.reply(503, {"error": CHECK_GONE})
+        check_removed = outcome == REMOVED
         if checked is None or not check_removed:
-            self.tidy_key_checks()
+            self.tidy_key_checks(own=check_name)
             if check_removed:
                 self.facade.remove_provider_key(self.provider_key_dir, new_path)
             return self.reply(

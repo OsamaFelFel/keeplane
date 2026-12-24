@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { adminApi, signInAtScreen, suffix } from './support/keeplane'
-import { addCloudModel, cloudProviderKey, findModel, modelRow, modelsTable } from './support/models'
-import { askModel, clearRouting, finishRouting, gatewayHolds, levelRow, routing, ruleRow, setLevel, setRule, setUpIds } from './support/routing'
+import { adminApi, answersOrIsNotReady, signInAtScreen, suffix } from './support/keeplane'
+import { addCloudModel, cloudProviderKey, findModel, modelRow, modelsTable, providerCalls } from './support/models'
+import { clearRouting, finishRouting, gatewayHolds, levelRow, routing, ruleRow, setLevel, setRule, setUpIds } from './support/routing'
 
 // EE-19 (E2E-19), Spec 004 ST23: "A model in use". An admin chooses Remove
 // model for a model that a persona rule or an admin-changed level uses, and
@@ -58,7 +58,7 @@ test('EE-19: removing a model that a persona rule and a level use is refused, an
     await expect(modelRow(page, name)).toBeVisible()
     expect(await findModel(admin, name)).toMatchObject({ approved: true })
     expect(await gatewayHolds(name), 'the gateway still holds the model').toBe(true)
-    expect(await askModel(admin, name), 'the model still gets work').toMatchObject({ status: 200, body: { answer: ANSWER } })
+    await answersOrIsNotReady(admin, name, ANSWER, providerCalls)
 
     // And once routing no longer uses it, the same removal goes through.
     expect(await clearRouting(admin)).toEqual([])

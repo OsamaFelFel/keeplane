@@ -213,13 +213,11 @@ def test_use_04c_each_job_runs_and_requires_only_its_own_cases():
         assert "playwright.detection.config.ts" not in plain
         assert "--project" not in plain
         assert "test_user_story_detection_" not in plain
+        assert "timeout-minutes: 45" in plain
         assert "continue-on-error" not in plain
         assert "secrets." not in plain
         assert "KEEPLANE_PERSONAL_DATA_DETECTION" not in plain
         assert "python3 deploy/local/up.py" in plain
-    assert "timeout-minutes: 45" in command
-    # The screen job waits out the gateway's hold after a model change.
-    assert "timeout-minutes: 75" in screen
     # The command job: runtime, the pinned container, the command tests only.
     assert '-m "live and user_story and not detection"' in command
     assert "--side command --junit" in command and "--playwright" not in command

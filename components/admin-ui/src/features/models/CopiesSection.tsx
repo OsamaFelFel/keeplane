@@ -42,8 +42,8 @@ export function CopiesSection() {
         {advice(copy.state) && <p className="text-muted-foreground">{advice(copy.state)}</p>}
       </li>)}</ul>)}
     {!!report?.shown?.length && <p className="mt-4 text-[15px]">Every copy has shown: {report.shown.map(change => `${change.model} (${change.kind}, ${time(change.since)})`).join('; ')}.</p>}
-    {!!report?.never_enrolled?.length && <p className="mt-4 text-[15px]">Never enrolled, so no copy will show them: {report.never_enrolled.join(', ')}. These were added outside Keeplane in a form it cannot protect.</p>}
-    {!!report?.leftover_checks?.length && <p className="mt-4 text-[15px]">Temporary key check models that could not be removed yet: {report.leftover_checks.join(', ')}. The next key replacement tries again.</p>}
+    {!!report?.never_enrolled?.length && <p className="mt-4 text-[15px]">Never enrolled, so no copy will show them: {report.never_enrolled.join(', ')}. The gateway guard cannot protect their format or name.</p>}
+    {!!report?.leftover_checks?.length && <p className="mt-4 text-[15px]">Temporary key check models in the gateway: {report.leftover_checks.join(', ')}. One may belong to a key replacement still running; a later replacement removes any that is over 15 minutes old.</p>}
     <p className="mt-4 text-[14px] leading-5 text-muted-foreground">The gateway copies guide and the recovery guide in the documentation say what each state means and what to do.</p>
   </section>
 }

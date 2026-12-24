@@ -44,6 +44,8 @@ export async function change(api: APIRequestContext, method: 'POST' | 'PUT' | 'D
   return api.fetch(path, { method, data, headers: { 'X-CSRFToken': token, 'X-Keeplane-Action': '1' } })
 }
 
+const NOT_READY = 'This model is not ready on every gateway copy. That is normal for a few minutes after a model is added, changed or removed. If it goes on, check Gateway copies.'
+
 /**
  * Ask a model a question through Keeplane. After any model is added, changed or
  * removed, Ask can answer for a few minutes that the model is not ready on
@@ -56,11 +58,27 @@ export async function ask(api: APIRequestContext, model: string) {
     const response = await change(api, 'POST', '/api/ask', { model, prompt: 'Say hello' })
     if (response.status() !== 503 || Date.now() > deadline) return response
     const body = await response.json().catch(() => ({})) as { error?: string }
-    if (!body.error?.startsWith('This model is not ready on every gateway copy')) return response
+    if (body.error !== NOT_READY) return response
     if (!extended) test.setTimeout(test.info().timeout + 360_000)
     extended = true
     await new Promise(resolve => setTimeout(resolve, 5_000))
   }
+}
+
+/**
+ * Ask right after a change, without waiting: either the model answers, or Ask
+ * says the model is not ready on every gateway copy and nothing was sent to the
+ * runner or provider behind it (`calls` counts what reached it).
+ */
+export async function answersOrIsNotReady(api: APIRequestContext, model: string, answer: string, calls: () => number | Promise<number>) {
+  const before = await calls()
+  const response = await change(api, 'POST', '/api/ask', { model, prompt: 'Say hello' })
+  const body = await response.json().catch(() => ({})) as { answer?: string; error?: string }
+  if (response.status() === 200) {
+    expect(body.answer, `asking ${model}`).toBe(answer)
+    return
+  }
+  expect({ status: response.status(), error: body.error, sent: await calls() - before }, `asking ${model}`).toEqual({ status: 503, error: NOT_READY, sent: 0 })
 }
 
 /** GET a JSON path that must answer 200. A 503 or any other answer fails the test. */
