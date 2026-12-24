@@ -1,6 +1,6 @@
 """The gateway copies view, what Ask needs from every copy, and check cleanup.
 
-Cases GC-01 to GC-33 in tests/integration/gateway-copies-cases.md. Every gateway
+Cases GC-01 to GC-40 in tests/integration/gateway-copies-cases.md. Every gateway
 here is the in-memory one, over the copies of tests/unit/test_loaded_confirm.py;
 the records are the app's own.
 """
@@ -16,7 +16,12 @@ from django.utils import timezone
 from integrations.gateway.agentgateway.copies import CopyReadback
 from integrations.gateway.interface import LoadedModels
 from model_registry import copy_state, key_checks, use_cases, views
-from model_registry.chat import NOT_READY, ask_model
+from model_registry.chat import (
+    GATEWAY_FAILED,
+    NO_ANSWER,
+    NOT_READY,
+    ask_model,
+)
 from model_registry.copy_state import ProtectedInstall, protected_install, report
 from model_registry.fingerprints import fingerprint
 from model_registry.key_checks import CHECK_GONE
@@ -799,3 +804,122 @@ def test_gc_32_a_removed_models_time_goes_once_it_is_shown_gone(copies, monkeypa
     copy_state.cached_report(copies.install(), None)
 
     assert not ModelChange.objects.exists()
+
+
+def outside_change(copies, added):
+    """A model added outside Keeplane, which the guard does not carry yet."""
+    guard = copies.declaration(COPY_1)
+    value = {"name": added, "provider": "openAI", "params": {}}
+    copies.store.register_models([value])
+    copies.frozen_guard[COPY_1] = guard
+
+
+def settled_days_ago(copies):
+    copies.add()
+    ModelChange.objects.update(changed_at=timezone.now() - timedelta(days=2))
+
+
+def test_gc_34_an_old_first_sight_does_not_make_a_later_wait_late(copies):
+    settled_days_ago(copies)
+    outside_change(copies, "first")
+    assert states(copies.view())[COPY_1] == "not_yet_shown"
+
+    # The guard catches up unread; much later another outside change waits.
+    copies.catch_up()
+    outside_change(copies, "second")
+
+    assert states(copies.view(later=1000))[COPY_1] == "not_yet_shown"
+    assert states(copies.view(later=1301))[COPY_1] == "behind"
+
+
+def test_gc_35_a_guard_being_replaced_is_not_late_at_once(copies):
+    settled_days_ago(copies)
+    # The enroller clears the row before it writes the new guard.
+    copies.frozen_guard[COPY_1] = None
+
+    row = copies.view()["copies"][1]
+
+    assert (row["state"], row["problems"]) == ("not_yet_shown", [])
+    assert row["changes"][0]["model"] == MODEL and row["changes"][0]["since"]
+    assert states(copies.view(later=301))[COPY_1] == "behind"
+
+
+def test_gc_35_a_copy_with_no_guard_that_has_not_loaded_is_behind_at_once(copies):
+    settled_days_ago(copies)
+    copies.copies_of[COPY_1].holds = {}
+    copies.frozen_guard[COPY_1] = None
+
+    assert states(copies.view())[COPY_1] == "behind"
+
+
+def test_gc_36_a_check_a_little_ahead_of_this_clock_is_running(copies, monkeypatch):
+    now = 1_800_000_000
+    monkeypatch.setattr(key_checks.time, "time", lambda: now)
+    near, far = (
+        f"keeplane-keycheck-{now + ahead:08x}{0:024x}" for ahead in (60, 61)
+    )
+    copies.store.register_models(
+        [{"id": name, "name": name, "params": {}} for name in (near, far)]
+    )
+
+    key_checks.remove_leftover_checks(
+        [copies.store], copies.keys, lambda _: False, sleep=lambda _: None
+    )
+
+    assert set(copies.store.records) == {near}
+
+
+def asked(copies, install):
+    return ask_model(
+        {"model": MODEL, "prompt": "Hello"},
+        copies.catalog,
+        copies.store,
+        None,
+        install,
+    )
+
+
+@pytest.mark.parametrize("choices", [[], None])
+def test_gc_37_an_answer_with_no_choices_says_there_is_no_answer(copies, choices):
+    copies.add()
+    copies.store.call_model = lambda body, **limits: (200, {"choices": choices})
+
+    assert asked(copies, copies.install()) == (502, {"error": NO_ANSWER})
+
+
+TEXT = "store error: synthetic gateway text"
+
+
+def test_gc_38_a_store_read_that_answers_500_is_not_ready(copies):
+    copies.add()
+    copies.store.list_model_definitions = lambda: (500, TEXT)
+
+    assert asked(copies, copies.install()) == (503, {"error": NOT_READY})
+
+
+@pytest.mark.parametrize(
+    "failing, status",
+    [
+        ("list_model_definitions", 502),
+        ("call_model", 500),
+        ("call_model", 404),
+    ],
+)
+def test_gc_39_gateway_text_is_logged_and_not_passed_on(
+    copies, caplog, failing, status
+):
+    copies.add()
+    setattr(copies.store, failing, lambda *args, **limits: (status, TEXT))
+
+    assert asked(copies, copies.install()) == (status, {"error": GATEWAY_FAILED})
+    assert TEXT in caplog.text
+
+
+@pytest.mark.parametrize("failing", ["list_model_definitions", "call_model"])
+def test_gc_40_without_the_protected_install_the_answer_is_unchanged(
+    copies, failing
+):
+    copies.add()
+    setattr(copies.store, failing, lambda *args, **limits: (500, TEXT))
+
+    assert asked(copies, None) == (500, TEXT)

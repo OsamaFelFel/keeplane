@@ -265,7 +265,8 @@ def _definition_matches(gateway, loaded, value):
         return False
 
 
-# When a wait with no recorded change was first seen, by copy and model.
+# By copy and model: the state a wait with no time of its own is waiting from,
+# and when this process first saw it.
 _seen = {}
 
 
@@ -348,7 +349,9 @@ def report(install, file_config, *, now=None, sleep=time.sleep, seen=None):
                 item["model"] for item in problems if item.get("model") is not None
             )
             found = _pending(approvals, unenrolled, declaration, loaded, changes)
-            pending = _timed(name, found, latest, seen, now)
+            # What the copy has to show, and whether it has a confirmed guard.
+            awaited, guarded = (loaded.digest,), declaration is not None
+            pending = _timed(name, found, awaited, guarded, latest, seen, now)
             waiting.update(item["model"] for item in pending if item["model"])
             if any(item["model"] is None for item in pending):
                 # The guard is for another state: nothing is shown yet.
@@ -420,19 +423,23 @@ def _pending(approvals, unenrolled, declaration, loaded, changes):
     return pending
 
 
-def _timed(name, found, latest, seen, now):
+def _timed(name, found, awaited, guarded, latest, seen, now):
     """Each wait with its own "since" and the time left of the common wait.
 
-    The wait is counted from the latest saved change of any model. A wait with
-    no saved change of its own is also not late until it has been seen that
-    long: nobody knows when it began.
+    The wait is counted from the latest saved change of any model. Where no
+    saved change tells when it began (none was recorded, or the copy has no
+    confirmed guard just now, as while its enroller replaces one), it is also
+    not late until the view has seen the copy wait for the same state that long.
     """
-    waits, unrecorded = [], set()
+    waits, watched = [], set()
     for model_id, change in found:
         started = latest
-        if change is None:
-            unrecorded.add((name, model_id))
-            first = seen.setdefault((name, model_id), now)
+        if change is None or not guarded:
+            watched.add((name, model_id))
+            before, first = seen.get((name, model_id), (None, now))
+            if before != awaited:
+                first = now
+            seen[(name, model_id)] = (awaited, first)
             started = max(first, latest) if latest else first
         left = math.ceil(FINGERPRINT_SECONDS - (now - started).total_seconds())
         waits.append(
@@ -443,7 +450,7 @@ def _timed(name, found, latest, seen, now):
                 "seconds_left": max(0, min(FINGERPRINT_SECONDS, left)),
             }
         )
-    for key in [key for key in seen if key[0] == name and key not in unrecorded]:
+    for key in [key for key in seen if key[0] == name and key not in watched]:
         del seen[key]
     return waits
 

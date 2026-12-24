@@ -26,6 +26,8 @@ CHECK_NAME = re.compile(PREFIX + "[0-9a-f]{32}")
 ATTEMPT_WAITS = (0, 0.25, 0.5, 1.0, 2.0)
 # A check younger than this may belong to a replacement still running.
 RUNNING_SECONDS = 15 * 60
+# How far another app replica's clock may be ahead of this one's.
+CLOCK_AHEAD_SECONDS = 60
 # What removing a request's own check came to.
 REMOVED, GONE, LEFT = "removed", "gone", "left"
 CHECK_GONE = (
@@ -45,9 +47,10 @@ def new_check_name():
 
 
 def may_be_running(model_id, now):
-    """A time in the future counts as old: earlier names were wholly random."""
+    """A time further ahead than a clock's error counts as old: earlier names
+    were wholly random."""
     started = int(model_id[len(PREFIX) : len(PREFIX) + 8], 16)
-    return 0 <= now - started < RUNNING_SECONDS
+    return -CLOCK_AHEAD_SECONDS <= now - started < RUNNING_SECONDS
 
 
 def persist(attempt, *, sleep=None):
