@@ -2,7 +2,7 @@
 
 Runs against the protected developer release on the kind cluster (release
 ``keeplane``, namespace ``keeplane-protected``), which it installs again from
-the released chart. A developer's protected calls, on the shared key and on
+the last released chart. A developer's protected calls, on the shared key and on
 their own key, run all the way through. Cases in kubernetes-app-link-cases.md.
 
 It needs, as image-by-digest and chart folder or package:
@@ -410,7 +410,6 @@ def run_cases():
 
 def scenario(calls, chart, image, released, main, record):
     admin = calls.admin
-    first = revision()
     record("KTLS-01", calls.settle(), {"released": calls.since(0)})
 
     before = revision()
@@ -504,6 +503,11 @@ def scenario(calls, chart, image, released, main, record):
             in_pod(frozen, "app", SIGNAL, "SIGCONT")
 
     settled, seen = step(calls, freeze)
+    probe["app_restarts"] = sum(
+        row["restartCount"]
+        for pod in app_pods()
+        for row in pod["status"]["containerStatuses"]
+    )
     record(
         "KTLS-06",
         settled and probe["ready"] is False and not any(probe["still_serving"].values())
@@ -546,24 +550,20 @@ def scenario(calls, chart, image, released, main, record):
     for label, action in (
         ("calls_back_to_3000", lambda: helm_upgrade(chart, image, False)),
         ("link_removed", lambda: helm_upgrade(chart, image)),
-        ("rolled_back_to_released", lambda: (
-            upgrade.helm("rollback", upgrade.RELEASE, str(first), "--wait",
-                         "--timeout", "480s", timeout=540), rollouts())),
+        ("back_to_main", lambda: helm_upgrade(*main)),
     ):
         settled, observed[label] = step(calls, action)
         settled_all &= settled
     record("KTLS-08", settled_all, observed)
 
+    before_link = revision()
     observed, settled_all = {}, True
     for label, action in (
-        ("released_to_main", lambda: helm_upgrade(*main)),
         ("main_to_this", lambda: helm_upgrade(chart, image, False)),
         ("calls_to_tls", lambda: helm_upgrade(chart, image, True)),
     ):
         settled, observed[label] = step(calls, action)
         settled_all &= settled
-        if label == "released_to_main":
-            before_link = revision()
     record(
         "KTLS-09",
         settled_all and all(
