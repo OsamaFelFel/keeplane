@@ -84,7 +84,6 @@ def start(suite, options, planned):
         "keeplane_version": keeplane_version(),
         "model": options.model,
         "provider_model": None,
-        "pair": options.pair,
         "suite": {"id": suite.id, "title": suite.title, "version": suite.version,
                   "hash": suite.hash},
         "planned_tasks": planned,
@@ -96,36 +95,6 @@ def start(suite, options, planned):
         "tasks": [],
         "totals": {},
     }
-
-
-def roles_of(delta, roles):
-    """Per role (``executor``, ``advisor``) the tokens and real cost of a task's usage.
-
-    ``delta`` is the usage change per model; a role that made no request is absent.
-    """
-    found = {}
-    for model, change in (delta or {}).items():
-        role = roles.get(model)
-        if role is None:
-            continue
-        cost = change.get("cost")
-        ok = change.get("status") == "estimate" and cost is not None
-        found[role] = {"model": model, "input_tokens": change["input"],
-                       "output_tokens": change["output"],
-                       "cost_usd": str(cost) if ok else None}
-    return found
-
-
-def cost_by_role(rows):
-    """``{"executor": cost or None, "advisor": ...}`` over the tasks; None when any is unknown."""
-    totals = {}
-    for role in ("executor", "advisor"):
-        parts = [r.get("roles", {}).get(role) for r in rows]
-        parts = [p for p in parts if p is not None]
-        costs = [p["cost_usd"] for p in parts]
-        totals[role] = (str(sum((Decimal(c) for c in costs), Decimal(0)))
-                        if costs and all(c is not None for c in costs) else None)
-    return totals
 
 
 def charge_totals(rows):
@@ -398,8 +367,6 @@ def finish(report, stopped):
         "failed_share": round(failed / calls, 3) if calls else None,
         **tokens,
     }
-    if report.get("executor_model"):
-        report["totals"]["cost_by_role"] = cost_by_role(rows)
     # The two figures of a cost, apart: every task, every model and the whole run.
     dates = price_dates(rows)
     date = dates[0] if len(dates) == 1 else None
@@ -474,12 +441,6 @@ def markdown(report):
     lines.append("- Model: %s" % plain(report["model"]))
     if report.get("provider_model"):
         lines.append("- Provider model name: %s" % plain(report["provider_model"]))
-    if report.get("executor_model"):
-        lines.append("- Pair: %s (executor %s, advisor %s)" % (
-            plain(report["pair"]), plain(report["executor_model"]),
-            plain(report["advisor_model"])))
-        if report.get("note"):
-            lines.append("- Note: " + plain(report["note"]))
     lines.append("- Suite: %s, version %s, hash %s"
                  % (plain(suite["id"]), plain(suite["version"]), suite["hash"][:12]))
     lines.append("- Keeplane version: %s" % plain(report["keeplane_version"]))
@@ -528,10 +489,6 @@ def markdown(report):
                   "" if not r["finished"] else ", and its work passed" if r["kind"] == "tests"
                   else ", and its work scored as finished") for r in capped],
               "Estimate: %s." % cost,
-              *(["Estimate by role: executor %s, advisor %s." % tuple(
-                  dollars(totals["cost_by_role"][r]) if totals["cost_by_role"][r] is not None
-                  else "not known" for r in ("executor", "advisor"))]
-                if totals.get("cost_by_role") else []),
               *confirmed_lines(report),
               *key_movement.lines(report.get("key_usage"), key_comparison(report), dollars),
               "Total time: %s s." % totals["seconds"],

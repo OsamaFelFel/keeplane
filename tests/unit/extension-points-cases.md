@@ -36,7 +36,7 @@ The test-only packages are `tests/support/sample_server_app/` and
 | ALY-06 Timeout | A layer that runs past the shared limit gives nothing. |
 | ALY-07 Order and cap | Each layer sees what the one before left, in entry-point name order; a fourth is skipped with a warning. |
 | ALY-08 Kinds | A kind that is not known is refused. |
-| ALY-09 Forms | Pairs, an unset project or user, and an object with `restrict` all work. |
+| ALY-09 Forms | An unset project or user and an object with `restrict` both work. |
 | ALY-10 Start-up | The layers are loaded at start-up, once. |
 | ALY-11 Unreadable | Entry points that cannot be read give nothing, and are read again next time. |
 | ALY-12 Shared deadline | Layers share one time limit; a second layer left too little time fails closed. |

@@ -11,7 +11,7 @@ results.
 | `solutions/<id>/` | A reference solution, used only to prove the tests can pass; not shipped in the wheel |
 | `run.py` | The thin caller of `keeplane benchmark run`: `python3 -m tests.real_tasks.run --models M --out DIR` |
 | `live_setup.py` | Adds real models and signs a developer in on a real-provider preview, after real-mode, price and server checks; `--teardown` removes them |
-| `measure.py` | Helpers of the benchmark workflow: reads each model's rates, checks the limits, runs several models and a pair, writes the report ([guide](../../docs/guide/benchmark.md)) |
+| `measure.py` | Helpers of the benchmark workflow: reads each model's rates, checks the limits, runs several models, writes the report ([guide](../../docs/guide/benchmark.md)) |
 | `fake_keeplane.py` | A stand-in `keeplane` for tests and rehearsals |
 
 The unit tests in `tests/unit/test_benchmark.py` check every task (the

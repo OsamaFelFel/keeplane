@@ -30,7 +30,7 @@ GROUP = "keeplane.access_layers"
 TIMEOUT = 2  # seconds for all layers together, for one call to ``restrict``
 MAX_LAYERS = 3
 MAX_REASON = 200
-KINDS = ("models", "model_pairs", "role:executor", "role:advisor", "web_destinations")
+KINDS = ("models", "web_destinations")
 
 log = logging.getLogger(__name__)
 _cache = {}
@@ -102,7 +102,7 @@ def startup():
 
 
 def freeze(item):
-    """A hashable form of an offered item (lists, as in a pair, become tuples)."""
+    """A hashable form of an offered item (lists become tuples)."""
     if isinstance(item, (list, tuple)):
         return tuple(freeze(part) for part in item)
     hash(item)

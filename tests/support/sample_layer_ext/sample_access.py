@@ -54,10 +54,6 @@ def keep_all(context, kind, offered):
     return list(offered)
 
 
-def drop_pair(context, kind, offered):
-    return [pair for pair in offered if list(pair)[1] != "bad"]
-
-
 class Object:
     def restrict(self, context, kind, offered):
         return [item for item in offered if item != "x"]
@@ -73,7 +69,6 @@ RETURNS_NONE = returns_none
 DROP_B = drop_b
 DROP_C = drop_c
 KEEP_ALL = keep_all
-DROP_PAIR = drop_pair
 OBJECT = Object()
 NOT_CALLABLE = 5
 

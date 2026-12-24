@@ -37,7 +37,6 @@ RATES = (2, 10)  # Dollars per million input and output tokens, for a priced mod
 SUITE = REPO / "components/cli/benchmark_suites/ready-made/tasks"
 JAVA_SUITE = REPO / "components/cli/benchmark_suites/ready-made-java/tasks"
 SOLUTIONS = REPO / "tests/real_tasks/solutions"
-ADVICE_TOKENS = (300, 50)  # The advisor's share of a pair run.
 
 
 def priced(model):
@@ -85,18 +84,6 @@ def show(state, as_json=False):
         print(json.dumps(usage.with_kinds(data), indent=2))
     else:
         print(usage.table(data, utc=True))
-
-
-def pair_models():
-    """``(executor, advisor)`` of the pair ``duo``; ``FAKE_KEEPLANE_PAIR`` is ``executor,advisor``."""
-    found = os.environ.get("FAKE_KEEPLANE_PAIR", "claude-sonnet-5-5,claude-opus-5")
-    return tuple(found.split(","))
-
-
-def price_of(model):
-    if os.environ.get("FAKE_KEEPLANE_PRICE") == "none" or not priced(model):
-        return None
-    return {"input_per_million": str(RATES[0]), "output_per_million": str(RATES[1])}
 
 
 def tool_event(identifier, status):
@@ -154,38 +141,30 @@ def main(argv):
         return 0
     if argv[:2] == ["benchmark", "price"]:
         model = argv[argv.index("--model") + 1]
-        print(json.dumps({"model": model, "price": price_of(model),
-                          "provider_model": "provider/" + model}))
-        return 0
-    if argv[:2] == ["benchmark", "pair"]:
-        if argv[argv.index("--name") + 1] != "duo":
-            print("There is no pair of that name.", file=sys.stderr)
-            return 1
-        executor, advisor = pair_models()
-        answer = {"executor": executor, "advisor": advisor, "name": "duo",
-                  "note": os.environ.get("FAKE_KEEPLANE_NOTE")}
-        for role, model in (("executor", executor), ("advisor", advisor)):
-            answer[role + "_price"] = {"model": model, "price": price_of(model),
-                                       "provider_model": "provider/" + model}
-        print(json.dumps(answer))
+        if os.environ.get("FAKE_KEEPLANE_PRICE") == "none" or not priced(model):
+            price = None
+        else:
+            price = {
+                "input_per_million": str(RATES[0]),
+                "output_per_million": str(RATES[1]),
+            }
+        print(
+            json.dumps(
+                {"model": model, "price": price, "provider_model": "provider/" + model}
+            )
+        )
         return 0
     if argv[:2] == ["benchmark", "reading"]:
         return reading(state_file, argv)
     if argv[:1] != ["code"]:
         return 2
-    pair = argv[argv.index("--pair") + 1] if "--pair" in argv else None
-    if pair is not None and "--model" in argv:
-        return 2  # keeplane code refuses both together
-    model = pair_models()[0] if pair else argv[argv.index("--model") + 1]
+    model = argv[argv.index("--model") + 1]
     prompt = argv[-1]
     if os.environ.get("FAKE_KEEPLANE_ARGS"):
         with open(os.environ["FAKE_KEEPLANE_ARGS"], "a") as seen:
             seen.write(json.dumps(argv[:-1]) + "\n")
     scale = int(os.environ.get("FAKE_KEEPLANE_SCALE", "1"))
-    counts = {model: [TOKENS[0] * scale, TOKENS[1] * scale]}
-    if pair:
-        counts[pair_models()[1]] = [ADVICE_TOKENS[0] * scale, ADVICE_TOKENS[1] * scale]
-    turn_cost = sum((RATES[0] * c[0] + RATES[1] * c[1]) / 1_000_000 for c in counts.values())
+    turn_cost = scale * (RATES[0] * TOKENS[0] + RATES[1] * TOKENS[1]) / 1_000_000
     cap = float(argv[argv.index("--max-usd") + 1]) if "--max-usd" in argv else None
     capped = cap is not None and priced(model) and turn_cost >= cap
     answers = os.environ.get("FAKE_KEEPLANE_ANSWERS")  # "ok,client,server,last[,cause[,model]]"
@@ -260,9 +239,9 @@ def main(argv):
         print("The task is done.")
         return 0
     share = min(1.0, cap / turn_cost) if capped else 1.0  # The turn is stopped at its cap.
-    for name, (tokens_in, tokens_out) in counts.items():
-        old = state.get(name, [0, 0])
-        state[name] = [old[0] + math.ceil(tokens_in * share), old[1] + math.ceil(tokens_out * share)]
+    old = state.get(model, [0, 0])
+    state[model] = [old[0] + math.ceil(TOKENS[0] * scale * share),
+                    old[1] + math.ceil(TOKENS[1] * scale * share)]
     state_file.write_text(json.dumps(state))
     if capped:
         print("Coding turn stopped at its cost cap of $%s." % cap, file=sys.stderr)
