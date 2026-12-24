@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import { change, readJson } from './keeplane'
+import { ask, change, readJson } from './keeplane'
 import { compose, findModel, finish, RUNNER_ADDRESS } from './models'
 import type { StandInRunner } from './runner'
 
@@ -59,7 +59,7 @@ export async function setRule(api: APIRequestContext, persona: 'architect' | 'de
 
 /** Ask a model a question through Keeplane's own Ask route (it goes to the model through the gateway). */
 export async function askModel(api: APIRequestContext, model: string) {
-  const response = await change(api, 'POST', '/api/ask', { model, prompt: 'Say hello' })
+  const response = await ask(api, model)
   return { status: response.status(), body: await response.json().catch(() => ({})) as { answer?: string; error?: string } }
 }
 

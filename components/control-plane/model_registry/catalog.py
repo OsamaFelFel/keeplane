@@ -13,6 +13,7 @@ from .models import (
     ComplexityLevelChoice,
     DeveloperProviderKey,
     ModelApproval,
+    ModelChange,
     ModelOrigin,
     PersonaRule,
     ProviderConnection,
@@ -68,6 +69,13 @@ def describe_model_change(model_id, previous, values, shared_key_replaced=False)
     if not changes:
         changes.append("set up again")
     return f"Changed model {model_id}: " + "; ".join(changes)
+
+
+def _changed(model_id, kind):
+    """Record, inside the settings transaction, when a model's setup changed."""
+    ModelChange.objects.update_or_create(
+        pk=model_id, defaults={"kind": kind, "changed_at": timezone.now()}
+    )
 
 
 @storage_service
@@ -219,6 +227,12 @@ class DjangoModelCatalog:
                     **(rates or NO_RATES),
                 )
             ModelApproval.objects.update_or_create(pk=model_id, defaults=stored)
+            shown = ("gateway_fingerprint", "key_choice")
+            if previous is None or any(previous[key] != values[key] for key in shown):
+                _changed(
+                    model_id,
+                    ModelChange.ADDED if previous is None else ModelChange.CHANGED,
+                )
             if actor and previous != values:
                 self.audit.record_in_transaction(
                     "settings",
@@ -400,6 +414,8 @@ class DjangoModelCatalog:
             if in_use["levels"] or in_use["persona_rules"]:
                 raise ModelInUse(model_id, **in_use)
             removed = bool(ModelApproval.objects.filter(pk=model_id).delete()[0])
+            if removed:
+                _changed(model_id, ModelChange.REMOVED)
             if removed and actor:
                 self.audit.record_in_transaction(
                     "settings",

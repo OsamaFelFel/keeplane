@@ -2,7 +2,7 @@
 
 Two managed copies on one shared PostgreSQL database, each with its model
 enroller, in the protected release on kind. One copy falls behind, and each
-case checks that it catches up with no container restarted. Cases CW-01 to CW-08 in kubernetes-copy-wake-cases.md.
+case checks that it catches up with no container restarted. Cases CW-01 to CW-09 in kubernetes-copy-wake-cases.md.
 The provider is the fixture; no real provider is called.
 """
 
@@ -26,7 +26,7 @@ from tests.support.reporting import report_path
 pytestmark = [pytest.mark.live, pytest.mark.kubernetes]
 
 REPORT = report_path("kind-copy-wake.json")
-CASES = ("CW-01", "CW-02", "CW-03", "CW-04", "CW-05", "CW-08", "CW-06", "CW-07")
+CASES = ("CW-01", "CW-02", "CW-03", "CW-04", "CW-05", "CW-08", "CW-09", "CW-06", "CW-07")
 COPIES = protected.COPIES
 BEHIND = 1  # the copy that is cut off; rows are written through the other
 ENROLLER_ROLES = ("keeplane_enroller", "keeplane_status_0", "keeplane_status_1")
@@ -372,6 +372,42 @@ def refused_until_loaded(session, name):
     }
 
 
+def view_and_ask(session):
+    """The admin's view names the cut-off copy and Ask refuses; both clear."""
+
+    def states():
+        status, body, _ = session.admin.fetch("/api/gateway-copies")
+        if status != 200:
+            return {}
+        return {row["name"]: row["state"] for row in body.get("copies", [])}
+
+    def ask():
+        status, body, _ = session.admin.fetch(
+            "/api/ask", {"model": session.model, "prompt": "Reply OK."}, method="POST"
+        )
+        error = body.get("error") if isinstance(body, dict) else None
+        return status, str(error)
+
+    def refused():
+        status, error = ask()
+        not_ready = error.startswith("This model is not ready")
+        return states().get(COPIES[BEHIND]) == "behind" and status == 503 and not_ready
+
+    def clear():
+        return set(states().values()) == {"up_to_date"} and ask()[0] == 200
+
+    # What the cases before this one changed is shown everywhere first.
+    wait_until(clear, 240, "The copies were not all up to date")
+    began = time.monotonic()
+    access(False)
+    try:
+        wait_until(refused, 60, "The cut-off copy was not named or Ask not refused")
+    finally:
+        access(True)
+    wait_until(clear, 60, "The view or Ask did not recover")
+    return True, {"seconds": round(time.monotonic() - began, 1)}
+
+
 def connected():
     """The enroller roles that hold a connection to Keeplane's database."""
     found = account_database(
@@ -458,6 +494,7 @@ def run_cases():
             run("CW-04", lost_again, session, (row + "-a", row + "-b"))
             run("CW-05", approved_add, session, "kcw-model-" + suffix)
             run("CW-08", refused_until_loaded, session, "kcw-loaded-" + suffix)
+            run("CW-09", view_and_ask, session)
             run("CW-06", reconnects)
             run("CW-07", database_restart)
             if restarts() != first_restarts:
@@ -475,7 +512,7 @@ def run_cases():
                     failures.append("the enrollers did not drop the models")
     cleanup = "complete" if not failures else "; ".join(failures)
     report = {
-        "suite": "A gateway copy that fell behind catches up, CW-01 to CW-08",
+        "suite": "A gateway copy that fell behind catches up, CW-01 to CW-09",
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "cases": cases,
         "cleanup": cleanup,

@@ -175,3 +175,5 @@ kind off; the 1280px and 320px looks are in the
 | CL-UI-01 | Save a model's setup when the answer says a gateway copy has not shown it. | A dialog headed "[Model] was saved, not yet confirmed" names the copy; the page does not also say it was saved. Close dismisses it. |
 | CL-UI-02 | Replace a connection's key and get the same kind of answer. | The same dialog shows; the page does not say the key was saved. |
 | CL-UI-03 | Remove a model a copy still has. | The removal dialog shows the reason, which names the copy. |
+| GCV-UI-01 | Open Gateway copies with copies in three states, a change shown everywhere and a model never enrolled. | Each copy shows its state in words, what is missing and what to do; the shown change and the model never enrolled are named. |
+| GCV-UI-02 | Open Models where the models answer does not offer the view. | No Gateway copies section, and the view is never read. |

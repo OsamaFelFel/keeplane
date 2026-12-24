@@ -9,7 +9,8 @@ In CW-01 to CW-05 and CW-08 one copy cannot reach the gateway database while a s
 changes through the other, and is then let back. In CW-01 to CW-04 the test
 writes the row through the other copy's admin interface, without an approval.
 No container of a gateway copy may restart, and no enroller may report a guard
-file it cannot rewrite. CW-08 runs after CW-05.
+file it cannot rewrite. CW-08 runs after CW-05, and CW-09, which cuts the copy off with no
+change to any row, after CW-08.
 
 | Case | Given | Expected result |
 | --- | --- | --- |
@@ -19,5 +20,6 @@ file it cannot rewrite. CW-08 runs after CW-05.
 | CW-04 Lost again | Access returns, the wake starts, access is lost again and a second row is added | After access returns the copy lists both rows. |
 | CW-05 An approved add | A model is added in Keeplane, and the copy is let back as soon as the row is stored | Keeplane answers 200, after a refused attempt if the copy had not loaded the model yet, and both copies' enrollers enrol it. |
 | CW-08 An add one copy cannot load | The copy is cut off and a model is added in Keeplane; then access returns and the same add is sent again | While cut off, Keeplane answers 503 and names the copy that has not shown the change, so the add is not confirmed. After access returns the same add answers 200 and both copies' enrollers enrol it. |
+| CW-09 The view and Ask | Every copy is up to date; then one copy cannot reach the gateway database; then access returns. | The admin's gateway copies view names that copy as behind and Ask answers that the model is not ready on every copy; both clear after access returns. |
 | CW-06 Lost connections | Keeplane's database ends the enrollers' approvals and guard status connections | The connections come back and passes succeed again. |
 | CW-07 A database restart | Keeplane's database server stops and is started again on the same data | The same. |

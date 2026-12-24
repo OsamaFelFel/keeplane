@@ -10,6 +10,7 @@ from common.api import (
     RUNNER_URLS,
 )
 from .connections import ConnectionManagement
+from .copy_state import protected_install
 from .loaded_confirm import managed_step
 from .registration import ModelManagement
 from .listing import list_models
@@ -18,6 +19,13 @@ from .listing import list_models
 def loaded_step():
     """The managed gateway's read of each copy's loaded models, or None."""
     return managed_step(
+        os.environ.get("GATEWAY_MODE", "managed"), MODEL_GATEWAY, MODEL_GATEWAY_COPIES
+    )
+
+
+def copies_install():
+    """The protected install Ask and the gateway copies view read, or None."""
+    return protected_install(
         os.environ.get("GATEWAY_MODE", "managed"), MODEL_GATEWAY, MODEL_GATEWAY_COPIES
     )
 

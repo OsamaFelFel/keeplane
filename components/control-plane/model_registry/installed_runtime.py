@@ -121,6 +121,26 @@ def valid_declaration(value):
         raise ModelPolicyUnavailable("Runtime enrollment is unavailable") from None
 
 
+def supported_format(model_id, value):
+    """Whether a stored definition is one the protected runtime can ever enrol."""
+    params = value.get("params") if isinstance(value, dict) else None
+    return not (
+        not isinstance(params, dict)
+        or set(params) - {"model", "baseUrl"}
+        or not isinstance(params.get("model"), str)
+        or not 0 < len(params["model"]) <= 256
+        or set(value) - {"id", "name", "provider", "params", "auth"}
+        or value.get("id") != model_id
+        or value.get("name") != model_id
+        or value.get("provider")
+        not in (
+            "openAI",
+            "anthropic",
+            {"custom": {"formats": [{"type": "completions"}]}},
+        )
+    )
+
+
 @storage_service
 class DjangoInstalledRuntimeGate:
     """Admit a model only while its enabled declaration still holds.
@@ -197,23 +217,9 @@ class DjangoInstalledRuntimeGate:
         ):
             raise ModelPolicyUnavailable("Installed model definition changed")
         value = row.get("value")
-        params = value.get("params") if isinstance(value, dict) else None
-        if (
-            not isinstance(params, dict)
-            or set(params) - {"model", "baseUrl"}
-            or not isinstance(params.get("model"), str)
-            or not 0 < len(params["model"]) <= 256
-            or set(value) - {"id", "name", "provider", "params", "auth"}
-            or value.get("id") != model_id
-            or value.get("name") != model_id
-            or value.get("provider")
-            not in (
-                "openAI",
-                "anthropic",
-                {"custom": {"formats": [{"type": "completions"}]}},
-            )
-        ):
+        if not supported_format(model_id, value):
             raise ModelPolicyUnavailable("Installed model format is unsupported")
+        params = value["params"]
         try:
             base = params.get("baseUrl", "https://provider.invalid")
             if (
