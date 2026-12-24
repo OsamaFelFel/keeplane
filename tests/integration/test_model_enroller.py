@@ -15,9 +15,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from common.errors import StorageUnavailable
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
+from django.db import OperationalError
+from integrations.gateway.agentgateway.runtime_config import (
+    RuntimeInstallationUnavailable,
+)
 from integrations.gateway.selection import configured_gateway
 from model_registry import installed_runtime, model_enroller, runtime_installation
 from model_registry.fingerprints import fingerprint
@@ -89,9 +93,7 @@ def gateway(db, tmp_path, monkeypatch):
     directory = tmp_path / "installed"
     directory.mkdir(mode=0o700)
     # The base an install enrols carries the gateway's admin limit.
-    base = configured_gateway({}).limit_admin_writes(
-        BASE, key_directory=str(directory)
-    )
+    base = configured_gateway({}).limit_admin_writes(BASE, key_directory=str(directory))
     trusted = directory / "trusted.json"
     raw = json.dumps(base, sort_keys=True, separators=(",", ":")).encode()
     trusted.write_bytes(raw)
@@ -108,6 +110,11 @@ def gateway(db, tmp_path, monkeypatch):
         swaps=[],
         writes=[],
         during=None,
+        # A copy that is behind: models it has not loaded, until its guard
+        # file is replaced while it can read the store.
+        missed=set(),
+        refused=False,
+        seen=None,
     )
     f.file = lambda: json.loads((directory / "gateway.json").read_text())
 
@@ -115,6 +122,10 @@ def gateway(db, tmp_path, monkeypatch):
         # The native gateway applies its watched file; the fake does so on read.
         if f.apply:
             f.loaded = f.file()
+        replaced = (directory / "gateway.json").stat().st_ino
+        if replaced != f.seen and not f.refused:
+            f.seen = replaced
+            f.missed.clear()
         return {
             "workloads": [],
             "services": [],
@@ -140,6 +151,7 @@ def gateway(db, tmp_path, monkeypatch):
                                         "headerMatches": [],
                                     }
                                     for row in f.resources
+                                    if row["id"] not in f.missed
                                 ],
                                 "virtualModels": [],
                             },
@@ -152,8 +164,12 @@ def gateway(db, tmp_path, monkeypatch):
             "config": {},
         }
 
-    def request(path, *, timeout, connection_retries):
+    def request(path, *, timeout, connection_retries=None):
+        if path == "/api/runtime":
+            return 200, {"configReload": {"synchronized": True}}
         assert connection_retries == 0
+        if f.refused:
+            return 503, None
         if path == "/api/config":
             return 200, deepcopy(f.loaded)
         if path == "/api/config/effective":
@@ -246,6 +262,92 @@ def test_a_second_run_with_nothing_changed_writes_nothing(gateway):
     assert f.enroller.reconcile().state == "unchanged"
     assert f.writes == []
     assert ((f.directory / "gateway.json").read_bytes(), declaration(f)) == before
+
+
+def missed(f, identifier):
+    """A second model that this copy has not loaded when the enroller looks."""
+    f.enroller.reconcile()
+    f.seen = (f.directory / "gateway.json").stat().st_ino
+    f.resources.append(model(identifier))
+    approve(identifier, f.resources)
+    f.missed.add(identifier)
+
+
+def test_a_copy_that_missed_an_add_is_woken_before_the_guard_moves(gateway):
+    f = gateway
+    missed(f, "second")
+    f.clock += 2
+    waits = []
+    f.enroller.sleep = waits.append
+    assert f.enroller.reconcile().models == ("demo", "second")
+    assert f.gate.require_installed("second")
+    # The guard was written a second after the rewrite, not with it.
+    assert waits == [1.0]
+
+
+def test_a_copy_that_stays_behind_keeps_its_declaration(gateway):
+    f = gateway
+    f.enroller.reconcile()
+    before = (f.directory / "gateway.json").read_bytes(), declaration(f)
+    stale = f.enroller.installation.read_applied()
+    missed(f, "second")
+    # The rewrite does not help: this copy goes on showing what it had.
+    f.enroller.installation.read_applied = lambda: stale
+    ino = (f.directory / "gateway.json").stat().st_ino
+    f.clock += 2
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    assert ((f.directory / "gateway.json").read_bytes(), declaration(f)) == before
+    assert (f.directory / "gateway.json").stat().st_ino != ino
+
+
+def test_the_wake_does_not_depend_on_keeplanes_database(gateway, monkeypatch):
+    f = gateway
+    f.enroller.reconcile()
+    f.clock += 2
+    ino = (f.directory / "gateway.json").stat().st_ino
+
+    def lost(*args, **kwargs):
+        raise OperationalError("the connection is closed")
+
+    monkeypatch.setattr(ModelApproval.objects, "order_by", lost)
+    with pytest.raises(StorageUnavailable):
+        f.enroller.reconcile()
+    assert (f.directory / "gateway.json").stat().st_ino != ino
+
+
+def test_nothing_is_rewritten_while_the_store_cannot_be_read(gateway):
+    f = gateway
+    f.enroller.reconcile()
+    guard = f.directory / "gateway.json"
+    before = guard.stat().st_ino, guard.read_bytes(), declaration(f)
+    f.refused = True
+    for _ in range(3):
+        f.clock += 2
+        with pytest.raises(RuntimeInstallationUnavailable):
+            f.enroller.reconcile()
+    assert (guard.stat().st_ino, guard.read_bytes(), declaration(f)) == before
+    f.refused = False
+    f.clock += 2
+    assert f.enroller.reconcile().state == "unchanged"
+    assert guard.stat().st_ino != before[0]
+    assert guard.read_bytes() == before[1]
+
+
+def test_a_completed_wake_is_kept_and_then_nothing_is_written(gateway):
+    f = gateway
+    for _ in range(4):
+        f.enroller.reconcile()
+        f.clock += 2
+    kept = json.loads((f.directory / "woken.json").read_text())["rows"]
+    assert kept == {"llm.model/demo": [1, digest(f.resources[0])]}
+    guard = f.directory / "gateway.json"
+    before = guard.stat().st_ino
+    f.writes.clear()
+    for _ in range(3):
+        assert f.enroller.reconcile().state == "unchanged"
+        f.clock += 2
+    assert f.writes == [] and guard.stat().st_ino == before
 
 
 def test_adding_a_model_keeps_serving_the_others_without_a_restart(gateway):
@@ -446,9 +548,12 @@ def test_the_served_record_is_never_guessed(gateway, record):
 def test_only_the_managed_loopback_gateway_is_enrolled(gateway):
     f = gateway
     f.enroller.installation.gateway_mode = "existing"
+    guard = (f.directory / "gateway.json").stat().st_ino
     with pytest.raises(RuntimeInstallationUnavailable):
         f.enroller.reconcile()
     assert f.writes == []
+    # Nothing is rewritten on a gateway the enroller does not serve.
+    assert (f.directory / "gateway.json").stat().st_ino == guard
 
 
 def test_the_command_refuses_an_unconfigured_volume(db, settings):

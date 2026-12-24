@@ -1,0 +1,21 @@
+# A gateway copy that fell behind catches up (Kubernetes)
+
+These cases run on the protected developer release in kind (release `keeplane`,
+namespace `keeplane-protected`), in `test_kind_copy_wake.py`: two managed
+gateway copies on one shared PostgreSQL database, each with its model enroller.
+The provider is the fixture.
+
+In CW-01 to CW-05 one copy cannot reach the gateway database while a stored row
+changes through the other, and is then let back. In CW-01 to CW-04 the test
+writes the row through the other copy's admin interface, without an approval.
+No container of a gateway copy may restart.
+
+| Case | Given | Expected result |
+| --- | --- | --- |
+| CW-01 A missed add | A model row is added while the copy is cut off for longer than a pass | Its enroller reports that it cannot read the store; after access returns the copy lists the model. |
+| CW-02 A missed key change | Only the row's shared key changes meanwhile | The copy sends the old key until access returns, then the new one. |
+| CW-03 A missed removal | The row is removed meanwhile | The copy stops listing the model once access returns. |
+| CW-04 Lost again | Access returns, the wake starts, access is lost again and a second row is added | After access returns the copy lists both rows. |
+| CW-05 An approved add | A model is added in Keeplane, and the copy is let back as soon as the row is stored | Keeplane answers 200 and both copies' enrollers enrol it. |
+| CW-06 Lost connections | Keeplane's database ends the enrollers' approvals and guard status connections | The connections come back and passes succeed again. |
+| CW-07 A database restart | Keeplane's database server stops and is started again on the same data | The same. |

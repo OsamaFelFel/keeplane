@@ -98,9 +98,12 @@ coding runtime, it runs the file on its `RUNTIME_LIVE_TESTS` line,
 device sign-in and `keeplane code` through the protected release's public
 address, on a shared key, a developer's own key and a refused own key. The job fails if any of them is skipped,
 fails or reports an incomplete case set.
-Last, in a run of its own, `e2e/test_kind_price_row.py`
+Then, in a run of its own, `e2e/test_kind_price_row.py`
 ([cases](e2e/kubernetes-price-row-cases.md)) writes one price list through the
-protected release's gateway Service and reads it on each gateway copy. Reports, the JUnit file and the
+protected release's gateway Service and reads it on each gateway copy. A
+further run, `e2e/test_kind_copy_wake.py`
+([cases](e2e/kubernetes-copy-wake-cases.md)), lets one copy fall behind and
+catch up. Reports, the JUnit file and the
 cluster's state and logs are uploaded as the `kubernetes-live-<commit>`
 artifact.
 
