@@ -147,3 +147,11 @@ def test_kind_startup_makes_its_secret_files_private_from_the_start(
     modes = {path.name: path.stat().st_mode & 0o777 for path in runtime.iterdir()}
     assert "first-admin-password" in modes and "cloud-provider-key" in modes
     assert set(modes.values()) == {0o600}
+
+
+def test_kind_startup_keeps_its_kubeconfig_in_the_runtime_folder():
+    script = (Path(__file__).resolve().parents[2] / "deploy/local/kind-up.sh").read_text()
+    assert "KUBECONFIG_PATH=${KEEPLANE_KUBECONFIG:-$RUNTIME_DIR/kind-kubeconfig}" in script
+    assert "The kubeconfig an earlier run left at %s is not used." in script
+    for command in ("kind export kubeconfig", "kind create cluster"):
+        assert "(umask 077 && " + command in script

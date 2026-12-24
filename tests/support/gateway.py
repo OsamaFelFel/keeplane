@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from tests.support.client import RUNTIME
+from tests.support.kind_trial import kind_kubeconfig
 from tests.support.reporting import report_path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -77,10 +78,7 @@ def app_exec(*args):
             "app",
         ]
     elif base.rstrip("/") == "http://127.0.0.1:13000":
-        kubeconfig = os.environ.get(
-            "KEEPLANE_KUBECONFIG", "/private/tmp/keeplane-kind-kubeconfig"
-        )
-        prefix = ["kubectl", "--kubeconfig", kubeconfig]
+        prefix = ["kubectl", "--kubeconfig", kind_kubeconfig()]
         context = subprocess.check_output(
             prefix + ["config", "current-context"], text=True
         ).strip()

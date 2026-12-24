@@ -10,11 +10,13 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 
-KUBECONFIG = os.environ.get(
-    "KEEPLANE_KUBECONFIG", "/private/tmp/keeplane-kind-kubeconfig"
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.support.kind_trial import kind_kubeconfig  # noqa: E402
+
+KUBECONFIG = kind_kubeconfig()
 PROMPT = (
     "Write the integers from 1 to 500, separated by commas. Output only the integers."
 )

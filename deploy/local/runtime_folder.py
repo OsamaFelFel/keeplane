@@ -28,6 +28,7 @@ SECRET_ENTRIES = (
     "*-key",
     "*-key-hash",
     "*-password",
+    "kind-kubeconfig",
     "*-tls",
     "*-tls/*",
     "app-link",

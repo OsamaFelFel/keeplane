@@ -65,9 +65,9 @@ installs managed Keeplane in `keeplane` and a protected Keeplane app in
 `keeplane-existing`. Inspect what actually runs:
 
 ```sh
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane get deploy,sts,svc
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane-existing get deploy,svc
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n supplied-gateway get deploy,svc
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane get deploy,sts,svc
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane-existing get deploy,svc
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n supplied-gateway get deploy,svc
 ```
 
 The tested local settings are in `deploy/local/existing-values.yaml`. The kind
@@ -76,7 +76,7 @@ reapply the existing-gateway app without installing another gateway:
 
 ```sh
 helm upgrade --install keeplane-existing deploy/helm/keeplane \
-  --kubeconfig /private/tmp/keeplane-kind-kubeconfig \
+  --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig \
   --namespace keeplane-existing \
   -f deploy/local/existing-values.yaml --wait
 ```
@@ -87,7 +87,7 @@ when finished; the main Docker and managed kind previews stay on ports 3000
 and 13000.
 
 ```sh
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane-existing \
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane-existing \
   port-forward service/keeplane-existing-app 13001:3000 --address 127.0.0.1
 ```
 

@@ -48,6 +48,9 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The local kind trial keeps its kubeconfig with its other credentials.**
+  `kind-up.sh` writes `kind-kubeconfig` in the private credential folder. A
+  file left at the earlier temporary path is not used; delete it.
 - **The local preview checks its credential folder.** `up.py`, `ask.py` and
   `kind-up.sh` use it only when it is a real folder of your own that no one else
   can open. An install whose folder is only readable by others is closed to

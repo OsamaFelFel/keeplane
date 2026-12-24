@@ -133,6 +133,5 @@ the runner's firewall, so run it only there. The job fails on any skipped or
 missing case and uploads the `kubernetes-isolated-<commit>` artifact.
 
 The kind tests take their kubeconfig from `KEEPLANE_KUBECONFIG` (default
-`/private/tmp/keeplane-kind-kubeconfig` on macOS, `/tmp/keeplane-kind-kubeconfig`
-elsewhere) and the trial's first-admin password from `KEEPLANE_RUNTIME_DIR`
+`kind-kubeconfig` in the trial's runtime folder, which they check first) and the trial's first-admin password from `KEEPLANE_RUNTIME_DIR`
 (see `support/client.py`). They refuse any context other than `kind-keeplane`.

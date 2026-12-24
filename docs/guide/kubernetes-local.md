@@ -24,9 +24,9 @@ The script builds the UI and app, loads images into kind, and starts the models
 and gateways. It checks tools, Node.js and Docker before creating credentials or
 building. Run it again after changing the app or chart. It uses its own
 kubeconfig rather than your default Kubernetes context:
-`/private/tmp/keeplane-kind-kubeconfig` on macOS and
-`/tmp/keeplane-kind-kubeconfig` on Linux. The commands below show the macOS
-path. Set `KEEPLANE_KUBECONFIG` to use another kubeconfig file, or
+`/private/tmp/keeplane-accounts-trial/kind-kubeconfig` on macOS and
+`.keeplane/local/kind-kubeconfig` on Linux, in the private credential folder.
+The commands below show the macOS path. Set `KEEPLANE_KUBECONFIG` to use another kubeconfig file, or
 `KEEPLANE_HELM_BIN` if Helm is outside `PATH`. Credentials such as the
 first-admin password go to `/private/tmp/keeplane-accounts-trial` on macOS and
 `.keeplane/local` on Linux; set `KEEPLANE_RUNTIME_DIR` to choose another folder,
@@ -143,7 +143,7 @@ For the existing-gateway installation, keep this command running in another
 terminal, then open port 13001:
 
 ```sh
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane-existing \
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane-existing \
   port-forward service/keeplane-existing-app 13001:3000 --address 127.0.0.1
 ```
 
@@ -237,8 +237,8 @@ the `/etc/hosts` line above. If it says the cluster has no HTTPS port, delete
 the cluster and run again. To check the release:
 
 ```sh
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane-protected get pods,ingress
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane-protected \
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane-protected get pods,ingress
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane-protected \
   logs keeplane-gateway-0 -c model-enroller --tail=20
 ```
 
@@ -254,10 +254,10 @@ Use the isolated kubeconfig for every command. If you changed its path, replace
 it in these examples:
 
 ```sh
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane get pods,deploy,svc
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane-existing get pods
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n supplied-gateway get pods,deploy,svc
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane logs deployment/keeplane-app --tail=100
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane get pods,deploy,svc
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane-existing get pods
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n supplied-gateway get pods,deploy,svc
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane logs deployment/keeplane-app --tail=100
 ```
 
 - **Missing model:** run the Docker launcher to obtain the pinned file.
@@ -295,12 +295,12 @@ aliases, include them in the comma-separated list too.
 
 ```sh
 helm upgrade keeplane deploy/helm/keeplane \
-  --kubeconfig /private/tmp/keeplane-kind-kubeconfig --namespace keeplane \
+  --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig --namespace keeplane \
   --reuse-values \
   --set-string app.localTrial.publicOrigin=http://127.0.0.1:14000 \
   --set-string 'app.localTrial.publicOriginAliases=http://127.0.0.1:13000\,http://localhost:13000\,http://localhost:14000' \
   --wait
-kubectl --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane \
+kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane \
   port-forward service/keeplane-app 14000:3000 --address 127.0.0.1
 ```
 
@@ -371,9 +371,9 @@ lacks the provider-volume initializer.
 ```sh
 umask 077
 values_dir="$(mktemp -d /tmp/keeplane-helm-values.XXXXXX)"
-helm --kubeconfig /private/tmp/keeplane-kind-kubeconfig -n keeplane \
+helm --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n keeplane \
   get values keeplane -o json > "$values_dir/original-values.json"
-helm --kubeconfig /private/tmp/keeplane-kind-kubeconfig \
+helm --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig \
   upgrade keeplane deploy/helm/keeplane --namespace keeplane \
   --reset-values -f "$values_dir/original-values.json" \
   --set-json 'agentgateway-standalone.podSecurityContext.fsGroup=null' \

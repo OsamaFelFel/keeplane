@@ -4,20 +4,18 @@ import pytest
 
 import hashlib
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 from urllib.request import urlopen
 from tests.support.protected_preview import login_if_protected
 from tests.support.helm import require_helm
+from tests.support.kind_trial import kind_kubeconfig
 
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / "deploy/local/stack.lock.json").read_text())
-KUBECONFIG = os.environ.get(
-    "KEEPLANE_KUBECONFIG", "/private/tmp/keeplane-kind-kubeconfig"
-)
+KUBECONFIG = kind_kubeconfig()
 HELM = require_helm()
 
 

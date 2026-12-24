@@ -2,7 +2,6 @@
 
 import json
 import hashlib
-import os
 import secrets
 import subprocess
 import sys
@@ -15,6 +14,7 @@ from pathlib import Path
 from tests.support.reporting import report_path
 from tests.support.client import BASE, Browser, RUNTIME
 from tests.support.gateway import key_files, resource
+from tests.support.kind_trial import kind_kubeconfig
 
 
 REPORT = report_path("2026-10-09-key-rotation.json")
@@ -42,9 +42,7 @@ def run_cases():
         prefix = [
             "kubectl",
             "--kubeconfig",
-            os.environ.get(
-                "KEEPLANE_KUBECONFIG", "/private/tmp/keeplane-kind-kubeconfig"
-            ),
+            kind_kubeconfig(),
         ]
         context = subprocess.check_output(
             prefix + ["config", "current-context"], text=True
