@@ -1,7 +1,7 @@
 """Remove model pairs. The app is kept only so that this migration can run.
 
 Model pairs were removed before any release; an install that ran an unreleased build
-loses the pairs it stored.
+loses the pairs it stored. Reversing this migration restores an empty table, not the data.
 """
 
 from django.db import migrations

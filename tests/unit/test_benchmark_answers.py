@@ -7,9 +7,7 @@ answered. Nothing is printed, nothing sleeps, and no provider text is kept.
 
 import json
 import subprocess
-import threading
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 

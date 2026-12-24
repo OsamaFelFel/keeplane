@@ -149,6 +149,13 @@ def test_aly_09_object_form(register):
     assert restrict(["x", "y"], kind="web_destinations") == (["y"], {})
 
 
+# ALY-09 An offered item may be a tuple or a list, and is matched by what it holds.
+def test_aly_09_tuple_items(register):
+    register({"a": "OBJECT"})
+    offered = [("m1", "a"), ["m2", ("b", "c")], "x"]
+    assert restrict(offered) == ([("m1", "a"), ["m2", ("b", "c")]], {})
+
+
 # ALY-10 Start-up loads the layers once, so the first request does not.
 def test_aly_10_startup_loads_once(monkeypatch):
     calls = []
