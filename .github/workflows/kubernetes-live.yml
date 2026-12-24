@@ -480,6 +480,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Fetch the released chart, and build the app from before the link
         run: |
+          mkdir -p "$RUNNER_TEMP/released"
           helm pull oci://ghcr.io/osamafelfel/charts/keeplane --version "$RELEASED_VERSION" \
             --destination "$RUNNER_TEMP/released"
           released="$RUNNER_TEMP/released/keeplane-$RELEASED_VERSION.tgz"
