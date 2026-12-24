@@ -1,6 +1,7 @@
 """Model registration and setup use case, independent of the HTTP transport."""
 
 import json
+import logging
 import time
 import uuid
 
@@ -22,6 +23,7 @@ from model_registry.copy_messages import (
     not_yet_confirmed,
 )
 from model_registry.fingerprints import fingerprint
+from model_registry.key_checks import persist, remove_leftover_checks
 from model_registry.loaded_confirm import Expected
 from model_registry.provider_probe import provider_answers
 
@@ -74,6 +76,8 @@ def answered(answer):
         return True
     return choice.get("finish_reason") in ("length", "max_tokens")
 
+
+log = logging.getLogger(__name__)
 
 class ModelManagement:
     def __init__(
@@ -284,6 +288,31 @@ class ModelManagement:
         status, _ = self.facade.withdraw_model(model_id)
         return status == 200
 
+    def tried(self, attempt):
+        """A gateway write that must not be lost, on a protected install.
+
+        The gateway's address can reach a copy that cannot write just then.
+        Elsewhere it is tried once, as before.
+        """
+        return attempt() if self.loaded is None else persist(attempt)
+
+    def remove_check(self, check_name, check_resource):
+        """Remove a replacement's temporary check model."""
+        return self.tried(lambda: self.undo_cloud_model(check_name, check_resource))
+
+    def tidy_key_checks(self):
+        """Remove check models an earlier replacement could not; never blocks."""
+        if self.loaded is None:
+            return
+        try:
+            remove_leftover_checks(
+                [self.facade, *(copy for _, copy in self.loaded.targets)],
+                self.provider_key_dir,
+                lambda model_id: self.catalog.get(model_id) is not None,
+            )
+        except Exception as error:  # noqa: BLE001 - cleanup never blocks
+            log.warning("Key check cleanup failed (%s)", type(error).__name__)
+
     def confirm_cloud_model(
         self, model_id, expected_resource, retry_refused=False, personal=False
     ):
@@ -371,6 +400,7 @@ class ModelManagement:
             return self.reply(
                 400, {"error": "This model's shared key is not managed by Keeplane"}
             )
+        self.tidy_key_checks()
         try:
             new_path = self.facade.save_provider_key(self.provider_key_dir, replacement)
         except OSError:
@@ -392,8 +422,9 @@ class ModelManagement:
             if check_status == 200
             else (None, None)
         )
-        check_removed = self.undo_cloud_model(check_name, check_resource)
+        check_removed = self.remove_check(check_name, check_resource)
         if checked is None or not check_removed:
+            self.tidy_key_checks()
             if check_removed:
                 self.facade.remove_provider_key(self.provider_key_dir, new_path)
             return self.reply(
@@ -408,7 +439,7 @@ class ModelManagement:
                 },
             )
 
-        def restore_previous():
+        def written_back():
             status, resources = self.gateway_model_resources()
             if status != 200:
                 return False
@@ -422,9 +453,11 @@ class ModelManagement:
             )
             if current == updated:
                 status, _ = self.facade.change_model(model_id, resource)
-                if status != 200:
-                    return False
-            elif current != resource:
+                return status == 200
+            return current == resource
+
+        def restore_previous():
+            if not self.tried(written_back):
                 return False
             revision, _ = self.confirm_cloud_model(
                 model_id, resource, retry_refused=True

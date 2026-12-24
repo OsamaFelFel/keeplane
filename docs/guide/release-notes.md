@@ -48,6 +48,13 @@ are published together from one commit.
 
 ## Not yet released
 
+- **Admins can see what each gateway copy shows.** With the managed gateway and
+  its protected runtime, **Models and routing** has a **Gateway copies** section,
+  and **Ask** uses a model only when every copy shows it; for a few minutes
+  after a model change it says the model is not ready. A key replacement retries
+  its undo and removes temporary key check models it left behind. The database
+  gets one new table (`migrate` runs at upgrade). A customer-run gateway is
+  unchanged. See [gateway copies](gateway-copies.md).
 - **A model change is confirmed from what each gateway copy has loaded.** With
   the managed gateway and its protected runtime, Keeplane no longer reports an
   add, change or removal as done while a copy has not loaded it: the message

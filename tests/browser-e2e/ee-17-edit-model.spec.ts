@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { adminApi, change, signInAtScreen, suffix } from './support/keeplane'
+import { adminApi, ask, signInAtScreen, suffix } from './support/keeplane'
 import { addCloudModel, classMode, cloudProviderKey, expectSaved, finish, findModel, modelRow, setClassMode } from './support/models'
 
 // EE-17 (E2E-17), Spec 004 ST23: "Edit a model" and "Keep the shared key". An
@@ -45,7 +45,7 @@ test("EE-17: an admin edits a model's approved classes and the shared key is kep
     // And the current key is kept: still shared, the new classes saved, and
     // the model still answers through the provider, which takes only that key.
     expect(await findModel(admin, name)).toMatchObject({ key_choice: 'shared', approved: true, approved_classes: ['Internal'] })
-    const asked = await change(admin, 'POST', '/api/ask', { model: name, prompt: 'Say hello' })
+    const asked = await ask(admin, name)
     expect(asked.status(), 'asking the edited model').toBe(200)
     expect((await asked.json()).answer).toBe('mock cloud answer')
     passed = true

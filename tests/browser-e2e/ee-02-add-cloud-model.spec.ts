@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { adminApi, change, readJson, signInAtScreen, suffix } from './support/keeplane'
+import { adminApi, ask, readJson, signInAtScreen, suffix } from './support/keeplane'
 import { addButton, classMode, cloudProviderKey, expectSaved, findModel, finish, modelRow, modelsTable, openAddModel, pageText, setClassMode, typeKey } from './support/models'
 
 // EE-02 (E2E-02), Spec 004 ST10: "Add a cloud model" and "Data classes are
@@ -47,7 +47,7 @@ test('EE-02: with data classes on, an admin adds a cloud model with its key and 
     // gateway, which answers a question for it through the fixture provider.
     const entry = await findModel(admin, name)
     expect(entry).toMatchObject({ provider: 'OpenAI', kind: 'cloud', approved: true, key_choice: 'shared', approved_classes: ['Public'] })
-    const asked = await change(admin, 'POST', '/api/ask', { model: name, prompt: 'Say hello' })
+    const asked = await ask(admin, name)
     expect(asked.status(), 'asking the new model').toBe(200)
     expect((await asked.json()).answer).toBe(ANSWER)
     expect(JSON.stringify(await readJson(admin, '/api/models')).includes(key), 'the key is in the model list').toBe(false)
@@ -88,7 +88,7 @@ test('EE-02: with data classes off, Add model asks for no classes and the model 
     await expect(modelsTable(page).getByRole('columnheader', { name: 'Approved for' })).toHaveCount(0)
     const entry = await findModel(admin, name)
     expect(entry).toMatchObject({ approved: true, key_choice: 'shared', approved_classes: [] })
-    const asked = await change(admin, 'POST', '/api/ask', { model: name, prompt: 'Say hello' })
+    const asked = await ask(admin, name)
     expect(asked.status(), 'asking the new model').toBe(200)
     expect((await asked.json()).answer).toBe(ANSWER)
     passed = true

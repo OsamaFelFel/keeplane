@@ -609,6 +609,7 @@ class ConnectionManagement:
             )
         models = self._models(connection["id"], connection)
 
+        mgmt.tidy_key_checks()
         new_name = new_path = None
         if replacement is not None:
             try:
@@ -650,8 +651,9 @@ class ConnectionManagement:
                 if check_status == 200
                 else (None, None)
             )
-            check_removed = mgmt.undo_cloud_model(check_name, check)
+            check_removed = mgmt.remove_check(check_name, check)
             if checked is None or not check_removed:
+                mgmt.tidy_key_checks()
                 if check_removed:
                     drop_new_file()
                 raise ConnectionRefused(
@@ -672,7 +674,7 @@ class ConnectionManagement:
 
         def restore():
             """Put every model back and re-pin its approval, as a rollback."""
-            if models and not put(originals):
+            if models and not mgmt.tried(lambda: put(originals)):
                 return False
             for model_id, approval, resource in models:
                 revision, _ = mgmt.confirm_cloud_model(

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, request, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, request, type APIRequestContext, type Page, test } from '@playwright/test'
 
 // Shared helpers for the user-story tests. A test starts at the real screen
 // (signInAtScreen) and does its When there. The Given may be set up through the
@@ -42,6 +42,25 @@ export async function adminApi(): Promise<APIRequestContext> {
 export async function change(api: APIRequestContext, method: 'POST' | 'PUT' | 'DELETE', path: string, data: object = {}) {
   const token = (await (await api.get('/api/auth-options')).json()).csrf_token
   return api.fetch(path, { method, data, headers: { 'X-CSRFToken': token, 'X-Keeplane-Action': '1' } })
+}
+
+/**
+ * Ask a model a question through Keeplane. After any model is added, changed or
+ * removed, Ask can answer for a few minutes that the model is not ready on
+ * every gateway copy; this waits that out and returns the answer that follows.
+ */
+export async function ask(api: APIRequestContext, model: string) {
+  const deadline = Date.now() + 330_000
+  let extended = false
+  for (;;) {
+    const response = await change(api, 'POST', '/api/ask', { model, prompt: 'Say hello' })
+    if (response.status() !== 503 || Date.now() > deadline) return response
+    const body = await response.json().catch(() => ({})) as { error?: string }
+    if (!body.error?.startsWith('This model is not ready on every gateway copy')) return response
+    if (!extended) test.setTimeout(test.info().timeout + 360_000)
+    extended = true
+    await new Promise(resolve => setTimeout(resolve, 5_000))
+  }
 }
 
 /** GET a JSON path that must answer 200. A 503 or any other answer fails the test. */

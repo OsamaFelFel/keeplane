@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { adminApi, change, signInAtScreen, suffix } from './support/keeplane'
+import { adminApi, ask, signInAtScreen, suffix } from './support/keeplane'
 import { addButton, classMode, findModel, finish, modelRow, openAddModel, RUNNER_ADDRESS, setClassMode } from './support/models'
 import { StandInRunner } from './support/runner'
 
@@ -55,8 +55,16 @@ test('EE-03: an admin adds a model from a local runner by its address and the mo
     const entry = await findModel(admin, name)
     expect(entry).toMatchObject({ approved: true, key_choice: 'none', approved_classes: ['Public'] })
     expect(runner.completions, 'the runner was asked to answer').toBeGreaterThan(0)
-    const asked = await change(admin, 'POST', '/api/ask', { model: name, prompt: 'Say hello' })
+    const asked = await ask(admin, name)
     expect(asked.status(), 'asking the new model').toBe(200)
+
+    // The preview's one copy shows everything, on the Gateway copies section.
+    await page.reload()
+    const copies = page.getByRole('region', { name: 'Gateway copies' })
+    await expect(async () => {
+      await copies.getByRole('button', { name: 'Check again' }).click()
+      await expect(copies.getByRole('listitem')).toContainText('The gateway: Up to date', { timeout: 5_000 })
+    }).toPass({ timeout: 60_000 })
     passed = true
   } finally {
     await runner.stop()

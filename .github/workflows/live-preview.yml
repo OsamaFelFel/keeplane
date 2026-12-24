@@ -283,7 +283,8 @@ jobs:
 
   live-e2e-screen:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Ask waits out the gateway's few minutes after a model change.
+    timeout-minutes: 75
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       RESULTS: ${{ github.workspace }}/test-results/live-e2e-screen

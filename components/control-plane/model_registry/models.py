@@ -58,6 +58,23 @@ class ProviderConnection(models.Model):
         ]
 
 
+class ModelChange(models.Model):
+    """When a model's setup last changed in a way each gateway copy must show.
+
+    Kept apart from the approval, which a removal deletes: the gateway copies
+    view tells from it since when a copy has had to show the change.
+    """
+
+    ADDED, CHANGED, REMOVED = "added", "changed", "removed"
+
+    model_id = models.CharField(max_length=256, primary_key=True)
+    kind = models.CharField(max_length=8)
+    changed_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "accounts_modelchange"
+
+
 class ModelApproval(models.Model):
     model_id = models.CharField(max_length=256, primary_key=True)
     key_choice = models.CharField(max_length=16, choices=ProviderKeyChoice.choices)
