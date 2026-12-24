@@ -95,8 +95,7 @@ if [ "$QWEN" = on ]; then
     exit 1
   fi
 fi
-mkdir -p "$RUNTIME_DIR"
-chmod 700 "$RUNTIME_DIR"
+python3 deploy/local/runtime_folder.py "$RUNTIME_DIR"
 if [ ! -f "$FIRST_ADMIN_PASSWORD" ]; then
   python3 -c 'import pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); p.write_text(secrets.token_urlsafe(32)+"\n"); p.chmod(0o600)' "$FIRST_ADMIN_PASSWORD"
 fi

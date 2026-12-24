@@ -80,6 +80,34 @@ when it exists. Accounts and registered models live in Docker volumes and are
 kept between restarts. Preserve both the credential files and the volumes when
 keeping an installation.
 
+The credential folder must be yours alone. Before `up.py`, `ask.py` or
+`kind-up.sh` uses it, they check that:
+
+- it is a real folder, not a symbolic link;
+- it belongs to the user who runs the command, with no access for group or
+  others (mode `0700`);
+- every folder above it belongs to you or to `root`, and one that others can
+  write to has the sticky bit (as `/tmp` has). Your own private group, with no
+  other member, does not count as others.
+
+When a check fails, the command stops before it changes any container and names
+the folder and the step to take:
+
+| Message | Step |
+| --- | --- |
+| belongs to another user | Set `KEEPLANE_RUNTIME_DIR` (or `--runtime-dir`) to a folder of your own. |
+| is a symbolic link | Name the real folder, or remove the link. |
+| is not a directory | Move the file away. |
+| can be written by group or others (the folder) | Check that the files in it are yours, then run the printed `chmod 700`. |
+| can be written by others and has no sticky bit (a folder above) | Run the printed `chmod go-w` if the folder is yours; otherwise choose another folder. |
+| the link ... on the way to the runtime folder | Set a folder of your own that is not reached through that link. |
+| does not name a folder | Name the folder itself, without `..` at the end. |
+| could not be checked | Choose a folder you can reach and open. |
+| There is no runtime folder (`ask.py`) | Start the preview first. |
+
+If your own folder is only readable by others, `up.py` and `kind-up.sh` set its
+mode to `0700` and say so; `ask.py`, which only reads, prints the command.
+
 ### The gateway's calls to Keeplane are on TLS
 
 Before it lets a request through, the guarded gateway asks Keeplane whether it

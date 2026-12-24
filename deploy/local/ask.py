@@ -10,10 +10,12 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runtime_folder import RuntimeFolderError, check, read_private
+
 BASE = os.environ.get("KEEPLANE_BASE_URL", "http://127.0.0.1:3000").rstrip("/")
 LEGACY = Path("/private/tmp/keeplane-accounts-trial")
 RUNTIME = Path(os.environ.get("KEEPLANE_RUNTIME_DIR", LEGACY if LEGACY.is_dir() else Path(__file__).resolve().parents[2] / ".keeplane/local"))
-PASSWORD = RUNTIME / "first-admin-password"
 
 
 def post(opener, path, payload):
@@ -34,8 +36,13 @@ def main():
     opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
     signed_in = False
     try:
-        post(opener, "/api/session", {"username": "first-admin",
-                                        "password": PASSWORD.read_text().strip()})
+        password = read_private(check(RUNTIME) / "first-admin-password").strip()
+    except (RuntimeFolderError, OSError) as error:
+        print(error if isinstance(error, RuntimeFolderError)
+              else f"No first-admin password could be read in {RUNTIME}.", file=sys.stderr)
+        return 1
+    try:
+        post(opener, "/api/session", {"username": "first-admin", "password": password})
         signed_in = True
         result = post(opener, "/api/ask", {"model": args.model, "prompt": args.prompt})
         print(result["answer"])

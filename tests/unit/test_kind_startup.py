@@ -30,6 +30,7 @@ def test_kind_startup_checks_prerequisites_before_model_or_state_work(
     source = Path(__file__).resolve().parents[2] / "deploy/local/kind-up.sh"
     runtime = tmp_path / "runtime"
     launcher.write_text(source.read_text())
+    shutil.copy(source.parent / "runtime_folder.py", launcher.parent)
     commands = tmp_path / "bin"
     commands.mkdir()
     (commands / "dirname").symlink_to(shutil.which("dirname"))
@@ -63,7 +64,7 @@ def test_kind_startup_checks_prerequisites_before_model_or_state_work(
     assert (log.read_text().splitlines() if log.exists() else []) == calls
     assert not runtime.exists()
     assert sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()) == [
-        "deploy/local/kind-up.sh",
+        "deploy/local/kind-up.sh", "deploy/local/runtime_folder.py",
     ]
 
 
@@ -74,6 +75,7 @@ def run_launcher_without_qwen(tmp_path, qwen):
     launcher.parent.mkdir(parents=True)
     source = Path(__file__).resolve().parents[2] / "deploy/local/kind-up.sh"
     launcher.write_text(source.read_text())
+    shutil.copy(source.parent / "runtime_folder.py", launcher.parent)
     commands = tmp_path / "bin"
     commands.mkdir()
     for tool in ("dirname", "mkdir", "chmod"):
