@@ -24,6 +24,13 @@ classes = preview.classes
 REPORT = report_path("preview-tls-link-live.json")
 CASES = tuple(f"TLS-LIVE-0{number}" for number in range(1, 6))
 ENROLL_TIMEOUT = 300
+KEPT_SCRIPT = """
+import os, time
+deadline = time.monotonic() + 40
+while not os.path.exists("/installed/woken.json") and time.monotonic() < deadline:
+    time.sleep(1)
+print(os.path.exists("/installed/woken.json"))
+"""
 
 
 def inside(service, script):
@@ -210,24 +217,17 @@ def run_cases():
                 {"statuses": statuses, "own_key_used": used},
             )
 
-            # 03: the model change woke the gateway, and nothing was refused.
-            lines = enroller_log()
-            kept = inside(
-                "model-enroller",
-                "import os; print(os.path.exists('/installed/woken.json'))",
-            ).strip()
-            woken = sum("they changed." in line for line in lines[mark:])
+            # 03: the model change woke the gateway, and nothing was refused
+            # since; earlier suites restart gateways, which the log still holds.
+            # The wake keeps the rows in a later pass, seconds after it starts.
+            kept = inside("model-enroller", KEPT_SCRIPT).strip()
+            lines = enroller_log()[mark:]
+            woken = sum("they changed." in line for line in lines)
             refused = [line for line in lines if "not rewritten" in line]
-            start = sum("the enroller started." in line for line in lines)
             record(
                 "TLS-LIVE-03",
-                kept == "True" and start == 1 and woken >= 1 and not refused,
-                {
-                    "woken_file": kept,
-                    "start_wakes": start,
-                    "change_wakes": woken,
-                    "refused": refused,
-                },
+                kept == "True" and woken >= 1 and not refused,
+                {"woken_file": kept, "change_wakes": woken, "refused": refused},
             )
 
             # 04: who can read what.
@@ -272,6 +272,10 @@ def run_cases():
             assert admin.login("first-admin", password)[0] == 200
             hosts, secured = callbacks()
             statuses, used = asked(token)
+            # up.py made a new enroller, so its log is this start's alone.
+            lines = enroller_log()
+            start = sum("the enroller started." in line for line in lines)
+            refused = [line for line in lines if "not rewritten" in line]
             record(
                 "TLS-LIVE-05",
                 started.returncode == 0
@@ -280,8 +284,12 @@ def run_cases():
                 and ca_digest() == before
                 and approvals() == approved
                 and set(hosts) == {"app:3443"}
-                and statuses == [200, 200],
+                and statuses == [200, 200]
+                and start == 1
+                and not refused,
                 {
+                    "start_wakes": start,
+                    "refused": refused,
                     "up_exit": started.returncode,
                     "same_ca": ca_digest() == before,
                     "same_approvals": approvals() == approved,
