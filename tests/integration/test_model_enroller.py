@@ -431,6 +431,68 @@ def test_a_file_removed_during_a_wake_is_written_and_the_wake_completes(gateway)
     assert guard.stat().st_ino != inode and guard.read_bytes() == written
 
 
+def test_the_wake_counts_a_publish_as_a_guard_write(gateway):
+    f = gateway
+    guard = f.directory / "gateway.json"
+
+    def later():
+        # The guard is written well after the pass's own rewrite.
+        f.clock += 5
+
+    f.during = later
+    assert f.enroller.reconcile().state == "enrolled"
+    f.during = None
+    assert_spaced_from_now(f, guard)
+
+
+def test_the_wake_counts_a_withdrawal_as_a_guard_write(gateway, monkeypatch):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    finish_wake(f)
+    ModelApproval.objects.filter(pk="demo").delete()
+    assert f.enroller.reconcile().state == "held"
+    f.clock += model_enroller.HOLD_SECONDS
+    # A changed row starts a wake in the pass that withdraws.
+    f.resources[0]["revision"] += 1
+    original = model_enroller.atomic_private
+
+    def later(path, value):
+        if path == guard:
+            f.clock += 5
+        original(path, value)
+
+    monkeypatch.setattr(model_enroller, "atomic_private", later)
+    assert f.enroller.reconcile().state == "withdrawn"
+    assert_spaced_from_now(f, guard)
+
+
+def assert_spaced_from_now(f, guard):
+    """The next rewrite comes no sooner than a second after the guard write."""
+    written = guard.stat().st_ino
+    f.clock += 0.5
+    f.enroller.reconcile()
+    assert guard.stat().st_ino == written
+    f.clock += 1
+    f.enroller.reconcile()
+    assert guard.stat().st_ino != written
+
+
+def test_a_fit_file_is_left_while_a_saved_model_is_not_loaded(gateway, monkeypatch):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    finish_wake(f)
+    f.resources.append(model("added"))
+    approve("added", f.resources)
+    f.missed.add("added")
+    held = guard.read_bytes()
+    enabled = declaration(f)
+    # No rewrite is counted as a reload: the copy stays without the model.
+    monkeypatch.setattr(f.enroller.wake, "step", lambda rows, base: None)
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    assert guard.read_bytes() == held and declaration(f) == enabled
+
+
 def test_a_store_read_that_fails_brings_a_wake_once_it_succeeds(gateway):
     f = gateway
     finish_wake(f)

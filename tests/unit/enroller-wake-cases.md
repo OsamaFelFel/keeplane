@@ -3,7 +3,7 @@
 | Case | Given | Expected result |
 | --- | --- | --- |
 | EW-01 Same bytes | A rewrite of the guard file | The new file holds exactly the old bytes before it takes the old name; no other file is left. |
-| EW-02 Unfit file | A guard file that is missing, empty, cut off, not JSON, or does not keep what the trusted base sets | The wake writes nothing and the pass goes on; one line is logged. Once a good file is written, the wake runs in full. |
+| EW-02 Unfit file | A guard file that is missing, empty, cut off, not JSON, or does not keep what the trusted base sets (a key, a value, a list item or the length of a list) | The wake writes nothing and the pass goes on; one line says so, and none says the file is being rewritten. Once a good file is written, the wake runs in full. |
 | EW-03 Start | The enroller starts | Two rewrites, then the rows are kept in a later pass; nothing more. |
 | EW-04 Change | A model is added, removed or changed in the store | Two rewrites, then the new rows are kept. |
 | EW-05 Timing | Passes closer than a second | No second rewrite, and no completion, until a second has passed. |
