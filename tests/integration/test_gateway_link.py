@@ -141,6 +141,10 @@ def test_gl_02_a_certificate_warns_from_30_days_and_is_an_error_after(
 def test_gl_03_an_authority_warns_and_then_shows_as_expired(make):
     link = make(days=20, ca_days=20)
     assert link.report()["state"] == "warning"
+    # Also while no copy shows how it calls.
+    link.gateway.enrolled = False
+    assert link.report()["state"] == "warning"
+    link.gateway.enrolled = True
 
     report = link.report(later=21)
 

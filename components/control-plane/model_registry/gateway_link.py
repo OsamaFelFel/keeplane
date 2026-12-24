@@ -155,12 +155,10 @@ def report(environ, install, *, now=None):
     if problems:
         state = "error"
     elif state is None:
-        if encrypted is None:
-            state = "unknown"
-        elif any(row["status"] == "expires soon" for _, row in rows):
+        if any(row["status"] == "expires soon" for _, row in rows if row):
             state = "warning"
         else:
-            state = "ok"
+            state = "unknown" if encrypted is None else "ok"
     return {
         **result,
         "state": state,
