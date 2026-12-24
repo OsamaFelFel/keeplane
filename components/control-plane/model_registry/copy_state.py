@@ -477,8 +477,11 @@ def cached_report(install, file_config, *, clock=time.monotonic):
             return found[1]
         try:
             result = report(install, file_config)
-            _forget_shown_removals(result, timezone.now())
         except DatabaseError:
             return None
+        try:
+            _forget_shown_removals(result, timezone.now())
+        except DatabaseError:
+            log.warning("Old removal times were not dropped")
         _cache[key] = (clock(), result)
         return result

@@ -38,4 +38,4 @@ own. A later time stands for the waiting. No running gateway is used.
 | GC-30 | A copy lists a name that is not text, too long, or too many names. | Cannot be read; Ask sends nothing. |
 | GC-31 | A set-up model with a name the enroller leaves out. | Never enrolled; the copies are up to date. |
 | GC-32 | A model was removed over a day ago and every copy shows it. | Its saved time is removed. |
-
+| GC-33 | A copy's store rows carry an id that is not text. | Its store counts as not read: behind, cannot read the store; Ask sends nothing. |

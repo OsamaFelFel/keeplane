@@ -1,6 +1,6 @@
 """The gateway copies view, what Ask needs from every copy, and check cleanup.
 
-Cases GC-01 to GC-32 in tests/integration/gateway-copies-cases.md. Every gateway
+Cases GC-01 to GC-33 in tests/integration/gateway-copies-cases.md. Every gateway
 here is the in-memory one, over the copies of tests/unit/test_loaded_confirm.py;
 the records are the app's own.
 """
@@ -24,11 +24,11 @@ from model_registry.models import DeveloperProviderKey, ModelApproval, ModelChan
 
 from tests.unit.test_loaded_confirm import (
     CLOUD,
-    Catalog,
     COPY_0,
     COPY_1,
     KEY,
     NEW_KEY,
+    Catalog,
     Connections,
     Install,
 )
@@ -766,6 +766,19 @@ def test_gc_30_names_that_cannot_be_read_make_the_copy_unreadable(copies, names)
     assert copies.ask()[0::2] == (503, 0)
 
 
+def test_gc_33_a_stored_id_that_is_not_text_is_a_store_that_was_not_read(copies):
+    copies.add()
+    copies.copies_of[COPY_1].current_model_definitions = lambda: (
+        200,
+        {"resources": [{"id": 7, "value": {}}]},
+    )
+
+    row = copies.view()["copies"][1]
+
+    assert (row["state"], row["problems"]) == ("behind", [{"kind": "store"}])
+    assert copies.ask()[0::2] == (503, 0)
+
+
 def test_gc_31_a_name_the_enroller_leaves_out_is_never_enrolled(
     copies, domain_services
 ):
@@ -776,12 +789,13 @@ def test_gc_31_a_name_the_enroller_leaves_out_is_never_enrolled(
     assert result["never_enrolled"] == ["with a space"] and states(result) == BOTH_UP
 
 
-def test_gc_32_a_removed_models_time_goes_once_it_is_shown_gone(copies):
+def test_gc_32_a_removed_models_time_goes_once_it_is_shown_gone(copies, monkeypatch):
+    monkeypatch.setattr(copy_state, "_cache", {})
     copies.add()
     copies.catalog.remove(MODEL)
     copies.store.remove_model(MODEL)
     ModelChange.objects.update(changed_at=timezone.now() - timedelta(days=2))
 
-    copy_state.cached_report(copies.install(), None, clock=lambda: 10**9)
+    copy_state.cached_report(copies.install(), None)
 
     assert not ModelChange.objects.exists()

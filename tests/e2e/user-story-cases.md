@@ -57,7 +57,8 @@ EE-22 pauses the preview's gateway container for about a minute and unpauses it.
 
 For a few minutes after any model change Ask can say that the model is not ready
 on every gateway copy. Where a row below says a set-up model answers an Ask,
-EE-02, EE-03, EE-18, EE-19, EE-21 with data classes on and EE-22 accept either the
+EE-02 with data classes off, EE-03, EE-18, EE-19, EE-21 with data classes on and
+EE-22 accept either the
 model's answer or exactly that refusal with nothing sent to the runner or
 provider; adding or setting up the model already required its answer through the
 gateway. EE-17 and EE-21 with data classes off wait for the answer, and EE-21
