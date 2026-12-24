@@ -15,6 +15,7 @@ import time
 import uuid
 
 from tests.support.gateway_database_fixture import database_secret
+from tests.support.gateway_probe import PROBE, read_answer
 from tests.support.helm import require_helm
 from tests.support.kind_trial import kind_kubeconfig
 
@@ -110,14 +111,6 @@ def key_env(role):
 
 def request(url, path, body=None, method=None, role="runtime"):
     # The key goes through stdin so it never appears in a process argument.
-    probe = """import json,sys,urllib.request
-url,path,body,method=sys.argv[1:]
-key=sys.stdin.readline().strip()
-data=None if body=="null" else body.encode()
-request=urllib.request.Request(url+path,data=data,method=method or None,
- headers={"Content-Type":"application/json","Authorization":"Bearer "+key})
-with urllib.request.urlopen(request,timeout=10) as response:
- print(json.dumps({"status":response.status,"body":json.load(response)}))"""
     result = kube(
         "exec",
         "-i",
@@ -125,14 +118,14 @@ with urllib.request.urlopen(request,timeout=10) as response:
         "--",
         "python",
         "-c",
-        probe,
+        PROBE,
         url,
         path,
         json.dumps(body),
         method or "",
         input_text=KEYS[role] + "\n",
     )
-    return json.loads(result.stdout)
+    return read_answer(result.stdout)
 
 
 def snapshots():
