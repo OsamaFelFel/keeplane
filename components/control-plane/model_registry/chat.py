@@ -8,8 +8,9 @@ from model_registry.fingerprints import fingerprint
 
 NOT_READY = (
     "This model is not ready on every gateway copy. That is normal for a few "
-    "minutes after a model is added, changed or removed. If it goes on, check "
-    "Gateway copies."
+    "minutes after a model that is set up is changed or removed; a further "
+    "change, an add too, starts the wait again. If it goes on, check Gateway "
+    "copies."
 )
 NO_ANSWER = "The model returned no answer. Try again."
 

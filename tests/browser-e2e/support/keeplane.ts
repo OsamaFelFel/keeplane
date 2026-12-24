@@ -44,7 +44,7 @@ export async function change(api: APIRequestContext, method: 'POST' | 'PUT' | 'D
   return api.fetch(path, { method, data, headers: { 'X-CSRFToken': token, 'X-Keeplane-Action': '1' } })
 }
 
-const NOT_READY = 'This model is not ready on every gateway copy. That is normal for a few minutes after a model is added, changed or removed. If it goes on, check Gateway copies.'
+const NOT_READY = 'This model is not ready on every gateway copy. That is normal for a few minutes after a model that is set up is changed or removed; a further change, an add too, starts the wait again. If it goes on, check Gateway copies.'
 
 /**
  * Ask a model a question through Keeplane. After any model is added, changed or
