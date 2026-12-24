@@ -194,9 +194,30 @@ It has not loaded the model."), never its address; the preview says "The
 gateway". A saved change that is not yet confirmed carries `unconfirmed`, with
 `title`, `detail` and `copies`, and the admin page shows it in a dialog.
 Developers are refused on a copy until it shows the change. Keeplane keeps no
-later record of which copies have shown it.
+record per copy; the gateway copies view below reads them again on request.
 
 The [loaded-state cases](../../tests/unit/loaded-confirm-cases.md) cover these
 rules with in-memory copies, and CW-08 in the
 [copy wake cases](../../tests/e2e/kubernetes-copy-wake-cases.md) cuts one copy
 off on a kind cluster.
+
+## Ask and the gateway copies view
+
+On the same install, **Ask** sends a request only when every copy, read through
+its own address, reads the approved definition from the store, lists the model
+and has a confirmed guard that carries the approved fingerprint and key choice
+for its applied digest now. This is stricter than model choice for runs, which
+is unchanged and reads the guard rows only. A model only the gateway's file
+defines is never enrolled, so a copy has to read the store and list it.
+
+`GET /api/gateway-copies` (admin only) gives the state of each copy from the
+same reads; see [gateway copies](../guide/gateway-copies.md). Keeplane saves
+only when each model's setup last changed (`accounts_modelchange`), for "since
+when" and the 300-second wait. The [cases](../../tests/integration/gateway-copies-cases.md)
+cover both.
+
+A key replacement checks the new key with a `keeplane-keycheck-<32 hex>` model.
+Its removal and the writing back of an earlier definition are tried several
+times, and check models with no approval are removed at the start of the next
+replacement and at the end of a failed one.
+
