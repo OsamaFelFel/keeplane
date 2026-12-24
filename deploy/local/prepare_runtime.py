@@ -53,7 +53,11 @@ def prepare():
     os.chown(ROOT, 65532, 65532)
     write_private(ROOT / "manifest.json", b'{"version":2,"enabled":false}')
     callback = ROOT / "callback-key"
-    if callback.exists() or callback.is_symlink():
+    # With the plain port closed, every start makes a new key: one that ever
+    # crossed the network in plain HTTP stops working. Nothing uses the key
+    # while this step runs.
+    closed = os.environ.get("KEEPLANE_APP_TLS_CLOSE_PLAIN") == "1"
+    if not closed and (callback.exists() or callback.is_symlink()):
         key(callback)
     else:
         write_private(callback, secrets.token_urlsafe(32).encode())

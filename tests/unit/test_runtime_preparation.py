@@ -92,3 +92,44 @@ def test_invalid_credentials_leave_disabled_manifest_and_existing_config(files, 
         preparation.prepare()
     assert json.loads((installation / "manifest.json").read_text())["enabled"] is False
     assert (installation / "gateway.json").read_bytes() == before
+
+
+def test_with_the_plain_port_closed_every_preparation_replaces_the_callback_key(
+    files, monkeypatch
+):
+    installation, _ = files
+    preparation.prepare()
+    seen = [(installation / "callback-key").read_bytes()]
+    monkeypatch.setenv("KEEPLANE_APP_TLS_CLOSE_PLAIN", "1")
+    for _ in range(2):
+        preparation.prepare()
+        seen.append((installation / "callback-key").read_bytes())
+    assert len(set(seen)) == 3
+    assert (installation / "callback-key").stat().st_mode & 0o077 == 0
+    monkeypatch.setenv("KEEPLANE_APP_TLS_CLOSE_PLAIN", "0")
+    preparation.prepare()
+    assert (installation / "callback-key").read_bytes() == seen[-1]
+
+
+def test_a_replacement_cut_off_before_the_new_key_is_placed_is_done_again(
+    files, monkeypatch
+):
+    installation, _ = files
+    preparation.prepare()
+    old = (installation / "callback-key").read_bytes()
+    monkeypatch.setenv("KEEPLANE_APP_TLS_CLOSE_PLAIN", "1")
+    place = preparation.os.replace
+
+    def cut(source, target):
+        if Path(target).name == "callback-key":
+            raise KeyboardInterrupt
+        place(source, target)
+
+    monkeypatch.setattr(preparation.os, "replace", cut)
+    with pytest.raises(KeyboardInterrupt):
+        preparation.prepare()
+    assert (installation / "callback-key").read_bytes() == old
+    assert json.loads((installation / "manifest.json").read_text())["enabled"] is False
+    monkeypatch.setattr(preparation.os, "replace", place)
+    preparation.prepare()
+    assert (installation / "callback-key").read_bytes() != old

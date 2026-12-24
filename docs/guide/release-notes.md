@@ -48,6 +48,13 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The Docker preview can close port 3000 to the gateway.** `up.py
+  --close-plain-port` does it once the running gateway calls Keeplane over TLS;
+  every start then makes a new callback key. No later start of this release opens
+  it again, but running an older `up.py` does. The admin view shows open or
+  closed as the port answers. See
+  [the preview guide](local-preview.md#close-port-3000-to-the-gateway).
+
 - **Admins see the state of the gateway's connection to Keeplane.** **Models and
   routing** says whether the gateway's checks are encrypted, that port 3000 is
   open, when the certificates expire, and what is wrong when they are refused.

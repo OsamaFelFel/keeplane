@@ -9,6 +9,9 @@ services:
     pull_policy: never
     command: ["python", "/prepare_runtime.py"]
     env_file: ./deploy/local/gateway-limit.env
+    environment:
+      # With the plain port closed, this step replaces the callback key.
+      KEEPLANE_APP_TLS_CLOSE_PLAIN: ${KEEPLANE_APP_TLS_CLOSE_PLAIN:-0}
     volumes:
       - runtime-installation:/installed
       - app-secrets:/run/secrets:ro
@@ -44,6 +47,8 @@ services:
       # The TLS listener for the gateway's calls (up.py sets it).
       KEEPLANE_APP_TLS: ${KEEPLANE_APP_TLS:-0}
       KEEPLANE_APP_TLS_CERT_FILE: /run/app-link/tls.crt
+      # Set once an admin has closed the plain port (up.py).
+      KEEPLANE_APP_TLS_CLOSE_PLAIN: ${KEEPLANE_APP_TLS_CLOSE_PLAIN:-0}
       KEEPLANE_APP_TLS_KEY_FILE: /run/app-link/tls.key
       # For the admin's view of the link: the CA certificate, and why up.py
       # left the link off, when it did.

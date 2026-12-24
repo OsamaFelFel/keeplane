@@ -1,6 +1,6 @@
 """The admin's view of the link from the gateway to the app.
 
-Cases GL-01 to GL-21 in gateway-link-cases.md. Certificates are made with
+Cases GL-01 to GL-25 in gateway-link-cases.md. Certificates are made with
 openssl in a temporary folder, the listener is a TLS server on loopback and the
 gateway copies are the in-memory one.
 """
@@ -18,13 +18,22 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 import pytest
+from common.certificates import plain_runtime_answer
+from config import app_tls
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.core.wsgi import get_wsgi_application
 from django.test import Client
 from integrations.gateway.agentgateway import applied, runtime_readback
 from integrations.gateway.agentgateway.runtime_config import APP_TLS_PORT
 from integrations.gateway.interface import AppTls
 from model_registry import gateway_link, use_cases, views
+from model_registry.management.commands import (
+    check_plain_port_closing as closing_command,
+)
 
 from tests.support.memory_gateway import MemoryGateway
 
@@ -56,6 +65,32 @@ class Listener(socketserver.ThreadingTCPServer):
 
         super().__init__(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class PlainPort(socketserver.ThreadingTCPServer):
+    """The app's plain port: it answers the status it is told to."""
+
+    daemon_threads = True
+
+    def __init__(self):
+        self.status, server = b"405 Method Not Allowed", self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                if self.request.recv(1024):
+                    self.request.sendall(b"HTTP/1.1 " + server.status + b"\r\n\r\n")
+
+        super().__init__(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+@pytest.fixture(autouse=True)
+def plain(monkeypatch):
+    server = PlainPort()
+    monkeypatch.setattr(gateway_link, "PLAIN_PORT", server.server_address[1])
+    yield server
+    server.shutdown()
+    server.server_close()
 
 
 class Link:
@@ -241,7 +276,8 @@ def test_gl_09_a_link_left_off_says_why_in_known_words_only(written, reason):
     assert report["off_reason"] == reason and report["plain_port"] == "open"
 
 
-def test_gl_09b_a_closed_plain_port_and_a_gateway_you_run():
+def test_gl_09b_a_closed_plain_port_and_a_gateway_you_run(plain):
+    plain.status = b"404 Not Found"
     closed = gateway_link.report({"KEEPLANE_APP_TLS_CLOSE_PLAIN": "1"}, None)
     assert closed["plain_port"] == "closed"
     assert gateway_link.report({"GATEWAY_MODE": "existing"}, None) == {
@@ -509,3 +545,114 @@ def test_gl_21_only_the_button_asks_for_a_fresh_read(
 
     assert client.get("/api/gateway-link" + query).status_code == 200
     assert seen == [{"fresh": fresh}]
+
+
+def test_gl_22_the_port_is_shown_as_it_answers_not_as_set(make, plain):
+    link = make()
+    link.environ["KEEPLANE_APP_TLS_CLOSE_PLAIN"] = "1"
+    assert link.report()["plain_port"] == "open"
+
+    link.environ["KEEPLANE_APP_TLS_CLOSE_PLAIN"] = "0"
+    plain.status = b"404 Not Found"
+    assert link.report()["plain_port"] == "closed"
+
+    plain.shutdown()
+    plain.server_close()
+    assert link.report()["plain_port"] == "unknown"
+
+
+@pytest.mark.parametrize("closed, shown", [("0", "open"), ("1", "closed")])
+def test_gl_23_the_ask_reads_the_real_application(closed, shown, monkeypatch):
+    monkeypatch.setenv("GATEWAY_MODE", "managed")
+    application = app_tls.plain_application(
+        get_wsgi_application(), {app_tls.CLOSE_PLAIN: closed}
+    )
+
+    class Quiet(WSGIRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    with make_server("127.0.0.1", 0, application, handler_class=Quiet) as server:
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            assert plain_runtime_answer(server.server_port, 5) == shown
+        finally:
+            server.shutdown()
+
+
+@pytest.mark.parametrize("fault", [None, "plain", "unreadable", "empty"])
+@pytest.mark.parametrize("reason", ["", "certificates", "no_answer"])
+def test_gl_24_a_plain_install_is_never_told_the_app_left_tls(fault, reason):
+    environ = {"KEEPLANE_APP_TLS": "0", "KEEPLANE_APP_TLS_OFF": reason}
+    copies = []
+    for name in ("gateway-0", "gateway-1"):
+        gateway = one_model()
+        gateway.app_calls = [(None, None)]
+        gateway.readable = fault != "unreadable"
+        gateway.enrolled = fault != "empty"
+        if fault is None:
+            gateway.app_calls = []
+        copies.append((name, gateway))
+
+    report = gateway_link.report(environ, SimpleNamespace(targets=copies))
+
+    assert told(report) == ("off", False, [])
+    assert report["off_reason"] == (reason or "not_set_up")
+
+
+def one_model():
+    gateway = MemoryGateway()
+    gateway.records = {"m": {"id": "m", "value": {"name": "m"}}}
+    return gateway
+
+
+def copies_that(*kinds):
+    found = []
+    for index, kind in enumerate(kinds):
+        gateway = one_model()
+        gateway.app_calls = {
+            "tls": [("app", "CA")],
+            "plain": [(None, None)],
+            "mixed": [(None, None), ("app", "CA")],
+        }.get(kind, [])
+        gateway.readable = kind != "unknown"
+        found.append((f"gateway-{index}", gateway))
+    return found
+
+
+@pytest.mark.parametrize(
+    "kinds, held",
+    [
+        (("tls",), None),
+        (("tls", "tls", "tls"), None),
+        ((), "No gateway copy was found."),
+        (("tls", "plain"), "gateway-1 still calls Keeplane over plain HTTP."),
+        (("mixed", "tls"), "gateway-0 still sends some calls"),
+        (("tls", "unknown"), "gateway-1 could not be read."),
+        (("tls", "none"), "gateway-1 has loaded no check"),
+    ],
+)
+def test_gl_25_the_port_may_be_closed_only_when_every_copy_has_moved(
+    monkeypatch, kinds, held
+):
+    targets = copies_that(*kinds)
+    monkeypatch.setenv("GATEWAY_MODE", "managed")
+    monkeypatch.setattr(
+        closing_command,
+        "copies_install",
+        lambda: SimpleNamespace(targets=targets) if targets else None,
+    )
+    monkeypatch.setattr(closing_command, "MODEL_GATEWAY", None)
+
+    if held is None:
+        call_command("check_plain_port_closing")
+    else:
+        with pytest.raises(CommandError, match=held):
+            call_command("check_plain_port_closing")
+
+
+def test_gl_25_a_gateway_you_run_keeps_its_plain_port(monkeypatch):
+    monkeypatch.setenv("GATEWAY_MODE", "existing")
+    with pytest.raises(CommandError, match="stays open"):
+        call_command("check_plain_port_closing")

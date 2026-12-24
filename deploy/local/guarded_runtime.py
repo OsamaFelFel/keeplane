@@ -75,6 +75,39 @@ def compose_command(repo, runtime):
     ]
 
 
+def closing_refusal(repo, runtime, *, env):
+    """Why the running preview may not close its plain port, or None.
+
+    It changes nothing: the running gateway is asked over its own network
+    whether the app answers over TLS, then what it has loaded.
+    """
+
+    def run(arguments):
+        return subprocess.run(
+            compose_command(repo, runtime) + arguments,
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+    step = ["run", "--rm", "--no-deps", "runtime-install", "python"]
+    try:
+        running = run(["ps", "-q", "--status", "running", "gateway"])
+        if running.returncode or not running.stdout.strip():
+            return "The preview is not running. Start it with up.py first."
+        if run(step + ["-c", LINK_PROBE]).returncode:
+            return "The app does not answer over TLS on port 3443. See the app's log."
+        moved = run(step + ["manage.py", "check_plain_port_closing"])
+    except (OSError, subprocess.TimeoutExpired):
+        return "The running preview could not be asked."
+    if not moved.returncode:
+        return None
+    return shown_check(moved.stderr) or "The running preview could not be asked."
+
+
 def install(repo, runtime, models, port, *, env, wait_ready, linked=lambda: None):
     compose = compose_command(repo, runtime)
     environment = dict(env, KEEPLANE_RUNTIME_PORT=str(port))

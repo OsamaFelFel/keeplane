@@ -1,6 +1,6 @@
 """The default preview starts CLI sign-in and the guarded gateway with no flags.
 
-Cases PSL-01 to PSL-07 in preview-sign-in-launcher-cases.md (Spec 009 ST29 and
+Cases PSL-01 to PSL-20 in preview-sign-in-launcher-cases.md (Spec 009 ST29 and
 ST30, ADR 028). Docker, Node.js and the containers are substituted; the
 Compose check renders the files with `docker compose config`, which starts
 nothing.
@@ -199,6 +199,110 @@ def test_a_first_start_cut_off_after_the_probe_is_already_marked(
     with pytest.raises(KeyboardInterrupt):
         started.main()
     assert started.marker()
+
+
+@pytest.fixture
+def closing(started, monkeypatch):
+    """A linked, running preview; ``started.refusal`` is what its check says."""
+    linking(started, monkeypatch)
+    started.main()
+    started.refusal, started.asked = None, 0
+
+    def refusal(repo, runtime, *, env):
+        started.asked += 1
+        return started.refusal
+
+    sys.modules["guarded_runtime"].closing_refusal = refusal
+    started.installs.clear()
+    started.steps.clear()
+    started.settings = lambda: (up.RUNTIME / ".env").read_text()
+    started.closed = lambda: up.app_link_closed(up.RUNTIME).exists()
+    return started
+
+
+def closed_values(started):
+    return [i["env"].get("KEEPLANE_APP_TLS_CLOSE_PLAIN") for i in started.installs]
+
+
+# PSL-15
+def test_only_the_option_closes_the_port(closing, capsys):
+    closing.main()
+    assert closing.asked == 0 and not closing.closed()
+    assert closed_values(closing) == [None]
+    closing.main("--close-plain-port")
+    assert closing.asked == 1 and closing.closed()
+    assert closed_values(closing) == [None, "1"]
+    assert "KEEPLANE_APP_TLS_CLOSE_PLAIN=1\n" in closing.settings()
+    assert "Port 3000 answers none" in capsys.readouterr().out
+
+
+# PSL-16
+def test_a_refused_closing_changes_nothing(closing):
+    before = closing.settings()
+    closing.refusal = "gateway-0 still calls Keeplane over plain HTTP."
+    with pytest.raises(RuntimeError, match="nothing changed. gateway-0 still"):
+        closing.main("--close-plain-port")
+    assert not closing.closed() and closing.installs == []
+    assert closing.settings() == before and "prepare" not in str(closing.steps)
+
+
+# PSL-17
+@pytest.mark.parametrize("missing", ["mark", "certificates"])
+def test_a_preview_without_the_link_is_not_closed(closing, monkeypatch, missing):
+    if missing == "mark":
+        up.app_link_marker(up.RUNTIME).unlink()
+    else:
+        monkeypatch.setattr(up, "app_link_step", lambda runtime, accept: False)
+    with pytest.raises(RuntimeError, match="not on TLS yet"):
+        closing.main("--close-plain-port")
+    assert closing.asked == 0 and not closing.closed() and closing.installs == []
+
+
+# PSL-18
+def test_a_closed_port_stays_closed_also_after_the_settings_are_rewritten(
+    closing, capsys
+):
+    closing.main("--close-plain-port")
+    closing.installs.clear()
+    # As a start of an earlier release leaves the settings file.
+    (up.RUNTIME / ".env").write_text("KEEPLANE_APP_TLS=1\n")
+    closing.main()
+    closing.main("--close-plain-port")
+    assert closed_values(closing) == ["1", "1"] and closing.asked == 1
+    assert "already closed" in capsys.readouterr().out
+
+
+# PSL-19
+@pytest.mark.parametrize("step", ["prepare", "build_admin_ui", "start"])
+def test_a_closing_cut_off_anywhere_is_finished_by_the_next_start(
+    closing, monkeypatch, step
+):
+    def cut(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        if step == "start":
+            patch.setattr(sys.modules["guarded_runtime"], "install", cut)
+        else:
+            patch.setattr(up, step, cut)
+        with pytest.raises(KeyboardInterrupt):
+            closing.main("--close-plain-port")
+    assert closing.closed()
+    closing.installs.clear()
+    closing.main()
+    assert closed_values(closing) == ["1"] and closing.asked == 1
+
+
+# PSL-20
+def test_a_closed_preview_never_starts_without_the_link(closing):
+    closing.main("--close-plain-port")
+    closing.installs.clear()
+    # The record alone keeps the start from falling back.
+    up.app_link_marker(up.RUNTIME).unlink()
+    closing.probe_fails = True
+    with pytest.raises(RuntimeError, match="no answer over TLS"):
+        closing.main()
+    assert closing.value() == ["1"] and closing.closed()
 
 
 def test_prepare_saves_the_gateway_port(tmp_path, monkeypatch):
