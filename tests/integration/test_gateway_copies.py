@@ -1,6 +1,6 @@
 """The gateway copies view, what Ask needs from every copy, and check cleanup.
 
-Cases GC-01 to GC-36 in tests/integration/gateway-copies-cases.md. Every gateway
+Cases GC-01 to GC-37 in tests/integration/gateway-copies-cases.md. Every gateway
 here is the in-memory one, over the copies of tests/unit/test_loaded_confirm.py;
 the records are the app's own.
 """
@@ -16,7 +16,7 @@ from django.utils import timezone
 from integrations.gateway.agentgateway.copies import CopyReadback
 from integrations.gateway.interface import LoadedModels
 from model_registry import copy_state, key_checks, use_cases, views
-from model_registry.chat import NOT_READY, ask_model
+from model_registry.chat import NO_ANSWER, NOT_READY, ask_model
 from model_registry.copy_state import ProtectedInstall, protected_install, report
 from model_registry.fingerprints import fingerprint
 from model_registry.key_checks import CHECK_GONE
@@ -820,6 +820,7 @@ def test_gc_34_an_old_first_sight_does_not_make_a_later_wait_late(copies):
     assert states(copies.view())[COPY_1] == "not_yet_shown"
 
     # The guard catches up unread; much later another outside change waits.
+    copies.catch_up()
     outside_change(copies, "second")
 
     assert states(copies.view(later=1000))[COPY_1] == "not_yet_shown"
@@ -838,6 +839,14 @@ def test_gc_35_a_guard_being_replaced_is_not_late_at_once(copies):
     assert states(copies.view(later=301))[COPY_1] == "behind"
 
 
+def test_gc_35_a_copy_with_no_guard_that_has_not_loaded_is_behind_at_once(copies):
+    settled_days_ago(copies)
+    copies.copies_of[COPY_1].holds = {}
+    copies.frozen_guard[COPY_1] = None
+
+    assert states(copies.view())[COPY_1] == "behind"
+
+
 def test_gc_36_a_check_a_little_ahead_of_this_clock_is_running(copies, monkeypatch):
     now = 1_800_000_000
     monkeypatch.setattr(key_checks.time, "time", lambda: now)
@@ -853,3 +862,18 @@ def test_gc_36_a_check_a_little_ahead_of_this_clock_is_running(copies, monkeypat
     )
 
     assert set(copies.store.records) == {near}
+
+
+def test_gc_37_an_answer_with_no_choices_says_there_is_no_answer(copies):
+    copies.add()
+    copies.store.call_model = lambda body, **limits: (200, {"choices": []})
+
+    status, body = ask_model(
+        {"model": MODEL, "prompt": "Hello"},
+        copies.catalog,
+        copies.store,
+        None,
+        copies.install(),
+    )
+
+    assert (status, body) == (502, {"error": NO_ANSWER})

@@ -42,3 +42,4 @@ own. A later time stands for the waiting. No running gateway is used.
 | GC-34 | A second change made outside Keeplane, long after the view saw the first and was not read in between. | Not yet shown; behind once the new state has been seen for 300 seconds. |
 | GC-35 | A copy has no confirmed guard, as while its enroller writes one, and the recorded changes are old. | Not yet shown; behind after 300 seconds. |
 | GC-36 | Key checks named 60 and 61 seconds ahead of this clock. | The first counts as running and stays; the second is removed. |
+| GC-37 | Ask gets a 200 from the model with an empty `choices` list. | 502: the model returned no answer. |

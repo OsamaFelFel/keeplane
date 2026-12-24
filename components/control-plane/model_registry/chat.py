@@ -11,6 +11,7 @@ NOT_READY = (
     "minutes after a model is added, changed or removed. If it goes on, check "
     "Gateway copies."
 )
+NO_ANSWER = "The model returned no answer. Try again."
 
 
 def ask_model(body, catalog, gateway, file_config, install=None):
@@ -69,5 +70,7 @@ def ask_model(body, catalog, gateway, file_config, install=None):
                 break
     if status != 200:
         return status, result
+    if result.get("choices") == []:
+        return 502, {"error": NO_ANSWER}
     choice = result.get("choices", [{}])[0]
     return 200, {"model": model, "answer": choice.get("message", {}).get("content", "")}

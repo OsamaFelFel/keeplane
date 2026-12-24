@@ -19,7 +19,7 @@ gateway". The same answer is at `GET /api/gateway-copies` for a signed-in admin.
 | Cannot be read | Keeplane got no answer from the copy. | Check that the copy is running and ready, and read its logs. |
 
 When a wait was first seen is kept by each app replica, in its memory. It starts
-again when what the copy is waited for differs, and when the replica restarts.
+again when what the copy is waiting for changes, and when the replica restarts.
 So two replicas can differ for a few minutes.
 
 Holders of the gateway runtime key on the gateway's private port can still be
@@ -29,9 +29,11 @@ answered by a copy that is behind until it heals.
 
 **Ask** in Keeplane uses a model only when every copy shows it as set up.
 Otherwise it answers that the model is not ready on every gateway copy and sends
-no request. After any model is added, changed or removed, this can be so for
-every model for a few minutes; a further change starts the wait again. A model
-that only the gateway's configuration file defines needs each copy to list it.
+no request. After a model that is set up is changed or removed, this can be so
+for every model set up in Keeplane for a few minutes; a further change, an add
+too, starts that wait again. An add on its own starts no such wait: models can
+be not ready only for the moment it takes to write the new guard. A model that
+only the gateway's configuration file defines needs each copy to list it.
 
 Some states do not heal by waiting. Ask stays refused until they are repaired:
 
