@@ -1,6 +1,6 @@
 """The preview's TLS link from the gateway to the app: certificates and order.
 
-Cases PTL-01 to PTL-19 in preview-tls-link-cases.md. Certificates are made with
+Cases PTL-01 to PTL-22 in preview-tls-link-cases.md. Certificates are made with
 openssl in a temporary folder; Docker is a stand-in.
 """
 
@@ -181,9 +181,14 @@ class Docker:
         if words[:2] == ["ps", "-q"]:
             self.gateway += 1
             out = f"container-{self.gateway}"
-        return SimpleNamespace(
-            returncode=int(failed), stdout=out, stderr="row llm.model/x names it"
-        )
+        said = "row llm.model/x names it"
+        if "check_plain_port_closing" in step:
+            # As Django prints a refused command, after Compose's own lines.
+            said = (
+                " Container p-gateway-1  Running\nCommandError: gateway-1 still "
+                "calls Keeplane over plain HTTP.\n"
+            )
+        return SimpleNamespace(returncode=int(failed), stdout=out, stderr=said)
 
     def steps(self):
         names = (
@@ -516,3 +521,45 @@ def test_ptl_19_each_start_warns_about_an_authority_near_or_past_its_end(
     later = NOW + timedelta(days=21)
     assert "expired on" in app_link.authority_warning(tmp_path, now=later)
     assert app_link.authority_warning(tmp_path, now=NOW - timedelta(days=20)) is None
+
+
+def test_ptl_20_a_closed_preview_with_a_certificate_problem_stops(launcher, tmp_path):
+    assert launcher.app_link_step(tmp_path) is True
+    (tmp_path / "app-link/ca/ca.pem").unlink()
+    launcher.app_link_closed(tmp_path).touch()
+    with pytest.raises(RuntimeError, match="CA certificate is missing"):
+        launcher.app_link_step(tmp_path)
+
+
+def test_ptl_21_the_closing_check_asks_the_running_preview_and_changes_nothing(
+    monkeypatch,
+):
+    def ask(fail=""):
+        docker = Docker(fail)
+        monkeypatch.setattr(guarded_runtime.subprocess, "run", docker)
+        said = guarded_runtime.closing_refusal(REPO, REPO, env={})
+        for call in docker.calls:
+            assert call.startswith(("ps ", "run --rm --no-deps runtime-install"))
+        return said, docker.calls
+
+    said, calls = ask()
+    assert said is None and len(calls) == 3
+    assert "socket.create_connection" in calls[1]
+    assert calls[2].endswith("manage.py check_plain_port_closing")
+    assert "not running" in ask("ps -q --status running gateway")[0]
+    said, calls = ask("socket.create_connection")
+    assert "does not answer over TLS" in said and len(calls) == 2
+    assert ask("check_plain_port_closing")[0] == (
+        "gateway-1 still calls Keeplane over plain HTTP."
+    )
+
+
+def test_ptl_22_the_app_and_the_key_step_get_the_closing_and_no_other():
+    text = (LOCAL / "runtime.yaml").read_text().split("\nvolumes:\n")[0]
+    parts = re.split(r"(?m)^  ([\w-]+):\n", text)[1:]
+    compose = dict(zip(parts[::2], parts[1::2]))
+    setting = "KEEPLANE_APP_TLS_CLOSE_PLAIN: ${KEEPLANE_APP_TLS_CLOSE_PLAIN:-0}"
+    assert sorted(n for n, text in compose.items() if setting in text) == [
+        "app",
+        "runtime-init",
+    ]

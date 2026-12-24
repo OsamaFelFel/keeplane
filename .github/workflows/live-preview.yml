@@ -46,7 +46,7 @@ concurrency:
 jobs:
   live-gateway:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 70
     env:
       # A failure shows the line that failed, not the values it held.
       PYTEST_ADDOPTS: --tb=short --assert=plain
@@ -81,7 +81,7 @@ jobs:
             tests/e2e/test_model_setup_live.py tests/e2e/test_gateway_restart_live.py \
             tests/e2e/test_gateway_admin_limit_live.py tests/e2e/test_preview_tls_link_live.py \
             tests/e2e/test_preview_sign_in_live.py tests/integration/test_preview_sign_in_image.py \
-            tests/e2e/test_developer_journey.py \
+            tests/e2e/test_developer_journey.py tests/e2e/test_preview_close_plain_live.py \
             -m live --collect-only -q | grep '::' > "$RESULTS/expected-cases.txt"
           cat "$RESULTS/expected-cases.txt"
       # First, while the preview is fresh: zero approved models, then one.
@@ -152,10 +152,16 @@ jobs:
               /tmp/venv/bin/python -m pytest tests/e2e/test_developer_journey.py -m live \
                 -p no:cacheprovider -s -rs --junitxml="$RESULTS/journey-junit.xml"
             '
+      # Last: the preview's plain port stays closed to the gateway from here.
+      - name: Close the preview's plain port to the gateway
+        if: ${{ !cancelled() }}
+        env:
+          KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-preview/close-plain-cases
+        run: .venv/bin/python -m pytest tests/e2e/test_preview_close_plain_live.py -m live -rs --junitxml="$RESULTS/close-plain-junit.xml"
       - name: Fail if a live gateway case was skipped or did not run
         if: ${{ !cancelled() }}
         run: |
-          python3 - "$RESULTS/expected-cases.txt" "$RESULTS/outage-junit.xml" "$RESULTS/classes-junit.xml" "$RESULTS/sign-in-junit.xml" "$RESULTS/model-setup-junit.xml" "$RESULTS/restart-junit.xml" "$RESULTS/admin-limit-junit.xml" "$RESULTS/tls-link-junit.xml" "$RESULTS/journey-junit.xml" <<'EOF'
+          python3 - "$RESULTS/expected-cases.txt" "$RESULTS/outage-junit.xml" "$RESULTS/classes-junit.xml" "$RESULTS/sign-in-junit.xml" "$RESULTS/model-setup-junit.xml" "$RESULTS/restart-junit.xml" "$RESULTS/admin-limit-junit.xml" "$RESULTS/tls-link-junit.xml" "$RESULTS/journey-junit.xml" "$RESULTS/close-plain-junit.xml" <<'EOF'
           import sys
           import xml.etree.ElementTree as ET
           from pathlib import Path

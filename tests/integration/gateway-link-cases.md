@@ -27,3 +27,7 @@ copies are in memory. More than one copy is not run on a cluster.
 | GL-19 | A copy asks for a name no certificate can carry. | Error: wrong name. |
 | GL-20 | A gateway calls over TLS and the app has no listener. | Error that names it, with the repair. |
 | GL-21 | A fresh read, and readers while one is running. | Only the button reads anew; nobody waits: the last answer, or "reading". |
+| GL-22 | The port's answer and the closing setting disagree; no answer. | What the port answers is shown; no answer is "not known". |
+| GL-23 | The plain port is asked of the real application, open and closed. | Open, closed. |
+| GL-24 | The app's listener is off and no copy calls over TLS. | "Off" with the installer's reason; never "the app left TLS". |
+| GL-25 | The closing check with several copies, and with a gateway you run. | Passes only when every copy calls over TLS only; else names each copy and why. |

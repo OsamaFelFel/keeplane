@@ -339,6 +339,7 @@ SECRETS = [
     "gateway-db-password",
     "cloud-provider-tls/provider.key",
     "app-link/ca/ca.key",
+    "app-link-closed",
     "kind-protected/signing-secret",
 ]
 

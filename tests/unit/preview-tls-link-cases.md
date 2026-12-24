@@ -21,3 +21,6 @@
 | PTL-17 | A guarded start: through, cut off at the enroller, with a failed probe, and with the link off. | The preview is marked linked after the probe and before the callbacks, and not otherwise. |
 | PTL-18 | The installer and the enroller commands with the TLS settings. | Each hands them on. |
 | PTL-19 | A start with a CA near its end, and past it. | A warning with the date and the step. |
+| PTL-20 | A certificate problem on a preview whose port was closed. | The start stops. |
+| PTL-21 | The closing check, with each thing it asks failing. | It names what holds; it only reads and runs one-off commands. |
+| PTL-22 | Read the runtime Compose file. | The closing reaches the app and the step that makes the callback key. |

@@ -16,9 +16,10 @@ from common.certificates import (
     describe,
     listener_presents,
     pem_certificates,
+    plain_runtime_answer,
     status,
 )
-from config.app_tls import CERTIFICATE, CLOSE_PLAIN, ON, enabled
+from config.app_tls import CERTIFICATE, ON, enabled
 from integrations.gateway.selection import configured_gateway
 from model_registry.copy_state import _parallel
 
@@ -30,6 +31,8 @@ OFF_REASONS = ("certificates", "no_answer")
 CACHE_SECONDS = 30
 PROBE_SECONDS = 2
 READ_SECONDS = 5
+# The port the app's plain server listens on (config/gunicorn.conf.py).
+PLAIN_PORT = 3000
 log = logging.getLogger("keeplane.app_tls")
 
 
@@ -82,6 +85,28 @@ def _way(calls):
     return "mixed" if len(plain) > 1 else "plain" if plain.pop() else "tls"
 
 
+def read_copies(install, gateway=None):
+    """(rows, loaded calls) of every gateway copy; ``gateway`` without an install."""
+    targets = install.targets if install else []
+    if not targets and gateway is not None:
+        targets = [(None, gateway)]
+    reads = _parallel(targets, _calls, READ_SECONDS)
+    rows = [
+        {"name": name or "The gateway", "calls": _way(calls)}
+        for (name, _), calls in zip(targets, reads, strict=True)
+    ]
+    return rows, reads
+
+
+def every_copy_moved(rows):
+    """Whether each copy, and there is at least one, calls over TLS only.
+
+    The plain port may be closed only then: a copy that cannot be read, has
+    nothing loaded or has one plain call counts as not moved.
+    """
+    return bool(rows) and all(row["calls"] == "tls" for row in rows)
+
+
 def report(environ, install, gateway=None, *, now=None):
     """The link's state now.
 
@@ -93,21 +118,15 @@ def report(environ, install, gateway=None, *, now=None):
     now = now or datetime.now(timezone.utc)
     result = {
         "applies": True,
-        "plain_port": "closed" if enabled(environ, CLOSE_PLAIN) else "open",
+        # What the port does now, not what the setting says.
+        "plain_port": plain_runtime_answer(PLAIN_PORT, PROBE_SECONDS) or "unknown",
         "app_certificate": None,
         "authority": None,
         "problems": [],
         "copies": [],
         "read_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    targets = install.targets if install else []
-    if not targets and gateway is not None:
-        targets = [(None, gateway)]
-    reads = _parallel(targets, _calls, READ_SECONDS)
-    copies = [
-        {"name": name or "The gateway", "calls": _way(calls)}
-        for (name, _), calls in zip(targets, reads, strict=True)
-    ]
+    copies, reads = read_copies(install, gateway)
     if not enabled(environ, ON):
         # A copy that calls over TLS finds nothing listening.
         if any(copy["calls"] in ("tls", "mixed") for copy in copies):
@@ -172,7 +191,8 @@ def report(environ, install, gateway=None, *, now=None):
     if ways & {"plain", "mixed"}:
         encrypted, state, reason = False, "off", "gateway_not_moved"
     else:
-        encrypted, state, reason = (True if ways == {"tls"} else None), None, None
+        moved = every_copy_moved(result["copies"])
+        encrypted, state, reason = (True if moved else None), None, None
     if problems:
         state = "error"
     elif state is None:

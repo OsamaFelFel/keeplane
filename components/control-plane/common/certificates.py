@@ -283,6 +283,27 @@ def listener_presents(port, name, ca, timeout):
     return (None if answered else "listener_not_answering"), der
 
 
+def plain_runtime_answer(port, timeout):
+    """What this container's plain port does with a gateway's check.
+
+    "closed" when it answers that there is no such path, "open" for any other
+    HTTP answer and None for none. It asks loopback with no credential.
+    """
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as raw:
+            raw.sendall(
+                b"GET /internal/runtime/installed/entry HTTP/1.1\r\n"
+                b"Host: localhost\r\nConnection: close\r\n\r\n"
+            )
+            with raw.makefile("rb") as answer:
+                line = answer.readline(64)
+    except OSError:
+        return None
+    if not line.startswith(b"HTTP/1."):
+        return None
+    return "closed" if line.split()[1:2] == [b"404"] else "open"
+
+
 def https_address(url):
     """(host, port) for an https URL, or None for any other URL."""
     parts = urlsplit(url)
