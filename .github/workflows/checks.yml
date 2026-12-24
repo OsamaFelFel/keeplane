@@ -218,6 +218,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
+      # A failure shows the line that failed, not the values it held.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -258,9 +260,17 @@ jobs:
         working-directory: tests/browser
         env:
           KEEPLANE_BASE_URL: http://127.0.0.1:3080
+          # No page snapshot on a failure: it would hold what was typed in a field.
+          PLAYWRIGHT_NO_COPY_PROMPT: "1"
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/test-results/browser/results.json
         # Existing image baselines are macOS-specific; behavior runs on Linux.
         run: npm test -- --workers=1 --grep-invert 'BR-03|MO-UI-01|DC-UI-01|AU-UI-03' --reporter=list,json
+      # The next step removes this preview's folder, so what it wrote so far is
+      # checked while its values can still be read.
+      - name: Check the first preview's results for its secrets
+        id: result_check_first
+        if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" test-results tests/browser/test-results
       # Last: it removes the preview above, then starts the release before the
       # TLS link and upgrades it in one folder.
       - name: Upgrade a preview to the gateway's TLS link
@@ -277,8 +287,15 @@ jobs:
       - name: Collect container diagnostics
         if: failure()
         run: docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" --profile qwen logs --no-color account-volume-init app-migrate app gateway qwen > test-results/containers.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # The step before the upload: no password, key, token or session cookie of
+      # this run may be in what is uploaded. A finding fails the job and nothing
+      # is uploaded.
+      - name: Check the results for this run's secrets
+        id: result_check
         if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" test-results tests/browser/test-results
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.result_check.outcome == 'success' && steps.result_check_first.outcome != 'failure'
         with:
           name: local-application-${{ github.sha }}
           path: |

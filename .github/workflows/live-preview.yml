@@ -48,6 +48,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      # A failure shows the line that failed, not the values it held.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       RESULTS: ${{ github.workspace }}/test-results/live-preview
       # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
@@ -141,7 +143,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
             -e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode \
-            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS \
+            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS -e PYTEST_ADDOPTS \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
@@ -191,8 +193,15 @@ jobs:
               --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
             echo "::endgroup::"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # The step before the upload: no password, key, token or session cookie of
+      # this run may be in what is uploaded. A finding fails the job and nothing
+      # is uploaded.
+      - name: Check the results for this run's secrets
+        id: result_check
         if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: live-preview-${{ github.sha }}
           path: test-results/live-preview/
@@ -209,6 +218,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      # A failure shows the line that failed, not the values it held.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       RESULTS: ${{ github.workspace }}/test-results/live-e2e-command
       # The coding runtime the coding-runtime check in checks.yml pins: OpenCode
@@ -245,7 +256,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
             -e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode \
-            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS \
+            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS -e PYTEST_ADDOPTS \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
               apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
@@ -272,8 +283,15 @@ jobs:
               --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
             echo "::endgroup::"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # The step before the upload: no password, key, token or session cookie of
+      # this run may be in what is uploaded. A finding fails the job and nothing
+      # is uploaded.
+      - name: Check the results for this run's secrets
+        id: result_check
         if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: live-e2e-command-${{ github.sha }}
           path: test-results/live-e2e-command/
@@ -291,6 +309,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      # A failure shows the line that failed, not the values it held.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       RESULTS: ${{ github.workspace }}/test-results/live-e2e-screen
     steps:
@@ -344,8 +364,15 @@ jobs:
               --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
             echo "::endgroup::"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # The step before the upload: no password, key, token or session cookie of
+      # this run may be in what is uploaded. A finding fails the job and nothing
+      # is uploaded.
+      - name: Check the results for this run's secrets
+        id: result_check
         if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS" test-results/browser-e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: live-e2e-screen-${{ github.sha }}
           path: |
@@ -370,6 +397,8 @@ jobs:
     # preview started with it installed. It never fails the workflow.
     continue-on-error: true
     env:
+      # A failure shows the line that failed, not the values it held.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       RESULTS: ${{ github.workspace }}/test-results/live-e2e-detection
       KEEPLANE_PREVIEW_DETECTION_IMAGE: keeplane-preview:detection-local
@@ -428,7 +457,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
             -v "$RUNNER_TEMP/runtime/package/bin:/opt/runtime:ro" \
             -e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode \
-            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS \
+            -e KEEPLANE_RUNTIME_DIR -e KEEPLANE_TEST_REPORT_DIR -e RESULTS -e PYTEST_ADDOPTS \
             -e KEEPLANE_RUNTIME_APP_IMAGE -e KEEPLANE_PERSONAL_DATA_DETECTION \
             python:3.12.13-alpine3.22@sha256:a190708a2dec1bd18b1decb539f8e8f5407abaa9bf39cacda583f7f8c11db322 \
             sh -euc '
@@ -473,8 +502,15 @@ jobs:
               --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
             echo "::endgroup::"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # The step before the upload: no password, key, token or session cookie of
+      # this run may be in what is uploaded. A finding fails the job and nothing
+      # is uploaded.
+      - name: Check the results for this run's secrets
+        id: result_check
         if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS" test-results/browser-e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: live-e2e-detection-${{ github.sha }}
           path: |
@@ -495,6 +531,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      # A failure shows the line that failed, not the values it held.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       KEEPLANE_PREVIEW_DETECTION_IMAGE: keeplane-preview:detection-local
       RESULTS: ${{ github.workspace }}/test-results/live-detection
@@ -569,8 +607,15 @@ jobs:
               --profile runtime logs --no-color --tail 150 "$service" 2>&1 || true
             echo "::endgroup::"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # The step before the upload: no password, key, token or session cookie of
+      # this run may be in what is uploaded. A finding fails the job and nothing
+      # is uploaded.
+      - name: Check the results for this run's secrets
+        id: result_check
         if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: live-detection-${{ github.sha }}
           path: test-results/live-detection/
