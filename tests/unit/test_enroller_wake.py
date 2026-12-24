@@ -1,19 +1,22 @@
 """When the model enroller rewrites its copy's guard file, and when it stops.
 
-Cases EW-01 to EW-15 in enroller-wake-cases.md. The gateway copy is a fake and
+Cases EW-01 to EW-16 in enroller-wake-cases.md. The gateway copy is a fake and
 the clock is set by the test; the guard file is a real file.
 """
 
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from integrations.gateway.agentgateway import runtime_config
 from integrations.gateway.interface import RuntimeInstallationUnavailable
 from model_registry import enroller_wake
 from model_registry.management.commands import run_model_enroller as command
 from model_registry.runtime_installation import atomic_private
 
+BASE = {"llm": {"models": []}}
 # Not what a JSON writer would produce: the bytes must be kept as they are.
 GUARD = b'{ "llm": {"models": []},\n  "note": "kept as written" }\n'
 
@@ -44,7 +47,7 @@ class Copy:
         self.path.write_bytes(GUARD)
         self.clock = 1000.0
         self.rows = [row("demo")]
-        self.file_models = set()
+        self.base = BASE
         self.loaded = {"demo": 1}
         self.healthy = True
         self.follows = True  # a rewrite makes the copy load the stored rows
@@ -87,8 +90,9 @@ class Copy:
         """One pass of the loop, ``after`` seconds on; whether it rewrote."""
         self.clock += after
         before = self.path.stat().st_ino
-        self.wake.step(self.rows, self.file_models)
-        assert self.path.read_bytes() == GUARD
+        before_bytes = self.path.read_bytes()
+        self.wake.step(self.rows, self.base)
+        assert self.path.read_bytes() == before_bytes
         rewrote = self.path.stat().st_ino != before
         if rewrote:
             self.rewrites.append(self.clock)
@@ -136,16 +140,48 @@ def test_ew01_the_rewrite_is_an_atomic_replacement_with_the_same_bytes(
     assert sorted(p.name for p in copy.directory.iterdir()) == ["gateway.json"]
 
 
-@pytest.mark.parametrize("content", [b"", None])
-def test_ew02_an_empty_or_missing_file_is_never_written(tmp_path, content):
+UNFIT = {
+    "missing": None,
+    "empty": b"",
+    "cut off": GUARD[:20],
+    "not JSON": b"rules: []",
+    "no settings": b"{}",
+    "other settings": b'{"llm": {"models": [{"name": "stray"}]}, "x": 1}',
+}
+
+
+@pytest.mark.parametrize("content", UNFIT.values(), ids=UNFIT)
+def test_ew02_a_missing_or_unfit_file_is_never_written(tmp_path, content):
     path = tmp_path / "gateway.json"
     if content is not None:
         path.write_bytes(content)
-    with pytest.raises((OSError, RuntimeInstallationUnavailable)):
-        enroller_wake.replace_unchanged(path)
+    base = {"llm": {"models": []}, "note": "kept as written"}
+    assert enroller_wake.replace_unchanged(path, base) is False
     assert [p.read_bytes() for p in tmp_path.iterdir()] == (
-        [] if content is None else [b""]
+        [] if content is None else [content]
     )
+
+
+@pytest.mark.parametrize("content", UNFIT.values(), ids=UNFIT)
+def test_ew02_such_a_file_does_not_stop_the_pass_and_the_wake_waits(
+    copy, content, caplog
+):
+    copy.base = {"llm": {"models": []}, "note": "kept as written"}
+    copy.finish()
+    copy.path.unlink()
+    if content is not None:
+        copy.path.write_bytes(content)
+    copy.rows = [row("demo", 2)]
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            copy.clock += 2
+            copy.wake.step(copy.rows, copy.base)
+    assert caplog.text.count("is not rewritten. The next") == 1
+    assert copy.wake.wake.count == 0
+    # A guard write puts a good file back; the wake then runs in full.
+    copy.path.write_bytes(GUARD)
+    assert [copy.step() for _ in range(3)] == [True, True, False]
+    assert copy.kept() == copy.current()
 
 
 def test_ew03_the_start_rewrites_twice_then_keeps_the_rows(copy):
@@ -292,7 +328,8 @@ def test_ew12_a_restart_wakes_and_still_looks_for_a_removed_model(copy):
 
 
 def test_ew13_a_file_owned_or_unsupported_model_does_not_hold_the_wake_open(copy):
-    copy.file_models = {"from-file"}
+    copy.base = {"llm": {"models": [{"name": "from-file"}]}}
+    copy.path.write_bytes(b'{"llm": {"models": [{"name": "from-file"}]}}')
     other = row("other")
     other["value"]["provider"] = {"bedrock": {"region": "fixture"}}
     copy.rows = [row("demo"), row("from-file")]
@@ -313,6 +350,40 @@ def test_ew14_the_log_names_no_row_or_address(copy, caplog):
         copy.wake.unreadable()
     assert "is behind" in caplog.text and "cannot be read" in caplog.text
     assert "sentinel" not in caplog.text
+
+
+def test_ew16_a_guard_keeps_everything_the_trusted_base_sets():
+    base = {
+        "config": {"sensitiveHeaders": list(runtime_config.SENSITIVE_HEADERS)},
+        "gateways": {"default": {"port": 4000}},
+        "llm": {
+            "models": [],
+            "policies": {"apiKey": {"mode": "strict", "keys": [{"keyHash": "a"}]}},
+        },
+    }
+    declaration = {"fingerprint": "f" * 64, "key_choice": "personal"}
+    guard = runtime_config.overlay(
+        base,
+        {"demo": declaration},
+        {"demo": "llm:model:demo"},
+        personal_providers={"demo": "openAI"},
+    )
+    assert enroller_wake._keeps(guard, base) and enroller_wake._keeps(base, base)
+    assert not enroller_wake._keeps(base, guard)
+
+
+def test_ew16_the_docker_previews_guard_keeps_its_base():
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "deploy/local/runtime-base.json").read_text()
+    for name in ("ADMIN", "RUNTIME"):
+        text = text.replace("${GATEWAY_" + name + "_KEY_HASH}", "sha256:" + "a" * 64)
+    base = json.loads(text)
+    guard = runtime_config.overlay(
+        base,
+        {"demo": {"fingerprint": "f" * 64, "key_choice": "shared"}},
+        {"demo": "llm:model:demo"},
+    )
+    assert enroller_wake._keeps(json.loads(json.dumps(guard)), base)
 
 
 def test_ew15_a_failed_pass_drops_both_database_connections(monkeypatch):

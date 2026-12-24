@@ -3,7 +3,7 @@
 | Case | Given | Expected result |
 | --- | --- | --- |
 | EW-01 Same bytes | A rewrite of the guard file | The new file holds exactly the old bytes before it takes the old name; no other file is left. |
-| EW-02 Never empty | An empty or missing guard file | Nothing is written. |
+| EW-02 Unfit file | A guard file that is missing, empty, cut off, not JSON, or does not keep what the trusted base sets | The wake writes nothing and the pass goes on; one line is logged. Once a good file is written, the wake runs in full. |
 | EW-03 Start | The enroller starts | Two rewrites, then the rows are kept in a later pass; nothing more. |
 | EW-04 Change | A model is added, removed or changed in the store | Two rewrites, then the new rows are kept. |
 | EW-05 Timing | Passes closer than a second | No second rewrite, and no completion, until a second has passed. |
@@ -17,3 +17,4 @@
 | EW-13 Other models | A file-owned model, or a stored definition Keeplane does not enrol | They do not keep the wake open. |
 | EW-14 Log | Rows with an address in them | No row, name or address is logged. |
 | EW-15 Reconnect | A pass failed | Both database connections are closed, so the next pass opens new ones. |
+| EW-16 Guard and base | A guard built from a trusted base | It keeps everything the base sets, so the wake may rewrite it. |

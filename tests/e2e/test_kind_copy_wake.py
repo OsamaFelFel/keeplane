@@ -32,6 +32,7 @@ ENROLLER_ROLES = ("keeplane_enroller", "keeplane_status_0", "keeplane_status_1")
 WOKEN = "is being rewritten, unchanged"
 UNREADABLE = "cannot be read through this gateway copy"
 FAILED = "Model enrolment did not complete"
+UNFIT = "it is not rewritten"
 HBA = "/var/lib/postgresql/data/pg_hba.conf"
 MARK = "# copy-wake-case"
 
@@ -212,19 +213,39 @@ def missed_add(session, name):
     return behind and woken, {"was_behind": behind, "seconds": seconds}
 
 
+def guard_hash():
+    """The content hash of the guard file of the copy that falls behind."""
+    return kubectl(
+        "exec", COPIES[BEHIND], "-c", "model-enroller", "--", "python", "-c",
+        "import hashlib; "
+        "print(hashlib.sha256(open('/installed/gateway.json','rb').read()).hexdigest())",
+    ).stdout.strip()  # fmt: skip
+
+
 def missed_key(session, name):
     """Only the key changes. The fixture records which key a call carried."""
     started = time.monotonic()
     key = "sk-fixture-" + uuid.uuid4().hex
 
-    def sent():
-        before = sum(protected.key_calls(protected.cloud_state()[0], key))
-        in_app(CALL, url=url(BEHIND), model=name)
-        return sum(protected.key_calls(protected.cloud_state()[0], key)) > before
+    old = (RUNTIME / "cloud-provider-key").read_text().strip()
 
-    behind = cut_off_while(lambda: store("PUT", name, key=key), started, sent)
-    seconds = healed(sent)
-    return behind, {"was_behind": behind, "seconds": seconds}
+    def sends(expected):
+        before = sum(protected.key_calls(protected.cloud_state()[0], expected))
+        in_app(CALL, url=url(BEHIND), model=name)
+        return sum(protected.key_calls(protected.cloud_state()[0], expected)) > before
+
+    behind = cut_off_while(
+        lambda: store("PUT", name, key=key), started, lambda: sends(key)
+    )
+    behind = behind and sends(old)
+    guard = guard_hash()
+    seconds = healed(lambda: sends(key))
+    same = guard_hash() == guard
+    return behind and same, {
+        "was_behind": behind,
+        "guard_unchanged": same,
+        "seconds": seconds,
+    }
 
 
 def missed_removal(session, name):
@@ -378,6 +399,7 @@ def run_cases():
         try:
             session = release.Session(folder)
             first_restarts = restarts()
+            began = time.monotonic()
             run("CW-01", missed_add, session, row)
             run("CW-02", missed_key, session, row)
             run("CW-03", missed_removal, session, row)
@@ -387,6 +409,8 @@ def run_cases():
             run("CW-07", database_restart)
             if restarts() != first_restarts:
                 failures.append("a gateway copy's container restarted")
+            if any(UNFIT in log_since(copy, began) for copy in range(len(COPIES))):
+                failures.append("an enroller would not rewrite its guard file")
         finally:
             access(True)
             if session:
