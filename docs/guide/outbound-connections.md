@@ -72,7 +72,8 @@ allows.
 The managed gateway copies themselves connect to the registered model
 providers and runners (`egress.modelEndpoints`), the gateway database in
 database mode (`egress.gatewayDatabase`) and, with the model enroller, the app
-on TCP 3000. See [network policies](kubernetes-installation-reference.md#network-policies)
+on TCP 3000, or on 3443 once
+[its calls are moved to TLS](certificate-operations.md#kubernetes). See [network policies](kubernetes-installation-reference.md#network-policies)
 for the policies that enforce all of this.
 
 A provider address comes only from a model an admin set up. A definition
@@ -111,7 +112,7 @@ Keeplane uses an HTTP proxy only where noted:
   through a proxy.
 - Calls to the gateway and runner discovery use `HTTP_PROXY`, `HTTPS_PROXY`
   and `NO_PROXY` if they are set in the app's environment when it starts. The
-  chart sets none of them. If you add one, put your gateway and runner hosts
+  chart sets none of these three. If you add one, put your gateway and runner hosts
   in `NO_PROXY`.
 
 ## The Docker preview
