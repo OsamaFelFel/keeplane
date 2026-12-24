@@ -124,7 +124,7 @@ def gateway(db, tmp_path, monkeypatch):
     def dump():
         # The native gateway applies its watched file; the fake does so on read.
         guard = directory / "gateway.json"
-        # The native gateway keeps what it has when the file is gone or unfit.
+        # An unfit file leaves what was loaded in place.
         try:
             if f.apply:
                 f.loaded = f.file()
@@ -379,6 +379,10 @@ def test_an_unfit_guard_file_is_written_again_and_then_woken(gateway, when, cont
         guard.unlink()
     else:
         guard.write_bytes(content)
+    if when == "at start":
+        # Nothing is enabled yet, so calls are refused.
+        with pytest.raises(ModelPolicyUnavailable):
+            f.gate.require_installed("demo")
     # The same pass goes on to the normal check and writes a good file.
     assert f.enroller.reconcile().state == "enrolled"
     assert f.swaps[-1] == {"demo": fingerprint("demo", f.resources)}
@@ -397,6 +401,20 @@ def test_an_unfit_guard_file_is_written_again_and_then_woken(gateway, when, cont
         # Two rewrites of exactly those bytes, then the wake is complete.
         assert rewrites == 2
     assert guard.read_bytes() == written and f.enroller.wake.wake is None
+
+
+def test_a_missing_file_stays_missing_while_the_store_cannot_be_read(gateway):
+    # The native gateway's admin interface may not answer without its file.
+    f = gateway
+    finish_wake(f)
+    guard = f.directory / "gateway.json"
+    guard.unlink()
+    f.refused = True
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    assert not guard.exists()
+    with pytest.raises(ModelPolicyUnavailable):
+        f.gate.require_installed("demo")
 
 
 def test_a_file_removed_during_a_wake_is_written_and_the_wake_completes(gateway):
