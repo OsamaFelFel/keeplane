@@ -39,3 +39,6 @@ own. A later time stands for the waiting. No running gateway is used.
 | GC-31 | A set-up model with a name the enroller leaves out. | Never enrolled; the copies are up to date. |
 | GC-32 | A model was removed over a day ago and every copy shows it. | Its saved time is removed. |
 | GC-33 | A copy's store rows carry an id that is not text. | Its store counts as not read: behind, cannot read the store; Ask sends nothing. |
+| GC-34 | A second change made outside Keeplane, long after the view saw the first and was not read in between. | Not yet shown; behind once the new state has been seen for 300 seconds. |
+| GC-35 | A copy has no confirmed guard, as while its enroller writes one, and the recorded changes are old. | Not yet shown; behind after 300 seconds. |
+| GC-36 | Key checks named 60 and 61 seconds ahead of this clock. | The first counts as running and stays; the second is removed. |

@@ -54,7 +54,9 @@ are published together from one commit.
   after a model change it says the model is not ready. A key replacement retries
   its undo and removes temporary key check models it left behind. The database
   gets one new table (`migrate` runs at upgrade). A customer-run gateway is
-  unchanged. See [gateway copies](gateway-copies.md).
+  unchanged. Replace no keys until the upgrade has finished rolling out: an
+  app replica of the earlier release still names and removes those check models
+  the old way. See [gateway copies](gateway-copies.md).
 - **A model change is confirmed from what each gateway copy has loaded.** With
   the managed gateway and its protected runtime, Keeplane no longer reports an
   add, change or removal as done while a copy has not loaded it: the message

@@ -215,7 +215,8 @@ same reads; see [gateway copies](../guide/gateway-copies.md). Keeplane saves
 only when each model's setup last changed (`accounts_modelchange`), for "since
 when" and the 300-second wait, which counts from the latest change of any model
 because the enroller's hold starts again at every change. A wait with no saved
-change counts from when it was first seen. A removed model's time is dropped a
+change, or on a copy with no confirmed guard just now, also counts from when
+this app process first saw it waiting for that same state. A removed model's time is dropped a
 day later, once every copy shows it gone. The [cases](../../tests/integration/gateway-copies-cases.md)
 cover both.
 

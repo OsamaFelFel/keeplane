@@ -15,8 +15,12 @@ gateway". The same answer is at `GET /api/gateway-copies` for a signed-in admin.
 | --- | --- | --- |
 | Up to date | The copy has loaded what the gateway's store and configuration file define, and its guard carries every model Keeplane set up. | Nothing. |
 | A change not yet shown | A model was added, changed or removed, and the copy's guard does not carry that yet. The section names the model, the change and since when, or "since unknown" for a change Keeplane did not make. | Nothing. This is normal for up to 5 minutes after the latest change of any model; check again then. |
-| Behind | The copy has not loaded a change, reports a failed reload, cannot read the store (3 reads in a row failed), or still does not carry a change 5 minutes after the latest change of any model (for a change Keeplane did not make, 5 minutes after it was first seen). | Developers are refused on this copy. See [a change a copy has not shown](gateway-recovery.md#a-change-a-copy-has-not-shown). |
+| Behind | The copy has not loaded a change, reports a failed reload, cannot read the store (3 reads in a row failed), or still does not carry a change 5 minutes after the latest change of any model (for a change Keeplane did not make, or while a copy has no confirmed guard, also not before the view has seen that same wait for 5 minutes). | Developers are refused on this copy. See [a change a copy has not shown](gateway-recovery.md#a-change-a-copy-has-not-shown). |
 | Cannot be read | Keeplane got no answer from the copy. | Check that the copy is running and ready, and read its logs. |
+
+When a wait was first seen is kept by each app replica, in its memory. It starts
+again when what the copy is waited for differs, and when the replica restarts.
+So two replicas can differ for a few minutes.
 
 Holders of the gateway runtime key on the gateway's private port can still be
 answered by a copy that is behind until it heals.
