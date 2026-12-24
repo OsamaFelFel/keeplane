@@ -267,10 +267,18 @@ def test_rs_12_other_forms_of_a_value_are_found(run, capsys, form):
     assert "data.bin: a secret value of this run" in capsys.readouterr().err
 
 
+CUT = zipped("log.txt", PASSWORD)[:-30]  # the end, with its list of members, lost
+
+
 @pytest.mark.parametrize(
     "data",
-    [zipped("a", zipped("b", zipped("c", zipped("d", "ok")))), b"\x1f\x8bbroken"],
-    ids=["too deep", "broken gzip"],
+    [
+        zipped("a", zipped("b", zipped("c", zipped("d", "ok")))),
+        b"\x1f\x8bbroken",
+        CUT,
+        zipped("inner.zip", CUT),
+    ],
+    ids=["too deep", "broken gzip", "zip cut short", "cut-short zip in a zip"],
 )
 def test_rs_13_an_archive_that_cannot_be_opened_fails(run, capsys, data):
     (run.results / "data.bin").write_bytes(data)
