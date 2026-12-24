@@ -177,3 +177,11 @@ kind off; the 1280px and 320px looks are in the
 | CL-UI-03 | Remove a model a copy still has. | The removal dialog shows the reason, which names the copy. |
 | GCV-UI-01 | Open Gateway copies with copies in three states, a change shown everywhere and a model never enrolled. | Each copy shows its state in words, what is missing and what to do; the shown change and the model never enrolled are named. |
 | GCV-UI-02 | Open Models where the models answer does not offer the view. | No Gateway copies section, and the view is never read. |
+| GL-UI-01 | The gateway connection of an encrypted link with port 3000 open. | Encrypted, the port open, how each copy calls, both expiry dates, no warning. |
+| GL-UI-02 | A certificate near its end, an expired authority, and a link the installer left off. | Days left and what to do; the reason it is off. |
+| GL-UI-03 | The models page of a gateway you run. | Says it does not apply; the connection is not read. |
+| GL-UI-04 | A link that was never turned on. | Says TLS is not turned on and where it can be; names no guide. |
+| GL-UI-05 | One copy calls over TLS and one cannot be read. | Says not every copy shows how it calls. |
+| GL-UI-06 | Check connection is used. | A fresh answer is asked for; the time it was read is shown. |
+| GL-UI-07 | A gateway left on TLS while the app has no listener. | An alert with the repair. |
+| GL-UI-08 | The page loads while a first read is running. | Asks again by itself and shows the answer. |

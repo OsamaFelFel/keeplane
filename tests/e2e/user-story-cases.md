@@ -314,6 +314,15 @@ disabled button and a sentence beside it), and for a list that went stale the se
 refuses with 409 and the dialog shows the server's sentence, which differs from the
 sentence beside the disabled button.
 
+## The gateway connection at the screen (not a user story)
+
+AR-03 is listed and run like AR-01 and AR-02. Its file is
+`tests/browser-e2e/screen-ar-03-gateway-link.spec.ts`.
+
+| ID | Spec scenarios | Starts at | What it does | Pass rule |
+| --- | --- | --- | --- | --- |
+| AR-03 | Task 020-12: the admin sees the gateway's connection. No spec scenario | The screen: Models and routing | A model is added through the admin API, and the test waits until the API shows the connection as fine. The admin signs in and opens the page. | The Gateway connection section says the calls are encrypted and port 3000 is still open, gives the app certificate's and the authority's expiry dates, and shows no alert. The model is removed afterwards. No stand-in. |
+
 ## Tests not built yet
 
 These are the first-release stories with no end-to-end test yet, to be added one

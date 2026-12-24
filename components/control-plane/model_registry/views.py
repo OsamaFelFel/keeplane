@@ -18,6 +18,7 @@ from common.errors import StorageUnavailable
 from integrations.gateway.selection import as_gateway
 from model_registry.chat import ask_model
 from model_registry.copy_state import cached_report
+from model_registry.gateway_link import cached_report as cached_link_report
 from model_registry.levels import LevelError, complexity_levels
 from model_registry.listing import list_models
 from model_registry.persona_rules import (
@@ -71,6 +72,9 @@ def models(request):
                 os.environ.get("GATEWAY_MODE", "managed") == "existing"
             )
             listing["admin_interface_not_limited"] = admin_interface_not_limited()
+            # The link's state is read only where there is such a link.
+            if os.environ.get("GATEWAY_MODE", "managed") != "existing":
+                listing["gateway_link"] = True
             # Present only where the gateway copies view applies.
             if copies_install() is not None:
                 listing["gateway_copies"] = True
@@ -252,6 +256,22 @@ def gateway_copies(request):
     if report is None:
         return failure(503, "Keeplane settings storage is unavailable")
     return Response(report)
+
+
+@api_view(["GET"])
+def gateway_link(request):
+    """How the gateway's calls reach the app (states and certificate dates)."""
+    _, denied = admin(request)
+    if denied:
+        return denied
+    return Response(
+        cached_link_report(
+            os.environ,
+            copies_install(),
+            MODEL_GATEWAY,
+            fresh=request.GET.get("fresh") == "1",
+        )
+    )
 
 
 @api_view(["GET", "POST"])

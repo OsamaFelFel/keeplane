@@ -136,6 +136,10 @@ the CA certificate.
 
 Port 3000 still answers those calls as before.
 
+An admin sees the link's state, and both expiry dates, under **Gateway
+connection** on **Models and routing**; see
+[what the admin sees](certificate-operations.md#what-the-admin-sees).
+
 If the link cannot be set up on an installation that does not have it yet,
 `up.py` says `The connection from the gateway to Keeplane is not encrypted`,
 gives the reason and starts without it. Once an installation has had the link, a
