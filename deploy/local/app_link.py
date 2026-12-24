@@ -100,7 +100,8 @@ def _place(source, target, mode):
     """Put ``source`` at ``target`` whole, or not at all."""
     partial = target.with_name(target.name + ".part")
     partial.unlink(missing_ok=True)
-    with os.fdopen(os.open(partial, os.O_WRONLY | os.O_CREAT, mode), "wb") as output:
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(partial, flags, mode), "wb") as output:
         output.write(source.read_bytes())
     partial.chmod(mode)
     os.replace(partial, target)

@@ -54,6 +54,11 @@ are published together from one commit.
   Where the link is not set up, Kubernetes included, it says so. A customer-run
   gateway only reads that it does not apply. See
   [what the admin sees](certificate-operations.md#what-the-admin-sees).
+- **The local preview checks its credential folder.** `up.py`, `ask.py` and
+  `kind-up.sh` use it only when it is a real folder of your own that no one else
+  can open. An install whose folder is only readable by others is closed to
+  `0700` and keeps working; other findings stop the start and name the step. See
+  [the preview guide](local-preview.md).
 - **The Docker preview's gateway calls the app over TLS.** `up.py` makes a
   private CA and a certificate for the app, keeps them, and sends the gateway's
   checks to port 3443; port 3000 stays open. Approved models keep their approval. See

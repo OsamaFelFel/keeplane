@@ -2,6 +2,7 @@
 
 - `up.py`: build and start the Docker application, migrate its Django database,
   and check sign-in and gateway readiness.
+- `runtime_folder.py`: the check of the folder that holds the local credentials.
 - `ask.py`: send a development model request through Keeplane.
 - `run_qwen3.py`: start the optional native Qwen3/llama.cpp runner on the host.
 - `kind-up.sh`: install the isolated Kubernetes integration environment.

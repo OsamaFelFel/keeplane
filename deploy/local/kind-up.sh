@@ -95,10 +95,9 @@ if [ "$QWEN" = on ]; then
     exit 1
   fi
 fi
-mkdir -p "$RUNTIME_DIR"
-chmod 700 "$RUNTIME_DIR"
+python3 deploy/local/runtime_folder.py "$RUNTIME_DIR"
 if [ ! -f "$FIRST_ADMIN_PASSWORD" ]; then
-  python3 -c 'import pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); p.write_text(secrets.token_urlsafe(32)+"\n"); p.chmod(0o600)' "$FIRST_ADMIN_PASSWORD"
+  python3 -c 'import os,pathlib,secrets,sys; os.umask(0o077); p=pathlib.Path(sys.argv[1]); p.write_text(secrets.token_urlsafe(32)+"\n"); p.chmod(0o600)' "$FIRST_ADMIN_PASSWORD"
 fi
 python3 - "$RUNTIME_DIR" <<'PY'
 import hashlib
@@ -107,6 +106,7 @@ from pathlib import Path
 import secrets
 import sys
 
+os.umask(0o077)  # every file below is private from the moment it exists
 root = Path(sys.argv[1])
 for kind in ("runtime", "admin"):
     path = root / f"gateway-{kind}-key"

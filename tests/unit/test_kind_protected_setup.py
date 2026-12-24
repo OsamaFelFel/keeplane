@@ -137,7 +137,7 @@ def launcher(tmp_path, protected):
     """Run kind-up.sh with stub tools, stopping before any build or cluster work."""
     root = tmp_path / "repo"
     (root / "deploy/local").mkdir(parents=True)
-    for name in ("kind-up.sh", "kind_protected.py"):
+    for name in ("kind-up.sh", "kind_protected.py", "runtime_folder.py"):
         shutil.copy(ROOT / "deploy/local" / name, root / "deploy/local" / name)
     commands = tmp_path / "bin"
     commands.mkdir()
