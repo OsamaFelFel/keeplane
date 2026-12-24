@@ -1028,3 +1028,15 @@ def test_bm_92_a_run_with_less_than_a_millionth_left_stops_before_the_next_task(
         report, status = drive(max_usd=Decimal("0.01"), tasks=["fix-chunk-bug", "roman-numerals"])
     assert status == 2 and len(report["tasks"]) == 1 and len(turns(seen)) == 1
     assert "limit of $0.0100 was reached" in report["stopped"]
+
+
+# BM-93
+def test_bm_93_an_old_report_that_names_a_pair_is_shown_as_a_past_record(fake):
+    report, _ = drive(tasks=["fix-chunk-bug"])
+    assert "Past record" not in benchmark_report.markdown(report)
+    report["pair"] = "duo\x1b"
+    lines = benchmark_report.markdown(report).splitlines()
+    after = lines[lines.index("- Model: claude-sonnet-5-5") + 1]
+    assert after == (
+        "- Past record: a run of the pair duo, a removed feature. Not this model's own result."
+    )

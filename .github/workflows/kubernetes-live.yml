@@ -389,7 +389,7 @@ jobs:
       # The released chart the cases start from, and a commit of main from
       # before the chart's values for the link.
       RELEASED_VERSION: 0.1.2
-      BEFORE_LINK_COMMIT: 380ac79ee955c52602eb4569bbddd941d41f8433
+      BEFORE_LINK_COMMIT: 0e5aa9882e4415cafbf04579f223fccd5164115f
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
