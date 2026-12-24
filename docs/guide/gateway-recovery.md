@@ -289,6 +289,22 @@ are checked, as with the check off on Kubernetes. If the check then lists rows o
 cannot read the store, see [Rows the check lists](#rows-the-check-lists) and
 [A gateway that is cut off](#a-gateway-that-is-cut-off).
 
+### The second check of a preview
+
+With the gateway's TLS link on, `up.py` checks the stored rows a second time
+once the old gateway is gone. If it stops there, Keeplane and the gateway are
+stopped. Start them without the TLS listener, so that nothing answers on port
+3443:
+
+```sh
+KEEPLANE_APP_TLS=0 docker compose --env-file "<printed configuration file>" \
+  -f compose.yaml -f deploy/local/runtime.yaml up -d --no-deps gateway app
+```
+
+Developers are refused meanwhile. Sign in, remove each listed model as
+[Rows the check lists](#rows-the-check-lists) says, then run
+`python3 deploy/local/up.py` again.
+
 ## A change a copy has not shown
 
 "Copy [name] has not shown this change." means that gateway copy does not yet

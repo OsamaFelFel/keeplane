@@ -11,6 +11,7 @@ Nothing here prints a key, a certificate or a tool's output.
 
 import importlib.util
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -36,8 +37,9 @@ CN = {cn}
 [ca]
 basicConstraints = critical,CA:TRUE,pathlen:0
 keyUsage = critical,keyCertSign,cRLSign
+nameConstraints = critical,permitted;DNS:{san}
 subjectKeyIdentifier = hash
-authorityKeyIdentifier = keyid
+authorityKeyIdentifier = keyid:always
 [server]
 subjectAltName = DNS:{san}
 basicConstraints = critical,CA:FALSE
@@ -138,13 +140,19 @@ def make_server(runtime, days=DAYS, name=NAME):
             work, "req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256",
             "-keyout", "tls.key", "-out", "server.csr", "-config", "server.cnf",
         )  # fmt: skip
-        _openssl(
-            work, "x509", "-req", "-in", "server.csr",
-            "-CA", str(base / "ca/ca.pem"), "-CAkey", str(base / "ca-key/ca.key"),
-            "-set_serial", "0x" + os.urandom(16).hex(), "-out", "tls.crt",
-            "-days", str(days), "-sha256",
-            "-extfile", "server.cnf", "-extensions", "server",
-        )  # fmt: skip
+        try:
+            _openssl(
+                work, "x509", "-req", "-in", "server.csr",
+                "-CA", str(base / "ca/ca.pem"), "-CAkey", str(base / "ca-key/ca.key"),
+                "-set_serial", "0x" + os.urandom(16).hex(), "-out", "tls.crt",
+                "-days", str(days), "-sha256",
+                "-extfile", "server.cnf", "-extensions", "server",
+            )  # fmt: skip
+        except LinkProblem:
+            raise LinkProblem(
+                "openssl could not sign the app's certificate with the CA. Remove "
+                f"{base} and run up.py again: a new CA and certificate are made."
+            ) from None
         new.mkdir(mode=0o700)
         _place(work / "tls.crt", new / "tls.crt", 0o644)
         _place(work / "tls.key", new / "tls.key", 0o600)
@@ -152,6 +160,15 @@ def make_server(runtime, days=DAYS, name=NAME):
         os.replace(base / "server", old)
     os.replace(new, base / "server")
     shutil.rmtree(old, ignore_errors=True)
+
+
+def _one_certificate(path):
+    """The gateway and the enroller read this file: one certificate, no key."""
+    return re.fullmatch(
+        rb"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+"
+        rb"-----END CERTIFICATE-----\n?",
+        path.read_bytes(),
+    )
 
 
 def _dates(path, now):
@@ -200,7 +217,7 @@ def check(runtime, *, now=None, accept_expired_ca=False):
         "under the same CA."
     )
     ca = _dates(base / "ca/ca.pem", now)
-    if ca is None:
+    if ca is None or not _one_certificate(base / "ca/ca.pem"):
         raise LinkProblem("The CA certificate cannot be read. " + new_ca)
     if ca["status"] == "not yet valid":
         raise LinkProblem("The CA certificate is not valid yet. Check the clock.")
@@ -225,7 +242,7 @@ def check(runtime, *, now=None, accept_expired_ca=False):
     except ssl.SSLCertVerificationError as error:
         raise LinkProblem(
             "The app's certificate does not pass against the CA "
-            f"({error.verify_message}). " + new_pair
+            f"({error.verify_message}). " + new_ca
         ) from None
     except (OSError, ssl.SSLError, ValueError):
         raise LinkProblem(
@@ -254,7 +271,8 @@ def ensure(runtime, *, now=None, accept_expired_ca=False):
     if not any(have_pair):
         make_server(runtime)
     row = check(runtime, now=now, accept_expired_ca=accept_expired_ca)
-    if row["status"] == "expires soon":
+    # Without the CA's key nothing can be renewed; the pair still works.
+    if row["status"] == "expires soon" and (base / "ca-key/ca.key").is_file():
         make_server(runtime)
         row = check(runtime, now=now, accept_expired_ca=accept_expired_ca)
     return row

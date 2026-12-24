@@ -19,7 +19,11 @@ from types import SimpleNamespace
 import pytest
 from integrations.gateway.agentgateway.runtime_config import overlay
 from integrations.gateway.interface import AppTls, RuntimeInstallationUnavailable
-from model_registry import enroller_wake
+from model_registry import enroller_wake, runtime_installation
+from model_registry.management.commands import (
+    install_runtime_guard,
+    run_model_enroller,
+)
 from model_registry.runtime_installation import gateway_app_tls
 
 from tests.unit import test_gateway_bytes as bytes_pin
@@ -375,3 +379,116 @@ def test_ptl_12_the_copy_step_gives_the_app_its_key_and_others_the_certificate(
         "app-link-key/tls.crt": 0o400,
         "app-link-key/tls.key": 0o400,
     }
+
+
+def certificate_text(runtime):
+    return subprocess.run(
+        ["openssl", "x509", "-noout", "-text", "-in",
+         str(runtime / "app-link/ca/ca.pem")],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+
+
+def test_ptl_13_the_ca_signs_certificates_for_the_app_only_and_names_its_key(runtime):
+    text = certificate_text(runtime)
+    for part in ("CA:TRUE, pathlen:0", "Name Constraints", "DNS:app",
+                 "Subject Key Identifier", "Authority Key Identifier"):  # fmt: skip
+        assert part in text
+
+
+@pytest.mark.parametrize("extra", ["a private key", "a second certificate", "text"])
+def test_ptl_14_a_ca_file_holding_anything_else_is_refused(runtime, extra):
+    base = runtime / "app-link"
+    added = {
+        "a private key": (base / "server/tls.key").read_bytes(),
+        "a second certificate": (base / "ca/ca.pem").read_bytes(),
+        "text": b"notes\n",
+    }[extra]
+    (base / "ca/ca.pem").write_bytes((base / "ca/ca.pem").read_bytes() + added)
+    before = files(runtime)
+    with pytest.raises(app_link.LinkProblem, match="cannot be read. Remove"):
+        app_link.ensure(runtime)
+    assert files(runtime) == before
+
+
+def test_ptl_15_the_step_for_another_cas_file_leads_to_a_start(runtime, tmp_path):
+    other_ca(runtime, tmp_path)
+    base = runtime / "app-link"
+    with pytest.raises(app_link.LinkProblem) as refused:
+        app_link.ensure(runtime)
+    assert f"Remove {base} and run up.py" in str(refused.value)
+    # The smaller step, tried instead, also ends with that one.
+    shutil.rmtree(base / "server")
+    with pytest.raises(app_link.LinkProblem) as refused:
+        app_link.ensure(runtime)
+    assert f"Remove {base} and run up.py" in str(refused.value)
+    shutil.rmtree(base)
+    assert app_link.ensure(runtime)["status"] == "valid"
+
+
+def test_ptl_16_without_the_cas_key_a_working_pair_is_kept_and_said(
+    runtime, launcher, capsys
+):
+    app_link.make_server(runtime, days=10)
+    (runtime / "app-link/ca-key/ca.key").unlink()
+    before = files(runtime)
+    assert launcher.app_link_step(runtime) is True
+    assert files(runtime) == before
+    assert "cannot be renewed" in capsys.readouterr().out
+
+
+def test_ptl_17_the_preview_is_marked_linked_after_the_probe_and_before_callbacks(
+    monkeypatch,
+):
+    for on, fail, marked in (
+        (True, "", True),
+        (True, "--force-recreate model-enroller", True),
+        (True, "socket.create_connection", False),
+        (False, "", False),
+    ):
+        docker = Docker(fail)
+        monkeypatch.setattr(guarded_runtime.subprocess, "run", docker)
+        env = {"KEEPLANE_APP_TLS": "1"} if on else {}
+        try:
+            guarded_runtime.install(
+                REPO, REPO, [], 5000, env=env, wait_ready=lambda: None,
+                linked=lambda: docker.calls.append("MARK"),
+            )  # fmt: skip
+        except RuntimeError:
+            assert fail
+        assert ("MARK" in docker.calls) is marked
+        if marked:
+            enroller = [c for c in docker.calls if "recreate model-enroller" in c][0]
+            assert docker.calls.index("MARK") < docker.calls.index(enroller)
+
+
+def test_ptl_18_the_installer_and_the_read_back_get_the_tls_settings(
+    monkeypatch, tmp_path, settings
+):
+    settings.RUNTIME_GUARD_MANIFEST_FILE = "/installed/manifest.json"
+    settings.RUNTIME_AUTHORIZER_KEY_FILE = "/installed/callback-key"
+    app = AppTls("app", "app", "/ca.pem")
+    service = runtime_installation.DjangoRuntimeInstallation(
+        SimpleNamespace(), tmp_path, tmp_path / "trusted", str(tmp_path), app_tls=app
+    )
+    assert service.tls == {"app_tls": app}
+    for command in (run_model_enroller, install_runtime_guard):
+        given = []
+
+        def installation(*args, **options):
+            given.append(options["app_tls"])
+            raise SystemExit(0)
+
+        monkeypatch.setattr(command, "DjangoRuntimeInstallation", installation)
+        monkeypatch.setattr(command, "gateway_app_tls", lambda environ, host: app)
+        if command is run_model_enroller:
+            monkeypatch.setattr(
+                command, "guard_status_recorder", lambda: (None, None)
+            )
+        options = {"callback_host": "app:3000", "once": True, "interval": 2.0,
+                   "model": ["demo"], "directory": "/installed",
+                   "trusted_file": "/installed/trusted.json",
+                   "key_directory": "/provider-keys"}  # fmt: skip
+        with pytest.raises(SystemExit):
+            command.Command().handle(**options)
+        assert given == [app]

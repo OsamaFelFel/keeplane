@@ -14,3 +14,9 @@
 | PTL-10 | Write the setting; set it in the host's environment. | One line in `.env`; the host's value is refused. |
 | PTL-11 | Read the setting and wake a guard that has TLS callbacks. | Callbacks only with the setting; a name with `_` refused; the guard is rewritten unchanged. |
 | PTL-12 | Read the Compose files and run the copy step. | The CA's key reaches no container; the app's key only the app and the copy step. |
+| PTL-13 | Read the CA made on a first start. | It signs certificates for `app` only, has no path below it and names its keys. |
+| PTL-14 | A CA file that also holds a key, a second certificate or other text. | Refused, nothing changed. |
+| PTL-15 | Another CA's certificate in place. | The message names removing the whole folder, and that works. |
+| PTL-16 | A certificate close to its end with the CA's key missing. | The start goes on and says it cannot be renewed. |
+| PTL-17 | A guarded start: through, cut off at the enroller, with a failed probe, and with the link off. | The preview is marked linked after the probe and before the callbacks, and not otherwise. |
+| PTL-18 | The installer and the enroller commands with the TLS settings. | Each hands them on. |

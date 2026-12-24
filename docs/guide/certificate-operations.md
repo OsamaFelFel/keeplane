@@ -313,9 +313,12 @@ the CA signed it. The closing is not set, so port 3000 stays open.
 
 | What `up.py` says | Step |
 | --- | --- |
-| The app's certificate expired, does not pass against the CA, or does not match its key | Remove `app-link/server` and run `up.py` again: a new certificate under the same CA |
-| The CA certificate expired, is missing or cannot be read, or its key is missing | Remove `app-link` and run `up.py` again: a new CA and certificate |
+| The app's certificate expired or does not match its key | Remove `app-link/server` and run `up.py` again: a new certificate under the same CA |
+| The app's certificate does not pass against the CA, or could not be signed with it; the CA certificate expired, is missing or cannot be read, or its key is missing | Remove `app-link` and run `up.py` again: a new CA and certificate |
 | A certificate is not valid yet | Check the computer's clock |
+
+`ca/ca.pem` must hold the CA's certificate and nothing else. Without the CA's
+key the certificate cannot be renewed; `up.py` says so in its last 30 days.
 
 An expired CA stops the start until it is replaced. `--accept-expired-ca` starts
 with it for one run.

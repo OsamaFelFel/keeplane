@@ -75,7 +75,7 @@ def compose_command(repo, runtime):
     ]
 
 
-def install(repo, runtime, models, port, *, env, wait_ready):
+def install(repo, runtime, models, port, *, env, wait_ready, linked=lambda: None):
     compose = compose_command(repo, runtime)
     environment = dict(env, KEEPLANE_RUNTIME_PORT=str(port))
     # The one install value: the app's listener and the callbacks follow it.
@@ -134,7 +134,9 @@ def install(repo, runtime, models, port, *, env, wait_ready):
             if checked.returncode:
                 raise Stopped(
                     "The check of the gateway's store did not pass, so the app's "
-                    "TLS listener was not turned on. The gateway is stopped.\n"
+                    "TLS listener was not turned on. Keeplane and the gateway are "
+                    "stopped. To remove a listed row, follow 'The second check of "
+                    "a preview' in docs/guide/gateway-recovery.md.\n"
                     + shown_check(checked.stderr)
                 )
         run(
@@ -185,6 +187,8 @@ def install(repo, runtime, models, port, *, env, wait_ready):
                     "The app did not answer over TLS on port 3443 with its "
                     "certificate. See the app's log."
                 ) from None
+            # Before the enroller sends the callbacks there.
+            linked()
         if models:
             command = [
                 "run",

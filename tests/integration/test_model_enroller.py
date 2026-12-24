@@ -23,6 +23,8 @@ from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
 )
 from integrations.gateway.agentgateway.runtime_readback import require_applied_models
+from integrations.gateway.agentgateway import strategy
+from integrations.gateway.interface import AppTls
 from integrations.gateway.selection import configured_gateway
 from model_registry import installed_runtime, model_enroller, runtime_installation
 from model_registry.authorization import ModelAccessDenied
@@ -819,3 +821,23 @@ def test_the_enroller_postgresql_connection_is_read_only(tmp_path):
     options = json.loads(result.stdout)
     assert options["options"] == "-c default_transaction_read_only=on"
     assert options["sslmode"] == "verify-full"
+
+
+def test_with_the_tls_settings_the_guard_and_its_read_back_are_tls(
+    gateway, tmp_path, monkeypatch
+):
+    f = gateway
+    app = AppTls("app", "app", str(tmp_path / "ca.pem"))
+    f.enroller.installation.tls = {"app_tls": app}
+    read_back = strategy.require_applied_overlay
+    given = []
+
+    def recording(*args, app_tls=None):
+        given.append(app_tls)
+        read_back(*args)
+
+    monkeypatch.setattr(strategy, "require_applied_overlay", recording)
+    assert f.enroller.reconcile().state == "enrolled"
+    assert given == [app]
+    guard = (f.directory / "gateway.json").read_text()
+    assert "app:3443" in guard and "app:3000" not in guard

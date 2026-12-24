@@ -16,3 +16,6 @@ substituted, reads the Dockerfile, and renders the Compose files with
 | PSL-06 | Render the preview's Compose files, as is and with `KEEPLANE_RUNTIME_OAUTH_ENABLED=0`. | The app and the runtime installer always get `KEEPLANE_CLI_OAUTH_ENABLED=1`; the guarded gateway publishes port 5000 on `127.0.0.1` only; the model enroller runs. |
 | PSL-07 | Render the preview's Compose files, as is and with `KEEPLANE_RUNTIME_PORT=5001` (task 009-02, ADR 030). | The app gets `KEEPLANE_GATEWAY_PUBLIC_URL=http://127.0.0.1:5000/v1`, or `…:5001/v1` with the other port, the same port the guarded gateway publishes; the runtime installer and the model enroller don't get it. |
 | PSL-11 | Start over a preview that has started before (its gateway volume exists), once with a store the check accepts and once with one it refuses. | Before anything recreates the gateway, the new app image runs `check_gateway_store` against the running gateway. A refusal stops the start: nothing is rebuilt, recreated or installed. |
+| PSL-12 | A first start with the TLS link, and the app does not answer over TLS. | It says the connection is not encrypted and starts without the link; no mark. |
+| PSL-13 | The same on a preview that had the link. | The start stops; the setting and the mark stay. |
+| PSL-14 | A first linked start cut off after the TLS probe. | The preview is already marked as linked. |

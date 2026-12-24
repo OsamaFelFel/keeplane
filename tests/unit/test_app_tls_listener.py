@@ -243,7 +243,7 @@ def test_ats_08_the_hook_replaces_the_process_only_with_the_listener_on(monkeypa
     ids=["closed without a listener", "customer-run closed", "customer-run both",
          "customer-run listener"],
 )
-def test_ats_12_settings_that_contradict_each_other_stop_the_start(monkeypatch, environ):
+def test_ats_13_settings_that_contradict_each_other_stop_the_start(monkeypatch, environ):
     monkeypatch.setattr(app_tls.os, "execv", lambda *args: pytest.fail("started"))
     with pytest.raises(SystemExit, match="Keeplane cannot start: KEEPLANE_APP_TLS"):
         app_tls.on_starting(environ)

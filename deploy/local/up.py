@@ -265,7 +265,14 @@ def app_link_step(runtime, accept_expired_ca=False):
     from app_link import LinkProblem, ensure
 
     try:
-        ensure(runtime, accept_expired_ca=accept_expired_ca)
+        row = ensure(runtime, accept_expired_ca=accept_expired_ca)
+        if row["status"] == "expires soon":
+            print(
+                f"The app's certificate expires on {row['expires']} and cannot be "
+                f"renewed: the CA's key is missing. Remove {runtime / 'app-link'} "
+                "and run up.py again.",
+                flush=True,
+            )
     except (LinkProblem, OSError) as error:
         problem = str(error) if isinstance(error, LinkProblem) else (
             f"The files under {runtime / 'app-link'} could not be used."
@@ -694,6 +701,7 @@ def main(argv=None):
             args.runtime_port,
             env=compose_env,
             wait_ready=lambda: wait_preview(base),
+            linked=lambda: app_link_marker(RUNTIME).touch(mode=0o600),
         )
 
     try:
@@ -706,8 +714,6 @@ def main(argv=None):
         compose_env = compose_environment()
         app_link = False
         gateway = start()
-    if app_link:
-        app_link_marker(RUNTIME).touch(mode=0o600)
     report = enroller_report(REPO, RUNTIME, env=compose_env)
     print(
         report
