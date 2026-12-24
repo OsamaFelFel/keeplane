@@ -40,7 +40,9 @@ KIND = "held_requests"
 LOGGER = "model_registry.held_request_records"
 # Invented values on reserved ranges and domains.
 EMAIL = "amara.okonkwo@example.com"
-PROMPT = f"Write to {EMAIL} about invoice 4711"
+# Letters no timestamp, ID or hash can hold, so only a leak can match it.
+INVOICE = "zyqx-marmoset"
+PROMPT = f"Write to {EMAIL} about invoice {INVOICE}"
 SHARED = "/internal/runtime/authorize"
 APP = Path(__file__).resolve().parents[2] / "components/control-plane"
 ALLOWED = (
@@ -269,7 +271,7 @@ def test_hr_08_records_and_logs_hold_no_request_text_or_secrets(managed, caplog)
     assert len(rows) == 3
     text = json.dumps(rows, default=str) + caplog.text
     for secret in (
-        PROMPT, EMAIL, "amara", "4711", "invoice", f.token, f.key, f.fp,
+        PROMPT, EMAIL, "amara", INVOICE, "invoice", f.token, f.key, f.fp,
         "callback-test-password",
     ):
         assert secret not in text
