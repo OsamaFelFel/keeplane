@@ -417,7 +417,7 @@ expired certificate does not start. These steps do not replace the CA itself.
 
 Go one step at a time. First upgrade with `gatewayLink.gatewayCalls: false` and
 wait for `kubectl -n keeplane rollout status statefulset/keeplane-gateway`.
-Only then remove `certificateSecret` and `ca`, or go to a release without them.
+Only then remove `certificateSecret` and `ca`, or go to a chart without them.
 A single `helm rollback` over both steps takes the port away while gateway
 copies still call it, and protected calls are refused until they have been
 replaced.

@@ -1,10 +1,12 @@
 """The check before an upgrade of the app's certificate and the gateway's CA.
 
-Cases LC-01 to LC-05 in link-check-cases.md. The certificates are made with
+Cases LC-01 to LC-06 in link-check-cases.md. The certificates are made with
 openssl in a temporary folder.
 """
 
+import os
 import shutil
+import stat
 import subprocess
 from datetime import datetime, timedelta, timezone
 
@@ -110,3 +112,23 @@ def test_lc_05_files_that_cannot_be_read_are_refused(made):
     (folder / "text").write_text("not a certificate")
     assert "gatewayLink.ca holds no certificate" in refusal(
         environ(certificate, folder / "text"))
+
+
+def test_lc_06_the_kind_trial_keeps_the_cas_key_to_itself(tmp_path):
+    from deploy.local import kind_protected
+
+    given = {}
+    installer = kind_protected.Installer("kubeconfig", tmp_path, "helm")
+    installer.secret = lambda name, values, kind="Opaque": given.update(values)
+    (tmp_path / "kind-protected").mkdir()
+    previous = os.umask(0)
+    try:
+        folder = installer.link_secret()
+        key = (folder / "ca.key").read_bytes()
+        installer.link_secret()
+    finally:
+        os.umask(previous)
+    assert sorted(given) == ["tls.crt", "tls.key"]
+    assert (folder / "ca.key").read_bytes() == key  # one CA, kept
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert {stat.S_IMODE(path.stat().st_mode) for path in folder.iterdir()} == {0o600}
