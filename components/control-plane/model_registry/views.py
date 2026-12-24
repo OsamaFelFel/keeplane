@@ -264,7 +264,14 @@ def gateway_link(request):
     _, denied = admin(request)
     if denied:
         return denied
-    return Response(cached_link_report(os.environ, copies_install()))
+    return Response(
+        cached_link_report(
+            os.environ,
+            copies_install(),
+            MODEL_GATEWAY,
+            fresh=request.GET.get("fresh") == "1",
+        )
+    )
 
 
 @api_view(["GET", "POST"])

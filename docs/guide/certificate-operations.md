@@ -330,8 +330,9 @@ expired CA, also after a restart of the gateway; only `up.py` refuses it.
 **Models and routing** has a **Gateway connection** section (the same answer is
 at `GET /api/gateway-link` for a signed-in admin). Where you run the gateway
 yourself it says that it does not apply. Keeplane reads what each gateway copy
-has loaded and asks its own TLS listener with the CA and name the gateway uses,
-at most every 30 seconds. The app's log repeats a warning once a day in a
+has loaded and asks its own TLS listener with the CA and name the gateway uses.
+Opening the page may show an answer up to 30 seconds old; **Check connection**
+reads again, and the section says when its answer was read. The app's log repeats a warning once a day in a
 certificate's last 30 days.
 
 | It says | Meaning | Step on the Docker preview |
@@ -343,6 +344,7 @@ certificate's last 30 days.
 | The app's certificate has expired, or does not pass against the CA, or lacks the name | The gateway's checks are refused. An app restarted with an expired certificate does not start, so this section is gone with it | Remove `app-link/server` and run `up.py`; if the CA is the cause, remove `app-link` |
 | The certificate authority has expired or is near its end | The gateway still accepts it | Remove `app-link` and run `up.py` |
 | Keeplane does not answer over TLS | The listener is not serving | Run `up.py` again and read the app's log |
+| A gateway copy calls over TLS, but Keeplane has no TLS listener | The app was started without the listener; checks are refused | Run `up.py` again |
 
 On Kubernetes the section says the link is not encrypted: the chart has no
 setting for it yet.

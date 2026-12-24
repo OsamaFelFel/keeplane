@@ -273,9 +273,12 @@ def listener_presents(port, name, ca, timeout):
         unverified.verify_mode = ssl.CERT_NONE
         try:
             return problem, _ask_listener(port, name, unverified, timeout)[0]
-        except (OSError, ValueError):
+        except (OSError, TypeError, ValueError):
             return problem, None
-    except (OSError, ValueError):
+    except (TypeError, ValueError):
+        # A name no certificate can be checked against.
+        return "wrong_name", None
+    except OSError:
         return "listener_not_answering", None
     return (None if answered else "listener_not_answering"), der
 

@@ -82,8 +82,12 @@ def _way(calls):
     return "mixed" if len(plain) > 1 else "plain" if plain.pop() else "tls"
 
 
-def report(environ, install, *, now=None):
-    """The link's state now. ``install`` is the protected install, or None."""
+def report(environ, install, gateway=None, *, now=None):
+    """The link's state now.
+
+    ``install`` is the protected install, or None; ``gateway`` is then the one
+    read, so that a gateway left calling over TLS is still seen.
+    """
     if environ.get("GATEWAY_MODE", "managed") == "existing":
         return {"applies": False}
     now = now or datetime.now(timezone.utc)
@@ -94,8 +98,27 @@ def report(environ, install, *, now=None):
         "authority": None,
         "problems": [],
         "copies": [],
+        "read_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    targets = install.targets if install else []
+    if not targets and gateway is not None:
+        targets = [(None, gateway)]
+    reads = _parallel(targets, _calls, READ_SECONDS)
+    copies = [
+        {"name": name or "The gateway", "calls": _way(calls)}
+        for (name, _), calls in zip(targets, reads, strict=True)
+    ]
     if not enabled(environ, ON):
+        # A copy that calls over TLS finds nothing listening.
+        if any(copy["calls"] in ("tls", "mixed") for copy in copies):
+            return {
+                **result,
+                "copies": copies,
+                "state": "error",
+                "encrypted": False,
+                "off_reason": "app_not_listening",
+                "problems": ["listener_off"],
+            }
         reason = environ.get(OFF_REASON)
         return {
             **result,
@@ -103,13 +126,7 @@ def report(environ, install, *, now=None):
             "encrypted": False,
             "off_reason": reason if reason in OFF_REASONS else "not_set_up",
         }
-
-    targets = install.targets if install else []
-    reads = _parallel(targets, _calls, READ_SECONDS)
-    result["copies"] = [
-        {"name": name or "The gateway", "calls": _way(calls)}
-        for (name, _), calls in zip(targets, reads, strict=True)
-    ]
+    result["copies"] = copies
     trusted = sorted(
         {
             (name, ca)
@@ -172,20 +189,40 @@ def report(environ, install, *, now=None):
     }
 
 
-_cache_lock = threading.Lock()
+_state_lock = threading.Lock()
 _cache = {}
+_reading = set()
+# The answer to a reader who arrives while the first read is still running.
+READING = {"applies": True, "state": "reading"}
 
 
-def cached_report(environ, install, *, clock=time.monotonic):
-    """``report``, at most once every half minute; one reader at a time."""
+def cached_report(
+    environ, install, gateway=None, *, fresh=False, clock=time.monotonic
+):
+    """``report``, at most once every half minute unless ``fresh``.
+
+    One read runs at a time, and nobody waits for it: a reader who arrives
+    meanwhile gets the last answer, which says when it was read. So the view
+    holds at most one of the server's threads for as long as a read takes.
+    """
+    if environ.get("GATEWAY_MODE", "managed") == "existing":
+        return report(environ, install)
     key = tuple(name for name, _ in install.targets) if install else ()
-    with _cache_lock:
+    with _state_lock:
         found = _cache.get(key)
-        if found and clock() - found[0] < CACHE_SECONDS:
+        if found and not fresh and clock() - found[0] < CACHE_SECONDS:
             return found[1]
-        result = report(environ, install)
-        _cache[key] = (clock(), result)
+        if key in _reading:
+            return found[1] if found else READING
+        _reading.add(key)
+    try:
+        result = report(environ, install, gateway)
+        with _state_lock:
+            _cache[key] = (clock(), result)
         return result
+    finally:
+        with _state_lock:
+            _reading.discard(key)
 
 
 def expiry_warnings(environ, now=None):

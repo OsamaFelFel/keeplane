@@ -22,3 +22,8 @@ copies are in memory. More than one copy is not run on a cluster.
 | GL-14 | The view is read again within half a minute, then after it. | The listener is asked once, then again. |
 | GL-15 | A listener takes the connection and says nothing. | Given up on within the bound; an error. |
 | GL-16 | The plain and the TLS server process start. | Only the plain one logs the daily warning. |
+| GL-17 | One copy calls over TLS, another cannot be read. | Not known. |
+| GL-18 | The served certificate has expired. | Error: expired. |
+| GL-19 | A copy asks for a name no certificate can carry. | Error: wrong name. |
+| GL-20 | A gateway calls over TLS and the app has no listener. | Error that names it, with the repair. |
+| GL-21 | A fresh read, and readers while one is running. | Only the button reads anew; nobody waits: the last answer, or "reading". |

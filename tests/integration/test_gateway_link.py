@@ -1,6 +1,6 @@
 """The admin's view of the link from the gateway to the app.
 
-Cases GL-01 to GL-16 in gateway-link-cases.md. Certificates are made with
+Cases GL-01 to GL-21 in gateway-link-cases.md. Certificates are made with
 openssl in a temporary folder, the listener is a TLS server on loopback and the
 gateway copies are the in-memory one.
 """
@@ -395,3 +395,112 @@ def test_gl_16_only_the_plain_server_logs_the_daily_warning(
     server["post_worker_init"](SimpleNamespace(cfg=SimpleNamespace(certfile=certfile)))
 
     assert called.wait(2 if started else 0.2) is bool(started)
+
+
+def test_gl_17_one_tls_copy_beside_an_unreadable_one_is_not_known(make):
+    link = make()
+    other = MemoryGateway()
+    other.readable = False
+
+    report = link.report(copies=[("gateway-0", link.gateway), ("gateway-1", other)])
+
+    assert told(report) == ("unknown", None, [])
+    assert [copy["calls"] for copy in report["copies"]] == ["tls", "unknown"]
+
+
+def test_gl_18_a_certificate_that_has_expired_is_an_error_today(make):
+    link = make(days=-1)
+
+    report = link.report()
+
+    assert told(report) == ("error", True, ["app_certificate_expired"])
+    assert report["app_certificate"]["days_left"] < 0
+
+
+@pytest.mark.parametrize("name", ["a\x00b", "a" * 300])
+def test_gl_19_a_name_no_certificate_can_carry_is_an_error(make, name):
+    link = make()
+    link.gateway.app_calls = [(name, link.ca())]
+
+    assert told(link.report()) == ("error", True, ["wrong_name"])
+
+
+@pytest.mark.parametrize("protected", [True, False])
+def test_gl_20_a_gateway_left_on_tls_with_no_listener_is_an_error(make, protected):
+    link = make()
+    link.environ["KEEPLANE_APP_TLS"] = "0"
+
+    if protected:
+        report = link.report()
+    else:
+        report = gateway_link.report(link.environ, None, link.gateway)
+
+    assert told(report) == ("error", False, ["listener_off"])
+    assert report["off_reason"] == "app_not_listening"
+    assert report["copies"] == [{"name": "The gateway", "calls": "tls"}]
+
+
+def test_gl_21_a_fresh_read_is_new_and_nobody_waits_for_one_running(
+    make, monkeypatch
+):
+    link = make()
+    install = SimpleNamespace(targets=[(None, link.gateway)])
+    gateway_link._cache.clear()
+    asked, hold, inside = [], threading.Event(), threading.Event()
+
+    def read(environ, install, gateway=None):
+        asked.append(1)
+        if len(asked) != 2:
+            inside.set()
+            hold.wait(5)
+        return {"applies": True, "read": len(asked)}
+
+    monkeypatch.setattr(gateway_link, "report", read)
+    ask = lambda **options: gateway_link.cached_report(
+        link.environ, install, **options
+    )
+    answers = []
+    first = threading.Thread(target=lambda: answers.append(ask()))
+    first.start()
+    assert inside.wait(5)
+    # Nothing has been read yet: said at once, without waiting.
+    assert ask(fresh=True) == gateway_link.READING and len(asked) == 1
+    hold.set()
+    first.join(5)
+    assert answers == [{"applies": True, "read": 1}]
+
+    assert ask() == {"applies": True, "read": 1}
+    assert ask(fresh=True) == {"applies": True, "read": 2}
+
+    hold.clear()
+    inside.clear()
+    third = threading.Thread(target=lambda: ask(fresh=True))
+    third.start()
+    assert inside.wait(5)
+    # A second reader gets the last answer while that one runs.
+    assert ask(fresh=True) == {"applies": True, "read": 2} and len(asked) == 3
+    hold.set()
+    third.join(5)
+    gateway_link._cache.clear()
+
+
+@pytest.mark.parametrize("query, fresh", [("", False), ("?fresh=1", True)])
+def test_gl_21_only_the_button_asks_for_a_fresh_read(
+    domain_services, monkeypatch, query, fresh
+):
+    identity = domain_services.identity
+    monkeypatch.setattr("common.api.IDENTITY", identity)
+    seen = []
+    monkeypatch.setattr(views, "copies_install", lambda: None)
+    monkeypatch.setattr(
+        views,
+        "cached_link_report",
+        lambda *args, **options: seen.append(options) or {"applies": True},
+    )
+    client = Client()
+    client.cookies["keeplane_session"] = identity.login(
+        "first-admin", "first-test-password-123"
+    )
+
+    assert client.get("/api/gateway-link" + query).status_code == 200
+    assert seen == [{"fresh": fresh}]

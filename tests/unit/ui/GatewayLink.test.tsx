@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ModelsPage } from '../../../components/admin-ui/src/features/models/ModelsPage'
 import { LinkSection } from '../../../components/admin-ui/src/features/models/LinkSection'
 
@@ -51,4 +51,35 @@ test('GL-UI-03: a gateway you run is told it does not apply, and nothing is read
   render(<ModelsPage />)
   expect(await screen.findByText('Does not apply: you run the gateway yourself.')).toBeTruthy()
   expect(request.mock.calls.map(call => call[0])).not.toContain('/api/gateway-link')
+})
+
+test('GL-UI-04: a link not turned on says where it can be', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => answer({
+    applies: true, state: 'off', encrypted: false, plain_port: 'open', off_reason: 'not_set_up', problems: [],
+  })))
+  render(<LinkSection customerRun={false} />)
+  expect(await screen.findByText('Not encrypted: TLS is not turned on for this connection.')).toBeTruthy()
+  expect(screen.getByText('The Docker preview turns it on when you run up.py. On Kubernetes there is no setting for it yet.')).toBeTruthy()
+  expect(screen.queryByText(/certificate operations guide/)).toBeNull()
+})
+
+test('GL-UI-05: one copy that cannot be read is not said to be an install with no model', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => answer({
+    applies: true, state: 'unknown', encrypted: null, plain_port: 'open', problems: [],
+    copies: [{ name: 'gateway-0', calls: 'tls' }, { name: 'gateway-1', calls: 'unknown' }],
+  })))
+  render(<LinkSection customerRun={false} />)
+  expect(await screen.findByText('Not known: not every gateway copy shows how it calls Keeplane.')).toBeTruthy()
+  expect(screen.queryByText(/no model is set up/)).toBeNull()
+})
+
+test('GL-UI-06: Check connection asks anew, and the view says when it was read', async () => {
+  const request = vi.fn(async (_path: string) => answer({
+    applies: true, state: 'ok', encrypted: true, plain_port: 'open', problems: [], read_at: '2026-12-24T10:00:00Z',
+  }))
+  vi.stubGlobal('fetch', request)
+  render(<LinkSection customerRun={false} />)
+  expect(await screen.findByText(/^Read at /)).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Check connection' }))
+  await vi.waitFor(() => expect(request.mock.calls.map(call => call[0])).toEqual(['/api/gateway-link', '/api/gateway-link?fresh=1']))
 })

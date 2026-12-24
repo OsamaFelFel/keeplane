@@ -342,6 +342,8 @@ def test_ptl_12_each_container_reads_only_its_part():
             }
         )
 
+    # The app reads the CA certificate and cannot change it.
+    assert "app-link-ca:/run/app-link-ca:ro" in compose[1]["app"]
     assert reading("app-link-key") == ["account-volume-init", "app"]
     assert reading("app-link-ca") == [
         "account-volume-init", "app", "gateway", "model-enroller", "runtime-install",
