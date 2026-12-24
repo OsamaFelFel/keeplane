@@ -128,7 +128,7 @@ def redact(data):
 
 
 def contents(data, depth=0):
-    """The bytes, and what a zip or gzip holds: member names and contents."""
+    """The bytes, and those of each member when they are a zip or gzip."""
     yield data
     packed = data.startswith(b"\x1f\x8b")
     if packed or zipfile.is_zipfile(io.BytesIO(data)):
@@ -139,7 +139,6 @@ def contents(data, depth=0):
             return
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             for member in archive.namelist():
-                yield member.encode()
                 yield from contents(archive.read(member), depth + 1)
 
 

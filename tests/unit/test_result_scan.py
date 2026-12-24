@@ -255,7 +255,7 @@ ENCODED = {
     "zip in a zip": zipped("inner.zip", zipped("log.txt", PASSWORD)),
     "gzip": gzip.compress(PASSWORD.encode()),
     "gzip in a zip": zipped("log.gz", gzip.compress(PASSWORD.encode())),
-    "zip member name": zipped(f"{PASSWORD}.txt", "ok"),
+    "zip member name": zipped("inner.zip", zipped(f"{PASSWORD}.txt", "ok")),
 }
 
 
