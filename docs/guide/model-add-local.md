@@ -145,6 +145,3 @@ again), replaces a key and removes a connection. *Remove* is off, with the reaso
 shown, while models use the connection. *Add model* offers *On a connection* once a connection exists: choose
 the connection, give the Keeplane model id and the provider's model name, and
 optionally the rates with their date and source.
-
-Two models you set up here can work as a pair, a cheaper executor advised by a stronger
-model: see [pairing models](pairs.md).

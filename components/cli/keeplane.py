@@ -24,7 +24,6 @@ if __package__:
         knowledge_map,
         knowledge_model,
         knowledge_sources,
-        model_pair,
         opencode_adapter,
         project_identity,
         provider_keys,
@@ -49,7 +48,6 @@ else:
     import knowledge_map
     import knowledge_model
     import knowledge_sources
-    import model_pair
     import opencode_adapter
     import project_identity
     import provider_keys
@@ -67,7 +65,7 @@ SIGNED_IN_COMMANDS = {"code", "keys", "whoami", "refresh", "logout",
 # `benchmark price` uses the sign-in. `benchmark run` doesn't read it itself: its
 # child `keeplane` commands do (so the CI container can run them as another user),
 # and the first of them says when the developer is signed out.
-BENCHMARK_SIGNED_IN = {"price", "pair", "reading"}
+BENCHMARK_SIGNED_IN = {"price", "reading"}
 
 # Spec 004 ST17 (D150): the developer's switch for this repo's project.
 SWITCHED = ("This repo's next tasks use {model}. "
@@ -249,23 +247,6 @@ def knowledge_build_command(args):
     return "\n".join(lines + ["Knowledge base: " + str(folder)])
 
 
-def benchmark_pair(args):
-    """Print the pair's two models with their prices (for `benchmark run --pair`)."""
-    project_id, name = repo_project(None, None, need_name=True)
-    with opened(args.profile) as profile:
-        credential = profile.load()
-        register(credential.issuer, project_id, name, credential.access_token)
-        chosen = model_pair.start(credential.issuer, project_id, args.name,
-                                  credential.access_token)
-        answer = {"executor": chosen.executor, "advisor": chosen.advisor,
-                  "name": chosen.name, "note": chosen.note}
-        for role in ("executor", "advisor"):
-            answer[role + "_price"] = model_price(credential.issuer, getattr(chosen, role),
-                                                  credential.access_token)
-    print(json.dumps(answer))
-    return 0
-
-
 READING_OFF = 3  # the server said there is no reading for this model: do not ask again
 
 
@@ -335,8 +316,6 @@ def benchmark_command(args):
             answer = model_price(credential.issuer, args.model, credential.access_token)
         print(json.dumps(answer))
         return 0
-    if args.benchmark_action == "pair":
-        return benchmark_pair(args)
     if args.benchmark_action == "reading":
         return benchmark_reading(args)
     try:
@@ -346,7 +325,7 @@ def benchmark_command(args):
         return 2
     options = benchmark_run.Options(
         key_start=key_start,
-        model=args.model, pair=args.pair, max_usd=args.max_usd, max_task_usd=args.max_task_usd, unpriced=args.unpriced,
+        model=args.model, max_usd=args.max_usd, max_task_usd=args.max_task_usd, unpriced=args.unpriced,
         suite=args.suite, tasks=[t for t in (args.tasks or "").split(",") if t],
         json=args.json, profile=args.profile_given,
         turn_command=shlex.split(args.turn_command) if args.turn_command else None,
@@ -421,8 +400,6 @@ def main():
     code.add_argument("--name", help="Default: the repo's remote path or folder name")
     code.add_argument("--model", help="This turn only. Default: your `keeplane use` "
                       "choice, then the model Keeplane picks for this project")
-    code.add_argument("--pair", metavar="NAME", help="Run the task on a pair your admin set up: "
-                      "an executor model, advised by another model")
     code.add_argument("--runtime", help="Default: the settings file, then opencode on PATH")
     code.add_argument("--gateway", help="Default: the address your server gave at sign-in, ending in /v1")
     code.add_argument("--directory", type=Path, default=Path.cwd())
@@ -545,10 +522,7 @@ def main():
     bench_run = benchmark_commands.add_parser(
         "run", help="Run a suite on one model",
         description="Run each task of a suite in a fresh folder through `keeplane code`.")
-    bench_run.add_argument("--model", help="A model `keeplane models` lists. With --pair, "
-                           "only the pair's executor is accepted")
-    bench_run.add_argument("--pair", help="Run on a pair: an executor model advised by "
-                           "another (the executor is the model)")
+    bench_run.add_argument("--model", required=True, help="A model `keeplane models` lists")
     bench_run.add_argument("--max-usd", type=Decimal, metavar="N",
                            help="Stop when the cost counted for the limit (the larger of the estimate and the provider's charge) reaches N dollars. Default: 2, most: 20")
     bench_run.add_argument("--max-task-usd", type=Decimal, metavar="N",
@@ -580,12 +554,10 @@ def main():
                                "this run reads the key before its first request"))
     bench_price = benchmark_commands.add_parser("price", help=argparse.SUPPRESS)
     bench_price.add_argument("--model", required=True)
-    bench_pair = benchmark_commands.add_parser("pair", help=argparse.SUPPRESS)
-    bench_pair.add_argument("--name", required=True)
     bench_reading = benchmark_commands.add_parser("reading", help=argparse.SUPPRESS)
     bench_reading.add_argument("--model", required=True)
     bench_reading.add_argument("--project", help=argparse.SUPPRESS)
-    for sub in (bench_run, bench_price, bench_pair, bench_reading):
+    for sub in (bench_run, bench_price, bench_reading):
         sub.add_argument("--profile", help="Default: ~/.config/keeplane/account")
     keys = commands.add_parser("keys", help="Manage your server-held model provider keys")
     key_commands = keys.add_subparsers(dest="key_action", required=True)
@@ -726,7 +698,6 @@ def main():
                         state_dir=args.state_dir, session=args.session,
                         use_case=args.use_case, stored_answers=args.stored_answers,
                         **({"tool_result_cache": False} if args.no_result_cache else {}),
-                        **({"pair": args.pair} if args.pair else {}),
                         **({"require_knowledge_tools": True} if args.require_knowledge_tools else {}),
                         **({"max_usd": args.max_usd, "cost_rates": args.cost_rates}
                            if args.max_usd is not None else {}),

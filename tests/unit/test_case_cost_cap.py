@@ -358,17 +358,6 @@ def test_a_free_model_is_never_blind_and_counts_charges_only(gateway):
         assert [ask(relay), ask(relay)] == [200, 403]
 
 
-def test_a_capped_relay_does_not_ask_the_advisor(gateway):
-    # CC-15
-    with usage_relay.Relay(gateway.url, grant=GRANT, max_usd="0.05", rates=RATES) as relay:
-        ask(relay)
-        assert relay.capped.is_set()
-        sent = len(gateway.seen)
-        with pytest.raises(OSError):
-            relay.post_gateway("/chat/completions", b"{}", {}, 5)
-        assert len(gateway.seen) == sent
-
-
 # ------------------------------------------------ the wiring, option to relay
 
 from tests.unit.test_cli_project_profile import (  # noqa: E402,F401

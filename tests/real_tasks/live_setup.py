@@ -30,9 +30,8 @@ address, one key read from ``--connection-key-file``) and, for each entry of the
 ``--connection-models`` file (``[{"name", "model", "rates"}]``, see
 ``measure.py plan``), a model on it with its own rates, approved for the default
 class. The connection's key usage reading is then turned on, shown to runs, in a request of
-its own; if that fails the run goes on without a reading. ``--pair NAME=EXECUTOR:ADVISOR`` then sets a pair and writes ``ok`` or the
-reason to ``--pair-status``; a server with no pairs does not fail the setup.
-Teardown removes the pair, the models, the developer and the connection.
+its own; if that fails the run goes on without a reading. Teardown removes the models, the
+developer and the connection.
 """
 
 import argparse
@@ -45,13 +44,10 @@ from urllib.parse import urlparse
 
 from tests.real_tasks.run import MODEL_NAME, Prices
 
-# The server's own rule for a model id on a connection, a provider's model name
-# (no braces: the runtime would expand them) and a pair argument.
+# The server's own rule for a model id on a connection and a provider's model name
+# (no braces: the runtime would expand them).
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
 PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
-PAIR = re.compile(
-    r"[a-z0-9][a-z0-9-]{0,62}=[a-z0-9][a-z0-9.-]{0,62}:[a-z0-9][a-z0-9.-]{0,62}"
-)
 
 # The preview's app variable that holds each provider's address for the fixture.
 FIXTURE_ADDRESS = {
@@ -104,7 +100,7 @@ def preview_is_real(run_in_app, provider):
     return result.returncode == 0 and not result.stdout.strip()
 
 
-EMPTY = {"models": [], "users": [], "pairs": [], "connection_names": []}
+EMPTY = {"models": [], "users": [], "connection_names": []}
 
 
 def load_state(path):
@@ -131,11 +127,8 @@ def teardown(state_file):
 
     failures = []
     password = (RUNTIME / "first-admin-password").read_text().strip()
-    # A pair uses models, and a connection is refused while models use it, so the
-    # order is: pairs, models and developer, then connections.
-    remove_by_admin(
-        Browser, journey.PREVIEW.base, password, failures, pairs=state["pairs"]
-    )
+    # A connection is refused while models use it, so the order is: models and developer,
+    # then connections.
     journey.restore(journey.PREVIEW, password, state, failures)
     remove_by_admin(
         Browser,
@@ -151,30 +144,25 @@ def teardown(state_file):
     return not failures
 
 
-def remove_by_admin(browser, base, password, failures, pairs=(), connections=()):
-    """Delete the named pairs and connections; a missing one is already gone."""
-    if not pairs and not connections:
+def remove_by_admin(browser, base, password, failures, connections=()):
+    """Delete the named connections; a missing one is already gone."""
+    if not connections:
         return
     try:
         admin = browser(base)
         if admin.login("first-admin", password)[0] != 200:
             raise RuntimeError("sign-in failed")
-        for name in pairs:
-            status, _, _ = admin.fetch(f"/api/pairs/{name}", {}, method="DELETE")
-            if status not in (200, 204, 404):
-                failures.append(f"pair removal returned {status}")
-        if connections:
-            status, listing, _ = admin.fetch("/api/connections")
-            rows = (listing or {}).get("connections", []) if status == 200 else None
-            if rows is None:
-                failures.append(f"connection listing returned {status}")
-            for row in rows or []:
-                if row.get("name") in connections:
-                    status, _, _ = admin.fetch(
-                        f"/api/connections/{row['id']}", {}, method="DELETE"
-                    )
-                    if status not in (200, 404):
-                        failures.append(f"connection removal returned {status}")
+        status, listing, _ = admin.fetch("/api/connections")
+        rows = (listing or {}).get("connections", []) if status == 200 else None
+        if rows is None:
+            failures.append(f"connection listing returned {status}")
+        for row in rows or []:
+            if row.get("name") in connections:
+                status, _, _ = admin.fetch(
+                    f"/api/connections/{row['id']}", {}, method="DELETE"
+                )
+                if status not in (200, 404):
+                    failures.append(f"connection removal returned {status}")
         admin.fetch("/sign-out", method="POST")
     except Exception as error:  # noqa: BLE001 - report, never hide, an incomplete restore.
         failures.append(f"removal raised {type(error).__name__}")
@@ -301,23 +289,6 @@ def turn_reading_on(admin, options, connection_id):
     return True
 
 
-def set_pair(admin, options, state):
-    """Set the pair; a server without pairs is reported, not a failure."""
-    name, _, rest = options.pair.partition("=")
-    executor, _, advisor = rest.partition(":")
-    state["pairs"].append(name)
-    save_state(options.state, state)
-    status, result, _ = admin.fetch(
-        "/api/pairs",
-        {"name": name, "executor_model": executor, "advisor_model": advisor},
-        method="POST",
-    )
-    note = "ok" if status == 201 else f"not set: the server answered {status}"
-    if options.pair_status:
-        options.pair_status.write_text(note + "\n")
-    print("Pair " + name + ": " + note, file=sys.stderr)
-
-
 def setup(options):
     from tests.e2e import test_preview_sign_in_live as preview
     from tests.e2e import test_project_classes_live as classes
@@ -389,8 +360,6 @@ def setup(options):
     count = len(options.model) + len(connection_models)
     if not preview.wait_for_report(preview.settled(approved + count), 300):
         raise SystemExit("The model enroller did not enroll the models")
-    if options.pair:
-        set_pair(admin, options, state)
     options.home.mkdir(parents=True)
     developer = preview.Cli(options.home, username, password, options.server)
     code, _, _ = developer.run("login", "--server", options.server, "--timeout", "60")
@@ -411,17 +380,11 @@ def main(argv=None):
     parser.add_argument("--connection-url", help="An https provider address")
     parser.add_argument("--connection-key-file", type=Path)
     parser.add_argument("--connection-models", type=Path, help="JSON list of models")
-    parser.add_argument("--pair", help="NAME=EXECUTOR:ADVISOR, set after the models")
-    parser.add_argument(
-        "--pair-status", type=Path, help="Where to write ok or the reason"
-    )
     options = parser.parse_args(argv)
     if options.teardown:
         return 0 if teardown(options.state) else 1
     if (not options.model and not options.connection_url) or not options.home:
         parser.error("--model or --connection-url, and --home, are required")
-    if options.pair and not PAIR.fullmatch(options.pair):
-        parser.error("--pair is NAME=EXECUTOR:ADVISOR")
     from tests.support.client import BASE
 
     options.server = check_server(options.server or BASE)

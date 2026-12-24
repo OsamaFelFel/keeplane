@@ -14,7 +14,7 @@ estimate and the provider's charge) reaches the limit.
 
 ```sh
 keeplane benchmark list
-keeplane benchmark run (--model <id> | --pair <name>) [--max-usd N] [--max-task-usd N] [--unpriced] \
+keeplane benchmark run --model <id> [--max-usd N] [--max-task-usd N] [--unpriced] \
   [--suite <name>] [--tasks <id>,<id>] [--json FILE]
 ```
 
@@ -32,11 +32,6 @@ keeplane benchmark run (--model <id> | --pair <name>) [--max-usd N] [--max-task-
 - `--unpriced` is for a model that has no price (see "Cost").
 - `--tasks` runs only those tasks of the suite. `--json FILE` also writes the
   report as JSON.
-- `--pair NAME` runs every task on a [pair](pairs.md): an executor model advised by
-  another. `--pair` alone is enough; `--model` may be given with it only if it is the
-  pair's executor, and any other model stops the command with status 2. A pair the
-  server does not have, or that you may not use, stops it with status 2 before any task.
-  Each task runs `keeplane code --pair NAME`.
 
 The tasks run one at a time, each in a fresh temporary folder that holds only the
 task's starting files and is its own Keeplane project (`git.example.test` is a
@@ -74,11 +69,7 @@ the run.) A priced run always has a limit, so it always has a cap; an `--unprice
 has a token limit and no cap, and `--max-task-usd` is refused with it.
 
 The cap counts cache reads and writes at the rates the server prices the model with (a
-kind with no rate of its own at the input rate), like the cost counted for the limit. On a pair, both
-models' requests count toward the cap, the executor at its rates and the advisor at
-the server's list rates for it, with every cache kind priced at the input rate, so
-its estimate can differ from the cost counted for the limit either way (a model's cache write rate can
-be higher than its input rate). Where the provider reports its own charge for a
+kind with no rate of its own at the input rate), like the cost counted for the limit. Where the provider reports its own charge for a
 request, the relay counts the larger of its estimate and that charge, a partial charge
 counting as a floor.
 
@@ -170,11 +161,9 @@ answer said. A not-run task is left out of the tasks that ran ("2 of 2 tasks tha
 not run"), and the tokens and cost it did use still count (nothing sent costs nothing).
 A refusal followed by an answer that worked is judged as usual, and so are server errors
 (5xx) and a missing record. After a refusal the run stops and the tasks it did not start
-are listed apart. The advisor's requests count like the executor's. When several models are
-measured, the models on the same connection are not started either, with the same reason (a
-pair is skipped when either of its models' connections was refused); models on another
-connection go on. A pair is "not judged" when it or the model it is compared with has tasks
-not run. The logs of a pair's tasks are named `pair-<name>`. A saved task log keeps a refusal's status but none of the provider's words: under any `error` key only a plain type or name and the status stay, and lines of plain runtime text are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event (otherwise "[N lines of runtime text not kept]"). The words of a stop message never come from the runtime's text after trouble: they say only "the gateway answered HTTP nnn" or "the runtime stopped with an error".
+are listed apart. When several models are
+measured, the models on the same connection are not started either, with the same reason; models on another
+connection go on. A saved task log keeps a refusal's status but none of the provider's words: under any `error` key only a plain type or name and the status stay, and lines of plain runtime text are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event (otherwise "[N lines of runtime text not kept]"). The words of a stop message never come from the runtime's text after trouble: they say only "the gateway answered HTTP nnn" or "the runtime stopped with an error".
 
 Keeplane's own refusals are told apart. An expired Keeplane sign-in is "not run: the
 Keeplane sign-in expired" and stops the whole run, since nothing more can be sent. A model
@@ -346,8 +335,8 @@ turn as an unprivileged user and the suite out of its reach
 ## Measuring several models
 
 The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the ready-made
-benchmark on several models, one after another, against the real-provider preview,
-and then on an advisor and executor pair. It starts only when someone runs it by
+benchmark on several models, one after another, against the real-provider preview.
+It starts only when someone runs it by
 hand, never on a pull request, a push or a schedule, and it does nothing when the
 repository has no provider key secret. It spends real money. Runs in different lanes
 (`lane`: `main`, `b` or `c`) can run at the same time; a second run in the same lane waits
@@ -358,10 +347,8 @@ same time.
 | Input | Meaning |
 | --- | --- |
 | `models` | Space-separated `id=provider:model` entries, up to 8. The id is the Keeplane model id (lower-case letters, numbers, dots, dashes). The provider is `openrouter` or `anthropic`; the model is the provider's own name, which may hold `/` and `:`. An `anthropic` model uses its own name as its id. For example `ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5`. |
-| `pair` | Optional `name=executor:advisor`, both ids from `models`. It runs only if `keeplane benchmark run --help` lists `--pair` and the server sets pairs; otherwise its rows say "not run: pairs not available". |
 | `suite` | `ready-made` (the default) or `ready-made-java`. For the Java tier the workflow sets up a JDK on the host with a pinned action and fetches the jar with its hash checked, in steps that come before the step that reads a secret. The tasks run in an Alpine container, whose JDK is the distribution's OpenJDK 17 package (`openjdk17-jdk`); the pinned action is only on the host. The Java tier runs with a task limit of 900 seconds and a scoring limit of 600 (compiling and running one task takes a few seconds). The jar is mounted read-only for root only, so the model's turn has the JDK on `PATH` but no jar. |
 | `tasks` | Optional task ids of the chosen suite to run instead of all of them, separated by commas or spaces (for example `exclusion, generic-types`). Each id is lower-case letters, numbers and dashes, none twice, at most as many as the suite has tasks, and each must be a task of the chosen suite (the plan step reads the suite's own task folders and refuses an unknown id, naming it, before any model request). Empty runs every task. The value reaches the shell only through the environment. The summary and the report say which tasks were chosen; the finished counts use only them, and the "tier was too easy" note is not written for part of the tier. "Five tasks are too few to judge." stays true for a part. |
-| `pair_only` | `no` (the default) runs every model and then the pair. `yes` runs only the pair: the models in `models` are still added on the server, because the pair needs both, but none runs alone, so tasks already measured are not bought again. It needs `pair`, and it fails in the plan step, before any model request, when `keeplane benchmark run --help` lists no `--pair`; a pair that the server cannot run fails the run instead of ending as a silent success. `max_usd_per_model` applies to the pair as it does today, and `max_total_usd` as before. The report has no rows for the members, and its two pair answers say the members were not run alone in this run, with no yes or no. |
 | `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
 | `max_total_usd` | The most the whole run may cost: above 0, at most 15, default 6. |
 
@@ -385,15 +372,12 @@ How it works:
   that carries the key refuses every redirect.
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
   --json <file>`. `<N>` is the lower of `max_usd_per_model` and what is left of
-  `max_total_usd`. No new model (or the pair) starts once the costs counted for the limit add up to
+  `max_total_usd`. No new model starts once the costs counted for the limit add up to
   `max_total_usd`; a model with no report counts its whole limit.
 - The report (step summary and artifact, kept 30 days, with every JSON report) is one
   table: model id, provider model, tasks finished of planned, cost counted for the limit per finished
   task, total cost, seconds, share of failed tool calls, and whether the run stopped
-  and why. The pair has its own row. Two yes/no lines follow: did the pair finish more
-  tasks than its executor alone, and did it cost less in total than its advisor model
-  alone. Each ends "Five tasks are too few to judge." and says "not run" or "not
-  known" instead of guessing.
+  and why.
 - The run's container writes the results as root, and some files are readable by root only.
   Before the upload a step copies the reports, the plan, the usage numbers and the logs
   as root into a fresh folder, with names cut down to `a-z`, `0-9`, `.` and `-` (a model
@@ -439,15 +423,3 @@ tasks started; new beside it are `totals.not_run` (tasks refused plus tasks neve
 and `totals.ran`. The new top-level `not_started` lists the tasks never started (task id
 and reason), and `stop_kind` (`provider`, `sign_in` or `not_allowed`) and `provider_refused`
 (the status number) appear only on a run that stopped for that reason.
-
-## Running a pair
-
-The price limit counts the cost counted for the limit of both models of the pair together. Both models
-need a price: if either has none the command stops unless `--unpriced` is given, and
-`--unpriced` is refused when both have prices. The expected cost printed first is worked
-out from the executor's recorded tokens, so the advisor's cost comes on top of it.
-
-The report names the pair and its two models, and shows each task's tokens and cost by
-role (`executor`, `advisor`) and, in the totals, the estimate of each role ("Estimate by role"). In the JSON
-these are `pair`, `executor_model`, `advisor_model`, each task's `roles` and the totals'
-`cost_by_role`. A role's cost is `null` when its model has no price.
