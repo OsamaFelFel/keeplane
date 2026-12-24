@@ -170,7 +170,12 @@ class ModelManagement:
             shown = self.loaded.settle([expected])
         if shown.confirmed:
             return body
-        still = "the model's key" if expected.needs_declaration else "the model"
+        if expected.key_choice == "personal":
+            still = "the developers' own keys setting"
+        elif expected.needs_declaration:
+            still = "the model's key"
+        else:
+            still = "the model"
         notice = not_yet_confirmed(expected.model_id, shown, still)
         return {**body, "unconfirmed": notice}
 
@@ -595,7 +600,7 @@ class ModelManagement:
                 )
             return self.reply(503, {"error": reason + suffix})
         readback = self.every_copy_reads(name, revision)
-        expected = Expected(name, resource, revision, key_choice)
+        expected = Expected(name, resource, revision, key_choice, added=True)
         shown = self.loaded_shows([expected], readback)
         if not readback.complete or (shown and shown.behind):
             removed = self.undo_cloud_model(name, resource)
@@ -820,10 +825,21 @@ class ModelManagement:
                 )
                 if own_keys:
                     still = "the developers' own keys setting"
-                elif expected.needs_declaration:
-                    still = "the model's key"
+                elif not previous:
+                    # A first set-up: everything about the model is new.
+                    still = (
+                        "the model's key"
+                        if expected.needs_declaration
+                        else "the model"
+                    )
+                elif (
+                    previous["gateway_fingerprint"] == current_fingerprint
+                    and previous["key_choice"] == choice
+                    and set(classes) != set(previous["approved_classes"])
+                ):
+                    still = "the new classes"
                 else:
-                    still = "the model"
+                    still = "the change"
                 notice = not_yet_confirmed(model_id, shown, still)
                 approval = {**approval, "unconfirmed": notice}
             return self.reply(200, approval)
@@ -1035,7 +1051,7 @@ class ModelManagement:
                 },
             )
         readback = self.every_copy_reads(name, model_revision)
-        expected = Expected(name, resource, model_revision)
+        expected = Expected(name, resource, model_revision, added=True)
         shown = self.loaded_shows([expected], readback)
         if not readback.complete or (shown and shown.behind):
             removed = self.undo_new_model(name, params)

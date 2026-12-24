@@ -211,7 +211,7 @@ class AgentgatewayFeatures(Gateway):
 
     def read_loaded_models(self, timeout=3):
         unreadable = AppliedStateUnavailable("This copy's models cannot be read")
-        status, listing = self.request("/v1/models", timeout=timeout)
+        status, listing = self.served_models(timeout=timeout)
         try:
             if status != 200:
                 raise unreadable
@@ -250,7 +250,9 @@ class AgentgatewayFeatures(Gateway):
         except RuntimeInstallationUnavailable:
             return False
         except (AttributeError, KeyError, TypeError, ValueError, StopIteration):
-            return None  # an unexpected shape says nothing either way
+            raise AppliedStateUnavailable(
+                "This copy's applied configuration cannot be read"
+            ) from None
         return True
 
     def check_compatibility(self):

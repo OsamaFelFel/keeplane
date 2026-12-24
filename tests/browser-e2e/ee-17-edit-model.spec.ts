@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { adminApi, change, signInAtScreen, suffix } from './support/keeplane'
-import { addCloudModel, classMode, cloudProviderKey, finish, findModel, modelRow, setClassMode } from './support/models'
+import { addCloudModel, classMode, cloudProviderKey, expectSaved, finish, findModel, modelRow, setClassMode } from './support/models'
 
 // EE-17 (E2E-17), Spec 004 ST23: "Edit a model" and "Keep the shared key". An
 // admin edits a cloud model's approved classes at Edit model and leaves
@@ -38,7 +38,7 @@ test("EE-17: an admin edits a model's approved classes and the shared key is kep
 
     // Then: Keeplane checked the model still answers and Models shows the change.
     await expect(dialog).toBeHidden({ timeout: 90_000 })
-    await expect(page.getByRole('status')).toContainText(`Saved ${name}.`)
+    await expectSaved(page, name, 'Saved')
     await expect(modelRow(page, name).getByRole('cell').nth(4)).toHaveText('Internal')
     await expect(modelRow(page, name).getByRole('cell').nth(3)).toHaveText('Shared')
 

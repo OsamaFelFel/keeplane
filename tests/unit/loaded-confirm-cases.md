@@ -28,3 +28,8 @@ are in [what each copy has loaded](../../docs/architecture/model-registration.md
 | CL-18 | Customer-run: add, set up, change a connection and remove, with a copy behind. | The answers recorded before this step existed; no copy's loaded state is read. |
 | CL-19 | The gateway's own read: names and definitions; no applied route; a failed list or applied read. | Definitions compared; names only; cannot be read. A confirmed guard with no applied read is also cannot be read. |
 | CL-20 | Through the app's own route (tests/integration/test_loaded_confirm_app.py), add a model while one copy does not load it, then send the same add once the copy has. | The first answers 503, names the copy and saves no approval. The second answers 200, confirmed, and the approval is saved. |
+| CL-21 | Change a definition, a connection's address or the classes while one copy shows names only and another shows its applied configuration. | Refused: the copy can't be read. Nothing is saved. |
+| CL-22 | With nothing enrolled on any copy: approve the only model again, set up an outside model, edit classes. | Saved, not yet confirmed; the notice names what changed. |
+| CL-23 | Add with a shared key and with developers' own keys while the guards hold; then change only the classes. | The notice names the key, the own-keys setting, and the new classes; a class change does not say key. |
+| CL-24 | A guard row with the right fingerprint and key choice for an earlier applied state. | Not yet shown; the current state's row confirms. |
+| CL-25 | An applied read in an unexpected shape. | The copy cannot be read. |

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { adminApi, signInAtScreen, suffix } from './support/keeplane'
-import { addButton, findModel, finish, modelRow, openAddModel, startProvider, stopProvider } from './support/models'
+import { addButton, expectSaved, findModel, finish, modelRow, openAddModel, startProvider, stopProvider } from './support/models'
 
 // EE-06 (E2E-06), Spec 004 ST10: "Each developer adds their own key", the
 // admin's half. The admin adds a cloud model at Add model and chooses that each
@@ -47,7 +47,7 @@ test("EE-06: an admin sets a cloud model so that each developer adds their own k
 
     // Then: the model is added and listed as each developer's own key.
     await expect(dialog).toBeHidden({ timeout: 90_000 })
-    await expect(page.getByRole('status')).toContainText(`Added ${name}.`)
+    await expectSaved(page, name, 'Added')
     const row = modelRow(page, name)
     await expect(row).toBeVisible()
     await expect(row.getByRole('cell').nth(1)).toHaveText('OpenAI')

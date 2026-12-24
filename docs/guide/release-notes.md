@@ -52,7 +52,8 @@ are published together from one commit.
   the managed gateway and its protected runtime, Keeplane no longer reports an
   add, change or removal as done while a copy has not loaded it: the message
   names the copy, and a saved change it can't yet show says "saved, not yet
-  confirmed". A customer-run gateway is unchanged. See
+  confirmed". That notice is normal for a few minutes after another model was
+  changed or removed. A customer-run gateway is unchanged. See
   [what each copy has loaded](../architecture/model-registration.md#what-each-copy-has-loaded).
 - **No model address may use port 3443.** The protected gateway refuses a model
   on that port on any host, over `https` and a listed `http` address alike; the

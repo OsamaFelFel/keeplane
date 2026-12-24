@@ -63,6 +63,9 @@ class Expected:
     fingerprint: str = ""
     key_choice: str = "none"
     removed: bool = False
+    # A model being added: the only change a copy that shows names alone may
+    # leave unshown while another copy shows its applied configuration.
+    added: bool = False
 
     @property
     def needs_declaration(self):
@@ -174,10 +177,8 @@ class LoadedConfirm:
         ]
         done, _ = wait(futures, timeout=READ_SECONDS)
         behind, pending = [], []
-        for (name, _), gateway, future in zip(
-            self.targets, gateways, futures, strict=True
-        ):
-            declaration = self.declaration(name)
+        read = []
+        for future in futures:
             loaded = None
             if future in done:
                 try:
@@ -188,16 +189,34 @@ class LoadedConfirm:
                     log.warning(
                         "A gateway copy could not be read (%s)", type(error).__name__
                     )
+            read.append(loaded)
+        # Another copy shows its definitions, so they can be shown: a change to
+        # an existing model is then not taken on a copy that shows names only.
+        shown_elsewhere = any(
+            loaded is not None and loaded.applied is not None for loaded in read
+        )
+        changed = any(not (item.added or item.removed) for item in expected)
+        for (name, _), gateway, loaded in zip(
+            self.targets, gateways, read, strict=True
+        ):
+            declaration = self.declaration(name)
             # A copy with a confirmed declaration has models enrolled, so it
             # has an applied read; without one here it has not been read.
-            if loaded is None or (declaration and loaded.applied is None):
+            if loaded is None or (
+                loaded.applied is None
+                and (declaration or (changed and shown_elsewhere))
+            ):
                 behind.append((name, UNREADABLE))
                 continue
-            found = [
-                result
-                for item in expected
-                if (result := assess(item, loaded, declaration, gateway))
-            ]
+            try:
+                found = [
+                    result
+                    for item in expected
+                    if (result := assess(item, loaded, declaration, gateway))
+                ]
+            except AppliedStateUnavailable:
+                behind.append((name, UNREADABLE))
+                continue
             contradicting = [reason for reason, contradicts in found if contradicts]
             if contradicting:
                 behind.append((name, contradicting[0]))

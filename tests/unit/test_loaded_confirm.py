@@ -962,3 +962,157 @@ def test_cl_19_a_confirmed_guard_without_an_applied_read_is_cannot_be_read():
     step = LoadedConfirm([(COPY_0, gateway)], lambda name: {"models": {}})
     shown = step.check([Expected("m", removed=True)], wait_for_copies=False)
     assert shown.behind == ((COPY_0, loaded_confirm.UNREADABLE),)
+
+
+# -- a change to an existing model while a copy shows names only -----------
+
+
+def names_only_beside_an_applied_one(install):
+    """Copy 1 lists its models, has the old definitions and no applied route."""
+    install.behind()
+    install.copies_of[COPY_1].enrolled = False
+    install.frozen_guard[COPY_1] = None
+
+
+def changed_definition(install, monkeypatch):
+    changed_outside(install)
+    return lambda: install.setup("kept")
+
+
+def changed_address(install, monkeypatch):
+    monkeypatch.setattr(connections, "check_address", lambda value, *_: value)
+    assert install.add_on_connection()[0] == 200
+    return lambda: install.change_connection(base_url="http://other:18080/v1")
+
+
+def changed_classes(install, monkeypatch):
+    return lambda: install.setup("kept", classes=("Public", "Internal"))
+
+
+@pytest.mark.parametrize(
+    "change", [changed_definition, changed_address, changed_classes]
+)
+def test_cl_21_a_change_is_not_taken_on_names_while_another_copy_shows_more(
+    install, monkeypatch, change
+):
+    seeded(install)
+    act = change(install, monkeypatch)
+    names_only_beside_an_applied_one(install)
+    before = install.definitions()
+    classes = {k: v["approved_classes"] for k, v in install.catalog.rows.items()}
+
+    status, body = act()
+
+    assert status == 503 and UNREAD in body["error"], body
+    # The earlier definitions and classes stay.
+    assert install.definitions() == before
+    assert classes == {
+        k: v["approved_classes"] for k, v in install.catalog.rows.items()
+    }
+
+
+def approved_again(install):
+    changed_outside(install)
+    return lambda: install.setup("kept")
+
+
+def first_set_up(install):
+    value = install.definitions()["kept"]
+    install.store.change_model("outside", {**value, "id": "outside", "name": "outside"})
+    return lambda: install.setup("outside")
+
+
+def class_edit(install):
+    return lambda: install.setup("kept", classes=("Public", "Internal"))
+
+
+@pytest.mark.parametrize(
+    "change,still",
+    [
+        (approved_again, "the change"),
+        (first_set_up, "the model"),
+        (class_edit, "the new classes"),
+    ],
+)
+def test_cl_22_with_nothing_enrolled_anywhere_a_change_is_saved(install, change, still):
+    seeded(install)
+    act = change(install)
+    for gateway in install.copies_of.values():
+        gateway.enrolled = False
+
+    status, body = act()
+
+    assert status == 200, body
+    assert f"Still to be shown: {still}." in body["unconfirmed"]["detail"]
+
+
+@pytest.mark.parametrize(
+    "key_choice,still",
+    [
+        ("shared", "the model's key"),
+        ("personal", "the developers' own keys setting"),
+    ],
+)
+def test_cl_23_the_notice_names_what_changed(install, key_choice, still):
+    seeded(install)
+    for name in (COPY_0, COPY_1):
+        install.frozen_guard[name] = install.declaration(name)
+
+    status, body = install.add_cloud(key_choice=key_choice)
+
+    assert status == 200
+    assert f"Still to be shown: {still}." in body["unconfirmed"]["detail"]
+    if key_choice == "shared":
+        status, body = install.setup("cloud-model", "shared", ("Public", "Internal"))
+        assert status == 200
+        assert "Still to be shown: the new classes." in body["unconfirmed"]["detail"]
+        assert "key" not in body["unconfirmed"]["detail"]
+
+
+def test_cl_24_a_guard_row_for_an_earlier_applied_state_confirms_nothing():
+    gateway = MemoryGateway()
+    gateway.records = {"m": {"value": {"name": "m", "provider": "p", "params": {}}}}
+    expected = Expected("m", fingerprint="f", key_choice="shared", definition={
+        "name": "m", "provider": "p", "params": {},
+    })  # fmt: skip
+    digest = gateway.read_loaded_models().digest
+
+    def shown(applied_digest):
+        row = {"fingerprint": "f", "key_choice": "shared"}
+        declaration = {"applied_digest": applied_digest, "models": {"m": row}}
+        step = LoadedConfirm([(COPY_0, gateway)], lambda name: declaration)
+        return step.check([expected], wait_for_copies=False)
+
+    assert shown(digest).confirmed
+    assert shown("earlier").pending == ((COPY_0, loaded_confirm.NOT_YET),)
+
+
+def no_list(served):
+    served["backends"] = 7
+
+
+def odd_router(served):
+    served["backends"][0]["backend"]["llmRouter"]["target"] = 7
+
+
+def odd_provider_row(served):
+    for row in served["backends"]:
+        if "ai" in row["backend"]:
+            row["backend"] = 7
+
+
+@pytest.mark.parametrize("reshape", [no_list, odd_router, odd_provider_row])
+def test_cl_25_an_applied_read_in_an_unexpected_shape_is_cannot_be_read(
+    monkeypatch, reshape
+):
+    gateway = reading(monkeypatch, NAMES, dump())
+    loaded = gateway.read_loaded_models()
+    altered = copy.deepcopy(loaded.applied)
+    reshape(altered)
+    broken = LoadedModels(loaded.names, altered, loaded.digest)
+    with pytest.raises(AppliedStateUnavailable):
+        gateway.loaded_definition_matches(broken, LOCAL)
+    gateway.read_loaded_models = lambda timeout=3: broken
+    step = LoadedConfirm([(COPY_0, gateway)], lambda name: None)
+    shown = step.check([Expected("m", LOCAL, added=True)], wait_for_copies=False)
+    assert shown.behind == ((COPY_0, loaded_confirm.UNREADABLE),)

@@ -104,7 +104,7 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
             reason = f"{connection['name']} didn't answer."
         return 503, {"error": reason + suffix}
     readback = mgmt.every_copy_reads(name, revision)
-    expected = Expected(name, resource, revision, key_choice)
+    expected = Expected(name, resource, revision, key_choice, added=True)
     shown = mgmt.loaded_shows([expected], readback)
     if not readback.complete or (shown and shown.behind):
         removed = mgmt.undo_cloud_model(name, resource)

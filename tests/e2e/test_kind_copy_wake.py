@@ -304,7 +304,8 @@ def refused_until_loaded(session, name):
     """Keeplane names the copy that has not loaded an added model, then confirms it."""
     payload = {
         "name": name,
-        "model": protected.OWN_UPSTREAM,
+        # Its own provider model: CW-05 has added OWN_UPSTREAM.
+        "model": "kcw-upstream-" + name,
         "source": "openai",
         "key_choice": "shared",
         "shared_key": (RUNTIME / "cloud-provider-key").read_text().strip(),

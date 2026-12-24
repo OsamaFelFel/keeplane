@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { adminApi, change, readJson, signInAtScreen, suffix } from './support/keeplane'
-import { addButton, classMode, cloudProviderKey, findModel, finish, modelRow, modelsTable, openAddModel, pageText, setClassMode, typeKey } from './support/models'
+import { addButton, classMode, cloudProviderKey, expectSaved, findModel, finish, modelRow, modelsTable, openAddModel, pageText, setClassMode, typeKey } from './support/models'
 
 // EE-02 (E2E-02), Spec 004 ST10: "Add a cloud model" and "Data classes are
 // off". The admin adds an OpenAI model at the Add model dialog of Models and
@@ -33,7 +33,7 @@ test('EE-02: with data classes on, an admin adds a cloud model with its key and 
 
     // Then: the model appears in Models with its key choice and approved classes.
     await expect(dialog).toBeHidden({ timeout: 60_000 })
-    await expect(page.getByRole('status')).toContainText(`Added ${name}.`)
+    await expectSaved(page, name, 'Added')
     const row = modelRow(page, name)
     await expect(row).toBeVisible()
     await expect(row.getByRole('cell').nth(1)).toHaveText('OpenAI')
@@ -80,7 +80,7 @@ test('EE-02: with data classes off, Add model asks for no classes and the model 
     await typeKey(dialog.getByLabel('Shared key', { exact: true }), key)
     await addButton(dialog).click()
     await expect(dialog).toBeHidden({ timeout: 60_000 })
-    await expect(page.getByRole('status')).toContainText(`Added ${name}.`)
+    await expectSaved(page, name, 'Added')
 
     // And: the table has no Approved for column, and the model has no class
     // limit: it is set up, answers, and is approved for no class in particular.

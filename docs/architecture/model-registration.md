@@ -170,7 +170,10 @@ or on a managed gateway with neither: there, changes and answers are as before.
 A copy has not shown a change when it lacks an added model, still has a removed
 one, has an added or changed model's old definition, or can't be read. A name
 in a copy's list shows nothing about its definition, so definitions are
-compared where the applied configuration can be read.
+compared where the applied configuration can be read. An applied
+configuration in an unexpected shape counts as not read. For a change to an
+existing model, a copy that shows names only while another copy shows its
+applied configuration also counts as not read.
 
 No read shows which key a copy holds. Where a change carries a key, or only
 names can be read, the proof is the copy's own confirmed guard declaration: the
