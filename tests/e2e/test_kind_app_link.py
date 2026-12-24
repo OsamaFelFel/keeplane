@@ -229,6 +229,15 @@ def try_helm_upgrade(chart, image, link):
                           cwd=ROOT, check=False)
 
 
+def policies_off(chart, image):
+    helm_upgrade(chart, image, False)
+    # The store check's policies are hook objects, so Helm leaves them behind;
+    # without the chart's others, its ingress one would shut the gateway.
+    kubectl("delete", "networkpolicy", "--ignore-not-found",
+            "keeplane-gateway-store-check-ingress",
+            "keeplane-gateway-store-check-egress")
+
+
 def revision():
     return upgrade.history()[-1]["revision"]
 
@@ -549,7 +558,7 @@ def scenario(calls, chart, image, released, main, record):
     observed = {}
     settled_all = True
     for label, action in (
-        ("calls_back_to_3000", lambda: helm_upgrade(chart, image, False)),
+        ("calls_back_to_3000", lambda: policies_off(chart, image)),
         ("link_removed", lambda: helm_upgrade(chart, image)),
         ("back_to_main", lambda: helm_upgrade(*main)),
     ):
