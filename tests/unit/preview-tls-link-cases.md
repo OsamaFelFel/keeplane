@@ -11,7 +11,7 @@
 | PTL-07 | The second store check names a row. | The start stops before the listener is on, and names it. |
 | PTL-08 | The app does not answer over TLS. | No callback is written. |
 | PTL-09 | A certificate problem on a preview without the link, and on one that had it. | Off and said in plain words; the start stops. |
-| PTL-10 | Write the setting; set it in the host's environment. | One line in `.env`; the host's value is refused. |
+| PTL-10 | Write the setting, on and off with its reason; set it in the host's environment. | One value in `.env`, with the reason when off; the host's values are refused. |
 | PTL-11 | Read the setting and wake a guard that has TLS callbacks. | Callbacks only with the setting; a name with `_` refused; the guard is rewritten unchanged. |
 | PTL-12 | Read the Compose files and run the copy step. | The CA's key reaches no container; the app's key only the app and the copy step. |
 | PTL-13 | Read the CA made on a first start. | It signs certificates for `app` only, has no path below it and names its keys. |
@@ -20,3 +20,4 @@
 | PTL-16 | A certificate close to its end with the CA's key missing. | The start goes on and says it cannot be renewed. |
 | PTL-17 | A guarded start: through, cut off at the enroller, with a failed probe, and with the link off. | The preview is marked linked after the probe and before the callbacks, and not otherwise. |
 | PTL-18 | The installer and the enroller commands with the TLS settings. | Each hands them on. |
+| PTL-19 | A start with a CA near its end, and past it. | A warning with the date and the step. |

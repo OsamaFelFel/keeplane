@@ -227,6 +227,9 @@ class AgentgatewayFeatures(Gateway):
         except (AttributeError, KeyError, TypeError):
             raise unreadable from None
 
+    def loaded_app_calls(self, applied_config):
+        return applied.app_calls(applied_config)
+
     def loaded_definition_matches(self, loaded, definition):
         if loaded.applied is None:
             return None

@@ -321,7 +321,34 @@ the CA signed it. The closing is not set, so port 3000 stays open.
 key the certificate cannot be renewed; `up.py` says so in its last 30 days.
 
 An expired CA stops the start until it is replaced. `--accept-expired-ca` starts
-with it for one run.
+with it for one run. A gateway that is already running keeps answering with an
+expired CA, also after a restart of the gateway; only `up.py` refuses it.
+`up.py` warns on every run in the CA's last 30 days.
+
+### What the admin sees
+
+**Models and routing** has a **Gateway connection** section (the same answer is
+at `GET /api/gateway-link` for a signed-in admin). Where you run the gateway
+yourself it says that it does not apply. Keeplane reads what each gateway copy
+has loaded and asks its own TLS listener with the CA and name the gateway uses.
+Opening the page may show an answer up to 30 seconds old; **Check connection**
+reads again, and the section says when its answer was read. The app's log repeats a warning once a day in a
+certificate's last 30 days.
+
+| It says | Meaning | Step on the Docker preview |
+| --- | --- | --- |
+| Encrypted, and two expiry dates | The gateway's checks go over TLS | None. Within 30 days of the app certificate's date, run `up.py`: it renews it |
+| Port 3000 is still open to the gateway | The app also answers those checks over plain HTTP | None: the preview does not close it |
+| Not known | No copy shows how it calls Keeplane, as while no model is set up | Set up a model |
+| Not known: not every gateway copy shows it | A copy cannot be read, or has nothing loaded | Check connection again |
+| Not encrypted, with the reason | The link was left off, or a copy still calls over plain HTTP | Run `up.py` and read what it says |
+| The app's certificate has expired, or does not pass against the CA, or lacks the name | The gateway's checks are refused. An app restarted with an expired certificate does not start, so this section is gone with it | Remove `app-link/server` and run `up.py`; if the CA is the cause, remove `app-link` |
+| The certificate authority has expired or is near its end | The gateway still accepts it | Remove `app-link` and run `up.py` |
+| Keeplane does not answer over TLS | The listener is not serving | Run `up.py` again and read the app's log |
+| A gateway copy calls over TLS, but Keeplane has no TLS listener | The app was started without the listener; checks are refused | Run `up.py` again |
+
+On Kubernetes the section says the link is not encrypted: the chart has no
+setting for it yet.
 
 ## What these checks prove
 

@@ -173,6 +173,8 @@ def test_a_first_link_that_gets_no_answer_starts_without_it(
     started.main()
     assert started.value() == ["1", "0"] and not started.marker()
     assert "KEEPLANE_APP_TLS=0\n" in (up.RUNTIME / ".env").read_text()
+    # The word the app shows its admin for this.
+    assert "KEEPLANE_APP_TLS_OFF=no_answer\n" in (up.RUNTIME / ".env").read_text()
     assert "not encrypted" in capsys.readouterr().out
 
 

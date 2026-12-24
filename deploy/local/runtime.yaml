@@ -45,10 +45,15 @@ services:
       KEEPLANE_APP_TLS: ${KEEPLANE_APP_TLS:-0}
       KEEPLANE_APP_TLS_CERT_FILE: /run/app-link/tls.crt
       KEEPLANE_APP_TLS_KEY_FILE: /run/app-link/tls.key
+      # For the admin's view of the link: the CA certificate, and why up.py
+      # left the link off, when it did.
+      KEEPLANE_APP_TLS_CA_FILE: /run/app-link-ca/ca.pem
+      KEEPLANE_APP_TLS_OFF: ${KEEPLANE_APP_TLS_OFF:-}
     volumes:
       - runtime-installation:/installed:ro
       # The app's certificate and key: no other service gets this volume.
       - app-link-key:/run/app-link:ro
+      - app-link-ca:/run/app-link-ca:ro
 
   runtime-install:
     profiles: ["runtime"]

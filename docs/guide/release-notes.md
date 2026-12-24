@@ -51,6 +51,12 @@ are published together from one commit.
 - **The local kind trial keeps its kubeconfig with its other credentials.**
   `kind-up.sh` writes `kind-kubeconfig` in the private credential folder. A
   file left at the earlier temporary path is not used; delete it.
+- **Admins see the state of the gateway's connection to Keeplane.** **Models and
+  routing** says whether the gateway's checks are encrypted, that port 3000 is
+  open, when the certificates expire, and what is wrong when they are refused.
+  Where the link is not set up, Kubernetes included, it says so. A customer-run
+  gateway only reads that it does not apply. See
+  [what the admin sees](certificate-operations.md#what-the-admin-sees).
 - **The local preview checks its credential folder.** `up.py`, `ask.py` and
   `kind-up.sh` use it only when it is a real folder of your own that no one else
   can open. An install whose folder is only readable by others is closed to

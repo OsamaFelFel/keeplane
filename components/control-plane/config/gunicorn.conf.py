@@ -31,6 +31,15 @@ def post_worker_init(worker):
         stores()
         connections.close_all()
 
+    if os.environ.get("KEEPLANE_APP_TLS") == "1" and not worker.cfg.certfile:
+        import threading
+
+        from model_registry.gateway_link import log_expiry_daily
+
+        threading.Thread(
+            target=log_expiry_daily, args=(os.environ,), daemon=True
+        ).start()
+
     if worker.cfg.certfile:
         # The TLS server. Readiness asks it for an answer, so it gives none
         # until an installed detector has loaded (bounded; see
