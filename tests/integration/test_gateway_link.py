@@ -1,6 +1,6 @@
 """The admin's view of the link from the gateway to the app.
 
-Cases GL-01 to GL-12 in gateway-link-cases.md. Certificates are made with
+Cases GL-01 to GL-16 in gateway-link-cases.md. Certificates are made with
 openssl in a temporary folder, the listener is a TLS server on loopback and the
 gateway copies are the in-memory one.
 """
@@ -8,9 +8,12 @@ gateway copies are the in-memory one.
 import importlib.util
 import json
 import logging
+import runpy
+import socket
 import socketserver
 import ssl
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -241,8 +244,11 @@ def test_gl_09b_a_closed_plain_port_and_a_gateway_you_run():
     }
 
 
+@pytest.mark.parametrize("key", ["extAuthz", "oauthTokenExchange"])
 @pytest.mark.parametrize("tls", [False, True])
-def test_gl_10_the_applied_config_shows_how_each_call_reaches_the_app(tmp_path, tls):
+def test_gl_10_the_applied_config_shows_how_each_call_reaches_the_app(
+    tmp_path, tls, key
+):
     ca = tmp_path / "ca.pem"
     app_link.make_folders(tmp_path)
     app_link.make_ca(tmp_path)
@@ -255,7 +261,7 @@ def test_gl_10_the_applied_config_shows_how_each_call_reaches_the_app(tmp_path, 
     }
     if tls:
         call["policies"]["backendTLS"] = {"root": str(ca), "hostname": "app"}
-    loaded = {"routes": [{"extAuthz": runtime_readback.compiled_callback(call, app_tls)}]}
+    loaded = {"routes": [{key: runtime_readback.compiled_callback(call, app_tls)}]}
 
     expected = ("app", ca.read_text()) if tls else (None, None)
     assert applied.app_calls(loaded) == {expected}
@@ -315,3 +321,77 @@ def test_gl_12_the_apps_log_warns_once_a_day(make, caplog):
     assert len(lines) == 4
     assert all("expires on" in line and str(link.base) not in line for line in lines)
     assert gateway_link.expiry_warnings(make().environ) == []
+
+
+@pytest.mark.parametrize("fault", ["down", "name"])
+def test_gl_13_the_listener_is_asked_even_when_no_copy_shows_a_call(make, fault):
+    link = make()
+    link.gateway.enrolled = False
+    if fault == "down":
+        link.server.shutdown()
+        link.server.server_close()
+        expected = "listener_not_answering"
+    else:
+        # The CA file holds another CA than the one that signed the pair.
+        link.environ["KEEPLANE_APP_TLS_CA_FILE"] = str(make().base / "ca/ca.pem")
+        gateway_link.configured_gateway = lambda environ: SimpleNamespace(
+            app_tls_port=lambda: link.server.server_address[1]
+        )
+        expected = "other_authority"
+
+    assert told(link.report()) == ("error", None, [expected])
+
+
+def test_gl_14_two_reads_in_half_a_minute_ask_once(make, monkeypatch):
+    link, asked, now = make(), [], [1000.0]
+    real = gateway_link.listener_presents
+    monkeypatch.setattr(
+        gateway_link,
+        "listener_presents",
+        lambda *args: asked.append(1) or real(*args),
+    )
+    install = SimpleNamespace(targets=[(None, link.gateway)])
+    gateway_link._cache.clear()
+
+    for later in (0, 29, 31):
+        now[0] = 1000.0 + later
+        gateway_link.cached_report(link.environ, install, clock=lambda: now[0])
+
+    assert len(asked) == 2
+    gateway_link._cache.clear()
+
+
+def test_gl_15_a_listener_that_never_answers_is_given_up_on(make, monkeypatch):
+    link = make()
+    silent = socket.create_server(("127.0.0.1", 0))
+    monkeypatch.setattr(
+        gateway_link,
+        "configured_gateway",
+        lambda environ: SimpleNamespace(app_tls_port=lambda: silent.getsockname()[1]),
+    )
+    monkeypatch.setattr(gateway_link, "PROBE_SECONDS", 0.3)
+    began = time.monotonic()
+
+    with silent:
+        report = link.report()
+
+    assert report["problems"] == ["listener_not_answering"]
+    assert time.monotonic() - began < 3
+
+
+@pytest.mark.parametrize("certfile, started", [(None, 1), ("/tls.crt", 0)])
+def test_gl_16_only_the_plain_server_logs_the_daily_warning(
+    monkeypatch, certfile, started
+):
+    called = threading.Event()
+    monkeypatch.setattr(gateway_link, "log_expiry_daily", lambda _: called.set())
+    monkeypatch.setattr("personal_data.inspection.warm_up", lambda: None)
+    monkeypatch.setattr("personal_data.inspection.detection_starting", lambda: False)
+    monkeypatch.setenv("KEEPLANE_APP_TLS", "1")
+    monkeypatch.delenv("FIRST_ADMIN_PASSWORD_FILE", raising=False)
+    path = REPO / "components/control-plane/config/gunicorn.conf.py"
+    server = runpy.run_path(str(path))
+
+    server["post_worker_init"](SimpleNamespace(cfg=SimpleNamespace(certfile=certfile)))
+
+    assert called.wait(2 if started else 0.2) is bool(started)

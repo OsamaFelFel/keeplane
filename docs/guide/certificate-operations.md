@@ -340,7 +340,7 @@ certificate's last 30 days.
 | Port 3000 is still open to the gateway | The app also answers those checks over plain HTTP | None: the preview does not close it |
 | Not known | No copy shows how it calls Keeplane, as while no model is set up | Set up a model |
 | Not encrypted, with the reason | The link was left off, or a copy still calls over plain HTTP | Run `up.py` and read what it says |
-| The app's certificate has expired, or does not pass against the CA, or lacks the name | The gateway's checks are refused | Remove `app-link/server` and run `up.py`; if the CA is the cause, remove `app-link` |
+| The app's certificate has expired, or does not pass against the CA, or lacks the name | The gateway's checks are refused. An app restarted with an expired certificate does not start, so this section is gone with it | Remove `app-link/server` and run `up.py`; if the CA is the cause, remove `app-link` |
 | The certificate authority has expired or is near its end | The gateway still accepts it | Remove `app-link` and run `up.py` |
 | Keeplane does not answer over TLS | The listener is not serving | Run `up.py` again and read the app's log |
 

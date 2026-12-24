@@ -18,3 +18,7 @@ copies are in memory. More than one copy is not run on a cluster.
 | GL-10 | A loaded config with a plain or a TLS call. | The name and CA each call uses, or none. |
 | GL-11 | An admin, a developer and no session read `/api/gateway-link`. | 200, 403, 401. |
 | GL-12 | The app's daily log with certificates near their end. | One warning for each, once a day. |
+| GL-13 | Nothing is enrolled, and the listener is down or does not pass against the mounted CA. | Error all the same. |
+| GL-14 | The view is read again within half a minute, then after it. | The listener is asked once, then again. |
+| GL-15 | A listener takes the connection and says nothing. | Given up on within the bound; an error. |
+| GL-16 | The plain and the TLS server process start. | Only the plain one logs the daily warning. |

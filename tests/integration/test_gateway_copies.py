@@ -519,6 +519,11 @@ def test_gc_19_customer_run_and_check_off_routes_are_as_before(
     assert (asked.status_code, asked.json()) == (200, {"model": MODEL, "answer": "OK"})
     assert "gateway_copies" not in client.get("/api/models").json()
     assert client.get("/api/gateway-copies").json() == {"applies": False}
+    # The gateway connection: offered for a managed gateway only.
+    offered = "gateway_link" in client.get("/api/models").json()
+    assert offered is (mode == "managed")
+    if mode == "existing":
+        assert client.get("/api/gateway-link").json() == {"applies": False}
     assert copies.reads() == before
 
 

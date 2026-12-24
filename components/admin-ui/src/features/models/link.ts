@@ -23,6 +23,16 @@ export function encryptionText(report: LinkReport): string {
   return `Not encrypted: ${why}.`
 }
 
+const ways = {
+  tls: 'calls Keeplane over TLS',
+  plain: 'calls Keeplane over plain HTTP',
+  mixed: 'calls Keeplane partly over plain HTTP',
+  none: 'has no check loaded',
+  unknown: 'cannot be read',
+}
+
+export const copyText = (copy: { name: string; calls: keyof typeof ways }): string => `${copy.name} ${ways[copy.calls]}.`
+
 const refused = " The gateway's checks are refused until this is repaired."
 const problems: Record<string, string> = {
   listener_not_answering: 'Keeplane does not answer over TLS on port 3443.' + refused,

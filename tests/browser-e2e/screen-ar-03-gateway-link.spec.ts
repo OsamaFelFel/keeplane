@@ -4,7 +4,7 @@ import { addCloudModel, cloudProviderKey } from './support/models'
 import { finishRouting } from './support/routing'
 
 // AR-03, the gateway connection the admin sees. Not one of the user stories (see
-// "Removal at the screen" in tests/e2e/user-story-cases.md). The preview's link
+// "The gateway connection at the screen" in tests/e2e/user-story-cases.md). The preview's link
 // is on TLS with port 3000 still open. A model is set up first, so that the
 // gateway has checks to send.
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/app/api'
 import { Button } from '@/components/ui/button'
 
-import { datesText, encryptionText, linkProblemText, type LinkReport } from './link'
+import { copyText, datesText, encryptionText, linkProblemText, type LinkReport } from './link'
 
 const date = (value: string) => new Date(value).toLocaleDateString()
 
@@ -36,6 +36,7 @@ export function LinkSection({ customerRun }: { customerRun: boolean }) {
     {customerRun && <p className="mt-3 text-[15px]">Does not apply: you run the gateway yourself.</p>}
     {report?.applies && <div className="mt-3 space-y-1 text-[15px]" data-state={report.state}>
       <p>{encryptionText(report)}</p>
+      {report.copies?.map(copy => <p key={copy.name}>{copyText(copy)}</p>)}
       <p>{report.plain_port === 'closed' ? 'Port 3000 is closed to the gateway.' : 'Port 3000 is still open to the gateway.'}</p>
       {report.app_certificate && <p>{datesText("The app's certificate", report.app_certificate, date)}</p>}
       {report.authority && <p>{datesText('The certificate authority', report.authority, date)}</p>}

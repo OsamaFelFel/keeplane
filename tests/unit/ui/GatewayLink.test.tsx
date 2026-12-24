@@ -15,10 +15,13 @@ test('GL-UI-01: an encrypted link with the plain port open shows both dates and 
   vi.stubGlobal('fetch', vi.fn(async () => answer({
     applies: true, state: 'ok', encrypted: true, plain_port: 'open',
     app_certificate: dates('valid', 300), authority: dates('valid', 3000), problems: [],
+    copies: [{ name: 'gateway-0', calls: 'tls' }, { name: 'gateway-1', calls: 'plain' }],
   })))
   render(<LinkSection customerRun={false} />)
   expect(await screen.findByText(/^Encrypted:/)).toBeTruthy()
   expect(screen.getByText('Port 3000 is still open to the gateway.')).toBeTruthy()
+  expect(screen.getByText('gateway-0 calls Keeplane over TLS.')).toBeTruthy()
+  expect(screen.getByText('gateway-1 calls Keeplane over plain HTTP.')).toBeTruthy()
   expect(screen.getByText(/The app's certificate expires on/)).toBeTruthy()
   expect(screen.getByText(/The certificate authority expires on/)).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()

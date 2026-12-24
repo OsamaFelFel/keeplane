@@ -64,7 +64,11 @@ def _calls(gateway):
         loaded = gateway.read_loaded_models()
         if loaded.applied is None:
             return set()
-        return gateway.loaded_app_calls(loaded.applied)
+        calls = gateway.loaded_app_calls(loaded.applied)
+        # Anything but text would be a config nothing here can judge.
+        if not all(isinstance(v, (str, type(None))) for call in calls for v in call):
+            return None
+        return calls
     except Exception:  # noqa: BLE001 - any failed read is "not known"
         return None
 
