@@ -439,6 +439,9 @@ def markdown(report):
     totals, suite = report["totals"], report["suite"]
     lines = ["# Benchmark: %s on %s" % (plain(suite["id"]), plain(report["model"])), ""]
     lines.append("- Model: %s" % plain(report["model"]))
+    if report.get("pair"):
+        lines.append("- Past record: a run of the pair %s, a removed feature. Not this model's "
+                     "own result." % plain(report["pair"]))
     if report.get("provider_model"):
         lines.append("- Provider model name: %s" % plain(report["provider_model"]))
     lines.append("- Suite: %s, version %s, hash %s"
