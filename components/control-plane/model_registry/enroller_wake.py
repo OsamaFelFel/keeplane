@@ -59,8 +59,7 @@ BEHIND = (
 )
 UNFIT = (
     "This gateway copy's guard file is missing or is not one the enroller "
-    "wrote; it is not rewritten. The next guard write replaces it, once this "
-    "copy has loaded every saved model."
+    "wrote; it is not rewritten. Only a guard write replaces it."
 )
 CAUGHT_UP = "This gateway copy has caught up with the stored models."
 

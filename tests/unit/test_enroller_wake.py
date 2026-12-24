@@ -182,7 +182,7 @@ def test_ew02_such_a_file_does_not_stop_the_pass_and_the_wake_waits(
         for _ in range(3):
             copy.clock += 2
             copy.wake.step(copy.rows, copy.base)
-    assert caplog.text.count("is not rewritten. The next") == 1
+    assert caplog.text.count("is not rewritten. Only") == 1
     assert "is being rewritten" not in caplog.text
     assert copy.wake.wake.count == 0
     # A guard write puts a good file back; the wake then runs in full.
