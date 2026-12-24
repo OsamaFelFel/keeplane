@@ -525,7 +525,7 @@ def test_pch_21_any_400_is_resent_once_and_remembered_only_when_the_resend_works
     assert usage_relay._refused  # remembered for this server and model
 
 
-def test_pch_22_the_advisor_and_the_build_follow_the_same_rule(monkeypatch):
+def test_pch_22_the_build_follows_the_same_rule(monkeypatch):
     import io
 
     sent = []

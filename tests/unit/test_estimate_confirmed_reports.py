@@ -214,7 +214,7 @@ def bench_task(name, cost, charged=0, counted=2, charge="0", model="m"):
 
 def bench_report(rows):
     suite = SimpleNamespace(id="s", title="S", version="1", hash="a" * 64)
-    options = SimpleNamespace(model="m", pair=None, unpriced=False)
+    options = SimpleNamespace(model="m", unpriced=False)
     report = benchmark_report.start(suite, options, len(rows))
     report["tasks"] = rows
     benchmark_report.finish(report, None)
@@ -930,7 +930,7 @@ def driven_task(tmp_path, *readings):
     task = {"id": "t1", "title": "T", "kind": "change", "files": ["a.py"], "dir": folder,
             "prompt": "p", "time_limit_s": 60}
     suite = SimpleNamespace(id="s")
-    options = brun.Options(model="a", pair=None, roles={}, timeout=60)
+    options = brun.Options(model="a", timeout=60)
     record = brun.run_task(options, suite, task, Cli(), False, sys.executable)
     record.pop("_delta", None)
     report = bench_report([record])
@@ -1272,7 +1272,7 @@ def test_benchmark_run_task_survives_a_reading_with_a_malformed_date(tmp_path):
     (folder / "repo" / "a.py").write_text("x\n")
     task = {"id": "t1", "title": "T", "kind": "change", "files": ["a.py"], "dir": folder,
             "prompt": "p", "time_limit_s": 60}
-    options = brun.Options(model="a", pair=None, roles={}, timeout=60)
+    options = brun.Options(model="a", timeout=60)
     record = brun.run_task(options, SimpleNamespace(id="s"), task, Cli(), False, sys.executable)
     record.pop("_delta", None)
     assert record["price_list_date"] is None

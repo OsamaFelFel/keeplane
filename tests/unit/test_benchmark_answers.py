@@ -136,61 +136,6 @@ def test_bm_75_a_model_keeplane_does_not_allow_is_named_apart_from_the_provider(
     assert benchmark_run_reason(found)[1] == "not_allowed"
 
 
-# BM-76
-def test_bm_76_an_advisor_refused_before_the_executor_leaves_its_numbers(tmp_path, monkeypatch):
-    seen = []
-
-    class Gateway(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, *args):
-            pass
-
-        def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
-            seen.append(self.path)
-            body = b'{"error":"refused"}'
-            self.send_response(402)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    path = tmp_path / "answers.json"
-    path.touch(mode=0o600)
-    monkeypatch.setenv(benchmark_answers.ENV, str(path))
-    monkeypatch.setattr(benchmark_answers, "_state", dict(benchmark_answers._state,
-        ok=0, client=0, server=0, last=None, last_model=None, cause=None))
-
-    class Pair:
-        advisor = "advisor-model"
-
-        def accepts(self, model):
-            return False
-
-        def begin(self, relay, directory, prompt):
-            status, _ = relay.post_gateway(
-                "/chat/completions", json.dumps({"model": self.advisor}).encode(), {}, 5)
-            raise RuntimeError("the advisor could not answer (HTTP %d)" % status)
-
-    binary = tmp_path / "runtime"
-    binary.touch()
-    monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
-        a[0], 0, "2.0.27", ""))
-    try:
-        with pytest.raises(RuntimeError):
-            opencode_adapter.run(
-                binary, tmp_path, "http://127.0.0.1:%d/v1" % server.server_address[1], "coder",
-                "task", "kpc_" + "g" * 43, 5, pair=Pair())
-    finally:
-        server.shutdown()
-    found = benchmark_answers.read(str(path), ("advisor-model", "coder"))
-    assert (found["client"], found["last"], found["last_model"]) == (1, 402, "advisor-model")
-    assert seen == ["/v1/chat/completions"]
-
-
 # BM-77
 def test_bm_77_a_file_the_task_wrote_first_is_replaced_not_trusted(
     connected, runtime, relays, monkeypatch, tmp_path, answers_file  # noqa: F811

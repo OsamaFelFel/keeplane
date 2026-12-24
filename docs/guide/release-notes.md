@@ -56,6 +56,10 @@ are published together from one commit.
 - **The local kind trial keeps its kubeconfig with its other credentials.**
   `kind-up.sh` writes `kind-kubeconfig` in the private credential folder. A
   file left at the earlier temporary path is not used; delete it.
+- **Model pairs are removed.** This includes the advisor and executor roles, and
+  `--pair` on `keeplane code` and `keeplane benchmark run`. No release had them.
+  An install that ran an unreleased `main` loses the pairs it had set up:
+  `migrate` drops their table. Usage already recorded stays.
 - **Admins see the state of the gateway's connection to Keeplane.** **Models and
   routing** says whether the gateway's checks are encrypted, that port 3000 is
   open, when the certificates expire, and what is wrong when they are refused.

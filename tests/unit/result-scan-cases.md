@@ -17,7 +17,7 @@ Automated in `test_result_scan.py`; the script is
 | RS-10 | A linked folder, a broken link or an unreadable folder in the results | Fails |
 | RS-11 | A result file that cannot be read | Fails |
 | RS-12 | A value in base64, URL-encoded, JSON-escaped, hex or UTF-16, in a nested zip, a gzip or a member name | Fails |
-| RS-13 | An archive too deeply nested or broken | Fails |
+| RS-13 | An archive too deeply nested, broken or cut short, also inside another | Fails |
 | RS-14 | A value in a file or folder name | Fails; the value is not printed |
 | RS-15 | A cookie as JSON fields, or a typed value quoted with `&quot;` | Removed; the JSON stays valid |
 | RS-16 | A long run of repeats | Scanned in bounded time |

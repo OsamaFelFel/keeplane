@@ -52,7 +52,7 @@ class CollectTests(unittest.TestCase):
 
     def test_copies_the_allowed_files_readable_with_safe_names(self):
         self.write("claude-haiku-4-5.json")
-        self.write("Pair:A.json")
+        self.write("Model:A.json")
         self.write("report.md")
         self.write("logs/Run 1.log")
         self.write("logs/deep/two.log")
@@ -61,7 +61,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(collect.collect(self.src, self.dest), 5)
         self.assertEqual(
             self.names(),
-            ["claude-haiku-4-5.json", "logs/deep/two.log", "logs/run-1.log", "pair-a.json", "report.md"],
+            ["claude-haiku-4-5.json", "logs/deep/two.log", "logs/run-1.log", "model-a.json", "report.md"],
         )
         for path in self.dest.rglob("*"):
             mode = stat.S_IMODE(path.stat().st_mode)

@@ -127,12 +127,6 @@ NOT_THIS_TURN = (
 )
 
 
-NOT_IN_PAIR = (
-    b'{"error":{"message":"This turn accepts only the models of its pair.",'
-    b'"type":"keeplane_relay"}}'
-)
-
-
 COST_CAPPED = (
     b'{"error":{"message":"This turn reached its cost cap; no further request is sent.",'
     b'"type":"keeplane_relay"}}'
@@ -771,7 +765,6 @@ class Relay:
         server=None,
         ext_routes=True,
         web_turn=None,
-        pair=None,
         journal=None,
         tool_prefix=None,
         require_tools=False,
@@ -830,10 +823,6 @@ class Relay:
             turn = turn_id if isinstance(turn_id, str) and turn_id else None
             turn = turn or secrets.token_hex(16)
             self.session = hashlib.sha256(turn.encode("utf-8")).hexdigest()[:32]
-        # A ``model_pair.Turn`` for a turn with an advisor (ADR 035 section 5), or None:
-        # the relay then accepts only the pair's two models, and the turn gives each
-        # request its advice.
-        self.pair = pair
         # The names of the tools, starting with ``tool_prefix``, that the first tooled
         # request forwarded to the model offered (a sorted list, names only; empty when the
         # grace ran out), or None before one was forwarded. See ``check_offer``.
@@ -975,10 +964,8 @@ class Relay:
                     rows.setdefault(model, {}).update(row)
             # The mode the turn ran in, only when trimming was allowed for it.
             if getattr(self, "trimming", None) is not None:
-                advisor = getattr(getattr(self, "pair", None), "advisor", None)
-                for model, row in rows.items():
-                    if model != advisor:  # the advisor's requests are never trimmed
-                        row["trim_mode"] = self.trim_mode
+                for row in rows.values():
+                    row["trim_mode"] = self.trim_mode
             return rows
 
     def check_offer(self, parsed):
@@ -1032,7 +1019,7 @@ class Relay:
         """Count one request; see ``Tally.record``.
 
         ``number`` is the request's number in the journal (from ``begin``); a request
-        the journal has not seen yet (the advisor's) is written as sent and answered here.
+        the journal has not seen yet is written as sent and answered here.
         """
         if number is None:
             number = self.begin(model)
@@ -1107,47 +1094,6 @@ class Relay:
                 context=ssl.create_default_context(),
             )
         return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
-
-    def post_gateway(self, path, payload, headers, timeout):
-        """One whole POST to the gateway with this turn's grant: ``(status, body)``.
-
-        For the requests Keeplane makes itself (the advisor's, ADR 035 section 5), never
-        the runtime's. The answer is read up to ``MAX_ANSWER``; any problem with the
-        connection raises ``OSError``.
-        """
-        if getattr(self, "capped", None) is not None and self.capped.is_set():
-            # The turn's cost cap was reached: not even the advisor is asked.
-            raise OSError("The turn reached its cost cap.")
-        connection = self.connection()
-        connection.timeout = min(self.timeout, timeout)
-        with self.lock:
-            self.active.add(connection)
-        try:
-            connection.putrequest(
-                "POST", self.prefix + path, skip_host=True, skip_accept_encoding=True
-            )
-            connection.putheader("Host", self.netloc)
-            connection.putheader("Authorization", self.upstream_authorization)
-            connection.putheader("Content-Type", "application/json")
-            connection.putheader("Accept-Encoding", "identity")
-            for name, value in headers.items():
-                connection.putheader(name, value)
-            connection.putheader("Content-Length", str(len(payload)))
-            connection.endheaders(payload)
-            answer = connection.getresponse()
-            try:
-                named = json.loads(payload).get("model")
-            except (ValueError, AttributeError, RecursionError):
-                named = None
-            self.note_answer(answer.status, named)
-            return answer.status, answer.read(MAX_ANSWER + 1)
-        except http.client.HTTPException:
-            raise OSError("The gateway's answer could not be read.") from None
-        finally:
-            connection.close()
-            with self.lock:
-                self.active.discard(connection)
-                self.lock.notify_all()
 
     @staticmethod
     def checked_server(value):
@@ -1370,14 +1316,6 @@ class Relay:
                 and not self.check_offer(parsed):
             reply(client, 409, TOOLS_NOT_OFFERED)
             return
-        if self.pair is not None and client.command == "POST":
-            # ADR 035 section 5: the two models of the pair, and only those. The advice
-            # (and the question to the advisor when the executor is stuck) is added
-            # before trimming, so the index of the last trimmed result stays right.
-            if not self.pair.accepts(model):
-                reply(client, 403, NOT_IN_PAIR)
-                return
-            body = self.pair.before_forward(self, path, body, model)
         # Trimming and breakpoints are optimisations: whatever goes wrong in one,
         # the runtime's request goes on as it was.
         trimmed_to = None

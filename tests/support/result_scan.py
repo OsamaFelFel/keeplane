@@ -140,6 +140,8 @@ def contents(data, depth=0):
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             for member in archive.namelist():
                 yield from contents(archive.read(member), depth + 1)
+    elif data.startswith(b"PK\x03\x04"):
+        raise zipfile.BadZipFile  # cut short: its members cannot be listed
 
 
 def scrub(path):
