@@ -158,9 +158,9 @@ current models when it comes back (K8S-19 to K8S-22 in the
 The readback above reads the shared model store. A copy can read a change there
 and not have loaded it. So on the managed gateway, after that readback, Keeplane
 also reads what each copy itself has loaded: its model list (`/v1/models`) and,
-once models are enrolled, its applied configuration. Each admin request waits at
-most 4 seconds, counted from the first of these reads, for the copies to stop
-contradicting the change.
+once models are enrolled, its applied configuration. Keeplane reads again for up
+to 4 seconds from the first of these reads, while a copy still contradicts the
+change; one read takes at most 3 seconds.
 
 This step runs on Kubernetes with the per-copy guard check
 (`app.guardStatusCheck`) on, and in the Docker preview, which has one gateway
@@ -176,7 +176,7 @@ No read shows which key a copy holds. Where a change carries a key, or only
 names can be read, the proof is the copy's own confirmed guard declaration: the
 expected fingerprint, for the applied configuration the copy has at that
 moment. A declaration appears only after the approval is saved, and Keeplane
-waits for it at most 6 seconds from the first read.
+reads again for it up to 6 seconds from the first read.
 
 | Change | A copy that contradicts it | No read can show it yet |
 | --- | --- | --- |

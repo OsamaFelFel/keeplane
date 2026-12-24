@@ -330,6 +330,9 @@ def refused_until_loaded(session, name):
     access(False)
     # A request that reaches the cut-off copy fails earlier: try again.
     status, body = until(lambda status, body: status == 200 or "copies" in body, 30)
+    if status == 200:
+        session.state["models"].append(name)
+        return False, {"answered_while_cut_off": status}
     named = [row.get("name") for row in body.get("copies", [])]
     refused = status == 503 and named == [COPIES[BEHIND]]
     with contextlib.suppress(Exception):

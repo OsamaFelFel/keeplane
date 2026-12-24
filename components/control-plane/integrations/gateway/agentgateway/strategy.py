@@ -247,15 +247,10 @@ class AgentgatewayFeatures(Gateway):
                 {model_id: {"key_choice": key_choice}},
                 targets,
             )
-        except (
-            RuntimeInstallationUnavailable,
-            AttributeError,
-            KeyError,
-            TypeError,
-            ValueError,
-            StopIteration,
-        ):
+        except RuntimeInstallationUnavailable:
             return False
+        except (AttributeError, KeyError, TypeError, ValueError, StopIteration):
+            return None  # an unexpected shape says nothing either way
         return True
 
     def check_compatibility(self):

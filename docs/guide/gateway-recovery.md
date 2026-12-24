@@ -301,9 +301,16 @@ On Kubernetes the name is the copy's Pod: check that it is ready and read its
 logs. The model enroller has a copy that fell behind read the stored models
 again, without a restart. If a copy still does not show the change, restart the
 copies (`kubectl rollout restart statefulset <release>-gateway`); they read the
-current models as they start. In the Docker preview, restart the gateway
-(`docker compose restart gateway` with your preview's environment file). Where
-nothing was saved, repeat the change. A removal stands and needs no repeat.
+current models as they start. In the Docker preview, restart the gateway with the command in
+[guarded model access](guarded-runtime.md), naming `gateway`:
+
+```sh
+docker compose --env-file "<printed configuration file>" \
+  -f compose.yaml -f deploy/local/runtime.yaml --profile runtime restart gateway
+```
+
+Where nothing was saved, repeat the change. A removal stands and needs no
+repeat.
 
 ## Going back to an earlier release
 
