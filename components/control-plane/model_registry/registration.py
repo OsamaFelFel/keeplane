@@ -14,11 +14,15 @@ from model_registry.connection_models import add_connection_model
 from model_registry.connections import UNLISTED_ADDRESS, DjangoConnections
 from model_registry.copy_messages import (
     REFUSED_KEY,
+    behind_refused,
     key_not_changed,
+    key_stored,
     not_added,
     not_changed,
+    not_yet_confirmed,
 )
 from model_registry.fingerprints import fingerprint
+from model_registry.loaded_confirm import Expected
 from model_registry.provider_probe import provider_answers
 
 
@@ -88,6 +92,7 @@ class ModelManagement:
         provider_probe=None,
         copies=None,
         connections=None,
+        loaded=None,
     ):
         self.catalog = catalog
         self._connections = connections
@@ -104,6 +109,9 @@ class ModelManagement:
         # Every other serving copy the operator lists; none means the gateway
         # address is the only copy and its own readback is the confirmation.
         self.copies = copies if copies is not None else self.facade.no_other_copies()
+        # The managed gateway's read of each copy's loaded models
+        # (loaded_confirm.managed_step); None changes nothing.
+        self.loaded = loaded
 
     @property
     def connections(self):
@@ -145,6 +153,31 @@ class ModelManagement:
     def every_copy_reads(self, model_id, revision):
         """Each serving copy reads this exact definition and revision."""
         return self.copies.confirm(model_id, revision, self.file_config)
+
+    def loaded_shows(self, expected, readback):
+        """What each copy has loaded, asked after ``readback``; None when not asked."""
+        if self.loaded is None or readback.misconfigured:
+            return None
+        # A failed store check refuses anyway: read once, only to name copies.
+        return self.loaded.check(expected, wait_for_copies=readback.complete)
+
+    def with_new_model(self, body, expected, shown):
+        """``body`` for a saved model, saying so when a copy has not shown it."""
+        if shown is None:
+            return body
+        if not shown.confirmed:
+            # Its declaration follows the approval within seconds.
+            shown = self.loaded.settle([expected])
+        if shown.confirmed:
+            return body
+        if expected.key_choice == "personal":
+            still = "the developers' own keys setting"
+        elif expected.needs_declaration:
+            still = "the model's key"
+        else:
+            still = "the model"
+        notice = not_yet_confirmed(expected.model_id, shown, still)
+        return {**body, "unconfirmed": notice}
 
     def local_runner(self, address, model=None):
         return local_runner(address, self.runner_urls, model)
@@ -433,9 +466,19 @@ class ModelManagement:
                 },
             )
         readback = self.every_copy_reads(model_id, revision)
-        if not readback.complete:
+        expected = Expected(model_id, updated, revision, "shared")
+        shown = self.loaded_shows([expected], readback)
+        if not readback.complete or (shown and shown.behind):
             restored = restore_previous()
-            return self.reply(503, key_not_changed(model_id, readback, restored))
+            refusal = key_not_changed(model_id, readback, restored)
+            if shown and shown.behind:
+                tail = (
+                    "Nothing was saved, and the earlier key stays."
+                    if restored
+                    else "The model may need admin attention. Check Models."
+                )
+                refusal = behind_refused(refusal, shown, tail)
+            return self.reply(503, refusal)
         try:
             approval = self.catalog.approve(
                 model_id,
@@ -463,6 +506,8 @@ class ModelManagement:
             return self.reply(
                 503, {"error": "New key saved, but the previous key file needs cleanup"}
             )
+        if shown is not None:
+            approval = {**approval, "unconfirmed": key_stored(model_id, shown)}
         return self.reply(200, approval)
 
     def add_cloud_model(self, body, name, model, classes):
@@ -555,11 +600,17 @@ class ModelManagement:
                 )
             return self.reply(503, {"error": reason + suffix})
         readback = self.every_copy_reads(name, revision)
-        if not readback.complete:
+        expected = Expected(name, resource, revision, key_choice, added=True)
+        shown = self.loaded_shows([expected], readback)
+        if not readback.complete or (shown and shown.behind):
             removed = self.undo_cloud_model(name, resource)
             if key_path and removed:
                 self.facade.remove_provider_key(self.provider_key_dir, key_path)
-            return self.reply(503, not_added(name, readback, removed))
+            refusal = not_added(name, readback, removed)
+            if shown and shown.behind:
+                tail = "Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY
+                refusal = behind_refused(refusal, shown, tail)
+            return self.reply(503, refusal)
         try:
             approval = self.catalog.approve(
                 name,
@@ -576,14 +627,12 @@ class ModelManagement:
             if key_path and removed:
                 self.facade.remove_provider_key(self.provider_key_dir, key_path)
             return self.reply(503, approval_not_saved(removed))
-        return self.reply(
-            200,
-            {
-                "name": name,
-                "key_choice": approval["key_choice"],
-                "approved_classes": approval["approved_classes"],
-            },
-        )
+        saved = {
+            "name": name,
+            "key_choice": approval["key_choice"],
+            "approved_classes": approval["approved_classes"],
+        }
+        return self.reply(200, self.with_new_model(saved, expected, shown))
 
     def setup(self, model_id, body):
         choice = body.get("key_choice")
@@ -739,10 +788,22 @@ class ModelManagement:
             )
             and set(classes) <= set(previous["approved_classes"])
         )
+        # A file-owned model has no stored definition: only its name is read.
+        expected = Expected(model_id, resource or None, current_fingerprint, choice)
+        shown = None
         if not narrower:
             readback = self.every_copy_reads(model_id, current_fingerprint)
-            if not readback.complete:
-                return self.reply(503, not_changed(model_id, readback))
+            shown = self.loaded_shows([expected], readback)
+            if not readback.complete or (shown and shown.behind):
+                refusal = not_changed(model_id, readback)
+                if shown and shown.behind:
+                    tail = "Nothing was saved, and its earlier setup stays."
+                    refusal = behind_refused(refusal, shown, tail)
+                return self.reply(503, refusal)
+        elif self.loaded and previous["key_choice"] != choice:
+            # Developers' own keys: saved at once, as withdrawn access is, and
+            # reported for the copies whose guard does not carry it yet.
+            shown = self.loaded.check([expected], wait_for_copies=False)
         try:
             # A definition replaced outside Keeplane loses its provenance.
             still_owned = bool(
@@ -750,17 +811,38 @@ class ModelManagement:
                 and previous["owned_by_keeplane"]
                 and previous["gateway_fingerprint"] == current_fingerprint
             )
-            return self.reply(
-                200,
-                self.catalog.approve(
-                    model_id,
-                    classes,
-                    current_fingerprint,
-                    self.actor(),
-                    owned_by_keeplane=still_owned,
-                    key_choice=choice,
-                ),
+            approval = self.catalog.approve(
+                model_id,
+                classes,
+                current_fingerprint,
+                self.actor(),
+                owned_by_keeplane=still_owned,
+                key_choice=choice,
             )
+            if shown is not None and not shown.confirmed:
+                own_keys = choice == "personal" and (
+                    not previous or previous["key_choice"] != "personal"
+                )
+                if own_keys:
+                    still = "the developers' own keys setting"
+                elif not previous:
+                    # A first set-up: everything about the model is new.
+                    still = (
+                        "the model's key"
+                        if expected.needs_declaration
+                        else "the model"
+                    )
+                elif (
+                    previous["gateway_fingerprint"] == current_fingerprint
+                    and previous["key_choice"] == choice
+                    and set(classes) != set(previous["approved_classes"])
+                ):
+                    still = "the new classes"
+                else:
+                    still = "the change"
+                notice = not_yet_confirmed(model_id, shown, still)
+                approval = {**approval, "unconfirmed": notice}
+            return self.reply(200, approval)
         except ValueError as error:
             return self.reply(400, {"error": str(error)})
         except IdentityError as error:
@@ -969,9 +1051,15 @@ class ModelManagement:
                 },
             )
         readback = self.every_copy_reads(name, model_revision)
-        if not readback.complete:
+        expected = Expected(name, resource, model_revision, added=True)
+        shown = self.loaded_shows([expected], readback)
+        if not readback.complete or (shown and shown.behind):
             removed = self.undo_new_model(name, params)
-            return self.reply(503, not_added(name, readback, removed))
+            refusal = not_added(name, readback, removed)
+            if shown and shown.behind:
+                tail = "Nothing was saved." if removed else MAY_REMAIN_IN_GATEWAY
+                refusal = behind_refused(refusal, shown, tail)
+            return self.reply(503, refusal)
         try:
             approval = self.catalog.approve(
                 name,
@@ -986,6 +1074,5 @@ class ModelManagement:
         except (ValueError, IdentityError, StorageUnavailable):
             removed = self.undo_new_model(name, params)
             return self.reply(503, approval_not_saved(removed))
-        return self.reply(
-            200, {"name": name, "approved_classes": approval["approved_classes"]}
-        )
+        saved = {"name": name, "approved_classes": approval["approved_classes"]}
+        return self.reply(200, self.with_new_model(saved, expected, shown))

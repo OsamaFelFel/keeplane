@@ -10,7 +10,13 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .. import key_files
-from ..interface import DEFINITION_HEADER, Gateway
+from ..interface import (
+    DEFINITION_HEADER,
+    AppliedStateUnavailable,
+    Gateway,
+    LoadedModels,
+    RuntimeInstallationUnavailable,
+)
 from . import (
     admin_limit,
     applied,
@@ -51,6 +57,24 @@ def _next_key_file(current):
         return ""
     candidate = Path(current).with_name(Path(current).name + "-next")
     return str(candidate) if candidate.is_file() else ""
+
+
+# The providers whose loaded form the read-back knows how to compare.
+COMPARABLE_PROVIDERS = (
+    "openAI",
+    "anthropic",
+    {"custom": {"formats": [{"type": "completions"}]}},
+)
+
+
+def _routed_names(applied_config):
+    """The models the applied config routes, whatever their definition."""
+    names = set()
+    for row in applied_config["backends"]:
+        router = row.get("backend", {}).get("llmRouter")
+        if router is not None:
+            names.update(model["name"] for model in router["target"]["models"])
+    return names
 
 
 def _values(environ, key_directory):
@@ -184,6 +208,52 @@ class AgentgatewayFeatures(Gateway):
 
     def effective_config(self):
         return self.request("/api/config/effective", timeout=5, connection_retries=0)
+
+    def read_loaded_models(self, timeout=3):
+        unreadable = AppliedStateUnavailable("This copy's models cannot be read")
+        status, listing = self.served_models(timeout=timeout)
+        try:
+            if status != 200:
+                raise unreadable
+            names = {row["id"] for row in listing["data"]}
+            try:
+                served = self.read_applied_config()
+            except applied.AppliedRouteAbsent:
+                return LoadedModels(frozenset(names))
+            digest = self.applied_config_digest(served)
+            return LoadedModels(
+                frozenset(names | _routed_names(served)), served, digest
+            )
+        except (AttributeError, KeyError, TypeError):
+            raise unreadable from None
+
+    def loaded_definition_matches(self, loaded, definition):
+        if loaded.applied is None:
+            return None
+        params = definition.get("params")
+        if (
+            not isinstance(params, dict)
+            or set(params) - {"model", "baseUrl"}
+            or definition.get("provider") not in COMPARABLE_PROVIDERS
+        ):
+            return None
+        model_id = definition["name"]
+        key_choice = "shared" if definition.get("auth") else "none"
+        try:
+            targets = self.model_targets(loaded.applied, [model_id])
+            self.verify_applied_models(
+                loaded.applied,
+                [{"id": model_id, "value": definition}],
+                {model_id: {"key_choice": key_choice}},
+                targets,
+            )
+        except RuntimeInstallationUnavailable:
+            return False
+        except (AttributeError, KeyError, TypeError, ValueError, StopIteration):
+            raise AppliedStateUnavailable(
+                "This copy's applied configuration cannot be read"
+            ) from None
+        return True
 
     def check_compatibility(self):
         # Not this instance's address or keys: the preflight module reads the

@@ -10,8 +10,16 @@ from common.api import (
     RUNNER_URLS,
 )
 from .connections import ConnectionManagement
+from .loaded_confirm import managed_step
 from .registration import ModelManagement
 from .listing import list_models
+
+
+def loaded_step():
+    """The managed gateway's read of each copy's loaded models, or None."""
+    return managed_step(
+        os.environ.get("GATEWAY_MODE", "managed"), MODEL_GATEWAY, MODEL_GATEWAY_COPIES
+    )
 
 
 def model_management(user):
@@ -30,6 +38,7 @@ def model_management(user):
         },
         os.environ.get("PREVIEW_PROVIDER_KEY", ""),
         copies=MODEL_GATEWAY_COPIES,
+        loaded=loaded_step(),
     )
 
 

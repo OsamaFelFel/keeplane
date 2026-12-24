@@ -16,6 +16,14 @@ setup** and leaves the gateway registration in place. The
 A model an admin chose for a complexity level can't be removed until that
 level uses another model; see [complexity levels](complexity-levels.md).
 
+With the managed gateway, Keeplane also checks what each gateway copy has
+loaded before it reports an add, a change or a key replacement as done. If a
+copy has not shown the change, the message names it: "Copy [name] has not shown
+this change." Nothing was saved unless the message says otherwise; check the
+gateway and try again. "[Model] was saved, not yet confirmed" means the change
+is saved and developers are refused on a copy until it shows the change. See
+[what each copy has loaded](../architecture/model-registration.md#what-each-copy-has-loaded).
+
 The [plain-English cases](../../tests/e2e/model-add-cases.md) and `.venv/bin/python -m pytest tests/e2e/test_model_add.py -m live` test the same protected endpoint with a fresh fixture model, a separate alias of the real Qwen runner, empty or invalid class selections, duplicate registration, and an intentional no-answer rollback. The test removes its trial models afterward. Its [JSON run](https://github.com/OsamaFelFel/keeplane/blob/de0aba5f8052fbbec55a2060309812812f09588e/tests/e2e/runs/2026-10-10-optional-data-classes-full-final.json) is versioned.
 
 Both managed protected previews also let you select **OpenAI** or **Anthropic** in

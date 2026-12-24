@@ -2,10 +2,11 @@
 
 Two managed copies on one shared PostgreSQL database, each with its model
 enroller, in the protected release on kind. One copy falls behind, and each
-case checks that it catches up with no container restarted. Cases CW-01 to CW-07 in kubernetes-copy-wake-cases.md.
+case checks that it catches up with no container restarted. Cases CW-01 to CW-08 in kubernetes-copy-wake-cases.md.
 The provider is the fixture; no real provider is called.
 """
 
+import contextlib
 import json
 import os
 import tempfile
@@ -25,7 +26,7 @@ from tests.support.reporting import report_path
 pytestmark = [pytest.mark.live, pytest.mark.kubernetes]
 
 REPORT = report_path("kind-copy-wake.json")
-CASES = ("CW-01", "CW-02", "CW-03", "CW-04", "CW-05", "CW-06", "CW-07")
+CASES = ("CW-01", "CW-02", "CW-03", "CW-04", "CW-05", "CW-08", "CW-06", "CW-07")
 COPIES = protected.COPIES
 BEHIND = 1  # the copy that is cut off; rows are written through the other
 ENROLLER_ROLES = ("keeplane_enroller", "keeplane_status_0", "keeplane_status_1")
@@ -320,6 +321,57 @@ def approved_add(session, name):
     return enrolled, {"add_answered": answer.get("status"), "seconds": seconds}
 
 
+def refused_until_loaded(session, name):
+    """Keeplane names the copy that has not loaded an added model, then confirms it."""
+    payload = {
+        "name": name,
+        # Its own provider model: CW-05 has added OWN_UPSTREAM.
+        "model": "kcw-upstream-" + name,
+        "source": "openai",
+        "key_choice": "shared",
+        "shared_key": (RUNTIME / "cloud-provider-key").read_text().strip(),
+        "approved_classes": ["Public"],
+    }
+
+    def add():
+        status, body, _ = session.admin.fetch("/api/models", payload, method="POST")
+        return status, body
+
+    def until(done, seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            status, body = add()
+            if done(status, body) or time.monotonic() >= deadline:
+                return status, body
+            # What an add that did not reach every copy may have left stored.
+            with contextlib.suppress(Exception):
+                store("DELETE", name)
+            time.sleep(1)
+
+    began = time.monotonic()
+    access(False)
+    # A request that reaches the cut-off copy fails earlier: try again.
+    status, body = until(lambda status, body: status == 200 or "copies" in body, 30)
+    if status == 200:
+        session.state["models"].append(name)
+        return False, {"answered_while_cut_off": status}
+    named = [row.get("name") for row in body.get("copies", [])]
+    refused = status == 503 and named == [COPIES[BEHIND]]
+    with contextlib.suppress(Exception):
+        store("DELETE", name)
+    access(True)
+    status, body = until(lambda status, body: status == 200, 60)
+    if status == 200:
+        session.state["models"].append(name)
+    enrolled = status == 200 and protected.wait_for_enrollers(3, 60)
+    return refused and enrolled, {
+        "named_while_cut_off": named,
+        "add_answered_after": status,
+        "not_yet_confirmed": "unconfirmed" in body,
+        "seconds": round(time.monotonic() - began, 1),
+    }
+
+
 def connected():
     """The enroller roles that hold a connection to Keeplane's database."""
     found = account_database(
@@ -405,6 +457,7 @@ def run_cases():
             run("CW-03", missed_removal, session, row)
             run("CW-04", lost_again, session, (row + "-a", row + "-b"))
             run("CW-05", approved_add, session, "kcw-model-" + suffix)
+            run("CW-08", refused_until_loaded, session, "kcw-loaded-" + suffix)
             run("CW-06", reconnects)
             run("CW-07", database_restart)
             if restarts() != first_restarts:
@@ -422,7 +475,7 @@ def run_cases():
                     failures.append("the enrollers did not drop the models")
     cleanup = "complete" if not failures else "; ".join(failures)
     report = {
-        "suite": "A gateway copy that fell behind catches up, CW-01 to CW-07",
+        "suite": "A gateway copy that fell behind catches up, CW-01 to CW-08",
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "cases": cases,
         "cleanup": cleanup,

@@ -172,3 +172,6 @@ kind off; the 1280px and 320px looks are in the
 | COST-UI-26 | Format a missing, null, numeric, empty, "abc", "1e-7" or signed amount. | It is not a figure; nothing is shown from it. |
 | COST-UI-27 | The answer has such a value in Estimate, Confirmed or Difference. | "no list price", "Not confirmed" or "Not known" is shown, never the raw value, and the page stays. |
 | COST-UI-28 | A negative difference. | "$2.50 less". An amount of $0.995 reads "$0.995", as in the command line. |
+| CL-UI-01 | Save a model's setup when the answer says a gateway copy has not shown it. | A dialog headed "[Model] was saved, not yet confirmed" names the copy; the page does not also say it was saved. Close dismisses it. |
+| CL-UI-02 | Replace a connection's key and get the same kind of answer. | The same dialog shows; the page does not say the key was saved. |
+| CL-UI-03 | Remove a model a copy still has. | The removal dialog shows the reason, which names the copy. |

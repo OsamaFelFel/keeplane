@@ -20,8 +20,14 @@ from common.errors import StorageUnavailable
 from common.storage import settings_change, storage_service
 from django.db.models import ProtectedError
 
-from model_registry.copy_messages import key_not_changed
+from model_registry.copy_messages import (
+    behind_refused,
+    key_not_changed,
+    key_stored,
+    not_yet_confirmed,
+)
 from model_registry.cost_key_usage import setting_refusal, shown_to
+from model_registry.loaded_confirm import Expected
 from model_registry.models import ConnectionKind, ModelApproval, ProviderConnection
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}")
@@ -701,6 +707,7 @@ class ConnectionManagement:
             )
 
         revisions = {}
+        shown = None
         if models:
             if not put(updated):
                 raise failed("The gateway didn't take the change.")
@@ -711,11 +718,45 @@ class ConnectionManagement:
                 if revision is None:
                     raise failed("A model didn't answer after the change.")
                 revisions[model_id] = revision
+            readbacks = []
             for model_id in revisions:
                 readback = mgmt.every_copy_reads(model_id, revisions[model_id])
+                readbacks.append((model_id, readback))
                 if not readback.complete:
-                    restored = restore()
-                    return 503, key_not_changed(model_id, readback, restored)
+                    break
+            failed_model, readback = next(
+                (row for row in readbacks if not row[1].complete), readbacks[-1]
+            )
+            # One read of each copy for every model of the connection.
+            shown = mgmt.loaded_shows(
+                [
+                    Expected(
+                        model_id,
+                        value,
+                        revisions[model_id],
+                        approval["key_choice"],
+                    )
+                    for (model_id, approval, _), value in zip(
+                        models, updated, strict=True
+                    )
+                ],
+                readback,
+            )
+            if not readback.complete or (shown and shown.behind):
+                restored = restore()
+                refusal = key_not_changed(failed_model, readback, restored)
+                if shown and shown.behind:
+                    tail = (
+                        "Nothing was changed."
+                        if restored
+                        else "Some models may need admin attention. Check Models."
+                    )
+                    refusal = behind_refused(
+                        {"title": f"{connection['name']} wasn't changed"},
+                        shown,
+                        tail,
+                    )
+                return 503, refusal
         try:
             # Under the settings lock, read the connection and its models
             # again: a model added meanwhile used the old key or address, so
@@ -753,4 +794,12 @@ class ConnectionManagement:
                 return 503, {
                     "error": "New key saved, but the previous key file needs cleanup"
                 }
-        return 200, public(row, [model_id for model_id, _, _ in models])
+        saved = public(row, [model_id for model_id, _, _ in models])
+        if shown is not None:
+            if replacement is not None:
+                saved["unconfirmed"] = key_stored(row["name"], shown)
+            elif not shown.confirmed:
+                saved["unconfirmed"] = not_yet_confirmed(
+                    row["name"], shown, "the new address"
+                )
+        return 200, saved

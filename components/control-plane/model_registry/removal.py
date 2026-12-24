@@ -4,7 +4,8 @@ from common.errors import GatewayRemovalFailed, StorageUnavailable
 from model_registry.fingerprints import fingerprint
 from model_registry.levels import ModelInUse
 from integrations.gateway.selection import as_gateway
-from model_registry.copy_messages import removed_but_listed
+from model_registry.copy_messages import removed_behind, removed_but_listed
+from model_registry.loaded_confirm import Expected
 
 NOT_RECORDED = "Keeplane couldn't record the removal. "
 RESTORE_OUTCOMES = {
@@ -61,11 +62,12 @@ def _removed(
     file_config,
     gateway,
     on_connection=False,
+    loaded=None,
 ):
     # The approval is already gone, and every copy's checks read it, so the
-    # model is refused everywhere before this readback. The shared key file is
-    # removed even when a copy still lists the model: that copy then has no
-    # key to use.
+    # model is refused to developers everywhere before this readback. The
+    # shared key file is removed even when a copy still lists the model; a key
+    # that copy has loaded stays in its memory until it reloads.
     # A model on a connection never owns its key file: the connection's other
     # models still use it.
     key_removed = (
@@ -76,6 +78,12 @@ def _removed(
         )
     )
     readback = copies.confirm(model_id, None, file_config)
+    if loaded is not None and not readback.misconfigured:
+        shown = loaded.check(
+            [Expected(model_id, removed=True)], wait_for_copies=readback.complete
+        )
+        if shown.behind:
+            return 503, removed_behind(model_id, shown)
     if not readback.complete:
         return 503, removed_but_listed(model_id, readback)
     if not key_removed:
@@ -84,7 +92,14 @@ def _removed(
 
 
 def remove_model_setup(
-    model_id, actor, catalog, gateway, file_config, provider_key_dir, copies=None
+    model_id,
+    actor,
+    catalog,
+    gateway,
+    file_config,
+    provider_key_dir,
+    copies=None,
+    loaded=None,
 ):
     gateway = as_gateway(gateway)
     copies = copies if copies is not None else gateway.no_other_copies()
@@ -160,6 +175,7 @@ def remove_model_setup(
                 file_config,
                 gateway,
                 on_connection,
+                loaded,
             )
         if current != approval:
             # Someone changed the setup since; writing back could undo that.
@@ -178,4 +194,5 @@ def remove_model_setup(
         file_config,
         gateway,
         on_connection,
+        loaded,
     )

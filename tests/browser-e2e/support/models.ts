@@ -201,3 +201,19 @@ export async function openAddModel(page: Page) {
 export function addButton(dialog: Locator) {
   return dialog.getByRole('button', { name: 'Add model', exact: true })
 }
+
+/**
+ * The model was saved: the page says so, or, where a case is not about
+ * confirmation, that it was saved and not yet confirmed. The gateway's guard
+ * holds for some minutes after another model was changed or removed (ADR 027),
+ * and a key can't be confirmed until it moves. The notice is closed.
+ */
+export async function expectSaved(page: Page, name: string, done: 'Added' | 'Saved') {
+  const said = page.getByRole('status').filter({ hasText: `${done} ${name}.` })
+  const notice = page.getByRole('dialog', { name: `${name} was saved, not yet confirmed`, exact: true })
+  await expect(said.or(notice)).toBeVisible()
+  if (await notice.isVisible()) {
+    await notice.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(notice).toBeHidden()
+  }
+}

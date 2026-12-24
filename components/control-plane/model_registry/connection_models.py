@@ -14,7 +14,8 @@ from model_registry.connections import (
     parse_rates,
     plain_text,
 )
-from model_registry.copy_messages import REFUSED_KEY, not_added
+from model_registry.copy_messages import REFUSED_KEY, behind_refused, not_added
+from model_registry.loaded_confirm import Expected
 
 
 def add_connection_model(mgmt, body, name, provider_model, classes, remain, not_saved):
@@ -103,9 +104,15 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
             reason = f"{connection['name']} didn't answer."
         return 503, {"error": reason + suffix}
     readback = mgmt.every_copy_reads(name, revision)
-    if not readback.complete:
+    expected = Expected(name, resource, revision, key_choice, added=True)
+    shown = mgmt.loaded_shows([expected], readback)
+    if not readback.complete or (shown and shown.behind):
         removed = mgmt.undo_cloud_model(name, resource)
-        return 503, not_added(name, readback, removed)
+        refusal = not_added(name, readback, removed)
+        if shown and shown.behind:
+            tail = "Nothing was saved." if removed else remain
+            refusal = behind_refused(refusal, shown, tail)
+        return 503, refusal
     # A keyless connection's server is the organisation's own, so its usage is
     # "local" unless the model has its own rates.
     origin = "cloud" if connection["key_name"] else "local"
@@ -138,9 +145,10 @@ def _add(mgmt, body, name, provider_model, classes, remain, not_saved):
     except (ValueError, IdentityError, StorageUnavailable):
         removed = mgmt.undo_cloud_model(name, resource)
         return 503, not_saved(removed)
-    return 200, {
+    saved = {
         "name": name,
         "connection": connection["id"],
         "key_choice": approval["key_choice"],
         "approved_classes": approval["approved_classes"],
     }
+    return 200, mgmt.with_new_model(saved, expected, shown)

@@ -152,3 +152,51 @@ managed copies, CI stops one copy and checks the narrowing, removal, add and
 widening rules above against the real gateway, and that the copy reads the
 current models when it comes back (K8S-19 to K8S-22 in the
 [local Kubernetes cases](../../tests/e2e/kubernetes-cases.md)).
+
+## What each copy has loaded
+
+The readback above reads the shared model store. A copy can read a change there
+and not have loaded it. So on the managed gateway, after that readback, Keeplane
+also reads what each copy itself has loaded: its model list (`/v1/models`) and,
+once models are enrolled, its applied configuration. Keeplane reads again for up
+to 4 seconds from the first of these reads, while a copy still contradicts the
+change; one read takes at most 3 seconds.
+
+This step runs on Kubernetes with the per-copy guard check
+(`app.guardStatusCheck`) on, and in the Docker preview, which has one gateway
+and its private declaration file. It does not run for a customer-run gateway,
+or on a managed gateway with neither: there, changes and answers are as before.
+
+A copy has not shown a change when it lacks an added model, still has a removed
+one, has an added or changed model's old definition, or can't be read. A name
+in a copy's list shows nothing about its definition, so definitions are
+compared where the applied configuration can be read. An applied
+configuration in an unexpected shape counts as not read. For a change to an
+existing model, a copy that shows names only while another copy shows its
+applied configuration also counts as not read.
+
+No read shows which key a copy holds. Where a change carries a key, or only
+names can be read, the proof is the copy's own confirmed guard declaration: the
+expected fingerprint, for the applied configuration the copy has at that
+moment. A declaration appears only after the approval is saved, and Keeplane
+reads again for it up to 6 seconds from the first read.
+
+| Change | A copy that contradicts it | No read can show it yet |
+| --- | --- | --- |
+| Add a model, or change its setup or classes | "[Model] wasn't added" (or "wasn't changed"); nothing is saved | Saved; "[Model] was saved, not yet confirmed" |
+| Replace a shared key | Undone; the earlier key stays | Always saved as "Stored; confirmed on each copy when its fingerprint moves." |
+| Change a connection's address or key | The change is put back | The address: "saved, not yet confirmed". The key: "Stored; confirmed …" |
+| Move a model to developers' own keys | Saved at once, as it only withdraws access | Saved, with "not yet confirmed" |
+| Remove a model | The removal stands: "[Model] was removed", "Developers can't use it, but Copy [name] has not shown this change. …" | Not applicable: the model list shows it |
+
+The answer names the copy ("Copy keeplane-gateway-1 has not shown this change.
+It has not loaded the model."), never its address; the preview says "The
+gateway". A saved change that is not yet confirmed carries `unconfirmed`, with
+`title`, `detail` and `copies`, and the admin page shows it in a dialog.
+Developers are refused on a copy until it shows the change. Keeplane keeps no
+later record of which copies have shown it.
+
+The [loaded-state cases](../../tests/unit/loaded-confirm-cases.md) cover these
+rules with in-memory copies, and CW-08 in the
+[copy wake cases](../../tests/e2e/kubernetes-copy-wake-cases.md) cuts one copy
+off on a kind cluster.

@@ -5,7 +5,7 @@ import os
 from django.conf import settings
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from .use_cases import connection_management, model_management
+from .use_cases import connection_management, loaded_step, model_management
 
 from audit.contracts import AuditError
 from accounts.contracts import IdentityError
@@ -187,6 +187,7 @@ def model_setup(request, model_id):
             os.environ.get("GATEWAY_FILE_CONFIG"),
             os.environ.get("PROVIDER_KEY_DIR", ""),
             MODEL_GATEWAY_COPIES,
+            loaded=loaded_step(),
         )
         return Response(result, status=status)
     except (IdentityError, AuditError) as error:

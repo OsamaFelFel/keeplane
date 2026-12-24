@@ -9,7 +9,11 @@ from copy import deepcopy
 from dataclasses import asdict
 from urllib.parse import urlsplit
 
-from integrations.gateway.interface import Gateway
+from integrations.gateway.interface import (
+    AppliedStateUnavailable,
+    Gateway,
+    LoadedModels,
+)
 
 NOT_FOUND = (404, {"error": {"code": "model_not_found"}})
 ROW_KEYS = {"id", "name", "provider", "params", "auth"}
@@ -48,6 +52,10 @@ class MemoryGateway(Gateway):
         self.records, self.revisions, self.keys = {}, {}, {}
         self.modes, self.linked, self.saved_keys = {}, set(), 0
         self.applied = {}
+        # What this copy has loaded: None follows its store. A test sets the
+        # definitions of a copy that is behind, or one of the two states.
+        self.holds, self.enrolled, self.readable = None, True, True
+        self.loaded_reads = 0
         self.loaded = {
             "config": {"admin": "private"},
             "gateways": {},
@@ -224,6 +232,30 @@ class MemoryGateway(Gateway):
 
     def read_own_applied_config(self):
         return self.read_applied_config()
+
+    def read_loaded_models(self, timeout=3):
+        self.loaded_reads += 1
+        if not self.readable:
+            raise AppliedStateUnavailable("This copy cannot be read")
+        held = self.holds
+        if held is None:
+            held = {name: row["value"] for name, row in self.records.items()}
+        if not self.enrolled:
+            return LoadedModels(frozenset(held))
+        text = json.dumps(held, sort_keys=True)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        return LoadedModels(frozenset(held), deepcopy(held), digest)
+
+    def loaded_definition_matches(self, loaded, definition):
+        if loaded.applied is None:
+            return None
+
+        def shown(value):
+            # A copy never shows which key it holds, only that it has one.
+            return (value["provider"], value["params"], bool(value.get("auth")))
+
+        held = loaded.applied.get(definition["name"])
+        return held is not None and shown(held) == shown(definition)
 
     def loaded_config(self):
         return 200, deepcopy(self.loaded)

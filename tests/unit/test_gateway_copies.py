@@ -843,7 +843,8 @@ def test_gc_25_the_app_passes_its_copy_list_to_every_model_change(monkeypatch):
     monkeypatch.setattr(
         views,
         "remove_model_setup",
-        lambda *args: seen.append(args) or (200, {"removed_from_keeplane": True}),
+        lambda *args, **kwargs: seen.append(args)
+        or (200, {"removed_from_keeplane": True}),
     )
     response = views.model_setup(RequestFactory().delete("/api/models/m"), "m")
     assert response.status_code == 200

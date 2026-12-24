@@ -845,7 +845,11 @@ node drain) doesn't stop model calls:
   access is refused with "Not every gateway copy confirmed the change: 1 of 2
   did. Nothing was saved, and its earlier setup stays. Check the gateway and
   try again." Try again once every copy is ready. A removal stands but says
-  Keeplane couldn't confirm it's gone from every copy.
+  Keeplane couldn't confirm it's gone from every copy. With the model
+  enroller on, these messages name the copy instead ("Copy
+  keeplane-gateway-1 has not shown this change."), also for a copy that answers
+  but has not loaded the change (see
+  [what each copy has loaded](../architecture/model-registration.md#what-each-copy-has-loaded)).
 - **When the copy comes back**, Kubernetes starts a new copy in its place, and
   it reads the models from the gateway database the copies share. It serves
   the current setup, including changes made while the old copy was down.
