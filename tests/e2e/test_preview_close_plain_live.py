@@ -10,7 +10,9 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -23,7 +25,7 @@ from tests.support.reporting import report_path
 
 classes = preview.classes
 REPORT = report_path("preview-close-plain-live.json")
-CASES = tuple(f"CLOSE-LIVE-0{number}" for number in range(1, 6))
+CASES = tuple(f"CLOSE-LIVE-0{number}" for number in range(1, 7))
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 RUNTIME_PATHS = sorted(
     "/" + found
@@ -292,6 +294,37 @@ def run_cases():
                     "statuses": sorted(set(statuses)),
                     "view": view,
                     "answers": answers,
+                },
+            )
+
+            # 06: with the port closed, sign-in and sign-out still work: an
+            # admin's in the browser and the command line's device sign-in.
+            with tempfile.TemporaryDirectory() as folder:
+                folder = Path(folder)
+                profile = folder / "profile"
+                cli = preview.Cli(folder, developer_name, developer_password)
+                code, approved, *_ = cli.device_login(profile)
+                who = cli.run("whoami", "--profile", str(profile))
+                out = cli.run("logout", "--profile", str(profile))
+            browser = signed_in()
+            signed_out = browser.fetch("/sign-out", method="POST")[0]
+            after = browser.fetch("/api/identity")[0]
+            record(
+                "CLOSE-LIVE-06",
+                code == 0
+                and approved
+                and who[0] == 0
+                and developer_name in who[1]
+                and out[0] == 0
+                and signed_out == 200
+                and after == 401,
+                {
+                    "device_login": code,
+                    "approved": approved,
+                    "whoami": who[0],
+                    "logout": out[0],
+                    "admin_sign_out": signed_out,
+                    "after": after,
                 },
             )
         finally:

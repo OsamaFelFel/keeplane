@@ -12,3 +12,4 @@ methods, without a credential and with the callback key.
 | CLOSE-LIVE-03 | A developer asks each model through port 5000. | Every call to the app goes to port 3443; both answer. |
 | CLOSE-LIVE-04 | Offer the callback key of before the closing. | Refused; the new key is not. |
 | CLOSE-LIVE-05 | Run `up.py` with no option. | Still closed, the key replaced again, both models answer. |
+| CLOSE-LIVE-06 | A developer signs the command line in by device code and out; an admin signs out. | All work with the port closed. |

@@ -258,6 +258,14 @@ def test_a_preview_without_the_link_is_not_closed(closing, monkeypatch, missing)
     assert closing.asked == 0 and not closing.closed() and closing.installs == []
 
 
+# PSL-17
+def test_a_preview_without_its_settings_file_is_not_closed(closing, monkeypatch):
+    (up.RUNTIME / ".env").unlink()
+    with pytest.raises(RuntimeError, match="not running"):
+        closing.main("--close-plain-port")
+    assert closing.asked == 0 and not closing.closed()
+
+
 # PSL-18
 def test_a_closed_port_stays_closed_also_after_the_settings_are_rewritten(
     closing, capsys

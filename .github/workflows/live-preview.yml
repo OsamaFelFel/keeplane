@@ -46,7 +46,7 @@ concurrency:
 jobs:
   live-gateway:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 70
     env:
       KEEPLANE_RUNTIME_DIR: ${{ github.workspace }}/.keeplane/local
       RESULTS: ${{ github.workspace }}/test-results/live-preview
@@ -156,15 +156,10 @@ jobs:
         env:
           KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-preview/close-plain-cases
         run: .venv/bin/python -m pytest tests/e2e/test_preview_close_plain_live.py -m live -rs --junitxml="$RESULTS/close-plain-junit.xml"
-      - name: CLI sign-in and the guarded gateway with the plain port closed
-        if: ${{ !cancelled() }}
-        env:
-          KEEPLANE_TEST_REPORT_DIR: ${{ github.workspace }}/test-results/live-preview/closed-sign-in-cases
-        run: .venv/bin/python -m pytest tests/e2e/test_preview_sign_in_live.py -m live -rs --junitxml="$RESULTS/closed-sign-in-junit.xml"
       - name: Fail if a live gateway case was skipped or did not run
         if: ${{ !cancelled() }}
         run: |
-          python3 - "$RESULTS/expected-cases.txt" "$RESULTS/outage-junit.xml" "$RESULTS/classes-junit.xml" "$RESULTS/sign-in-junit.xml" "$RESULTS/model-setup-junit.xml" "$RESULTS/restart-junit.xml" "$RESULTS/admin-limit-junit.xml" "$RESULTS/tls-link-junit.xml" "$RESULTS/journey-junit.xml" "$RESULTS/close-plain-junit.xml" "$RESULTS/closed-sign-in-junit.xml" <<'EOF'
+          python3 - "$RESULTS/expected-cases.txt" "$RESULTS/outage-junit.xml" "$RESULTS/classes-junit.xml" "$RESULTS/sign-in-junit.xml" "$RESULTS/model-setup-junit.xml" "$RESULTS/restart-junit.xml" "$RESULTS/admin-limit-junit.xml" "$RESULTS/tls-link-junit.xml" "$RESULTS/journey-junit.xml" "$RESULTS/close-plain-junit.xml" <<'EOF'
           import sys
           import xml.etree.ElementTree as ET
           from pathlib import Path

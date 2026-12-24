@@ -181,9 +181,14 @@ class Docker:
         if words[:2] == ["ps", "-q"]:
             self.gateway += 1
             out = f"container-{self.gateway}"
-        return SimpleNamespace(
-            returncode=int(failed), stdout=out, stderr="row llm.model/x names it"
-        )
+        said = "row llm.model/x names it"
+        if "check_plain_port_closing" in step:
+            # As Django prints a refused command, after Compose's own lines.
+            said = (
+                " Container p-gateway-1  Running\nCommandError: gateway-1 still "
+                "calls Keeplane over plain HTTP.\n"
+            )
+        return SimpleNamespace(returncode=int(failed), stdout=out, stderr=said)
 
     def steps(self):
         names = (
@@ -544,7 +549,9 @@ def test_ptl_21_the_closing_check_asks_the_running_preview_and_changes_nothing(
     assert "not running" in ask("ps -q --status running gateway")[0]
     said, calls = ask("socket.create_connection")
     assert "does not answer over TLS" in said and len(calls) == 2
-    assert ask("check_plain_port_closing")[0] == "row llm.model/x names it"
+    assert ask("check_plain_port_closing")[0] == (
+        "gateway-1 still calls Keeplane over plain HTTP."
+    )
 
 
 def test_ptl_22_the_app_and_the_key_step_get_the_closing_and_no_other():

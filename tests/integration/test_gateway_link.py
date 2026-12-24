@@ -64,7 +64,9 @@ class Listener(socketserver.ThreadingTCPServer):
                     pass
 
         super().__init__(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.serve_forever, args=(0.02,), daemon=True
+        ).start()
 
 
 class PlainPort(socketserver.ThreadingTCPServer):
@@ -81,7 +83,9 @@ class PlainPort(socketserver.ThreadingTCPServer):
                     self.request.sendall(b"HTTP/1.1 " + server.status + b"\r\n\r\n")
 
         super().__init__(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.serve_forever, args=(0.02,), daemon=True
+        ).start()
 
 
 @pytest.fixture(autouse=True)
@@ -276,10 +280,12 @@ def test_gl_09_a_link_left_off_says_why_in_known_words_only(written, reason):
     assert report["off_reason"] == reason and report["plain_port"] == "open"
 
 
-def test_gl_09b_a_closed_plain_port_and_a_gateway_you_run(plain):
+def test_gl_09b_a_closed_plain_port_and_a_gateway_you_run(plain, monkeypatch):
     plain.status = b"404 Not Found"
     closed = gateway_link.report({"KEEPLANE_APP_TLS_CLOSE_PLAIN": "1"}, None)
     assert closed["plain_port"] == "closed"
+    # Where it does not apply, nothing is asked.
+    monkeypatch.setattr(gateway_link, "plain_runtime_answer", None)
     assert gateway_link.report({"GATEWAY_MODE": "existing"}, None) == {
         "applies": False
     }

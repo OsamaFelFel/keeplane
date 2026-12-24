@@ -105,7 +105,8 @@ def closing_refusal(repo, runtime, *, env):
         return "The running preview could not be asked."
     if not moved.returncode:
         return None
-    return shown_check(moved.stderr) or "The running preview could not be asked."
+    said = shown_check(moved.stderr).removeprefix("CommandError: ")
+    return said or "The running preview could not be asked."
 
 
 def install(repo, runtime, models, port, *, env, wait_ready, linked=lambda: None):
