@@ -18,7 +18,7 @@ from model_registry.runtime_installation import atomic_private
 
 BASE = {"llm": {"models": []}}
 # Not what a JSON writer would produce: the bytes must be kept as they are.
-GUARD = b'{ "llm": {"models": []},\n  "note": "kept as written" }\n'
+GUARD = b'{ "llm": {"models": []},\n  "note": "kept as written", "keys": ["a"] }\n'
 
 
 def row(identifier, revision=1, *, auth=None):
@@ -144,6 +144,11 @@ UNFIT = {
     "missing": None,
     "empty": b"",
     "cut off": GUARD[:20],
+    "changed value": b'{"llm": {"models": []}, "note": "changed", "keys": ["a"]}',
+    "changed list item": (
+        b'{"llm": {"models": []}, "note": "kept as written", "keys": ["b"]}'
+    ),
+    "shorter list": b'{"llm": {"models": []}, "note": "kept as written", "keys": []}',
     "not JSON": b"rules: []",
     "no settings": b"{}",
     "other settings": b'{"llm": {"models": [{"name": "stray"}]}, "x": 1}',
@@ -155,7 +160,7 @@ def test_ew02_a_missing_or_unfit_file_is_never_written(tmp_path, content):
     path = tmp_path / "gateway.json"
     if content is not None:
         path.write_bytes(content)
-    base = {"llm": {"models": []}, "note": "kept as written"}
+    base = {"llm": {"models": []}, "note": "kept as written", "keys": ["a"]}
     assert enroller_wake.replace_unchanged(path, base) is False
     assert [p.read_bytes() for p in tmp_path.iterdir()] == (
         [] if content is None else [content]
@@ -166,17 +171,19 @@ def test_ew02_a_missing_or_unfit_file_is_never_written(tmp_path, content):
 def test_ew02_such_a_file_does_not_stop_the_pass_and_the_wake_waits(
     copy, content, caplog
 ):
-    copy.base = {"llm": {"models": []}, "note": "kept as written"}
+    copy.base = {"llm": {"models": []}, "note": "kept as written", "keys": ["a"]}
     copy.finish()
     copy.path.unlink()
     if content is not None:
         copy.path.write_bytes(content)
     copy.rows = [row("demo", 2)]
+    caplog.clear()
     with caplog.at_level(logging.WARNING):
         for _ in range(3):
             copy.clock += 2
             copy.wake.step(copy.rows, copy.base)
     assert caplog.text.count("is not rewritten. The next") == 1
+    assert "is being rewritten" not in caplog.text
     assert copy.wake.wake.count == 0
     # A guard write puts a good file back; the wake then runs in full.
     copy.path.write_bytes(GUARD)

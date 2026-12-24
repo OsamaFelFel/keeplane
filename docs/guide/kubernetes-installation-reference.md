@@ -1068,10 +1068,11 @@ change can go on running with the models it had. Its enroller keeps it in step:
 - After 5 rewrites without result its log says `This gateway copy is behind`,
   and it goes on every 30 seconds until the copy has caught up.
 - It keeps a copy's guard as it is while the copy has not loaded every model to
-  be enrolled.
+  be enrolled. Only if the guard file is also not one it wrote does it refuse
+  protected calls and write the trusted base, so that the copy can be woken.
 - It connects to Keeplane's database again by itself after the connection is
-  lost. A connection that stops answering without being closed is given up
-  after about 30 seconds at most.
+  lost. A connection whose other end can no longer
+  be reached is given up after about 30 seconds at most.
 
 It reads a copy's loaded models and their definitions; which shared key a copy
 loaded cannot be read. Follow it with

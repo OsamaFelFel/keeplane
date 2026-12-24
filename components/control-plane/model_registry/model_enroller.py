@@ -52,7 +52,7 @@ from common.storage import storage_service
 from integrations.gateway.interface import RuntimeInstallationUnavailable
 from integrations.gateway.selection import as_gateway, configured_gateway
 
-from .enroller_wake import UNREADABLE_READS, GatewayWake
+from .enroller_wake import UNREADABLE_READS, GatewayWake, fit_content
 from .fingerprints import fingerprint
 from .installed_runtime import (
     MODEL_ID,
@@ -335,14 +335,9 @@ class DjangoModelEnroller:
                         "This gateway copy has not loaded every saved model; "
                         "its guard is left as it is."
                     )
+                    self._restore_unfit(base)
                     raise
-            # Refuse every protected call before the guard moves. In
-            # Kubernetes the app reads the row, so it goes first: if it cannot
-            # be written, the guard is not touched.
-            self._moving = True
-            if self.status is not None:
-                self.status.clear()
-            atomic_private(active, DISABLED)
+            self._refuse_calls()
             if not planned:
                 changed = self._withdrawn(base)
                 self._save(record, {"served": {}, "pending": None})
@@ -356,6 +351,28 @@ class DjangoModelEnroller:
             # Only now, with the new guard read back and enabled.
             self._confirmed(manifest(active))
             return Enrolment("enrolled", tuple(result["models"]))
+
+    def _refuse_calls(self):
+        """Refuse every protected call before the guard moves."""
+        # In Kubernetes the app reads the row, so it goes first: if it cannot
+        # be written, the guard is not touched.
+        self._moving = True
+        if self.status is not None:
+            self.status.clear()
+        atomic_private(self.directory / "manifest.json", DISABLED)
+
+    def _restore_unfit(self, base):
+        """Write the trusted base over a guard file the wake will not rewrite.
+
+        Without a file to rewrite, a copy that has not loaded a saved model
+        cannot be woken, and without that model no guard is written.
+        """
+        config_file = self.directory / "gateway.json"
+        if fit_content(config_file, base) is not None:
+            return
+        self._refuse_calls()
+        atomic_private(config_file, base)
+        self.wake.wrote()
 
     def _stored_rows(self):
         """Every stored row, read through this copy."""

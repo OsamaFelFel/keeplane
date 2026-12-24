@@ -431,6 +431,101 @@ def test_a_file_removed_during_a_wake_is_written_and_the_wake_completes(gateway)
     assert guard.stat().st_ino != inode and guard.read_bytes() == written
 
 
+def test_the_wake_counts_a_publish_as_a_guard_write(gateway):
+    f = gateway
+    guard = f.directory / "gateway.json"
+
+    def later():
+        # The guard is written well after the pass's own rewrite.
+        f.clock += 5
+
+    f.during = later
+    assert f.enroller.reconcile().state == "enrolled"
+    f.during = None
+    assert_spaced_from_now(f, guard)
+
+
+def test_the_wake_counts_a_withdrawal_as_a_guard_write(gateway, monkeypatch):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    finish_wake(f)
+    ModelApproval.objects.filter(pk="demo").delete()
+    assert f.enroller.reconcile().state == "held"
+    f.clock += model_enroller.HOLD_SECONDS
+    # A changed row starts a wake in the pass that withdraws.
+    f.resources[0]["revision"] += 1
+    original = model_enroller.atomic_private
+
+    def later(path, value):
+        if path == guard:
+            f.clock += 5
+        original(path, value)
+
+    monkeypatch.setattr(model_enroller, "atomic_private", later)
+    assert f.enroller.reconcile().state == "withdrawn"
+    assert_spaced_from_now(f, guard)
+
+
+def assert_spaced_from_now(f, guard):
+    """The next rewrite comes no sooner than a second after the guard write."""
+    written = guard.stat().st_ino
+    f.clock += 0.5
+    f.enroller.reconcile()
+    assert guard.stat().st_ino == written
+    f.clock += 1
+    f.enroller.reconcile()
+    assert guard.stat().st_ino != written
+
+
+@pytest.mark.parametrize("content", [None, b"", b'{"llm":', b"{}"])
+def test_an_unfit_file_on_a_copy_without_a_saved_model_is_replaced(gateway, content):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    finish_wake(f)
+    f.resources.append(model("added"))
+    approve("added", f.resources)
+    f.missed.add("added")
+    if content is None:
+        guard.unlink()
+    else:
+        guard.write_bytes(content)
+
+    def refused():
+        for identifier in ("demo", "added"):
+            with pytest.raises((ModelAccessDenied, ModelPolicyUnavailable)):
+                f.gate.require_installed(identifier)
+
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    assert json.loads(guard.read_bytes()) == f.base
+    refused()
+    for _ in range(4):
+        f.clock += 2
+        try:
+            if f.enroller.reconcile().state == "enrolled":
+                break
+        except RuntimeInstallationUnavailable:
+            pass  # not loaded yet
+        refused()
+    assert f.gate.require_installed("demo") and f.gate.require_installed("added")
+
+
+def test_a_fit_file_is_left_while_a_saved_model_is_not_loaded(gateway, monkeypatch):
+    f = gateway
+    guard = f.directory / "gateway.json"
+    finish_wake(f)
+    f.resources.append(model("added"))
+    approve("added", f.resources)
+    f.missed.add("added")
+    held = guard.read_bytes()
+    enabled = declaration(f)
+    # No rewrite is counted as a reload: the copy stays without the model.
+    monkeypatch.setattr(f.enroller.wake, "step", lambda rows, base: None)
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    assert guard.read_bytes() == held and declaration(f) == enabled
+
+
 def test_a_store_read_that_fails_brings_a_wake_once_it_succeeds(gateway):
     f = gateway
     finish_wake(f)
