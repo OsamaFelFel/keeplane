@@ -135,17 +135,18 @@ def test_aly_08_unknown_kind(register, installed):
         restrict(kind=kind)
 
 
-# ALY-09 Pairs and the object form; either id in the context may be None.
-def test_aly_09_pairs_and_objects(register):
-    register({"a": "DROP_PAIR"})
-    pairs = [("m1", "ok"), ("m2", "bad")]
-    assert restrict(pairs, kind="model_pairs", context={}) == ([("m1", "ok")], {})
+# ALY-09 Either id in the context may be None.
+def test_aly_09_unset_ids(register):
+    register({"a": "ONLY_A"})
+    assert restrict(context={}) == (["a-model"], {})
+    module = importlib.import_module("sample_access")
+    assert module.SEEN[-1][0] == {"project_id": None, "user_id": None}
 
 
 # ALY-09 An object with `restrict` works like a function.
 def test_aly_09_object_form(register):
     register({"a": "OBJECT"})
-    assert restrict(["x", "y"], kind="role:advisor") == (["y"], {})
+    assert restrict(["x", "y"], kind="web_destinations") == (["y"], {})
 
 
 # ALY-10 Start-up loads the layers once, so the first request does not.

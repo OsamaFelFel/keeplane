@@ -2,7 +2,7 @@
 
 A benchmark run names a file in ``KEEPLANE_BENCHMARK_ANSWERS_FILE``; ``keeplane code``
 then writes one small JSON object of numbers there on every exit (a finished turn, a
-timeout, an advisor that could not answer, an expired sign-in). Nothing is printed, and
+timeout, an expired sign-in). Nothing is printed, and
 no text from a provider is ever kept. Without the variable none of this runs.
 
 The file belongs to the user the turn runs as, and so can be rewritten by the task's own code

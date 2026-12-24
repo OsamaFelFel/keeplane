@@ -666,14 +666,6 @@ Keeplane couldn't record this task's usage of coder, so `keeplane usage` may sho
 A turn that is cancelled, times out, or stops because your sign-in expired
 isn't reported.
 
-### Run a task on a pair of models
-
-`keeplane code --pair NAME` runs the task on a cheaper executor model that a stronger
-advisor model helps: the advisor writes a short plan before the first step and is asked
-again when the executor fails the same step twice, up to the pair's limit. It can't be
-used with `--model`. The turn report shows both models and their roles. See
-[pairing models](pairs.md).
-
 ### When the model is down or the task is too big
 
 If the model answers with a server error (5xx), cannot be reached, times out, or says it is busy
@@ -843,8 +835,7 @@ request is sent to the model, the runtime is stopped the way it is at its time l
 partial output is printed with "stopped at its cost cap of $0.50", and the command exits 125.
 The calls the turn made are counted in [`keeplane usage`](cli-usage.md#a-turn-that-times-out-or-is-cancelled)
 as for any stopped turn. The cap is not exact: requests already in flight when it is reached are
-finished and counted, so a turn can pass the cap. In a pair turn the advisor is not asked
-after the cap is reached.
+finished and counted, so a turn can pass the cap.
 
 A cap never goes blind. With a cap set, `keeplane code` refuses to start when the model has no
 price on the server and no `--cost-rates` was given ("A cost cap needs rates or a provider that

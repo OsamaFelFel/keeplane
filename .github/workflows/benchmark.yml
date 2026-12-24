@@ -2,20 +2,18 @@ name: Benchmark
 
 # Measures several models with a ready-made benchmark suite (`keeplane benchmark run`;
 # the suite input picks the quick `ready-made` suite or the harder `ready-made-java` tier),
-# one after another, and then an advisor and executor pair, against the real-provider
-# Docker preview. Models on OpenRouter share one provider connection, each with its
+# one after another, against the real-provider Docker preview. Models on OpenRouter share one provider connection, each with its
 # own rates read from the provider's /models list; Anthropic models use the
 # Anthropic key as the real task set does. It spends real provider money, so it only
 # runs when someone starts it by hand, never on pull requests, pushes or a schedule,
 # and it does nothing when the repository has no provider key secret.
 #
 # Inputs that make a run small: tasks picks some tasks of the suite (checked against the
-# suite's own task folders in the plan step), and pair_only runs the pair without running its
-# members alone, so tasks that are already measured are not bought again.
+# suite's own task folders in the plan step).
 #
 # Spending: each model has max_usd_per_model (at most 5), the whole run has
 # max_total_usd (at most 15), and max_usd_per_task optionally caps one task. A model stops at
-# the real cost it was given, and no new model or pair starts once the real costs add up to
+# the real cost it was given, and no new model starts once the real costs add up to
 # the run's limit. Inside a task, the turn is also stopped at the smallest of what is left of
 # the model's limit (itself at most what is left of the run's) and max_usd_per_task; requests
 # in flight when a cap is reached are finished and counted, so a limit can still be passed
@@ -55,14 +53,6 @@ on:
         required: true
         default: "ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5"
         type: string
-      pair:
-        description: >-
-          Optional pair as name=executor:advisor, both Keeplane ids listed in models.
-          It runs only when the benchmark command offers --pair and the server sets pairs;
-          otherwise its rows say "not run: pairs not available".
-        required: false
-        default: ""
-        type: string
       suite:
         description: >-
           The benchmark suite: ready-made (five quick Python tasks) or ready-made-java
@@ -81,17 +71,6 @@ on:
         required: false
         default: ""
         type: string
-      pair_only:
-        description: >-
-          yes runs only the pair: the models in models are still added (the pair needs both),
-          but none runs alone. Needs pair, and fails before any model request when the
-          benchmark command offers no pairs. no runs every model and then the pair.
-        required: false
-        default: "no"
-        type: choice
-        options:
-          - "no"
-          - "yes"
       lane:
         description: >-
           Runs in different lanes can run at the same time; each still has its own limits.
@@ -233,26 +212,20 @@ jobs:
         if: steps.keys.outputs.run == 'true'
         env:
           REQUESTED_MODELS: ${{ inputs.models }}
-          REQUESTED_PAIR: ${{ inputs.pair }}
           SUITE: ${{ inputs.suite }}
           REQUESTED_TASKS: ${{ inputs.tasks }}
-          PAIR_ONLY: ${{ inputs.pair_only }}
           PER_MODEL: ${{ inputs.max_usd_per_model }}
           TOTAL: ${{ inputs.max_total_usd }}
           PER_TASK: ${{ inputs.max_usd_per_task }}
         run: |
           set -euo pipefail
           mkdir -p "$RESULTS"
-          # The pair runs only if this checkout's command offers --pair.
-          pairs=false
-          python3 components/cli/keeplane.py benchmark run --help > "$RUNNER_TEMP/benchmark-help.txt"
-          if grep -q -e '--pair' "$RUNNER_TEMP/benchmark-help.txt"; then pairs=true; fi
           python3 -m tests.real_tasks.measure plan \
-            --models "$REQUESTED_MODELS" --pair "$REQUESTED_PAIR" \
+            --models "$REQUESTED_MODELS" \
             --max-usd-per-model "$PER_MODEL" --max-total-usd "$TOTAL" \
             --max-usd-per-task "$PER_TASK" \
-            --suite "$SUITE" --tasks "$REQUESTED_TASKS" --pair-only "$PAIR_ONLY" \
-            --base-url "$OPENROUTER_BASE_URL" --pairs-supported "$pairs" \
+            --suite "$SUITE" --tasks "$REQUESTED_TASKS" \
+            --base-url "$OPENROUTER_BASE_URL" \
             --openrouter-key-file "$OPENROUTER_KEY_FILE" --anthropic-key-file "$ANTHROPIC_KEY_FILE" \
             --out "$RESULTS" --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Record the OpenRouter key's usage before
@@ -277,8 +250,8 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r tests/requirements.txt
-      # Adds the connection and its models (each with its own rates), the Anthropic
-      # models and the pair, and signs a developer in. live_setup reads the key
+      # Adds the connection and its models (each with its own rates) and the Anthropic
+      # models, and signs a developer in. live_setup reads the key
       # files itself and records everything it creates in the state file, so the
       # teardown step below can always remove it.
       - name: Add the models and sign a developer in
@@ -288,7 +261,6 @@ jobs:
           ANTHROPIC_ARGS: ${{ steps.plan.outputs.anthropic_args }}
           HAS_ANTHROPIC: ${{ steps.plan.outputs.has_anthropic }}
           HAS_CONNECTION: ${{ steps.plan.outputs.has_connection }}
-          PAIR_ARG: ${{ steps.plan.outputs.pair_arg }}
         run: |
           set -eu
           args=()
@@ -299,10 +271,6 @@ jobs:
           if [ "$HAS_CONNECTION" = true ]; then
             args+=(--connection-url "$OPENROUTER_BASE_URL" --connection-key-file "$OPENROUTER_KEY_FILE" \
               --connection-models "$RESULTS/connection-models.json")
-          fi
-          if [ -n "$PAIR_ARG" ]; then
-            read -r -a pair <<< "$PAIR_ARG"
-            args+=("${pair[@]}" --pair-status "$RESULTS/pair-status")
           fi
           .venv/bin/python -m tests.real_tasks.live_setup --state "$STATE_FILE" \
             "${args[@]}" --home "$DEVELOPER_HOME"
@@ -368,7 +336,7 @@ jobs:
               mkdir -p "$DEVELOPER_HOME/bin"
               ln -sf /opt/runtime/opencode "$DEVELOPER_HOME/bin/opencode"
               python -m tests.real_tasks.measure run --plan /root/results/plan.json \
-                --out /root/results --pair-status /root/results/pair-status \
+                --out /root/results \
                 --python /opt/score-venv/bin/python \
                 --keeplane "python /opt/cli/keeplane.py" \
                 --developer-home "$DEVELOPER_HOME" --sandbox-users $junit_args $task_args
@@ -401,9 +369,9 @@ jobs:
           path: ${{ runner.temp }}/benchmark-upload
           retention-days: 30
           if-no-files-found: error
-      # Always runs: removes the pair, the models (and with them the billed keys),
+      # Always runs: removes the models (and with them the billed keys),
       # the developer and the connection, even when the setup or a run failed.
-      - name: Remove the pair, models, developer and connection
+      - name: Remove the models, developer and connection
         if: ${{ always() && steps.keys.outputs.run == 'true' }}
         env:
           PYTHONPATH: .:components/control-plane

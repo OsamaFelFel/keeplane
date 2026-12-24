@@ -106,9 +106,8 @@ them once for each use case. A layer can only narrow:
 A package registers entry points under the group `keeplane.access_layers`. Each
 loads a function, or an object with a `restrict` function, called as
 `restrict(context, kind, offered)`. `context` is a dict with `project_id` and
-`user_id`; either may be None. `kind` says what is offered: `models`,
-`model_pairs`, `role:executor`, `role:advisor` or `web_destinations`. `offered` is
-a list. The layer returns the items it leaves in, as a list, or a pair of that
+`user_id`; either may be None. `kind` says what is offered: `models` or
+`web_destinations`. `offered` is a list. The layer returns the items it leaves in, as a list, or a pair of that
 list and a dict that gives a short reason for items left out.
 
 `common.access_layers.restrict(context, kind, offered)` runs the installed layers
@@ -137,22 +136,6 @@ times, once for the list and once for each candidate checked. A request for a mo
 with "Not allowed by an installed policy", followed by the layer's reason if it gave
 one. Recording usage is never narrowed: a model's spend is recorded whatever a layer
 says.
-
-The server also uses it for model pairs (see [pairing models](pairs.md)):
-
-- `model_pairs`: `offered` is the names of the pairs whose two models the policy allows
-  for the project and the developer, in name order. The layer returns the names it leaves
-  in. A task that asks for a pair the layer left out uses the first pair left in, and
-  says so; with none left it is refused with the layer's reason for the asked pair.
-- `role:executor` and `role:advisor`: `offered` is model ids. When an admin sets or
-  changes a pair, the context has `project_id` None and the admin as `user_id`, and
-  the layer is asked about each model that is new in the pair. When a task starts, it
-  is asked about the executors and advisors of the pairs left by the layer above, with
-  the developer's `project_id` and `user_id`. A model it leaves out cannot hold that
-  role, and the task is refused with its reason (the pair is not swapped).
-
-The reasons given for pairs and roles are shown to admins and developers, so keep
-them short and plain.
 
 ## Known limits of timeouts
 

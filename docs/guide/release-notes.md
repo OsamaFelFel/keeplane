@@ -55,7 +55,10 @@ are published together from one commit.
   credential directory, does. The admin view shows open or
   closed as the port answers. See
   [the preview guide](local-preview.md#close-port-3000-to-the-gateway).
-
+- **Model pairs are removed.** This includes the advisor and executor roles, and
+  `--pair` on `keeplane code` and `keeplane benchmark run`. No release had them.
+  An install that ran an unreleased `main` loses the pairs it had set up:
+  `migrate` drops their table. Usage already recorded stays.
 - **Admins see the state of the gateway's connection to Keeplane.** **Models and
   routing** says whether the gateway's checks are encrypted, that port 3000 is
   open, when the certificates expire, and what is wrong when they are refused.

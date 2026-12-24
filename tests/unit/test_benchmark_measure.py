@@ -1,4 +1,4 @@
-"""Measuring several models and a pair: the helpers and the two workflows.
+"""Measuring several models: the helpers and the two workflows.
 
 Nothing here needs a key, a model, Docker or the network: the provider's list is
 given as data, and the runs are driven with a stand-in that writes reports.
@@ -122,25 +122,6 @@ class ParsingTests(unittest.TestCase):
             with self.assertRaises(measure.Refused, msg=bad):
                 measure.parse_models(bad)
 
-    def test_a_pair_names_two_different_listed_models(self):
-        models = measure.parse_models(MODELS)
-        self.assertIsNone(measure.parse_pair("", models))
-        self.assertEqual(
-            measure.parse_pair("duo=ergo:claude-haiku-4-5", models),
-            ("duo", "ergo", "claude-haiku-4-5"),
-        )
-        for bad in (
-            "duo",
-            "duo=ergo",
-            "duo=ergo:ergo",
-            "duo=ergo:missing",
-            "Duo=ergo:qwen",
-            "=ergo:qwen",
-            "duo=ergo:qwen:x",
-        ):
-            with self.assertRaises(measure.Refused, msg=bad):
-                measure.parse_pair(bad, models)
-
     def test_the_limits_have_defaults_and_hard_maximums(self):
         self.assertEqual(measure.parse_limit("", Decimal(2), Decimal(5), "x"), 2)
         self.assertEqual(
@@ -149,11 +130,11 @@ class ParsingTests(unittest.TestCase):
         for bad in ("0", "-1", "5.01", "abc", "NaN", "inf", "1e3"):
             with self.assertRaises(measure.Refused, msg=bad):
                 measure.parse_limit(bad, Decimal(2), Decimal(5), "x")
-        plan = measure.build_plan(MODELS, "", "", "", LISTING, "2026-12-13")
+        plan = measure.build_plan(MODELS, "", "", LISTING, "2026-12-13")
         self.assertEqual((plan["max_usd_per_model"], plan["max_total_usd"]), ("2", "6"))
         with self.assertRaises(measure.Refused):
-            measure.build_plan(MODELS, "", "", "15.01", LISTING, "2026-12-13")
-        measure.build_plan(MODELS, "", "5", "15", LISTING, "2026-12-13")
+            measure.build_plan(MODELS, "", "15.01", LISTING, "2026-12-13")
+        measure.build_plan(MODELS, "5", "15", LISTING, "2026-12-13")
 
 
 class RatesTests(unittest.TestCase):
@@ -202,22 +183,10 @@ class RatesTests(unittest.TestCase):
     def test_the_plan_prices_openrouter_models_and_leaves_anthropic_to_the_shipped_list(
         self,
     ):
-        plan = measure.build_plan(
-            MODELS,
-            "duo=ergo:claude-haiku-4-5",
-            "",
-            "",
-            LISTING,
-            "2026-12-13",
-            pairs_supported=True,
-        )
+        plan = measure.build_plan(MODELS, "", "", LISTING, "2026-12-13")
         rates = {m["id"]: m["rates"] for m in plan["models"]}
         self.assertEqual(rates["ergo"]["input"], "0.8000")
         self.assertIsNone(rates["claude-haiku-4-5"])
-        self.assertEqual(
-            plan["pair"],
-            {"name": "duo", "executor": "ergo", "advisor": "claude-haiku-4-5"},
-        )
 
     def test_only_https_addresses_are_read_and_a_failure_says_only_its_kind(self):
         for bad in (
@@ -359,7 +328,7 @@ class RatesTests(unittest.TestCase):
 
     def test_the_backtest_price_list_has_the_models_own_rates(self):
         plan = measure.build_plan(
-            "qwen=openrouter:qwen/qwen3-coder-next", "", "", "", LISTING, "2026-12-13"
+            "qwen=openrouter:qwen/qwen3-coder-next", "", "", LISTING, "2026-12-13"
         )
         with tempfile.TemporaryDirectory() as scratch:
             plan_file, out = Path(scratch) / "plan.json", Path(scratch) / "list.json"
@@ -395,7 +364,6 @@ class RatesTests(unittest.TestCase):
         plan = measure.build_plan(
             "ergo=openrouter:amazon/ergo-1.0 muse=openrouter:meta/muse-ember-1.1:free "
             "bare=openrouter:odd/bare",
-            "",
             "",
             "",
             LISTING,
@@ -457,10 +425,6 @@ class PlanCommandTests(unittest.TestCase):
                         "plan",
                         "--models",
                         MODELS,
-                        "--pair",
-                        "duo=ergo:claude-haiku-4-5",
-                        "--pairs-supported",
-                        "true",
                         "--out",
                         str(out),
                         "--openrouter-key-file",
@@ -477,37 +441,11 @@ class PlanCommandTests(unittest.TestCase):
             )
             self.assertEqual(lines["anthropic_args"], "--model claude-haiku-4-5")
             self.assertEqual(lines["has_connection"], "true")
-            self.assertEqual(lines["pair_arg"], "--pair duo=ergo:claude-haiku-4-5")
             names = [
                 m["name"]
                 for m in json.loads((out / "connection-models.json").read_text())
             ]
             self.assertEqual(names, ["ergo", "qwen"])
-
-    def test_a_pair_is_not_passed_on_when_the_command_has_no_pair_option(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            outputs = Path(scratch) / "outputs"
-            with (
-                mock.patch.object(
-                    measure, "fetch_json", return_value={"data": LISTING}
-                ),
-                mock.patch("builtins.print"),
-            ):
-                measure.main(
-                    [
-                        "plan",
-                        "--models",
-                        "ergo=openrouter:amazon/ergo-1.0 qwen=openrouter:qwen/qwen3-coder-next",
-                        "--pair",
-                        "duo=ergo:qwen",
-                        "--skip-key-check",
-                        "--out",
-                        scratch,
-                        "--github-output",
-                        str(outputs),
-                    ]
-                )
-            self.assertIn("pair_arg=\n", outputs.read_text())
 
     def test_a_model_whose_provider_has_no_key_is_refused_with_no_listing_of_the_key(
         self,
@@ -529,15 +467,13 @@ class RunTests(unittest.TestCase):
     def options(self, scratch):
         return argparse.Namespace(out=scratch)
 
-    def plan(self, models=MODELS, pair="", per="2", total="6", pairs=True):
-        return measure.build_plan(
-            models, pair, per, total, LISTING, "2026-12-13", pairs
-        )
+    def plan(self, models=MODELS, per="2", total="6"):
+        return measure.build_plan(models, per, total, LISTING, "2026-12-13")
 
     def runner(self, reports, calls):
-        def run_one(options, model, pair, limit, report_file):
-            calls.append((model, pair, limit))
-            answer = reports.get(pair or model)
+        def run_one(options, model, limit, report_file):
+            calls.append((model, limit))
+            answer = reports.get(model)
             if isinstance(answer, tuple):  # (exit code, error text) with no report
                 return answer
             report_file.write_text(json.dumps(answer))
@@ -557,7 +493,7 @@ class RunTests(unittest.TestCase):
                 self.plan(), self.options(scratch), self.runner(reports, calls)
             )
         self.assertEqual([c[0] for c in calls], ["ergo", "qwen", "claude-haiku-4-5"])
-        self.assertEqual([c[2] for c in calls], [2, 2, 2])
+        self.assertEqual([c[1] for c in calls], [2, 2, 2])
         self.assertEqual(spent, Decimal("2.9"))
         self.assertFalse(failed)
         self.assertEqual([r["status"] for r in rows], ["ran"] * 3)
@@ -623,49 +559,10 @@ class RunTests(unittest.TestCase):
             )
         self.assertEqual([c[0] for c in calls], ["ergo", "qwen", "claude-haiku-4-5"])
 
-    def test_a_pair_is_skipped_when_either_models_connection_was_refused(self):
-        calls = []
-        plan = self.plan(pair="duo=qwen:claude-haiku-4-5")
-        reports = {
-            "ergo": report(3, 5, "0.4"),
-            "qwen": report(3, 5, "0.4"),
-            "claude-haiku-4-5": report(0, 5, "0.1", not_run=5, refused=403,
-                                       model="claude-haiku-4-5"),
-            "duo": report(3, 5, "0.4"),
-        }
-        with tempfile.TemporaryDirectory() as scratch:
-            rows, _, _ = measure.run_plan(
-                plan, self.options(scratch), self.runner(reports, calls), pair_ok=True
-            )
-        self.assertNotIn("duo", [c[1] for c in calls])
-        self.assertIn("HTTP 403", rows[-1]["stopped"])
-
-    def test_one_task_not_run_is_worded_in_the_singular(self):
-        rows = [
-            measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=1, refused=403)),
-            measure.row_from_report("pair duo", "y", report(3, 5, "0.5")),
-            measure.row_from_report("claude-haiku-4-5", "z", report(3, 5, "0.9")),
-        ]
-        lines = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"))
-        self.assertTrue(all("not judged: 1 task was not run" in line for line in lines))
-
     def test_a_table_counts_only_the_tasks_that_ran(self):
         rows = [measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=3, refused=403))]
         text = measure.table(rows)
         self.assertIn("2/2 that ran, 3 not run", text)
-
-    def test_the_pair_is_not_judged_when_either_side_has_tasks_not_run(self):
-        rows = [
-            measure.row_from_report("ergo", "x", report(2, 5, "0.1", not_run=3, refused=403)),
-            measure.row_from_report("pair duo", "y", report(3, 5, "0.5")),
-            measure.row_from_report("claude-haiku-4-5", "z", report(3, 5, "0.9")),
-        ]
-        lines = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"))
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(all("not judged: 3 tasks were not run" in line for line in lines))
-        rows[0] = measure.row_from_report("ergo", "x", report(2, 5, "0.1"))
-        self.assertTrue(all("not judged" not in line for line in
-                            measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"))))
 
     def test_no_new_model_starts_once_the_runs_limit_is_reached(self):
         calls = []
@@ -693,7 +590,7 @@ class RunTests(unittest.TestCase):
                 self.runner(reports, calls),
             )
         self.assertEqual(
-            [c[2] for c in calls], [2, Decimal("0.9000"), Decimal("0.8000")]
+            [c[1] for c in calls], [2, Decimal("0.9000"), Decimal("0.8000")]
         )
 
     def test_a_run_with_no_cost_counts_its_whole_limit_and_a_refusal_counts_nothing(
@@ -726,54 +623,7 @@ class RunTests(unittest.TestCase):
             )
         self.assertEqual(spent, 2)
 
-    def test_a_pair_runs_after_the_models_with_the_executor_as_its_model(self):
-        calls = []
-        reports = {
-            "ergo": report(2, 5, "0.5"),
-            "qwen": report(1, 5, "0.2"),
-            "claude-haiku-4-5": report(3, 5, "1.2"),
-            "duo": report(4, 5, "0.9"),
-        }
-        plan = self.plan(pair="duo=ergo:claude-haiku-4-5")
-        with tempfile.TemporaryDirectory() as scratch:
-            rows, _, _ = measure.run_plan(
-                plan, self.options(scratch), self.runner(reports, calls), pair_ok=True
-            )
-        self.assertEqual(calls[-1][:2], ("ergo", "duo"))
-        self.assertEqual(rows[-1]["label"], "pair duo")
-
-    def test_a_pair_is_not_run_when_the_command_or_the_server_has_no_pairs(self):
-        for pairs, ok in ((False, True), (True, False)):
-            calls = []
-            plan = self.plan(pair="duo=ergo:claude-haiku-4-5", pairs=pairs)
-            reports = {
-                m: report(1, 5, "0.1") for m in ("ergo", "qwen", "claude-haiku-4-5")
-            }
-            with tempfile.TemporaryDirectory() as scratch:
-                rows, _, _ = measure.run_plan(
-                    plan, self.options(scratch), self.runner(reports, calls), pair_ok=ok
-                )
-            self.assertEqual(len(calls), 3)
-            self.assertEqual(rows[-1]["stopped"], measure.PAIR_NOT_RUN)
-
-    def test_the_commands_own_refusal_of_pairs_is_reported_as_not_available(self):
-        calls = []
-        reports = {
-            "ergo": report(1, 5, "0.1"),
-            "qwen": report(1, 5, "0.1"),
-            "claude-haiku-4-5": report(1, 5, "0.1"),
-            "duo": (2, "pairs are not available on this server"),
-        }
-        plan = self.plan(pair="duo=ergo:claude-haiku-4-5")
-        with tempfile.TemporaryDirectory() as scratch:
-            rows, spent, failed = measure.run_plan(
-                plan, self.options(scratch), self.runner(reports, calls), pair_ok=True
-            )
-        self.assertEqual(rows[-1]["stopped"], measure.PAIR_NOT_RUN)
-        self.assertEqual(spent, Decimal("0.3"))
-        self.assertFalse(failed)
-
-    def test_the_benchmark_command_gets_the_limit_the_model_and_the_pair(self):
+    def test_the_benchmark_command_gets_the_limit_and_the_model(self):
         options = argparse.Namespace(
             benchmark=["bench"],
             keeplane=["keeplane"],
@@ -797,34 +647,33 @@ class RunTests(unittest.TestCase):
             mock.patch.dict("os.environ", environment, clear=True),
         ):
             ran.return_value = mock.Mock(returncode=0, stderr="")
-            measure.execute(options, "ergo", "duo", Decimal("1.5"), Path("/o/x.json"))
+            measure.execute(options, "ergo", Decimal("1.5"), Path("/o/x.json"))
         command, env = ran.call_args[0][0], ran.call_args[1]["env"]
         self.assertEqual(command[command.index("--model") + 1], "ergo")
         self.assertEqual(command[command.index("--max-usd") + 1], "1.5")
-        self.assertEqual(command[command.index("--pair") + 1], "duo")
         self.assertIn("--sandbox-users", command)
         self.assertEqual(env, {"PATH": "/bin", "PYTHONDONTWRITEBYTECODE": "1"})
 
 
 class TaskCapTests(unittest.TestCase):
     def test_the_per_task_cap_is_optional_checked_and_at_most_the_models_limit(self):
-        plan = measure.build_plan(MODELS, "", "", "", LISTING, "2026-12-13")
+        plan = measure.build_plan(MODELS, "", "", LISTING, "2026-12-13")
         self.assertIsNone(plan["max_usd_per_task"])
         plan = measure.build_plan(
-            MODELS, "", "3", "6", LISTING, "2026-12-13", per_task_text="0.75"
+            MODELS, "3", "6", LISTING, "2026-12-13", per_task_text="0.75"
         )
         self.assertEqual(plan["max_usd_per_task"], "0.75")
         for bad in ("0", "-1", "3.01", "abc", "NaN", "{env:X}"):
             with self.assertRaises(measure.Refused, msg=bad):
                 measure.build_plan(
-                    MODELS, "", "3", "6", LISTING, "2026-12-13", per_task_text=bad
+                    MODELS, "3", "6", LISTING, "2026-12-13", per_task_text=bad
                 )
 
     def test_the_cap_reaches_the_benchmark_command_only_when_given(self):
         base = dict(
             benchmark=["bench"], keeplane=["keeplane"], out="/o", timeout=600,
             score_timeout=180, python="py", tasks=None, developer_home=None,
-            sandbox_users=False, keep_privileges=False, max_usd="1.5", pair=None,
+            sandbox_users=False, keep_privileges=False, max_usd="1.5",
         )
         from tests.real_tasks import run as task_run
 
@@ -838,7 +687,7 @@ class TaskCapTests(unittest.TestCase):
             ran.return_value = mock.Mock(returncode=0, stderr="")
             measure.execute(
                 argparse.Namespace(**base, max_task_usd="0.75"),
-                "ergo", None, Decimal("1.1"), Path("/o/x.json"),
+                "ergo", Decimal("1.1"), Path("/o/x.json"),
             )
         command = ran.call_args[0][0]
         self.assertEqual(command[command.index("--max-task-usd") + 1], "0.75")
@@ -849,7 +698,7 @@ class TaskCapTests(unittest.TestCase):
         # $2.80 only $1.10 is left, and that is the limit the second benchmark run gets
         # (its tasks are then each capped at what is left of it).
         plan = measure.build_plan(
-            MODELS, "", "1.95", "3.90", LISTING, "2026-12-13", per_task_text="1"
+            MODELS, "1.95", "3.90", LISTING, "2026-12-13", per_task_text="1"
         )
         self.assertEqual(plan["max_total_usd"], "3.90")
         self.assertEqual(
@@ -866,13 +715,13 @@ class TaskCapTests(unittest.TestCase):
         document["totals"]["cost_capped"] = 2
         row = measure.row_from_report("ergo", "amazon/ergo-1.0", document)
         self.assertEqual(row["cost_capped"], 2)
-        text = measure.report_text([row], None, Decimal(2), Decimal(6), Decimal("0.9"))
+        text = measure.report_text([row], Decimal(2), Decimal(6), Decimal("0.9"))
         self.assertIn("Tasks stopped at their cost cap", text)
         self.assertIn("in flight", text)
         quiet = measure.row_from_report("ergo", "amazon/ergo-1.0", report(1, 5, "0.9"))
         self.assertNotIn(
             "Tasks stopped at their cost cap",
-            measure.report_text([quiet], None, Decimal(2), Decimal(6), Decimal("0.9")),
+            measure.report_text([quiet], Decimal(2), Decimal(6), Decimal("0.9")),
         )
 
     def test_the_workflow_takes_the_cap_as_an_optional_input_through_the_environment(self):
@@ -975,7 +824,7 @@ class TaskListTests(unittest.TestCase):
     def test_all_the_tasks_listed_is_not_a_partial_run(self):
         known = measure.suite_task_ids("ready-made")
         plan = measure.build_plan(
-            "ergo=openrouter:amazon/ergo-1.0", "", "2", "6", LISTING, "2026-12-13",
+            "ergo=openrouter:amazon/ergo-1.0", "2", "6", LISTING, "2026-12-13",
             tasks_text=" ".join(known), known_tasks=known,
         )
         self.assertFalse(plan["partial"])
@@ -983,7 +832,7 @@ class TaskListTests(unittest.TestCase):
     def test_the_run_passes_the_plans_tasks_to_the_benchmark_command(self):
         seen = []
 
-        def run_one(options, model, pair, limit, report_file):
+        def run_one(options, model, limit, report_file):
             seen.append(options.tasks)
             report_file.write_text(json.dumps(report(1, 2, "0.1")))
             return 0, ""
@@ -991,7 +840,7 @@ class TaskListTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             plan_file = Path(scratch) / "plan.json"
             plan = measure.build_plan(
-                "ergo=openrouter:amazon/ergo-1.0", "", "2", "6", LISTING, "2026-12-13",
+                "ergo=openrouter:amazon/ergo-1.0", "2", "6", LISTING, "2026-12-13",
                 tasks_text="a-b c", known_tasks=["a-b", "c", "d"],
             )
             plan_file.write_text(json.dumps(plan))
@@ -1009,7 +858,7 @@ class TaskListTests(unittest.TestCase):
     def test_a_subset_report_names_the_tasks_and_keeps_its_sentences_true(self):
         rows = [measure.row_from_report("ergo", "p/ergo", report(2, 2, "0.5"))]
         text = measure.report_text(
-            rows, None, Decimal(2), Decimal(6), Decimal("0.5"),
+            rows, Decimal(2), Decimal(6), Decimal("0.5"),
             "ready-made-java", ("exclusion", "field-naming"), True,
         )
         self.assertIn("Tasks run: only exclusion, field-naming.", text)
@@ -1017,111 +866,14 @@ class TaskListTests(unittest.TestCase):
         self.assertIn(measure.TOO_FEW, text)
         self.assertNotIn("too easy", text)  # two of eight finished says nothing of the tier
         full = measure.report_text(
-            rows, None, Decimal(2), Decimal(6), Decimal("0.5"), "ready-made-java"
+            rows, Decimal(2), Decimal(6), Decimal("0.5"), "ready-made-java"
         )
         self.assertIn("too easy", full)
         self.assertNotIn("Tasks run", full)
 
 
-class PairOnlyTests(unittest.TestCase):
-    PAIR = "duo=ergo:claude-haiku-4-5"
-
-    def plan(self, pair=PAIR, pairs=True, only=True):
-        return measure.build_plan(
-            MODELS, pair, "2", "6", LISTING, "2026-12-13", pairs, pair_only=only
-        )
-
-    def test_it_is_refused_without_a_pair(self):
-        with self.assertRaises(measure.Refused) as caught:
-            self.plan(pair="")
-        self.assertIn("pair", str(caught.exception))
-
-    def test_it_is_refused_when_pairs_are_not_available_before_any_request(self):
-        with self.assertRaises(measure.Refused) as caught:
-            self.plan(pairs=False)
-        self.assertIn("no model was called", str(caught.exception))
-        with tempfile.TemporaryDirectory() as scratch:
-            with (
-                mock.patch.object(measure, "fetch_json", return_value={"data": LISTING}),
-                mock.patch("builtins.print"),
-                mock.patch("sys.stderr"),
-            ):
-                code = measure.main(
-                    ["plan", "--models", MODELS, "--pair", self.PAIR, "--pair-only", "yes",
-                     "--pairs-supported", "false", "--skip-key-check", "--out", scratch]
-                )
-            self.assertEqual(code, 1)
-            self.assertFalse((Path(scratch) / "plan.json").exists())
-
-    def test_the_models_are_still_registered_but_only_the_pair_runs(self):
-        plan = self.plan()
-        self.assertTrue(plan["pair_only"])
-        self.assertEqual(len(plan["models"]), 3)
-        calls = []
-
-        def run_one(options, model, pair, limit, report_file):
-            calls.append((model, pair, limit))
-            report_file.write_text(json.dumps(report(3, 5, "1.5")))
-            return 0, ""
-
-        with tempfile.TemporaryDirectory() as scratch:
-            rows, spent, failed = measure.run_plan(
-                plan, argparse.Namespace(out=scratch), run_one, pair_ok=True
-            )
-        self.assertEqual(calls, [("ergo", "duo", Decimal("2.0000"))])
-        self.assertEqual([r["label"] for r in rows], ["pair duo"])
-        self.assertEqual((spent, failed), (Decimal("1.5"), False))
-
-    def test_the_limits_still_apply_to_the_pair(self):
-        plan = measure.build_plan(
-            MODELS, self.PAIR, "1.5", "1", LISTING, "2026-12-13", True, pair_only=True
-        )
-        calls = []
-
-        def run_one(options, model, pair, limit, report_file):
-            calls.append(limit)
-            report_file.write_text(json.dumps(report(1, 5, "0.4")))
-            return 0, ""
-
-        with tempfile.TemporaryDirectory() as scratch:
-            measure.run_plan(plan, argparse.Namespace(out=scratch), run_one, pair_ok=True)
-        self.assertEqual(calls, [Decimal("1.0000")])  # the run's limit is the lower one
-
-    def test_a_pair_that_could_not_run_fails_the_run_not_a_silent_success(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            rows, spent, failed = measure.run_plan(
-                self.plan(), argparse.Namespace(out=scratch), lambda *a: (0, ""), pair_ok=False
-            )
-        self.assertEqual([r["status"] for r in rows], ["refused"])
-        self.assertTrue(failed)
-        self.assertEqual(spent, 0)
-
-    def test_the_two_answers_say_the_members_were_not_run_and_invent_no_numbers(self):
-        rows = [measure.row_from_report("pair duo", "ergo + claude-haiku-4-5", report(3, 5, "0.9"))]
-        found = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"), True)
-        self.assertEqual(len(found), 2)
-        for line in found:
-            self.assertIn("the members were not run alone in this run", line)
-            self.assertNotIn("**yes**", line)
-            self.assertNotIn("**no**", line)
-        text = measure.report_text(
-            rows, ("duo", "ergo", "claude-haiku-4-5"), Decimal(2), Decimal(6), Decimal("0.9"),
-            pair_only=True,
-        )
-        self.assertIn("Only the pair ran; no model was run alone", text)
-        self.assertNotIn("not run: pairs not available", text)
-        self.assertNotIn("| ergo |", text)  # the members are not rows, so no "not run" faults
-
-    def test_a_pair_that_did_not_run_keeps_its_own_reason(self):
-        rows = [measure.row_without_report("pair duo", "x", "refused", measure.PAIR_NOT_RUN)]
-        found = measure.answers(rows, ("duo", "ergo", "claude-haiku-4-5"), True)
-        self.assertIn("not run (pairs not available)", found[0])
-
-
 class ReportTests(unittest.TestCase):
-    def rows(
-        self, pair_finished, executor_finished=2, pair_cost="0.9", advisor_cost="1.2"
-    ):
+    def rows(self):
         def ran(label, provider_model, rep):
             return measure.row_from_report(label, provider_model, rep)
 
@@ -1129,20 +881,14 @@ class ReportTests(unittest.TestCase):
             ran(
                 "ergo",
                 "amazon/ergo-1.0",
-                report(executor_finished, 5, "0.5", seconds=120.5, calls=10, failed=3),
+                report(2, 5, "0.5", seconds=120.5, calls=10, failed=3),
             ),
-            ran("claude-haiku-4-5", "claude-haiku-4-5", report(3, 5, advisor_cost)),
-            ran(
-                "pair duo",
-                "ergo + claude-haiku-4-5",
-                report(pair_finished, 5, pair_cost),
-            ),
+            ran("claude-haiku-4-5", "claude-haiku-4-5", report(3, 5, "1.2")),
+            ran("qwen", "qwen/qwen3-coder-next", report(4, 5, "0.9")),
         ]
 
-    PAIR = ("duo", "ergo", "claude-haiku-4-5")
-
     def test_the_table_shows_the_columns_for_each_model(self):
-        text = measure.table(self.rows(4))
+        text = measure.table(self.rows())
         self.assertIn(
             "| Model | Provider model | Finished | Cost per finished task | Total cost "
             "| Seconds | Failed tool calls | Stopped |",
@@ -1181,74 +927,40 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn("| m | p/m:free | 2/5 | $0.0000 | $0.0000 |", text)
 
-    def test_the_two_yes_no_lines_are_answered_from_the_rows(self):
-        lines = measure.answers(self.rows(4), self.PAIR)
-        self.assertEqual(len(lines), 2)
-        self.assertIn(
-            "finish more tasks than its open executor alone? **yes**", lines[0]
-        )
-        self.assertIn(
-            "cost less in total than its advisor model alone? **yes**", lines[1]
-        )
-        for line in lines:
-            self.assertTrue(line.endswith("Five tasks are too few to judge."))
-        lines = measure.answers(self.rows(2, pair_cost="1.3"), self.PAIR)
-        self.assertIn("**no**", lines[0])
-        self.assertIn("**no**", lines[1])
-
-    def test_a_pair_that_did_not_run_gives_not_run_answers(self):
-        rows = self.rows(4)[:2] + [
-            measure.row_without_report(
-                "pair duo", "ergo + claude-haiku-4-5", "refused", measure.PAIR_NOT_RUN
-            )
-        ]
-        for line in measure.answers(rows, self.PAIR):
-            self.assertIn("not run (pairs not available)", line)
-            self.assertIn("too few to judge", line)
-
-    def test_an_answer_needing_a_missing_row_or_cost_is_not_known(self):
-        rows = self.rows(4)
-        lines = measure.answers([rows[1], rows[2]], self.PAIR)
-        self.assertIn("not known", lines[0])
-        rows[1]["cost_usd"] = None
-        self.assertIn("not known", measure.answers(rows, self.PAIR)[1])
-        self.assertEqual(measure.answers(rows, None), [])
-
-    def test_the_report_holds_the_table_the_pair_lines_and_the_limits(self):
+    def test_the_report_holds_the_table_and_the_limits(self):
         text = measure.report_text(
-            self.rows(4), self.PAIR, Decimal(2), Decimal(6), Decimal("2.6")
+            self.rows(), Decimal(2), Decimal(6), Decimal("2.6")
         )
         self.assertIn(
             "Limit per model $2.0000; limit for the run $6.0000; the cost counted for the limit $2.6000",
             text,
         )
-        self.assertIn("## The pair", text)
-        self.assertEqual(text.count("too few to judge"), 3)
+        self.assertEqual(text.count("too few to judge"), 1)
 
     def test_a_harder_tier_run_where_every_model_finished_everything_says_it_was_too_easy(self):
-        rows = self.rows(4)
+        rows = self.rows()
         for row in rows:
             row["status"], row["planned"], row["finished"] = "ran", 5, 5
         text = measure.report_text(
-            rows, None, Decimal(2), Decimal(6), Decimal("2.6"), "ready-made-java"
+            rows, Decimal(2), Decimal(6), Decimal("2.6"), "ready-made-java"
         )
         self.assertIn("the tier was too easy for these models", text)
         rows[2]["finished"] = 4
         self.assertNotIn(
             "too easy",
             measure.report_text(
-                rows, None, Decimal(2), Decimal(6), Decimal(1), "ready-made-java"
+                rows, Decimal(2), Decimal(6), Decimal(1), "ready-made-java"
             ),
         )
         rows[2]["finished"] = 5
         self.assertNotIn(
             "too easy",
-            measure.report_text(rows, None, Decimal(2), Decimal(6), Decimal(1)),
+            measure.report_text(rows, Decimal(2), Decimal(6), Decimal(1)),
         )
 
     def test_the_run_command_writes_the_report_summary_and_one_json_per_run(self):
         plan = measure.build_plan(
-            "ergo=openrouter:amazon/ergo-1.0", "", "", "", LISTING, "2026-12-13"
+            "ergo=openrouter:amazon/ergo-1.0", "", "", LISTING, "2026-12-13"
         )
         with (
             tempfile.TemporaryDirectory() as scratch,
@@ -1257,7 +969,7 @@ class ReportTests(unittest.TestCase):
             plan_file = Path(scratch) / "plan.json"
             plan_file.write_text(json.dumps(plan))
 
-            def fake(options, model, pair, limit, report_file):
+            def fake(options, model, limit, report_file):
                 report_file.write_text(json.dumps(report(1, 5, "0.2")))
                 return 0, ""
 
@@ -1286,7 +998,7 @@ class ReportTests(unittest.TestCase):
 
     def test_the_run_command_passes_the_plans_task_cap_into_the_options(self):
         plan = measure.build_plan(
-            "ergo=openrouter:amazon/ergo-1.0", "", "", "", LISTING, "2026-12-13",
+            "ergo=openrouter:amazon/ergo-1.0", "", "", LISTING, "2026-12-13",
             per_task_text="0.5",
         )
         seen = []
@@ -1294,7 +1006,7 @@ class ReportTests(unittest.TestCase):
             plan_file = Path(scratch) / "plan.json"
             plan_file.write_text(json.dumps(plan))
 
-            def fake(options, model, pair, limit, report_file):
+            def fake(options, model, limit, report_file):
                 seen.append(options.max_task_usd)
                 report_file.write_text(json.dumps(report(1, 5, "0.2")))
                 return 0, ""
@@ -1318,7 +1030,6 @@ class LiveSetupConnectionTests(unittest.TestCase):
             connection_models=None,
             connection_key_file=None,
             model=None,
-            pair=None,
         )
         base.update(values)
         return argparse.Namespace(**base)
@@ -1399,7 +1110,7 @@ class LiveSetupConnectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             key = Path(scratch) / "key"
             key.write_text("sk-test-0123456789\n")
-            state = {"models": [], "users": [], "pairs": [], "connection_names": []}
+            state = {"models": [], "users": [], "connection_names": []}
             options = self.options(
                 connection_key_file=key, state=Path(scratch) / "state.json"
             )
@@ -1434,7 +1145,7 @@ class LiveSetupConnectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             key = Path(scratch) / "key"
             key.write_text("sk-test-0123456789")
-            state = {"models": [], "users": [], "pairs": [], "connection_names": []}
+            state = {"models": [], "users": [], "connection_names": []}
             options = self.options(
                 connection_key_file=key, state=Path(scratch) / "state.json"
             )
@@ -1442,29 +1153,13 @@ class LiveSetupConnectionTests(unittest.TestCase):
                 live_setup.add_connection(Admin(), options, state, [])
         self.assertNotIn("sk-test-0123456789", str(caught.exception))
 
-    def test_a_server_without_pairs_does_not_fail_the_setup(self):
-        class Admin:
-            def fetch(self, path, payload=None, method=None):
-                return 404, None, None
-
-        with tempfile.TemporaryDirectory() as scratch:
-            status = Path(scratch) / "pair-status"
-            state = {"models": [], "users": [], "pairs": [], "connection_names": []}
-            options = self.options(
-                pair="duo=ergo:qwen", pair_status=status, state=Path(scratch) / "s.json"
-            )
-            with mock.patch("sys.stderr"):
-                live_setup.set_pair(Admin(), options, state)
-            self.assertIn("not set", status.read_text())
-            self.assertEqual(state["pairs"], ["duo"])
-
     def test_teardown_with_nothing_registered_is_clean_and_old_state_files_still_load(
         self,
     ):
         with tempfile.TemporaryDirectory() as scratch:
             state = Path(scratch) / "state.json"
             state.write_text('{"models": [], "users": []}')
-            self.assertEqual(live_setup.load_state(state)["pairs"], [])
+            self.assertEqual(live_setup.load_state(state)["connection_names"], [])
             self.assertTrue(live_setup.teardown(state))
             self.assertTrue(live_setup.teardown(Path(scratch) / "missing.json"))
 
@@ -1485,7 +1180,7 @@ class BenchmarkWorkflowTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", code)
         for event in ("pull_request", "push:", "schedule", "cron", "workflow_run"):
             self.assertNotIn(event, code)
-        for name in ("models:", "pair:", "max_usd_per_model:", "max_total_usd:"):
+        for name in ("models:", "max_usd_per_model:", "max_total_usd:"):
             self.assertIn("      " + name, code)
         self.assertIn("permissions:\n  contents: read", code)
         self.assertIn("timeout-minutes: 150", WORKFLOW)
@@ -1500,19 +1195,16 @@ class BenchmarkWorkflowTests(unittest.TestCase):
             self.assertIn("          - " + option + "\n", lane)
         self.assertIn("OPENROUTER_BASE_URL: https://openrouter.ai/api/v1", WORKFLOW)
 
-    def test_the_tasks_and_pair_only_inputs_are_checked_in_the_plan_step_and_reach_it_by_env(self):
+    def test_the_tasks_input_is_checked_in_the_plan_step_and_reaches_it_by_env(self):
         code = WORKFLOW.split("jobs:")[0]
-        tasks = code.split("      tasks:\n")[1].split("      pair_only:")[0]
+        tasks = code.split("      tasks:\n")[1].split("      lane:")[0]
         self.assertRegex(tasks, r'default: ""\n        type: string')
-        pair_only = code.split("      pair_only:\n")[1].split("      lane:")[0]
-        self.assertIn("type: choice", pair_only)
-        self.assertRegex(pair_only, r'default: "no"')
-        self.assertRegex(pair_only, r'- "no"\n          - "yes"')
         plan = WORKFLOW.split("- name: Check the inputs and read the rates")[1].split("- name:")[0]
-        for env in ("REQUESTED_TASKS: ${{ inputs.tasks }}", "PAIR_ONLY: ${{ inputs.pair_only }}",
-                    "SUITE: ${{ inputs.suite }}"):
+        for env in ("REQUESTED_TASKS: ${{ inputs.tasks }}", "SUITE: ${{ inputs.suite }}"):
             self.assertIn(env, plan)
-        self.assertIn('--suite "$SUITE" --tasks "$REQUESTED_TASKS" --pair-only "$PAIR_ONLY"', plan)
+        self.assertIn('--suite "$SUITE" --tasks "$REQUESTED_TASKS"', plan)
+        # The plan's output is piped to the summary: a refusal must still fail the step.
+        self.assertIn("set -euo pipefail", plan)
         run = WORKFLOW.split("- name: Run the models")[1].split("- name: Show")[0]
         self.assertIn("TASKS: ${{ steps.plan.outputs.tasks }}", run)
         self.assertIn("-e SUITE -e TASKS", run)
@@ -1605,28 +1297,18 @@ class BenchmarkWorkflowTests(unittest.TestCase):
             WORKFLOW,
         )
 
-    def test_the_connection_pair_and_models_are_always_removed_before_the_preview_stops(
+    def test_the_connection_and_models_are_always_removed_before_the_preview_stops(
         self,
     ):
         step = WORKFLOW.split(
-            "- name: Remove the pair, models, developer and connection"
+            "- name: Remove the models, developer and connection"
         )[1].split("- name:")[0]
         self.assertIn("always()", step)
         self.assertIn("--teardown", step)
         self.assertLess(
-            WORKFLOW.index("Remove the pair, models"),
+            WORKFLOW.index("Remove the models, developer"),
             WORKFLOW.index("Stop the disposable"),
         )
-
-    def test_the_pair_runs_only_if_the_command_lists_pair(self):
-        step = WORKFLOW.split("- name: Check the inputs and read the rates")[1].split(
-            "- name:"
-        )[0]
-        self.assertIn("benchmark run --help", step)
-        self.assertIn("grep -q -e '--pair'", step)
-        # The plan's output is piped to the summary: a refusal must still fail the step.
-        self.assertIn("set -euo pipefail", step)
-        self.assertIn("--pairs-supported", step)
 
     def test_the_preview_must_say_it_is_in_real_provider_mode(self):
         start = WORKFLOW.split("- name: Start the Docker preview")[1].split("- name:")[
