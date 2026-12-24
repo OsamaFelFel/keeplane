@@ -59,7 +59,7 @@ BEHIND = (
 )
 UNFIT = (
     "This gateway copy's guard file is missing or is not one the enroller "
-    "wrote; it is not rewritten. The next guard write replaces it."
+    "wrote; it is not rewritten. Only a guard write replaces it."
 )
 CAUGHT_UP = "This gateway copy has caught up with the stored models."
 
@@ -85,17 +85,25 @@ def _keeps(value, base):
     return type(value) is type(base) and value == base
 
 
+def fit_content(path, base):
+    """The guard file's bytes when they keep ``base``, else None."""
+    try:
+        content = Path(path).read_bytes()
+        if _keeps(json.loads(content), base):
+            return content
+    except (FileNotFoundError, ValueError, RecursionError):
+        pass
+    return None
+
+
 def replace_unchanged(path, base):
     """Replace a guard file atomically with exactly the bytes it holds now.
 
     Returns False, writing nothing, when there is no file that keeps ``base``.
     """
     path = Path(path)
-    try:
-        content = path.read_bytes()
-        if not _keeps(json.loads(content), base):
-            return False
-    except (FileNotFoundError, ValueError, RecursionError):
+    content = fit_content(path, base)
+    if content is None:
         return False
     descriptor, temporary = tempfile.mkstemp(prefix=".guard-", dir=path.parent)
     try:
@@ -210,7 +218,9 @@ class GatewayWake:
             gone = (gone | _model_ids(previous or {})) - _model_ids(state)
             behind = self.wake is not None and self.wake.behind
             self.wake = _Wake(state, gone - set(file_models), behind)
-            log.warning(WOKEN, reason)
+            # An unfit file is not rewritten; only that is logged, below.
+            if fit_content(self.directory / "gateway.json", base) is not None:
+                log.warning(WOKEN, reason)
         self.started, self.read_failed = True, False
         self._advance(rows, file_models)
 

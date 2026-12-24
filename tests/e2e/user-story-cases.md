@@ -55,6 +55,15 @@ enroller idle. The tests of levels and persona rules (EE-11, EE-12, EE-18 to
 EE-21) need no model set up when they start and put every level and rule back;
 EE-22 pauses the preview's gateway container for about a minute and unpauses it.
 
+For a few minutes after any model change Ask can say that the model is not ready
+on every gateway copy. Where a row below says a set-up model answers an Ask,
+EE-02 with data classes off, EE-03, EE-18, EE-19, EE-21 with data classes on and
+EE-22 accept either the
+model's answer or exactly that refusal with nothing sent to the runner or
+provider; adding or setting up the model already required its answer through the
+gateway. EE-17 and EE-21 with data classes off wait for the answer, and EE-21
+with data classes off then sees "The gateway: Up to date" under Gateway copies.
+
 A test that turns data classes on, or any Audit kind of record on, asserts in its
 Given that it is off, and puts it back and asserts that at its end. What stays:
 Audit has no way to remove a record, so the settings, sign-in and model-answer

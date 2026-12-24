@@ -52,6 +52,13 @@ are published together from one commit.
   private CA and a certificate for the app, keeps them, and sends the gateway's
   checks to port 3443; port 3000 stays open. Approved models keep their approval. See
   [the preview guide](local-preview.md#the-gateways-calls-to-keeplane-are-on-tls).
+- **Admins can see what each gateway copy shows.** With the managed gateway and
+  its protected runtime, **Models and routing** has a **Gateway copies** section,
+  and **Ask** uses a model only when every copy shows it; for a few minutes
+  after a model change it says the model is not ready. A key replacement retries
+  its undo and removes temporary key check models it left behind. The database
+  gets one new table (`migrate` runs at upgrade). A customer-run gateway is
+  unchanged. See [gateway copies](gateway-copies.md).
 - **A model change is confirmed from what each gateway copy has loaded.** With
   the managed gateway and its protected runtime, Keeplane no longer reports an
   add, change or removal as done while a copy has not loaded it: the message

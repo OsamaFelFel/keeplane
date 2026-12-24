@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { adminApi, signInAtScreen, suffix } from './support/keeplane'
+import { adminApi, answersOrIsNotReady, signInAtScreen, suffix } from './support/keeplane'
 import { classMode, findModel, modelRow, modelsTable, setClassMode } from './support/models'
 import { StandInRunner } from './support/runner'
 import { askModel, finishRouting, levelRow, outsideRow, putOutsideModel, setUpIds, waitListed } from './support/routing'
@@ -69,9 +69,21 @@ for (const on of [true, false]) {
       expect(await findModel(admin, name)).toMatchObject({ approved: true, key_choice: 'none', approved_classes: on ? ['Public'] : [] })
 
       // And work goes to it: Keeplane's own Ask reaches the runner behind it, once.
-      const asked = runner.completions
-      expect(await askModel(admin, name)).toMatchObject({ status: 200, body: { answer: 'OK' } })
-      expect(runner.completions, 'the runner answered one question').toBe(asked + 1)
+      if (on) {
+        await answersOrIsNotReady(admin, name, 'OK', () => runner.completions)
+      } else {
+        const asked = runner.completions
+        expect(await askModel(admin, name)).toMatchObject({ status: 200, body: { answer: 'OK' } })
+        expect(runner.completions, 'the runner answered one question').toBe(asked + 1)
+
+        // The preview's one copy shows everything, on the Gateway copies section.
+        await page.reload()
+        const copies = page.getByRole('region', { name: 'Gateway copies' })
+        await expect(async () => {
+          await copies.getByRole('button', { name: 'Check again' }).click()
+          await expect(copies.getByRole('listitem')).toContainText('The gateway: Up to date', { timeout: 5_000 })
+        }).toPass({ timeout: 60_000 })
+      }
       passed = true
     } finally {
       try {

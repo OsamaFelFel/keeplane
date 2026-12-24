@@ -328,6 +328,39 @@ docker compose --env-file "<printed configuration file>" \
 Where nothing was saved, repeat the change. A removal stands and needs no
 repeat.
 
+The [gateway copies](gateway-copies.md) section of **Models and routing** shows
+which copy is behind and why, and when it has caught up.
+
+## A model that must be set up again after a failed key replacement
+
+When a key replacement fails and Keeplane also cannot put the earlier definition
+back, for example because a copy could not write the store, it says "The model
+may need admin attention". The gateway then holds another definition than the
+one Keeplane approved. Ask and developers are refused that model. Replacing the
+key answers "This model changed in the gateway and must be set up again", and
+removing the model is refused too. A new setup of the same model does not help.
+
+To get out, first make every copy healthy. Then remove the model in the gateway
+itself, and add it again in **Models and routing** under the same name, with the
+key and classes it should have. On Kubernetes, with the model's name in place of
+`NAME`:
+
+```sh
+kubectl -n <namespace> exec deploy/<release>-app -c app -- python manage.py shell -c \
+  'from common.api import MODEL_GATEWAY as g; print(g.remove_model("NAME")[0])'
+```
+
+In the Docker preview:
+
+```sh
+docker compose --env-file "<printed configuration file>" \
+  -f compose.yaml -f deploy/local/runtime.yaml --profile runtime exec app \
+  python manage.py shell -c \
+  'from common.api import MODEL_GATEWAY as g; print(g.remove_model("NAME")[0])'
+```
+
+The last line it prints is `200` when the model is removed.
+
 ## Going back to an earlier release
 
 An earlier release's trusted base has no admin limit and no pins, so the stored

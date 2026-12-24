@@ -1,8 +1,8 @@
 import { chromium, expect, test } from '@playwright/test'
-import { adminApi, base, signInAtScreen, suffix } from './support/keeplane'
+import { adminApi, answersOrIsNotReady, base, signInAtScreen, suffix } from './support/keeplane'
 import { HoldingProxy } from './support/holding-proxy'
-import { addCloudModel, cloudProviderKey, modelRow, modelsTable, pageText } from './support/models'
-import { askModel, finishRouting, gatewayBack, modelsAnswer, pauseGateway, unpauseGateway } from './support/routing'
+import { addCloudModel, cloudProviderKey, modelRow, modelsTable, pageText, providerCalls } from './support/models'
+import { finishRouting, gatewayBack, modelsAnswer, pauseGateway, unpauseGateway } from './support/routing'
 
 // EE-22 (E2E-22), Spec 004 ST25: "Loading", "The gateway isn't answering" and
 // "No gateway name". Both faults are real and nothing answers for Keeplane.
@@ -114,7 +114,7 @@ test("EE-22: when the gateway isn't answering a notice says so, Add model can't 
     await expect(modelRow(page, name).getByRole('button', { name: 'Edit', exact: true })).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Add model', exact: true })).toBeEnabled()
     expect(NAMES.test(await pageText(page)), 'a gateway name is on the page while the gateway is up').toBe(false)
-    expect(await askModel(admin, name), 'the model answers through the gateway again').toMatchObject({ status: 200, body: { answer: 'mock cloud answer' } })
+    await answersOrIsNotReady(admin, name, 'mock cloud answer', providerCalls)
     passed = true
   } finally {
     const more: string[] = []

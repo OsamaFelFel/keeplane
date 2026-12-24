@@ -263,7 +263,7 @@ jobs:
       # TLS link and upgrades it in one folder.
       - name: Upgrade a preview to the gateway's TLS link
         env:
-          EARLIER_RELEASE: 6beeaff41c9e37ad3ff739b3126e411cf12638fd
+          EARLIER_RELEASE: 84ac29c7d4b15deda66715d37fa140136a5d329c
         run: |
           docker compose --env-file "$KEEPLANE_RUNTIME_DIR/.env" -f compose.yaml -f deploy/local/runtime.yaml \
             --profile qwen --profile runtime down --volumes
