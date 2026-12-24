@@ -155,3 +155,45 @@ def test_kind_startup_keeps_its_kubeconfig_in_the_runtime_folder():
     assert "The kubeconfig an earlier run left at %s is not used." in script
     for command in ("kind export kubeconfig", "kind create cluster"):
         assert "(umask 077 && " + command in script
+
+
+@pytest.mark.parametrize("named", ["a link", "open to others", "another user's"])
+def test_kind_startup_refuses_a_named_kubeconfig_others_can_reach(
+    tmp_path, monkeypatch, named
+):
+    path = tmp_path / "kubeconfig"
+    path.write_text("kept")
+    path.chmod(0o640 if named == "open to others" else 0o600)
+    if named == "a link":
+        path.rename(tmp_path / "target")
+        path.symlink_to(tmp_path / "target")
+    if named == "another user's":
+        hook = tmp_path / "hook"
+        hook.mkdir()
+        (hook / "sitecustomize.py").write_text(
+            "import os\n"
+            "_lstat = os.lstat\n"
+            "def lstat(path, *a, **k):\n"
+            "    info = _lstat(path, *a, **k)\n"
+            f"    if os.fspath(path) == {str(path)!r}:\n"
+            "        fields = list(info)\n"
+            "        fields[4] = info.st_uid + 1\n"
+            "        return os.stat_result(fields)\n"
+            "    return info\n"
+            "os.lstat = lstat\n"
+        )
+        monkeypatch.setenv("PYTHONPATH", str(hook))
+    result, _, log = run_launcher_without_qwen(tmp_path, "off")
+    assert result.returncode == 1
+    assert "must be a file of your own" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert path.read_text() == "kept"
+    assert log.read_text().splitlines() == ["node", "docker"]
+
+
+def test_kind_startup_accepts_a_named_private_kubeconfig(tmp_path):
+    (tmp_path / "kubeconfig").write_text("kept")
+    (tmp_path / "kubeconfig").chmod(0o600)
+    result, runtime, _ = run_launcher_without_qwen(tmp_path, "off")
+    assert "must be a file of your own" not in result.stderr
+    assert (runtime / "first-admin-password").is_file()

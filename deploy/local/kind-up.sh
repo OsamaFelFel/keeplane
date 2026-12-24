@@ -96,6 +96,17 @@ if [ "$QWEN" = on ]; then
   fi
 fi
 python3 deploy/local/runtime_folder.py "$RUNTIME_DIR"
+python3 - "$KUBECONFIG_PATH" <<'PY'
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+if os.path.lexists(path):
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        sys.exit(f"The kubeconfig {path} must be a file of your own that no one else can open (mode 0600), not a link. Remove it or name another.")
+PY
 if [ -z "${KEEPLANE_KUBECONFIG:-}" ] && [ -e "$EARLIER_KUBECONFIG" ]; then
   printf 'The kubeconfig an earlier run left at %s is not used. This run writes %s. Delete the old file.\n' \
     "$EARLIER_KUBECONFIG" "$KUBECONFIG_PATH" >&2

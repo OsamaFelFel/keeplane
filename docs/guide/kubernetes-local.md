@@ -26,7 +26,8 @@ building. Run it again after changing the app or chart. It uses its own
 kubeconfig rather than your default Kubernetes context:
 `/private/tmp/keeplane-accounts-trial/kind-kubeconfig` on macOS and
 `.keeplane/local/kind-kubeconfig` on Linux, in the private credential folder.
-The commands below show the macOS path. Set `KEEPLANE_KUBECONFIG` to use another kubeconfig file, or
+The commands below show the macOS path. Set `KEEPLANE_KUBECONFIG` to use another kubeconfig file (one
+that already exists must be your own, not a link, with mode `0600`), or
 `KEEPLANE_HELM_BIN` if Helm is outside `PATH`. Credentials such as the
 first-admin password go to `/private/tmp/keeplane-accounts-trial` on macOS and
 `.keeplane/local` on Linux; set `KEEPLANE_RUNTIME_DIR` to choose another folder,
