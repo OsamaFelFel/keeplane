@@ -10,4 +10,5 @@ urlpatterns = [
     path("api/persona-rules/<str:persona>", views.persona_rule),
     path("api/runners/models", views.runner_models),
     path("api/ask", views.ask),
+    path("api/gateway-copies", views.gateway_copies),
 ]

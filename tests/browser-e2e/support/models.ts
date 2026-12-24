@@ -217,3 +217,10 @@ export async function expectSaved(page: Page, name: string, done: 'Added' | 'Sav
     await expect(notice).toBeHidden()
   }
 }
+
+const PROVIDER_CALLS = "import json,ssl,urllib.request;c=ssl._create_unverified_context();print(json.load(urllib.request.urlopen('https://cloud-provider:18443/calls',context=c,timeout=3))['count'])"
+
+/** How many questions the cloud-provider fixture has answered. */
+export async function providerCalls(): Promise<number> {
+  return Number((await compose(['exec', '-T', 'app', 'python', '-c', PROVIDER_CALLS], undefined, 30_000)).trim())
+}

@@ -5,13 +5,19 @@ import os
 from django.conf import settings
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from .use_cases import connection_management, loaded_step, model_management
+from .use_cases import (
+    connection_management,
+    copies_install,
+    loaded_step,
+    model_management,
+)
 
 from audit.contracts import AuditError
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
 from integrations.gateway.selection import as_gateway
 from model_registry.chat import ask_model
+from model_registry.copy_state import cached_report
 from model_registry.levels import LevelError, complexity_levels
 from model_registry.listing import list_models
 from model_registry.persona_rules import (
@@ -65,6 +71,9 @@ def models(request):
                 os.environ.get("GATEWAY_MODE", "managed") == "existing"
             )
             listing["admin_interface_not_limited"] = admin_interface_not_limited()
+            # Present only where the gateway copies view applies.
+            if copies_install() is not None:
+                listing["gateway_copies"] = True
         return Response(listing, status=status)
     except StorageUnavailable:
         return failure(503, "Keeplane settings storage is unavailable")
@@ -216,11 +225,33 @@ def ask(request):
         return failure(400, "Enter a model request")
     try:
         status, body = ask_model(
-            request.data, CATALOG, MODEL_GATEWAY, os.environ.get("GATEWAY_FILE_CONFIG")
+            request.data,
+            CATALOG,
+            MODEL_GATEWAY,
+            os.environ.get("GATEWAY_FILE_CONFIG"),
+            copies_install(),
         )
         return Response(body, status=status)
     except StorageUnavailable:
         return failure(503, "Keeplane settings storage is unavailable")
+
+
+@api_view(["GET"])
+def gateway_copies(request):
+    """What each gateway copy shows now (names and states only)."""
+    _, denied = admin(request)
+    if denied:
+        return denied
+    install = copies_install()
+    if install is None:
+        return Response({"applies": False})
+    try:
+        report = cached_report(install, os.environ.get("GATEWAY_FILE_CONFIG"))
+    except StorageUnavailable:
+        report = None
+    if report is None:
+        return failure(503, "Keeplane settings storage is unavailable")
+    return Response(report)
 
 
 @api_view(["GET", "POST"])

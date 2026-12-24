@@ -1,8 +1,8 @@
 """Model registration and setup use case, independent of the HTTP transport."""
 
 import json
+import logging
 import time
-import uuid
 
 from accounts.contracts import IdentityError
 from common.errors import StorageUnavailable
@@ -22,6 +22,16 @@ from model_registry.copy_messages import (
     not_yet_confirmed,
 )
 from model_registry.fingerprints import fingerprint
+from model_registry.key_checks import (
+    CHECK_GONE,
+    GONE,
+    LEFT,
+    REMOVED,
+    new_check_name,
+    persist,
+    remove_leftover_checks,
+    remove_own_check,
+)
 from model_registry.loaded_confirm import Expected
 from model_registry.provider_probe import provider_answers
 
@@ -74,6 +84,8 @@ def answered(answer):
         return True
     return choice.get("finish_reason") in ("length", "max_tokens")
 
+
+log = logging.getLogger(__name__)
 
 class ModelManagement:
     def __init__(
@@ -284,6 +296,62 @@ class ModelManagement:
         status, _ = self.facade.withdraw_model(model_id)
         return status == 200
 
+    def tried(self, attempt):
+        """A gateway write that must not be lost, on a protected install.
+
+        The gateway's address can reach a copy that cannot write just then.
+        Elsewhere it is tried once, as before.
+        """
+        return attempt() if self.loaded is None else persist(attempt)
+
+    def remove_check(self, check_name, check_resource, registered):
+        """Remove a replacement's temporary check model: REMOVED, GONE or LEFT."""
+        if self.loaded is None:
+            removed = self.undo_cloud_model(check_name, check_resource)
+            return REMOVED if removed else LEFT
+
+        def read():
+            status, resources = self.gateway_model_resources()
+            if status != 200:
+                return None
+            return next(
+                (
+                    item.get("value", {})
+                    for item in resources.get("resources", [])
+                    if item.get("id") == check_name
+                ),
+                {},
+            )
+
+        outcome = remove_own_check(
+            read,
+            lambda: self.facade.withdraw_model(check_name)[0],
+            check_resource,
+        )
+        # A registration that was refused may have left no row to remove.
+        return REMOVED if outcome == GONE and not registered else outcome
+
+    def key_file_there(self, path):
+        try:
+            found = self.facade.read_managed_provider_key(self.provider_key_dir, path)
+        except OSError:
+            return False
+        return found is not None
+
+    def tidy_key_checks(self, own=None):
+        """Remove check models an earlier replacement could not; never blocks."""
+        if self.loaded is None:
+            return
+        try:
+            remove_leftover_checks(
+                [self.facade, *(copy for _, copy in self.loaded.targets)],
+                self.provider_key_dir,
+                lambda model_id: self.catalog.get(model_id) is not None,
+                own=own,
+            )
+        except Exception as error:  # noqa: BLE001 - cleanup never blocks
+            log.warning("Key check cleanup failed (%s)", type(error).__name__)
+
     def confirm_cloud_model(
         self, model_id, expected_resource, retry_refused=False, personal=False
     ):
@@ -371,6 +439,7 @@ class ModelManagement:
             return self.reply(
                 400, {"error": "This model's shared key is not managed by Keeplane"}
             )
+        self.tidy_key_checks()
         try:
             new_path = self.facade.save_provider_key(self.provider_key_dir, replacement)
         except OSError:
@@ -379,7 +448,7 @@ class ModelManagement:
             )
         updated = json.loads(json.dumps(resource))
         updated["auth"]["key"]["value"] = {"file": new_path}
-        check_name = "keeplane-keycheck-" + uuid.uuid4().hex
+        check_name = new_check_name()
         check_resource = json.loads(json.dumps(updated))
         check_resource["name"] = check_name
         check_resource["id"] = check_name
@@ -392,8 +461,13 @@ class ModelManagement:
             if check_status == 200
             else (None, None)
         )
-        check_removed = self.undo_cloud_model(check_name, check_resource)
+        outcome = self.remove_check(check_name, check_resource, check_status == 200)
+        if outcome == GONE:
+            self.facade.remove_provider_key(self.provider_key_dir, new_path)
+            return self.reply(503, {"error": CHECK_GONE})
+        check_removed = outcome == REMOVED
         if checked is None or not check_removed:
+            self.tidy_key_checks(own=check_name)
             if check_removed:
                 self.facade.remove_provider_key(self.provider_key_dir, new_path)
             return self.reply(
@@ -408,7 +482,7 @@ class ModelManagement:
                 },
             )
 
-        def restore_previous():
+        def written_back():
             status, resources = self.gateway_model_resources()
             if status != 200:
                 return False
@@ -422,9 +496,11 @@ class ModelManagement:
             )
             if current == updated:
                 status, _ = self.facade.change_model(model_id, resource)
-                if status != 200:
-                    return False
-            elif current != resource:
+                return status == 200
+            return current == resource
+
+        def restore_previous():
+            if not self.tried(written_back):
                 return False
             revision, _ = self.confirm_cloud_model(
                 model_id, resource, retry_refused=True

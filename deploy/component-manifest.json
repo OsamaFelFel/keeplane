@@ -108,7 +108,7 @@
       "data_classes": "0005_web_access",
       "gateway_publications": "0002_definitionpublication",
       "model_pairs": "0001_initial",
-      "model_registry": "0013_connection_usage_reading",
+      "model_registry": "0014_model_change",
       "projects": "0001_initial",
       "usage": "0009_provider_report_day",
       "web_access": "0001_initial"

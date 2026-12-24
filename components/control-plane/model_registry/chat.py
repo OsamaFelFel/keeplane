@@ -3,10 +3,18 @@
 import time
 
 from integrations.gateway.selection import as_gateway
+from model_registry.copy_state import ready_everywhere
 from model_registry.fingerprints import fingerprint
 
+NOT_READY = (
+    "This model is not ready on every gateway copy. That is normal for a few "
+    "minutes after a model is added, changed or removed. If it goes on, check "
+    "Gateway copies."
+)
 
-def ask_model(body, catalog, gateway, file_config):
+
+def ask_model(body, catalog, gateway, file_config, install=None):
+    """``install`` is the protected install, where every copy must show the model."""
     model = body.get("model")
     prompt = body.get("prompt")
     if (
@@ -34,6 +42,8 @@ def ask_model(body, catalog, gateway, file_config):
         return 403, {
             "error": "This model changed in the gateway and must be set up again"
         }
+    if install and not ready_everywhere(install, model, approval, file_config):
+        return 503, {"error": NOT_READY}
 
     request_body = {
         "model": model,

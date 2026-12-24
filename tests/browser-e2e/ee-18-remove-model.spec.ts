@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { adminApi, change, readJson, signInAtScreen, suffix } from './support/keeplane'
+import { adminApi, answersOrIsNotReady, change, readJson, signInAtScreen, suffix } from './support/keeplane'
 import { findModel, modelRow, modelsTable } from './support/models'
 import { StandInRunner } from './support/runner'
 import {
@@ -41,7 +41,7 @@ test('EE-18: an admin removes a model no routing uses, and Keeplane stops sendin
     expect(routed.rules).toEqual([])
     expect(routed.levels.some(level => level.changed_by_admin)).toBe(false)
     expect(await gatewayHolds(name), 'the gateway holds the model').toBe(true)
-    expect(await askModel(admin, name), 'the model answers before it is removed').toMatchObject({ status: 200, body: { answer: 'OK' } })
+    await answersOrIsNotReady(admin, name, 'OK', () => runner.completions)
     await signInAtScreen(page)
     await page.goto('/app/models')
     await expect(modelRow(page, name)).toBeVisible()
@@ -134,7 +134,7 @@ test('EE-18: removing the setup of a model added outside Keeplane keeps it in th
     expect(setUp.status(), 'setting the outside model up through the API').toBe(200)
     const listed = (await readJson(admin, '/api/models')).models.find((model: { id: string }) => model.id === name)
     expect(listed).toMatchObject({ approved: true, owned_by_keeplane: false })
-    expect(await askModel(admin, name), 'the set-up model answers').toMatchObject({ status: 200, body: { answer: 'OK' } })
+    await answersOrIsNotReady(admin, name, 'OK', () => runner.completions)
     await signInAtScreen(page)
     await page.goto('/app/models')
     await expect(modelRow(page, name)).toBeVisible()
