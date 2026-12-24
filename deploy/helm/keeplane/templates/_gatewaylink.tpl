@@ -9,8 +9,8 @@ that no app pod serves:
    The gateway copies still call port 3000.
 2. gatewayLink.gatewayCalls: the copies call the new Service over TLS.
 
-The certificate Secret is the installer's and is mounted into the app only; the
-upgrade check's Job reads its tls.crt and never its key. The CA certificate is
+The certificate Secret is the installer's. Its key is mounted into the app only;
+the upgrade check's Job reads its tls.crt and never its key. The CA certificate is
 public and reaches the gateway, the enroller and the app as a ConfigMap. The
 chart takes no CA key, and makes no certificate.
 */ -}}

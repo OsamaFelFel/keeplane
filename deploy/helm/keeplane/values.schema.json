@@ -37,10 +37,7 @@
       "additionalProperties": false,
       "properties": {
         "certificateSecret": {"type": "string"},
-        "ca": {
-          "type": "string",
-          "pattern": "^(\\s*(-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\\s]+-----END CERTIFICATE-----\\s*)+)?$"
-        },
+        "ca": {"type": "string"},
         "gatewayCalls": {"type": "boolean"}
       }
     },

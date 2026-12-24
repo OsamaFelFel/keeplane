@@ -150,9 +150,11 @@ def test_al_07_the_check_runs_before_and_after_the_roll_with_the_certificate(mak
 @pytest.mark.parametrize("validation", [[], ["--skip-schema-validation"]])
 def test_al_08_the_ca_value_takes_certificates_only(make, ca, validation):
     result = make(values({**LINK, "ca": ca}), *validation)
-    assert result.returncode != 0
-    assert ("gatewayLink.ca must hold only PEM certificates" in result.stderr
-            or "gatewayLink/ca" in result.stderr)
+    refused(result, "gatewayLink.ca must hold only PEM certificates")
+    said = result.stdout + result.stderr
+    # Nothing of what was pasted is printed.
+    assert not [line for line in ca.split("\n")
+                if line and line != "-----END CERTIFICATE-----" and line in said]
 
 
 @pytest.mark.parametrize("validation", [[], ["--skip-schema-validation"]])
@@ -309,3 +311,6 @@ def test_al_13_the_notes_say_what_to_confirm_and_how_to_go_back(make, tmp_path):
     assert "kubectl -n keeplane rollout status deployment/pg-app" in first
     assert "rollout status deployment/pg-app" in second
     assert "one step at a time" in second and "helm rollback" in second
+    guide = (ROOT / "docs/guide/certificate-operations.md").read_text()
+    for text in (second, guide):
+        assert "Do not go back to 0.1.2 or earlier" in " ".join(text.split())

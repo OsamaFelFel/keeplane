@@ -15,6 +15,7 @@ To go back, go one step at a time: first upgrade with gatewayCalls=false and wai
   kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ .Release.Name }}-gateway
 and only then remove certificateSecret and ca, or go to an earlier release. A single
 helm rollback over both steps refuses protected calls while the copies are replaced.
+Do not go back to 0.1.2 or earlier: its gateway does not start on a database this release has used.
 {{- end }}
 See docs/guide/certificate-operations.md, "Kubernetes".
 {{- end -}}

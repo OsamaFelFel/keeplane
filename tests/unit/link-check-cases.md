@@ -10,3 +10,4 @@
 | LC-04 | A certificate or CA near or past its end | An expired or not yet valid certificate is refused; the CA's end only warns |
 | LC-05 | An unreadable certificate or CA | Refused |
 | LC-06 | The kind trial's certificates for the link (`kind_protected.py link`) | Private from the start; only the certificate and its key go to the Secret; the CA is kept |
+| LC-07 | The certificates the guide's own commands make, and the same CA without `keyUsage` | Pass the upgrade check and the admin view's check; without `keyUsage` the upgrade check warns that the view will show an error |

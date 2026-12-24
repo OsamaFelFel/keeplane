@@ -201,8 +201,12 @@ jobs:
             kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --tail=300 \
               >> "$out/keeplane-protected-all-logs.txt" 2>&1 || true
           done
+      - name: Check the results for this run's secrets
+        id: result_check
+        if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() }}
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: kubernetes-live-${{ github.sha }}
           path: test-results/kubernetes-live/
@@ -524,8 +528,12 @@ jobs:
           done
           cat "$out/resources.txt"
           tail -n 40 "$out/events.txt"
+      - name: Check the results for this run's secrets
+        id: result_check
+        if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() }}
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: app-link-${{ github.sha }}
           path: test-results/app-link/

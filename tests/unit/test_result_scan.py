@@ -390,3 +390,28 @@ def test_rs_19_ci_keeps_no_recording_or_page_snapshot(config):
 
 def test_rs_20_the_kind_kubeconfig_is_one_of_the_secret_files():
     assert "kind-kubeconfig" in runtime_folder.SECRET_ENTRIES
+
+
+@pytest.mark.parametrize("job", ["kind", "app-link"])
+def test_rs_21_the_jobs_that_hold_the_links_ca_key_check_before_upload(job):
+    before, upload = jobs("kubernetes-live.yml")[job].split(
+        "- uses: actions/upload-artifact@")
+    last = before.rsplit("      - ", 1)[1]
+    assert "id: result_check" in last and "if: always()" in last
+    assert '--runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"' in last
+    assert "if: always() && steps.result_check.outcome == 'success'" in upload
+    assert "continue-on-error" not in last and "||" not in last
+    results = re.search(r"RESULTS: (\S+)", before).group(1)
+    assert f"path: {results}/" in upload
+
+
+def test_rs_21_a_signing_secret_file_is_looked_for(run, capsys):
+    value = "planted-signing-value-0123456789abcdef"
+    (run.runtime / "kind-protected").mkdir()
+    (run.runtime / "kind-protected/signing-secret").write_text(value)
+    (run.results / "logs.txt").write_text(value)
+    assert run() == 1
+    said = capsys.readouterr()
+    assert "logs.txt: a secret value of this run" in said.err
+    assert value not in said.out + said.err
+

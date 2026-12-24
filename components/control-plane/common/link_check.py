@@ -75,6 +75,7 @@ def check(environ, now=None):
         )
     try:
         fault = verify(served, authority, name)
+        strict_fault = not fault and verify(served, authority, name, strict=True)
     except (OSError, AttributeError, ValueError):
         raise LinkRefused(
             "The app's certificate could not be checked against gatewayLink.ca. "
@@ -91,6 +92,13 @@ def check(environ, now=None):
             f"({sentence}). " + NEW_AUTHORITY + " Or: " + repair
         )
     warnings = []
+    if strict_fault:
+        warnings.append(
+            "The gateway accepts the app's certificate, but the admin view will show "
+            "an error that says its checks are refused: the certificate or the CA "
+            f"does not pass OpenSSL's strict check ({strict_fault[1]}). Make them as "
+            f"{GUIDE} shows, under 'Kubernetes'."
+        )
     for label, row in [("The app's certificate", certificate)] + [
         ("The CA certificate", row) for row in authorities
     ]:

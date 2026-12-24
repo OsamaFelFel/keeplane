@@ -66,7 +66,7 @@ app:
 # upgrades; see docs/guide/certificate-operations.md, "Kubernetes".
 gatewayLink:
   # An existing Secret with tls.crt and tls.key: a certificate for the name
-  # <release>-app-tls.<namespace>.svc. Mounted into the app only.
+  # <release>-app-tls.<namespace>.svc. The key is mounted into the app only.
   certificateSecret: ""
   # The certificate (PEM) of the CA that signed it. Never its private key.
   ca: ""

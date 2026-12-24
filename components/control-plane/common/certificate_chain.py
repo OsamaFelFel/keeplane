@@ -11,7 +11,8 @@ import ctypes.util
 
 from common.certificates import CertificateError, pem_certificates
 
-# X509_V_FLAG_NO_CHECK_TIME and X509_CHECK_FLAG_NEVER_CHECK_SUBJECT.
+# X509_V_FLAG_X509_STRICT, X509_V_FLAG_NO_CHECK_TIME and X509_CHECK_FLAG_NEVER_CHECK_SUBJECT.
+STRICT = 0x20
 NO_CHECK_TIME = 0x200000
 NEVER_CHECK_SUBJECT = 0x20
 # X509_V_ERR_HOSTNAME_MISMATCH.
@@ -67,12 +68,14 @@ def _load(crypto, der):
     return certificate
 
 
-def verify(served, authority, name):
+def verify(served, authority, name, strict=False):
     """None when the CA's certificates vouch for the served chain under ``name``.
 
     ``served`` and ``authority`` are PEM bytes; the first certificate of
     ``served`` is the server's, the rest its intermediates. Otherwise returns
     (whether the name is what fails, OpenSSL's sentence for the fault).
+    ``strict`` adds OpenSSL's strict form checks, which the gateway does not
+    make and the admin view does.
     """
     chain = pem_certificates(served)
     anchors = pem_certificates(authority)
@@ -101,7 +104,8 @@ def verify(served, authority, name):
         encoded = name.encode("idna")
         crypto.X509_VERIFY_PARAM_set_hostflags(param, NEVER_CHECK_SUBJECT)
         crypto.X509_VERIFY_PARAM_set1_host(param, encoded, len(encoded))
-        crypto.X509_VERIFY_PARAM_set_flags(param, NO_CHECK_TIME)
+        crypto.X509_VERIFY_PARAM_set_flags(
+            param, NO_CHECK_TIME | (STRICT if strict else 0))
         if crypto.X509_verify_cert(context) == 1:
             return None
         code = crypto.X509_STORE_CTX_get_error(context)

@@ -347,7 +347,8 @@ for release `keeplane` in namespace `keeplane`:
 
 ```console
 openssl req -x509 -newkey rsa:3072 -sha256 -days 1825 -subj "/CN=Keeplane app link CA" \
-  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -keyout ca.key -out ca.crt
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt
 NAME=keeplane-app-tls.keeplane.svc
 printf "subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n" "$NAME" > leaf.cnf
 openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$NAME" -keyout tls.key -out tls.csr
@@ -361,21 +362,36 @@ rm tls.key tls.csr
 #### Turn it on, in two upgrades
 
 One `helm upgrade` does not make the app serve the port before new gateway
-copies call it, so use two.
+copies call it, so use two. Expect some protected calls to be refused for a few
+seconds in each upgrade, as in any upgrade that restarts the gateway copies.
+Coming from 0.1.2, expect about half a minute in the first one. Keep `--wait` on
+both: the check that follows the roll then runs after it.
 
-1. Upgrade with `gatewayLink.certificateSecret` and `gatewayLink.ca`
-   (`--set-file gatewayLink.ca=ca.crt`). The app serves port 3443 beside 3000,
-   behind its own `ClusterIP` Service `<release>-app-tls`, and the network
-   policies allow the gateway to reach it. The gateway copies do not change.
+1. Upgrade with `gatewayLink.certificateSecret` and `gatewayLink.ca`, keeping
+   your values file and the chart you install from:
+
+   ```console
+   helm upgrade keeplane <chart> -n keeplane -f values.yaml \
+     --set gatewayLink.certificateSecret=keeplane-app-tls \
+     --set-file gatewayLink.ca=ca.crt --wait --timeout 10m
+   ```
+
+   The app serves port 3443 beside 3000, behind its own `ClusterIP` Service
+   `<release>-app-tls`, and the network policies allow the gateway to reach it.
+   With the same app image, the gateway copies do not change; with a new one
+   they restart.
 2. Confirm the app has rolled out, then upgrade with
    `gatewayLink.gatewayCalls: true`:
 
    ```console
    kubectl -n keeplane rollout status deployment/keeplane-app
+   helm upgrade keeplane <chart> -n keeplane -f values.yaml \
+     --set gatewayLink.certificateSecret=keeplane-app-tls \
+     --set-file gatewayLink.ca=ca.crt --set gatewayLink.gatewayCalls=true \
+     --wait --timeout 10m
    ```
 
-   The gateway copies restart one at a time and call the new Service. Calls from
-   developers go on while they do, through the copies not being replaced.
+   The gateway copies restart one at a time and call the new Service.
 
 In the second upgrade Helm reads the app Deployment and the gateway StatefulSet
 and refuses it until the app serves the port and has rolled out. The account
@@ -423,7 +439,8 @@ wait for `kubectl -n keeplane rollout status statefulset/keeplane-gateway`.
 Only then remove `certificateSecret` and `ca`, or go to a chart without them.
 A single `helm rollback` over both steps takes the port away while gateway
 copies still call it, and protected calls are refused until they have been
-replaced.
+replaced. Do not go back to 0.1.2 or earlier: its gateway does not start on a
+database this release has used.
 
 #### When the gateway cannot reach the app
 
