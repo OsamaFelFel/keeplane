@@ -115,3 +115,35 @@ def test_kind_startup_refuses_an_unknown_qwen_setting_before_state_work(tmp_path
     assert result.returncode == 1
     assert "KEEPLANE_KIND_QWEN must be on or off." in result.stderr
     assert not runtime.exists()
+
+
+def test_kind_startup_refuses_a_linked_runtime_folder(tmp_path):
+    (tmp_path / "elsewhere").mkdir(mode=0o700)
+    (tmp_path / "runtime").symlink_to(tmp_path / "elsewhere")
+    result, _, log = run_launcher_without_qwen(tmp_path, "off")
+    assert result.returncode == 1
+    assert "symbolic link" in result.stderr and "Traceback" not in result.stderr
+    assert list((tmp_path / "elsewhere").iterdir()) == []
+    assert log.read_text().splitlines() == ["node", "docker"]
+
+
+def test_kind_startup_makes_its_secret_files_private_from_the_start(
+    tmp_path, monkeypatch
+):
+    # With later mode changes turned off and an open umask, only the mode a
+    # file is made with is left to see.
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(
+        "import os, pathlib\n"
+        "os.chmod = pathlib.Path.chmod = lambda *args, **kwargs: None\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(hook))
+    previous = os.umask(0)
+    try:
+        _, runtime, _ = run_launcher_without_qwen(tmp_path, "off")
+    finally:
+        os.umask(previous)
+    modes = {path.name: path.stat().st_mode & 0o777 for path in runtime.iterdir()}
+    assert "first-admin-password" in modes and "cloud-provider-key" in modes
+    assert set(modes.values()) == {0o600}

@@ -158,6 +158,7 @@ def test_rf_09_group_write_passes_only_for_the_users_own_private_group(
         "getgrgid",
         lambda value: SimpleNamespace(gr_name=group_name, gr_mem=members),
     )
+    monkeypatch.setattr(rf.os, "listxattr", lambda path: [], raising=False)
     # The directories above base are the test run's own and not group writable.
     if accepted:
         assert rf.check(folder) == folder.resolve()
@@ -254,3 +255,208 @@ def test_rf_14_up_checks_the_folder_before_it_touches_anything_in_it(
         assert reached == [] and mode(folder) == 0o770
     else:
         assert reached == [folder.resolve()] and mode(folder) == 0o700
+
+
+def private_group(monkeypatch, folder, users=None, gid=None):
+    """A group of the user's own name on a group-writable folder."""
+    import grp
+    import pwd
+
+    folder.chmod(0o775)
+    own = folder.stat().st_gid
+    me = SimpleNamespace(
+        pw_name="sam", pw_gid=own if gid is None else gid, pw_uid=os.geteuid()
+    )
+    monkeypatch.setattr(rf.os, "listxattr", lambda path: [], raising=False)
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: me)
+    monkeypatch.setattr(pwd, "getpwall", lambda: [me] if users is None else users)
+    monkeypatch.setattr(
+        grp, "getgrgid", lambda value: SimpleNamespace(gr_name="sam", gr_mem=[])
+    )
+    return own
+
+
+@pytest.mark.parametrize("listed", ["nobody", "another user"])
+def test_rf_15_a_user_list_that_does_not_show_exactly_the_user_is_refused(
+    base, monkeypatch, listed
+):
+    folder = made(base)
+    other = SimpleNamespace(
+        pw_name="kim", pw_gid=base.stat().st_gid, pw_uid=os.geteuid() + 1
+    )
+    private_group(monkeypatch, base, users=[] if listed == "nobody" else [other])
+    assert "sticky" in refused(folder)
+
+
+@pytest.mark.parametrize("name", ["system.posix_acl_access", "system.nfs4_acl"])
+def test_rf_16_an_access_list_ends_the_private_group_exception(
+    base, monkeypatch, name
+):
+    folder = made(base)
+    private_group(monkeypatch, base)
+    assert rf.check(folder) == folder.resolve()
+    monkeypatch.setattr(rf.os, "listxattr", lambda path: [name], raising=False)
+    assert "sticky" in refused(folder)
+
+
+@pytest.mark.parametrize("system", ["no reading of lists", "a failed reading"])
+def test_rf_17_unread_access_lists_end_the_private_group_exception(
+    base, monkeypatch, system
+):
+    folder = made(base)
+    private_group(monkeypatch, base)
+    if system == "a failed reading":
+
+        def fail(path):
+            raise OSError("not supported")
+
+        monkeypatch.setattr(rf.os, "listxattr", fail, raising=False)
+    else:
+        monkeypatch.delattr(rf.os, "listxattr", raising=False)
+    assert "sticky" in refused(folder)
+
+
+def test_rf_18_a_group_that_is_not_the_users_first_group_is_refused(base, monkeypatch):
+    folder = made(base)
+    private_group(monkeypatch, base, gid=base.stat().st_gid + 1)
+    assert "sticky" in refused(folder)
+
+
+def test_rf_19_others_writing_needs_the_sticky_bit_whatever_the_group(
+    base, monkeypatch
+):
+    folder = made(base)
+    private_group(monkeypatch, base)
+    base.chmod(0o757)
+    assert "sticky" in refused(folder)
+
+
+SECRETS = [
+    ".env",
+    "first-admin-password",
+    "gateway-admin-key",
+    "gateway-runtime-key-hash",
+    "gateway-db-password",
+    "cloud-provider-tls/provider.key",
+    "app-link/ca/ca.key",
+    "kind-protected/signing-secret",
+]
+
+
+@pytest.mark.parametrize("name", SECRETS)
+@pytest.mark.parametrize("problem", ["another user's", "a link"])
+def test_rf_20_a_credential_file_that_is_not_the_users_own_is_refused(
+    base, monkeypatch, name, problem
+):
+    folder = made(base)
+    path = folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if problem == "a link":
+        (base / "elsewhere").write_text("x")
+        path.symlink_to(base / "elsewhere")
+        assert "symbolic link" in refused(folder, create=True, tighten=True)
+    else:
+        path.write_text("x")
+        other_owner(monkeypatch, path.resolve())
+        said = refused(folder, create=True, tighten=True)
+        assert "another user" in said and "sudo chown" in said and str(path) in said
+
+
+def test_rf_21_a_linked_folder_of_credentials_is_refused(base):
+    folder = made(base)
+    (base / "elsewhere").mkdir()
+    (folder / "app-link").symlink_to(base / "elsewhere")
+    assert "symbolic link" in refused(folder)
+
+
+def test_rf_22_each_read_checks_the_files_owner(base, monkeypatch):
+    path = base / "key"
+    path.write_text("x")
+    real = os.fstat
+
+    def fstat(descriptor):
+        info = real(descriptor)
+        return SimpleNamespace(st_mode=info.st_mode, st_uid=os.geteuid() + 1)
+
+    monkeypatch.setattr(rf.os, "fstat", fstat)
+    with pytest.raises(rf.RuntimeFolderError, match="another user"):
+        rf.read_private(path)
+
+
+@pytest.mark.parametrize("owner", ["another user", "root"])
+def test_rf_23_a_link_above_the_folder_must_be_the_users_or_roots(
+    base, monkeypatch, owner
+):
+    (base / "real").mkdir()
+    (base / "way").symlink_to("real")
+    real = os.lstat
+    link = base.resolve() / "way"
+
+    def lstat(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        if Path(path) != link:
+            return info
+        uid = 0 if owner == "root" else os.geteuid() + 1000
+        return SimpleNamespace(st_mode=info.st_mode, st_uid=uid, st_gid=info.st_gid)
+
+    monkeypatch.setattr(rf.os, "lstat", lstat)
+    if owner == "root":
+        assert rf.check(link / "local", create=True)
+    else:
+        assert "The link" in refused(link / "local", create=True)
+        assert not (base / "real" / "local").exists()
+
+
+def test_rf_24_paths_with_loops_files_and_dots(base, monkeypatch):
+    (base / "a").symlink_to("b")
+    (base / "b").symlink_to("a")
+    assert "The link" in refused(base / "a" / "local", create=True)
+    (base / "file").write_text("x")
+    assert "not a directory" in refused(base / "file" / "local", create=True)
+    assert "does not name a folder" in refused(f"{base}/..", create=True)
+    folder = made(base)
+    assert rf.check(f"{base}/local/../local") == folder.resolve()
+    monkeypatch.chdir(base)
+    assert rf.check("local") == folder.resolve()
+
+
+@pytest.mark.parametrize("action", ["prepare", "install"])
+def test_rf_25_the_kubernetes_setup_run_by_hand_checks_the_folder(
+    base, monkeypatch, action
+):
+    kind_spec = importlib.util.spec_from_file_location(
+        "kind_under_test", ROOT / "deploy/local/kind_protected.py"
+    )
+    kind = importlib.util.module_from_spec(kind_spec)
+    kind_spec.loader.exec_module(kind)
+    folder = made(base)
+    (base / "link").symlink_to(folder)
+    monkeypatch.setattr(kind, "resolves_here", lambda: True)
+    monkeypatch.setattr(kind, "Installer", lambda *a: pytest.fail("installed"))
+    monkeypatch.setenv("KEEPLANE_KUBECONFIG", str(base / "kubeconfig"))
+    monkeypatch.setenv("KEEPLANE_RUNTIME_DIR", str(base / "link"))
+    with pytest.raises(SystemExit, match="symbolic link"):
+        kind.main([action])
+    assert list(folder.iterdir()) == []
+
+
+def test_rf_26_the_link_certificates_are_never_written_through_a_link(base):
+    link_spec = importlib.util.spec_from_file_location(
+        "app_link_under_test", ROOT / "deploy/local/app_link.py"
+    )
+    app_link = importlib.util.module_from_spec(link_spec)
+    link_spec.loader.exec_module(app_link)
+    (base / "source").write_bytes(b"new")
+    (base / "other").write_bytes(b"old")
+    real = Path.unlink
+    target = base / "target"
+
+    def put_a_link_back(path, *args, **kwargs):
+        real(path, *args, **kwargs)
+        path.symlink_to(base / "other")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Path, "unlink", put_a_link_back)
+        with pytest.raises(OSError):
+            app_link._place(base / "source", target, 0o600)
+    assert (base / "other").read_bytes() == b"old"

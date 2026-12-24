@@ -87,8 +87,12 @@ The credential folder must be yours alone. Before `up.py`, `ask.py` or
 - it belongs to the user who runs the command, with no access for group or
   others (mode `0700`);
 - every folder above it belongs to you or to `root`, and one that others can
-  write to has the sticky bit (as `/tmp` has). Your own private group, with no
-  other member, does not count as others.
+  write to has the sticky bit (as `/tmp` has). On Linux, your own private group
+  does not count as others when the user list shows only you in it and the
+  folder has no access list;
+- the credential files in it belong to you and are not links.
+
+`kind_protected.py prepare` and `install` check the folder the same way.
 
 When a check fails, the command stops before it changes any container and names
 the folder and the step to take:
@@ -101,12 +105,21 @@ the folder and the step to take:
 | can be written by group or others (the folder) | Check that the files in it are yours, then run the printed `chmod 700`. |
 | can be written by others and has no sticky bit (a folder above) | Run the printed `chmod go-w` if the folder is yours; otherwise choose another folder. |
 | the link ... on the way to the runtime folder | Set a folder of your own that is not reached through that link. |
+| belongs to another user (a file in the folder) | If you made it, for example with `sudo`, run the printed `sudo chown`; otherwise remove it. |
+| is a symbolic link (a file in the folder) | Remove the link. |
 | does not name a folder | Name the folder itself, without `..` at the end. |
 | could not be checked | Choose a folder you can reach and open. |
 | There is no runtime folder (`ask.py`) | Start the preview first. |
 
 If your own folder is only readable by others, `up.py` and `kind-up.sh` set its
 mode to `0700` and say so; `ask.py`, which only reads, prints the command.
+Replace any credential whose own file was also open to others.
+
+Run the commands as the user who owns the folder. A clone of your own run with
+`sudo` is refused, because the folder then belongs to someone other than the
+user running the command: run it again without `sudo`. If an earlier run with
+`sudo` left files that belong to `root`, give them back with
+`sudo chown -R "$(id -un)" .keeplane/local` (or your own folder's path).
 
 ### The gateway's calls to Keeplane are on TLS
 

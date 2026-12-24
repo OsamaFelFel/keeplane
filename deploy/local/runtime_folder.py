@@ -1,14 +1,16 @@
 """The check of the folder that holds a local install's credentials.
 
-Shared by up.py, ask.py and kind-up.sh. The rule:
+Shared by up.py, ask.py, kind-up.sh and kind_protected.py. The rule:
 
 - the folder is a real directory (not a symbolic link), owned by the user who
   runs the command, with no access for group or others;
 - every directory above it, and every link on the way, belongs to that user or
   to root;
 - a directory above it that others can write to has the sticky bit, so only an
-  entry's owner can rename or remove it. A user's own private group (the same
-  name as the user, with no other member) does not count as others.
+  entry's owner can rename or remove it. On Linux, a user's own private group
+  (the same name as the user, the user list showing exactly this user in it, and
+  no access list on the directory) does not count as others;
+- the credential files in the folder belong to the user and are not links.
 
 Together these mean no other user (short of root) can replace the folder.
 """
@@ -19,6 +21,21 @@ import sys
 from pathlib import Path
 
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# The entries that hold credentials or lead to them, parents before children.
+SECRET_ENTRIES = (
+    ".env",
+    "first-admin-password",
+    "*-key",
+    "*-key-hash",
+    "*-password",
+    "*-tls",
+    "*-tls/*",
+    "app-link",
+    "app-link/*",
+    "app-link/*/*",
+    "kind-protected",
+    "kind-protected/*",
+)
 OTHER_FOLDER = (
     "Use a folder of your own: set KEEPLANE_RUNTIME_DIR (or up.py's --runtime-dir)."
 )
@@ -42,8 +59,20 @@ def _own_group_only(gid):
         gid == me.pw_gid
         and group.gr_name == me.pw_name
         and set(group.gr_mem) <= {me.pw_name}
-        and all(u.pw_uid == me.pw_uid for u in pwd.getpwall() if u.pw_gid == gid)
+        and {u.pw_uid for u in pwd.getpwall() if u.pw_gid == gid} == {me.pw_uid}
     )
+
+
+def _has_acl(path):
+    """An access list can let others write; the mode bits do not say who.
+
+    Yes when the lists cannot be read, as outside Linux.
+    """
+    try:
+        names = os.listxattr(path)
+    except (AttributeError, OSError):
+        return True
+    return any(n in ("system.posix_acl_access", "system.nfs4_acl") for n in names)
 
 
 def _check_parent(path, info):
@@ -55,7 +84,8 @@ def _check_parent(path, info):
         )
     mode = info.st_mode
     writable = mode & stat.S_IWOTH or (
-        mode & stat.S_IWGRP and not _own_group_only(info.st_gid)
+        mode & stat.S_IWGRP
+        and (_has_acl(path) or not _own_group_only(info.st_gid))
     )
     if writable and not mode & stat.S_ISVTX:
         raise RuntimeFolderError(
@@ -123,6 +153,19 @@ def _check_folder(folder, info):
         )
 
 
+def _check_file(path, info):
+    if stat.S_ISLNK(info.st_mode):
+        raise RuntimeFolderError(
+            f"{path} is a symbolic link. Remove the link; if you need its file, "
+            "put the file itself there."
+        )
+    if info.st_uid != os.geteuid():
+        raise RuntimeFolderError(
+            f"{path} belongs to another user. If you made it (for example with "
+            f"sudo), run: sudo chown \"$(id -un)\" '{path}'. Otherwise remove it."
+        )
+
+
 def check(path, *, create=False, tighten=False):
     """Check the runtime folder before anything in it is read or written.
 
@@ -166,6 +209,9 @@ def check(path, *, create=False, tighten=False):
                 )
         finally:
             os.close(descriptor)
+        for pattern in SECRET_ENTRIES:
+            for entry in sorted(folder.glob(pattern)):
+                _check_file(entry, os.lstat(entry))
     except FileNotFoundError:
         raise RuntimeFolderError(
             f"There is no runtime folder at {path}. Start the preview first."
@@ -189,7 +235,11 @@ def _open(path, flags, mode=0o600):
 
 
 def read_private(path):
+    """Read a credential file of the user's own, never through a link."""
+    if not hasattr(os, "geteuid"):
+        return Path(path).read_text()
     with os.fdopen(_open(path, os.O_RDONLY)) as stream:
+        _check_file(path, os.fstat(stream.fileno()))
         return stream.read()
 
 
