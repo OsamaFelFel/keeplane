@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConnectionsSection } from './ConnectionsSection'
+import { UnconfirmedDialog, type Unconfirmed } from './UnconfirmedDialog'
 import type { Connection } from './connections'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
@@ -67,6 +68,7 @@ export function ModelsPage() {
   const [classes, setClasses] = useState<Classes | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [unconfirmed, setUnconfirmed] = useState<Unconfirmed | null>(null)
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Model | null>(null)
   const [removing, setRemoving] = useState(false)
@@ -147,7 +149,7 @@ export function ModelsPage() {
     setBusy(true); setDialogError(''); setAddFailure(null); setDuplicate('')
     try {
       const given = Object.fromEntries(Object.entries(rates).filter(([, value]) => value.trim()).map(([field, value]) => [field, value.trim()]))
-      const result = await action<{ existing?: boolean }>('/api/models', 'POST', {
+      const result = await action<{ existing?: boolean; unconfirmed?: Unconfirmed }>('/api/models', 'POST', {
         ...(source === 'connection' ? {
           name, model: providerModel.trim(), connection: connectionId,
           ...(Object.keys(given).length ? { rates: given } : {}),
@@ -161,7 +163,8 @@ export function ModelsPage() {
       })
       if (result.existing) throw new ApiError(409, `${name} from Local runner is already added.`)
       setAdding(false); setSharedKey('')
-      setNotice(`Added ${name}.`)
+      setUnconfirmed(result.unconfirmed ?? null)
+      setNotice(result.unconfirmed ? '' : `Added ${name}.`)
       for (const delay of [0, 300, 900, 2000]) {
         if (delay) await new Promise(resolve => setTimeout(resolve, delay))
         if ((await refresh()).some(model => model.id === name)) break
@@ -189,12 +192,13 @@ export function ModelsPage() {
     if (!editing) return
     setBusy(true); setDialogError('')
     try {
-      await action(`/api/models/${encodeURIComponent(editing.id)}/setup`, 'POST', {
+      const result = await action<{ unconfirmed?: Unconfirmed }>(`/api/models/${encodeURIComponent(editing.id)}/setup`, 'POST', {
         key_choice: editKeyChoice,
         ...(classes?.enabled ? { approved_classes: approvedClasses } : {}),
         ...(replacementKey && editKeyChoice === 'shared' ? { replace_shared_key: replacementKey } : {}),
       })
-      setNotice(`${editing.approved ? 'Saved' : 'Set up'} ${editing.id}.`)
+      setUnconfirmed(result.unconfirmed ?? null)
+      setNotice(result.unconfirmed ? '' : `${editing.approved ? 'Saved' : 'Set up'} ${editing.id}.`)
       setEditing(null); setReplacementKey('')
       await refresh()
     } catch (cause) {
@@ -320,7 +324,7 @@ export function ModelsPage() {
       <p className="mt-4 text-[14px] leading-5 text-muted-foreground">A model added outside Keeplane gets no work until you set it up.</p>
     </section>
 
-    <ConnectionsSection connections={connections} loadError={connectionsError} disabled={!!error} onChanged={async () => { await refresh() }} onNotice={setNotice} />
+    <ConnectionsSection connections={connections} loadError={connectionsError} disabled={!!error} onChanged={async () => { await refresh() }} onNotice={setNotice} onUnconfirmed={setUnconfirmed} />
 
     <section className="mt-6 rounded-[8px] border border-border bg-card p-5 md:p-6" aria-labelledby="complexity-heading">
       <h2 id="complexity-heading" className="text-[18px] font-semibold">Complexity</h2>
@@ -440,6 +444,7 @@ export function ModelsPage() {
         </form>
       </DialogContent>
     </Dialog>
+    <UnconfirmedDialog notice={unconfirmed} onClose={() => setUnconfirmed(null)} />
     <Dialog open={removing} onOpenChange={open => { if (!open && !busy) setRemoving(false) }}>
       <DialogContent showCloseButton={false}><DialogHeader><DialogTitle>{editing?.owned_by_keeplane ? `Remove ${editing.id}?` : 'Remove Keeplane setup?'}</DialogTitle></DialogHeader>
         <p>Keeplane stops sending work to {editing?.id}{editing?.owned_by_keeplane ? ' and removes it from the gateway.' : '. The model stays in the gateway.'}</p>

@@ -20,6 +20,10 @@ APPLIED_PATH = "/internal/keeplane/applied"
 MAX_APPLIED_BYTES = MAX_CONFIG_BYTES
 
 
+class AppliedRouteAbsent(AppliedStateUnavailable):
+    """The copy answered that it has no applied route: nothing is enrolled on it."""
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -85,7 +89,10 @@ def read_applied(gateway):
         return json.loads(body, object_pairs_hook=unique_pairs)
     except HTTPError as error:
         error.close()
-        raise AppliedStateUnavailable(
+        # Without the route the request reaches the model listener, which
+        # refuses a request that names no model.
+        absent = error.code in (400, 404)
+        raise (AppliedRouteAbsent if absent else AppliedStateUnavailable)(
             "Applied runtime configuration is unavailable"
         ) from None
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):

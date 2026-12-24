@@ -89,6 +89,21 @@ class AppTls:
                 )
 
 
+@dataclass(frozen=True)
+class LoadedModels:
+    """What one gateway copy has loaded, as far as it can be read.
+
+    ``names`` are the models the copy lists or routes. ``applied`` is its
+    applied config, which only the gateway that read it interprets; None when
+    the copy serves no applied read because nothing is enrolled on it, so only
+    the names are known. ``digest`` is that config's digest, or "".
+    """
+
+    names: frozenset
+    applied: object = None
+    digest: str = ""
+
+
 class Gateway(ABC):
     # The product's name as ``GATEWAY_PRODUCT`` and the admin's status show it.
     product: str
@@ -289,6 +304,22 @@ class Gateway(ABC):
     def effective_config(self):
         """The loaded config together with what the store adds: ``(status, body)``."""
 
+    @abstractmethod
+    def read_loaded_models(self, timeout=3):
+        """``LoadedModels`` of the one copy this connects to, never of the shared store.
+
+        ``AppliedStateUnavailable`` when the copy cannot be read: its names do
+        not come back, or its applied read fails for any reason other than
+        that nothing is enrolled.
+        """
+
+    @abstractmethod
+    def loaded_definition_matches(self, loaded, definition):
+        """Whether ``loaded`` holds this stored definition; None when that cannot be told.
+
+        A shared key itself can never be compared, only that there is one.
+        """
+
     # Preflight and key checks of the gateway itself
 
     @abstractmethod
@@ -435,6 +466,8 @@ ROWS = {
         "read_own_applied_config",
         "loaded_config",
         "effective_config",
+        "read_loaded_models",
+        "loaded_definition_matches",
     ),
     "Preflight and key checks of the gateway itself": (
         "check_compatibility",

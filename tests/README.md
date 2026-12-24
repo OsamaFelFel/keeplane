@@ -103,7 +103,7 @@ Then, in a run of its own, `e2e/test_kind_price_row.py`
 protected release's gateway Service and reads it on each gateway copy. A
 further run, `e2e/test_kind_copy_wake.py`
 ([cases](e2e/kubernetes-copy-wake-cases.md)), lets one copy fall behind and
-catch up. Reports, the JUnit file and the
+catch up, and adds a model while the copy is behind. Reports, the JUnit file and the
 cluster's state and logs are uploaded as the `kubernetes-live-<commit>`
 artifact.
 

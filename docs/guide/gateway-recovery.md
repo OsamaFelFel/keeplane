@@ -289,6 +289,22 @@ are checked, as with the check off on Kubernetes. If the check then lists rows o
 cannot read the store, see [Rows the check lists](#rows-the-check-lists) and
 [A gateway that is cut off](#a-gateway-that-is-cut-off).
 
+## A change a copy has not shown
+
+"Copy [name] has not shown this change." means that gateway copy does not yet
+have the change loaded, or Keeplane can't read it. The app asks this on an
+install it protects (see
+[what each copy has loaded](../architecture/model-registration.md#what-each-copy-has-loaded)).
+Developers are refused on a copy until it shows an added or changed model.
+
+On Kubernetes the name is the copy's Pod: check that it is ready and read its
+logs. The model enroller has a copy that fell behind read the stored models
+again, without a restart. If a copy still does not show the change, restart the
+copies (`kubectl rollout restart statefulset <release>-gateway`); they read the
+current models as they start. In the Docker preview, restart the gateway
+(`docker compose restart gateway` with your preview's environment file). Where
+nothing was saved, repeat the change. A removal stands and needs no repeat.
+
 ## Going back to an earlier release
 
 An earlier release's trusted base has no admin limit and no pins, so the stored

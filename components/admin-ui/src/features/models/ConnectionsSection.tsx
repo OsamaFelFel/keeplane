@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 import { kindNames, removeBlock, type Connection, type ConnectionKind } from './connections'
+import type { Unconfirmed } from './UnconfirmedDialog'
 
 const selectStyle = 'h-11 w-full rounded-[6px] border border-input bg-background px-3 text-[15px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
@@ -14,12 +15,13 @@ type Dialogs =
   | { kind: 'add' }
   | { kind: 'address' | 'key' | 'remove'; connection: Connection }
 
-export function ConnectionsSection({ connections, loadError, disabled, onChanged, onNotice }: {
+export function ConnectionsSection({ connections, loadError, disabled, onChanged, onNotice, onUnconfirmed }: {
   connections: Connection[] | null
   loadError: string
   disabled: boolean
   onChanged: () => Promise<void>
   onNotice: (text: string) => void
+  onUnconfirmed: (notice: Unconfirmed) => void
 }) {
   const [dialog, setDialog] = useState<Dialogs | null>(null)
   const [busy, setBusy] = useState(false)
@@ -42,8 +44,10 @@ export function ConnectionsSection({ connections, loadError, disabled, onChanged
   async function send(run: () => Promise<unknown>, done: string, reloadOnFailure = false) {
     setBusy(true); setDialogError('')
     try {
-      await run()
-      setDialog(null); onNotice(done)
+      const result = await run() as { unconfirmed?: Unconfirmed } | undefined
+      setDialog(null)
+      if (result?.unconfirmed) { onNotice(''); onUnconfirmed(result.unconfirmed) }
+      else onNotice(done)
       await onChanged()
     } catch (cause) {
       setDialogError(cause instanceof ApiError ? cause.message : 'Keeplane did not answer.')

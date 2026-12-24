@@ -97,6 +97,8 @@ first.
 | Read-back of the applied config | `read_own_applied_config` | yes |
 | Read-back of the applied config | `loaded_config` | yes |
 | Read-back of the applied config | `effective_config` | yes |
+| Read-back of the applied config | `read_loaded_models` | yes |
+| Read-back of the applied config | `loaded_definition_matches` | yes |
 | Preflight and key checks of the gateway itself | `check_compatibility` | not yet |
 | Preflight and key checks of the gateway itself | `server_address` | yes |
 | Preflight and key checks of the gateway itself | `next_key_answer` | yes |

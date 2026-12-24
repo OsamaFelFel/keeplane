@@ -21,6 +21,11 @@ Keeplane setup** stops work through the protected Keeplane API but leaves the
 model registered in the customer gateway. The confirmation dialog states this
 effect.
 
+If a gateway copy still has a removed model loaded, or can't be read, the
+removal stands and the message names the copy ("Developers can't use it, but
+Copy [name] has not shown this change."). Check the gateway; see
+[what each copy has loaded](../architecture/model-registration.md#what-each-copy-has-loaded).
+
 A model added through Keeplane shows **Remove model** in its Edit dialog. That
 action removes its gateway registration and Keeplane approval. If someone has
 changed the gateway definition since Keeplane added it, removal is refused to
