@@ -164,6 +164,18 @@ def model_works(rows):
     )
 
 
+def gateway_service_answers():
+    """Whether the gateway's Service address takes requests yet.
+
+    The copies can be Ready, and the rollout complete, a moment before the
+    cluster routes the Service to them; until then it refuses connections.
+    """
+    try:
+        return request("http://" + RELEASE + ":4000", "/v1/models")["status"] == 200
+    except RuntimeError:
+        return False
+
+
 def converged_models():
     try:
         rows = snapshots()
@@ -332,6 +344,7 @@ def run_cases():
             "provider": {"custom": {"formats": [{"type": "completions"}]}},
             "params": {"model": "mock-local", "baseUrl": "http://model:18080/v1"},
         }
+        wait_for(gateway_service_answers)
         saved = request(
             "http://" + RELEASE + ":4000",
             "/api/config/resources/llm.model",
