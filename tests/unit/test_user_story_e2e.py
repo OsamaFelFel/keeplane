@@ -17,8 +17,10 @@ MUST_RUN = TESTS / "e2e/user-story-must-run.txt"
 # The cases that need an install with personal-data detection: their specs are
 # under browser-e2e/detection and only the live-e2e-detection job runs them.
 MUST_RUN_DETECTION = TESTS / "e2e/user-story-must-run-detection.txt"
-# Screen tests of removal that are not user stories: cases AR-NN, their own list.
+# Screen tests that are not user stories: cases AR-NN, their own list. Those of
+# removal, and the admin's gateway connection (screen-ar-).
 REMOVAL = TESTS / "e2e/removal-must-run.txt"
+AR_FILES = ("removal-ar-", "screen-ar-")
 DETECTION = SCREEN / "detection"
 WORKFLOW = ROOT / ".github/workflows/live-preview.yml"
 CHECKS = ROOT / ".github/workflows/checks.yml"
@@ -647,9 +649,9 @@ def test_use_17_every_removal_case_is_listed_has_a_test_and_a_row_and_no_other_d
         check.claimed(TESTS)["screen"] | check.claimed(TESTS)["command"]
     )
     files = sorted(path.name for path in SCREEN.glob("*.spec.ts"))
-    names = [name for name in files if name.startswith("removal-ar-")]
+    names = [name for name in files if name.startswith(AR_FILES)]
     assert names and files[-len(names) :] == names
-    for path in SCREEN.glob("removal-ar-*.spec.ts"):
+    for path in [path for path in screen_files() if path.name.startswith(AR_FILES)]:
         assert not re.search(
             r"EE-\d", " ".join(t for _, t in TITLE.findall(path.read_text()))
         )
@@ -735,7 +737,7 @@ def test_use_22_a_title_prefix_belongs_to_its_own_kind_of_file():
     for path in screen_files():
         for _, title in TITLE.findall(path.read_text()):
             if title.startswith("AR-"):
-                assert path.name.startswith("removal-ar-"), (
+                assert path.name.startswith(AR_FILES), (
                     f"{path.name} has an AR title"
                 )
             if title.startswith("EE-"):

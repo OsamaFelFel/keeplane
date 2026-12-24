@@ -48,6 +48,12 @@ are published together from one commit.
 
 ## Not yet released
 
+- **Admins see the state of the gateway's connection to Keeplane.** **Models and
+  routing** says whether the gateway's checks are encrypted, that port 3000 is
+  open, when the certificates expire, and what is wrong when they are refused.
+  Where the link is not set up, Kubernetes included, it says so. A customer-run
+  gateway only reads that it does not apply. See
+  [what the admin sees](certificate-operations.md#what-the-admin-sees).
 - **The Docker preview's gateway calls the app over TLS.** `up.py` makes a
   private CA and a certificate for the app, keeps them, and sends the gateway's
   checks to port 3443; port 3000 stays open. Approved models keep their approval. See
