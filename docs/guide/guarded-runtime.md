@@ -78,6 +78,13 @@ After every change of the stored models, and when it starts, the enroller also
 replaces the gateway's configuration file with exactly the same bytes, so that
 the gateway loads the stored models again if it missed them. Its log says so.
 
+The enroller puts back a guard file that differs from the one it wrote. If its
+log then says this gateway copy must be restarted, restart the gateway:
+
+```sh
+docker compose -f compose.yaml -f deploy/local/runtime.yaml --profile runtime restart gateway
+```
+
 A plain restart of the gateway keeps the enrolment: protected models are served
 again as soon as the gateway is up, with nothing to enrol again. The enroller
 shares the gateway container's network and keeps the one it started in. After

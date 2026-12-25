@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from model_registry.runtime_installation import CONFIRMED_GUARD, KEPT_GUARD
 
 FILE = Path(__file__).resolve().parents[2] / "deploy/local/prepare_runtime.py"
 spec = importlib.util.spec_from_file_location("runtime_preparation", FILE)
@@ -58,7 +59,12 @@ def test_current_operator_hashes_and_callback_survive_fresh_preparation(files):
             == "sha256:" + hashlib.sha256(raw).hexdigest()
         )
     (installation / "manifest.json").write_text('{"enabled":true}')
+    # A kept copy of an earlier start's guard is not for this one.
+    for name in (KEPT_GUARD, CONFIRMED_GUARD):
+        (installation / name).write_text("{}")
     preparation.prepare()
+    assert not (installation / KEPT_GUARD).exists()
+    assert not (installation / CONFIRMED_GUARD).exists()
     assert (installation / "callback-key").read_bytes() == callback
     assert json.loads((installation / "manifest.json").read_text()) == {
         "version": 2,

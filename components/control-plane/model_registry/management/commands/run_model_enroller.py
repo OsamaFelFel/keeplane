@@ -210,6 +210,11 @@ class Command(BaseCommand):
     @staticmethod
     def _summary(result):
         count = len(result.models)
+        if result.state == "restoring":
+            return (
+                "The guard file was put back; the gateway is not yet shown to "
+                "have taken it."
+            )
         if result.state == "held":
             return (
                 "A model change is waiting for requests already under way to "

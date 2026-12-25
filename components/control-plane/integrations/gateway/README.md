@@ -94,6 +94,8 @@ first.
 | Read-back of the applied config | `verify_applied_models` | yes |
 | Read-back of the applied config | `model_targets` | yes |
 | Read-back of the applied config | `applied_config_digest` | yes |
+| Read-back of the applied config | `applied_guard_digest` | yes |
+| Read-back of the applied config | `serves_protected` | yes |
 | Read-back of the applied config | `read_own_applied_config` | yes |
 | Read-back of the applied config | `loaded_config` | yes |
 | Read-back of the applied config | `effective_config` | yes |

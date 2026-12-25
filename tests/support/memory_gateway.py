@@ -232,6 +232,12 @@ class MemoryGateway(Gateway):
         text = json.dumps(applied_config, sort_keys=True)
         return hashlib.sha256(text.encode()).hexdigest()
 
+    def applied_guard_digest(self, applied_config):
+        return self.applied_config_digest(applied_config)
+
+    def serves_protected(self, applied_config):
+        return "binds" in applied_config
+
     def read_own_applied_config(self):
         return self.read_applied_config()
 

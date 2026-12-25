@@ -52,6 +52,9 @@ def prepare():
     ROOT.chmod(0o700)
     os.chown(ROOT, 65532, 65532)
     write_private(ROOT / "manifest.json", b'{"version":2,"enabled":false}')
+    # The enroller's kept copy of an earlier start's guard is not for this one.
+    for name in ("kept-guard.json", "confirmed-guard.json"):
+        (ROOT / name).unlink(missing_ok=True)
     callback = ROOT / "callback-key"
     # With the plain port closed, every start makes a new key: one that ever
     # crossed the network in plain HTTP stops working. Nothing uses the key

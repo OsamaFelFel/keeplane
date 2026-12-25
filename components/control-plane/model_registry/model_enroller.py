@@ -16,6 +16,9 @@ running gateway copy without a restart:
 3. The new guard is written, read back from the applied gateway state, and only
    then is the declaration enabled again for exactly the planned models.
 
+Before all of that, each pass puts back a guard file that differs from the one
+the enroller wrote (see guard_keeper).
+
 A withdrawal needs no enroller: the app refuses a removed or narrowed model as
 soon as the change is saved. The enroller then drops its guard.
 
@@ -54,6 +57,7 @@ from integrations.gateway.selection import as_gateway, configured_gateway
 
 from .enroller_wake import UNREADABLE_READS, GatewayWake
 from .fingerprints import fingerprint
+from .guard_keeper import GuardKeeper
 from .installed_runtime import (
     MODEL_ID,
     DjangoInstalledRuntimeGate,
@@ -65,13 +69,15 @@ from .models import ModelApproval
 from .runtime_installation import (
     DjangoRuntimeInstallation,
     atomic_private,
+    keep_guard,
+    private_bytes,
     private_lock,
+    record_confirmed,
     trusted_base,
 )
 
 MAX_MODELS = 32
 DISABLED = {"version": 2, "enabled": False}
-PROTECTED_BIND = "bind/5000"
 RECORD = "served.json"
 # The longest a request can keep an old backend snapshot before its last final
 # check: each native attempt may wait for the provider's headers, plus the
@@ -86,8 +92,9 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Enrolment:
-    # "unchanged", "enrolled", "withdrawn" (no model is enrolled) or "held"
-    # (a change waits for requests under the old guard, which is left as is).
+    # "unchanged", "enrolled", "withdrawn" (no model is enrolled), "held"
+    # (a change waits for requests under the old guard, which is left as is) or
+    # "restoring" (the gateway is not yet shown to have taken a put-back guard).
     state: str
     models: tuple
 
@@ -122,6 +129,15 @@ class DjangoModelEnroller:
             save=atomic_private,
             now=lambda: self.now(),
             sleep=lambda seconds: self.sleep(seconds),
+            source=lambda: self.keeper.content(self.wake.base),
+        )
+        self.keeper = GuardKeeper(
+            installation.directory,
+            as_gateway(installation.gateway),
+            lambda: installation.read_applied(),
+            wake=self.wake,
+            now=lambda: self.now(),
+            write_base=self._write_base,
         )
 
     @property
@@ -209,22 +225,23 @@ class DjangoModelEnroller:
                 self._read(self.facade.loaded_config)
             ) == digest(base):
                 applied = self.installation.read_applied()
-                if not any(
-                    bind.get("key") == PROTECTED_BIND for bind in applied["binds"]
-                ):
+                if not self.facade.serves_protected(applied):
                     return False
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        self.wake.settle()
-        atomic_private(config_file, base)
-        self.wake.wrote()
+        self._write_base(base)
         end = time.monotonic() + self.deadline
         while True:
             try:
                 applied = self.installation.read_applied()
-                if not any(
-                    bind.get("key") == PROTECTED_BIND for bind in applied["binds"]
-                ) and digest(self._read(self.facade.loaded_config)) == digest(base):
+                if not self.facade.serves_protected(applied) and digest(
+                    self._read(self.facade.loaded_config)
+                ) == digest(base):
+                    record_confirmed(
+                        self.directory,
+                        base,
+                        self.facade.applied_guard_digest(applied),
+                    )
                     return True
             except (RuntimeInstallationUnavailable, KeyError, TypeError):
                 pass
@@ -233,6 +250,19 @@ class DjangoModelEnroller:
                     "The gateway has not dropped the protected runtime"
                 )
             self.sleep(0.1)
+
+    def _write_base(self, base):
+        self.wake.settle()
+        keep_guard(self.directory, private_bytes(base), base)
+        atomic_private(self.directory / "gateway.json", base)
+        self.wake.wrote()
+
+    def _restart_wait(self):
+        """A waiting change waits its full time again, from now."""
+        record = self._record()
+        if record and record.get("pending"):
+            pending = {**record["pending"], "since": self.now()}
+            atomic_private(self.directory / RECORD, {**record, "pending": pending})
 
     def reconcile(self):
         # Set once this pass starts to disable or change the guard.
@@ -268,7 +298,20 @@ class DjangoModelEnroller:
         ):
             raise RuntimeInstallationUnavailable("Use the managed gateway enroller")
         with private_lock(self.directory, installation.trusted_file):
-            base, _ = trusted_base(installation.trusted_file)
+            base, trusted_bytes = trusted_base(installation.trusted_file)
+            record = self._record()
+            step = self.keeper.step(
+                base,
+                trusted_bytes,
+                settled=record is not None
+                and not record.get("pending")
+                and not record.get("unknown"),
+            )
+            if step == "restoring":
+                return Enrolment("restoring", ())
+            if step == "shown":
+                self._restart_wait()
+                self.keeper.done(base)
             file_models = {row["name"] for row in base.get("llm", {}).get("models", [])}
             resources = self._stored_rows()
             # Before anything that needs Keeplane's database, so that a copy

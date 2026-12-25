@@ -191,6 +191,16 @@ def app_calls(value):
     return found
 
 
+def guard_fingerprint(value):
+    """The dump's listeners and policies, which stored models don't change."""
+    parts = {name: value[name] for name in ("binds", "policies")}
+    return hashlib.sha256(
+        json.dumps(
+            parts, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
+
+
 def applied_fingerprint(value):
     """Bind the complete dump, except request measurements and start times."""
     try:

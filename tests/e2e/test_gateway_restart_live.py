@@ -6,7 +6,8 @@ with the model enroller left running and twice with it stopped. After each
 restart the applied state Keeplane fingerprints must be the one enrolled, and a
 request through the guarded port must be served. In between, the enroller must
 come back by itself, so that a second model set up then is enrolled and both are
-served. See gateway-restart-live-cases.md.
+served. Last, the enroller puts back a guard file that differs from the one it
+wrote. See gateway-restart-live-cases.md.
 """
 
 import json
@@ -29,6 +30,7 @@ pytestmark = [pytest.mark.live, pytest.mark.docker_only]
 
 REPORT = report_path("gateway-restart-live.json")
 CASES = tuple(f"GRS-LIVE-0{number}" for number in range(1, 6))
+PUT_BACK_CASE = "GRS-LIVE-06"
 # The gateway is back within seconds; nothing has to act after it for a request
 # to be served, so this is far longer than a restart needs.
 SERVED_WITHIN = 45
@@ -51,6 +53,76 @@ live = {'file_digest': digest(gateway.request('/api/config')[1]),
 print(json.dumps({'changed': [key for key in live if live[key] != enrolled[key]],
     'created': created}))
 """
+
+
+# Run in the enroller, which alone may write the guard file. Only booleans are
+# printed: the same file with one extra line break, then no file.
+PUT_BACK = """
+import json, os, time
+path = '/installed/gateway.json'
+written = open(path, 'rb').read()
+def back():
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        try:
+            if open(path, 'rb').read() == written:
+                return True
+        except FileNotFoundError:
+            pass
+        time.sleep(0.2)
+    return False
+with open(path + '.line', 'wb') as output:
+    os.chmod(path + '.line', 0o600)
+    output.write(written + bytes([10]))
+os.replace(path + '.line', path)
+differing = back()
+time.sleep(3)
+os.unlink(path)
+print(json.dumps({'differing_file': differing, 'missing_file': back()}))
+"""
+
+
+def put_back_case(token, project, name, count):
+    """The written bytes return, the gateway shows the guard and serves."""
+    mark = len(preview.enroller_reports())
+    enroller("start")
+    enrolled = preview.settled(count + 1) + preview.settled(count + 2)
+    if not setup.wait_after(mark, enrolled, timeout=120):
+        return False, {"enroller_up_to_date": False}
+    result = classes.compose(
+        "--profile",
+        "runtime",
+        "exec",
+        "-T",
+        "model-enroller",
+        "python",
+        "-c",
+        PUT_BACK,
+        runtime=True,
+        timeout=90,
+    )
+    if result.returncode:
+        return False, {"put_back_probe": "did not run"}
+    back = json.loads(result.stdout.splitlines()[-1])
+    answer, later = None, None
+    end = time.monotonic() + SERVED_WITHIN
+    while time.monotonic() < end:
+        answer, later = preview.guarded(token, project, name), probe()
+        if answer[0] == 200 and later is not None and not later["changed"]:
+            break
+        time.sleep(1)
+    return (
+        back["differing_file"]
+        and back["missing_file"]
+        and answer[0] == 200
+        and later is not None
+        and not later["changed"],
+        {
+            **back,
+            "last_answer": answer,
+            "digests_changed": later and later["changed"],
+        },
+    )
 
 
 def probe():
@@ -251,6 +323,14 @@ def run_cases():
                         "observed": observed,
                     }
                 )
+            passed, observed = put_back_case(token, project, name, count)
+            cases.append(
+                {
+                    "id": PUT_BACK_CASE,
+                    "verdict": "pass" if passed else "fail",
+                    "observed": observed,
+                }
+            )
         finally:
             # A container that shares the gateway's network keeps the one it
             # started in, so the enroller is started again after the restarts.
@@ -289,7 +369,7 @@ def test_gateway_restart_live():
     if reason:
         pytest.skip(reason)
     report = run_cases()
-    assert [case["id"] for case in report["cases"]] == list(CASES)
+    assert [case["id"] for case in report["cases"]] == [*CASES, PUT_BACK_CASE]
     assert report["failed"] == 0 and report["cleanup"] == "complete"
 
 

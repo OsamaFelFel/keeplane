@@ -83,6 +83,10 @@ def _values(environ, key_directory):
     )
 
 
+# The applied name of the guard's listener, port 5000.
+PROTECTED_BIND = "bind/5000"
+
+
 class AgentgatewayFeatures(Gateway):
     """The feature methods, over ``request``, ``resources``, ``models``,
     ``delete_model`` and ``restore_model``."""
@@ -199,6 +203,12 @@ class AgentgatewayFeatures(Gateway):
 
     def applied_config_digest(self, applied_config):
         return applied.applied_fingerprint(applied_config)
+
+    def applied_guard_digest(self, applied_config):
+        return applied.guard_fingerprint(applied_config)
+
+    def serves_protected(self, applied_config):
+        return any(bind.get("key") == PROTECTED_BIND for bind in applied_config["binds"])
 
     def read_own_applied_config(self):
         return applied.read_local_applied()

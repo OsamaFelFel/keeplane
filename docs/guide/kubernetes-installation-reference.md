@@ -1084,13 +1084,20 @@ The init container gets this configuration as one plain setting,
   shorter, for example by listing fewer models there.
 
 It also removes what an earlier start of the Pod left there (the record of
-served models and any candidate declaration). The gateway container then
+served models, any candidate declaration and the enroller's kept copy of the
+guard). The gateway container then
 starts from `/installed/gateway.json` instead of the ConfigMap, and the
 enroller's first pass enrols every saved model whose approval matches the
 gateway's definition, reads the guard back from the copy's applied state,
 enables the declaration and records it in the copy's guard-status row. Each
 copy starts afresh this way whenever its Pod starts; nothing about the guard
 survives a Pod replacement.
+
+While the copy runs, the enroller puts back a guard file that differs from the
+one it wrote. If the log of a copy's `model-enroller` container then says that
+this gateway copy must be restarted, delete that Pod
+(`kubectl -n "$NS" delete pod <release>-gateway-<number>`); the new one starts
+afresh.
 
 Add the callback key to the keys Secret before turning the enroller on. Make
 it as you made the runtime and admin keys in
