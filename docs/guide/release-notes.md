@@ -58,6 +58,13 @@ are published together from one commit.
   the upgrade until that setting is removed. Rows already in the request database
   stay until you remove them: see
   [what the gateway logs and keeps](gateway-configuration.md#what-the-gateway-logs-and-keeps).
+- **Going back to 0.1.2 is not a plain rollback.** With the managed gateway, its
+  database changes on the upgrade and the 0.1.2 gateway does not start on it, so
+  `helm rollback` alone, or the 0.1.2 `up.py`, leaves protected calls refused.
+  Upgrade forward again, or dump the gateway's database before the upgrade and
+  restore it with the rollback. See
+  [going back to 0.1.2](kubernetes-installation-reference.md#going-back-to-012)
+  and [the preview guide](local-preview.md#going-back-to-012).
 - **On Kubernetes the managed gateway can call Keeplane over TLS.** New values
   `gatewayLink.certificateSecret`, `gatewayLink.ca` and, in a second upgrade,
   `gatewayLink.gatewayCalls`. Off unless set; with them unset the chart renders
