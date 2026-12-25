@@ -26,11 +26,10 @@ not dumped before it is emptied. The app's database is not restored
 
 Where the upgrade changed the gateway's image, UPG-01 also sends the marked
 requests of KDEV-05 ([developer cases](kubernetes-developer-cases.md)) to the
-upgraded release, before going back. It expects no mark in any pod's log or in
-the gateway's database. The marks are new, so what holds one was written after
-the upgrade. It also expects no request row newer than the upgrade: one that
-began, by the database's own clock, after a time read once the upgrade had
-rolled out and calls were answered, just before the marked requests.
+upgraded release, before going back. Each run makes new marks. It expects no
+mark in any pod's log or in the gateway's database, and no row in the gateway's
+request table that began after the marked requests started, by the database's
+own clock.
 
 ## Going back from a new install
 
@@ -38,9 +37,7 @@ This case runs in `test_kind_back_from_new_install.py`, in the release install
 path job on every pull request, on a release installed fresh from this chart. It
 follows [If the install started on this
 version](../../docs/guide/kubernetes-installation-reference.md#if-the-install-started-on-this-version),
-to release 0.1.2. It differs from that section in two ways: it dumps the
-database just before it stops the gateway copies, not after, and the dump is not
-encrypted (it stays in the database's pod and is removed there).
+to release 0.1.2. It leaves out the dump, which nothing here restores.
 
 | Case | Given | Expected result |
 | --- | --- | --- |

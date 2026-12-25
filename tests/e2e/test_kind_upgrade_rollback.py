@@ -215,26 +215,30 @@ def query(database, sql):
                    "psql", "-U", user, "-d", name, "-Atc", sql).strip()  # fmt: skip
 
 
-def search_after_upgrade(calls, database):
+def request_table(database):
+    return bool(query(database, "SELECT to_regclass('request_logs')"))
+
+
+def search_after_upgrade(calls, database, had_table):
     """KDEV-05's marked requests to the upgraded release, then its search of
     every pod's log, each gateway copy's among them, and of the gateway's
-    database. The marks are new, so a line or row that holds one was written
-    after the upgrade. Also counts the request rows that began since now, by
-    the database's own clock."""
+    database. Each run makes new marks. Also counts the request rows that
+    began since now, by the database's own clock."""
     from tests.e2e import test_kind_protected as protected
 
     since = query(database, "SELECT now()")
     clean, observed = protected.log_text_case(
         calls.admin, calls.token, calls.project, calls.models[0]
     )
-    newer = 0
-    # A gateway that never kept requests may have made no table for them.
-    if query(database, "SELECT to_regclass('request_logs')"):
+    newer = None
+    # A table that was there before the upgrade must still be there: the count
+    # then stops the test instead of passing.
+    if had_table or request_table(database):
         newer = int(query(
             database,
             f"SELECT count(*) FROM request_logs WHERE started_at > '{since}'",
         ))  # fmt: skip
-    return clean and newer == 0, dict(observed, request_rows_since=newer)
+    return clean and not newer, dict(observed, request_rows_since=newer)
 
 
 def check(results, case, passed, observed):
@@ -311,6 +315,7 @@ def upgrade_and_go_back(calls):
             "The upgrade keeps the gateway's image: this run would restore nothing"
         )
         database = gateway_database(supplied) if changed else None
+        had_table = changed and request_table(database)
         try:
             if changed:
                 dump_gateway_database(*database)
@@ -323,10 +328,10 @@ def upgrade_and_go_back(calls):
             upgraded = history()[-1]
             container = app_container()
             serving = ready() and calls.settle()
-            # From a release with an older gateway: what the upgraded one keeps.
+            # Where the gateway's image changed: KDEV-05's marked requests and search.
             clean, searched = True, None
             if changed and serving:
-                clean, searched = search_after_upgrade(calls, database)
+                clean, searched = search_after_upgrade(calls, database, had_table)
             check(
                 results, "UPG-01",
                 upgraded["revision"] == first + 1

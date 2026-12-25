@@ -135,6 +135,11 @@ dump can hold keys: write it to a private folder (`umask 077`), keep it
 encrypted, give the password in a password file and not on the command line, and
 delete the dump when you no longer need a way back. To go back:
 
+First find the gateway's database in
+`agentgateway-standalone.database.postgres.url`. If the app uses the same
+database (`app.postgres.host` and `app.postgres.database`), do not start: these
+steps would delete accounts and projects.
+
 1. `helm rollback keeplane <revision> --namespace keeplane`, without `--wait`.
 2. Stop every gateway copy, so nothing is connected to its database:
 
@@ -142,14 +147,11 @@ delete the dump when you no longer need a way back. To go back:
    kubectl -n keeplane scale statefulset/keeplane-gateway --replicas=0
    ```
 
-3. Find the gateway's database in
-   `agentgateway-standalone.database.postgres.url`. If the app uses the same
-   database (`app.postgres.host` and `app.postgres.database`), stop here:
-   emptying it deletes accounts and projects. Dump it as it is now to a second
-   private file, and keep that until calls answer again. Then empty it (drop it
-   and create it again, owned by the gateway's role) and restore the first dump
-   into it with `pg_restore --exit-on-error --single-transaction`. Restoring over
-   the newer database leaves what the newer gateway added.
+3. Dump the gateway's database as it is now to a second private file, and keep
+   that until calls answer again. Then empty it (drop it and create it again,
+   owned by the gateway's role) and restore the first dump into it with
+   `pg_restore --exit-on-error --single-transaction`. Restoring over the newer
+   database leaves what the newer gateway added.
 4. Start the copies again, with the number you had, and wait for them:
 
    ```sh
@@ -181,6 +183,11 @@ key, and anything else you had added to the gateway. Developers' sign-ins and
 their own saved keys, which the app keeps, stayed. Protected calls are refused
 from the upgrade until the models are added again.
 
+First find the gateway's database in
+`agentgateway-standalone.database.postgres.url`. If the app uses the same
+database (`app.postgres.host` and `app.postgres.database`), do not start: these
+steps would delete accounts and projects.
+
 1. Upgrade to 0.1.2, without `--wait`, with your values and `app.image` set to
    the 0.1.2 app image:
 
@@ -190,8 +197,7 @@ from the upgrade until the models are added again.
    ```
 
 2. Stop every gateway copy, as in step 2 above.
-3. Find the gateway's database, as in step 3 above; if the app uses the same
-   database, stop here. Dump it to a private file, with the care described above
+3. Dump the gateway's database to a private file, with the care described above
    for a dump. Then empty it: drop it and create it again, owned by the
    gateway's role.
 4. Start the copies again and wait for them, as in step 4 above.

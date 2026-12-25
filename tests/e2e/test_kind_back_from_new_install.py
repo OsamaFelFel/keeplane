@@ -6,10 +6,8 @@ installs it fresh with this chart. Such an install has no dump of the older
 gateway's database, so the test follows the guide's steps: ``helm upgrade`` to
 the released chart, the gateway copies stopped, its database emptied, the copies
 started, and the models added again. ``KEEPLANE_BACK_CHART`` is the released
-chart's package and ``KEEPLANE_BACK_APP_IMAGE`` its app image by digest. The
-dump the guide asks for can hold provider keys: it is written in the database's
-own pod, never leaves it and is removed there. The test refuses any Kubernetes
-context but kind-keeplane and never prints a Secret.
+chart's package and ``KEEPLANE_BACK_APP_IMAGE`` its app image by digest. The test
+refuses any Kubernetes context but kind-keeplane and never prints a Secret.
 """
 
 import json
@@ -50,21 +48,17 @@ def go_back(calls, chart, image):
         )
         mark = len(calls.rows)
         upgrade.helm("upgrade", upgrade.RELEASE, chart, "-f", str(path))
-        try:
-            upgrade.dump_gateway_database(*database)
-            copies = upgrade.empty_gateway_database(*database)
-            upgrade.kubectl(
-                "scale", "statefulset/" + upgrade.GATEWAY, f"--replicas={copies}"
-            )
-            upgrade.rolled_out()
-            added = []
-            protected.wait_for_gateway()
-            for payload in link.model_payloads(*calls.models):
-                status, _, _ = calls.admin.fetch("/api/models", payload, method="POST")
-                added.append(status)
-            answered = calls.settle(420)
-        finally:
-            upgrade.in_database(database[0], "rm", "-f", upgrade.DUMP)
+        copies = upgrade.empty_gateway_database(*database)
+        upgrade.kubectl(
+            "scale", "statefulset/" + upgrade.GATEWAY, f"--replicas={copies}"
+        )
+        upgrade.rolled_out()
+        added = []
+        protected.wait_for_gateway()
+        for payload in link.model_payloads(*calls.models):
+            status, _, _ = calls.admin.fetch("/api/models", payload, method="POST")
+            added.append(status)
+        answered = calls.settle(420)
     latest = upgrade.history()[-1]
     models = approved(calls.admin)
     passed = (
