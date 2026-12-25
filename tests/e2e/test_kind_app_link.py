@@ -1,4 +1,4 @@
-"""The TLS link from the managed gateway to the app on kind: KTLS-01 to KTLS-15.
+"""The TLS link from the managed gateway to the app on kind: KTLS-01 to KTLS-16.
 
 Runs against the protected developer release on the kind cluster (release
 ``keeplane``, namespace ``keeplane-protected``), which it installs again from
@@ -40,9 +40,10 @@ pytestmark = [pytest.mark.live, pytest.mark.kubernetes]
 
 ROOT = upgrade.ROOT
 REPORT = report_path("kind-app-link.json")
-# In the order they run: closing the plain port (12 to 15) starts from KTLS-09.
+# In the order they run: closing the plain port (12 to 15) starts from KTLS-09,
+# and replacing the certificate authority (16) follows it.
 CASES = tuple(
-    f"KTLS-{number:02d}" for number in (*range(1, 10), 13, 12, 15, 14, 10, 11)
+    f"KTLS-{number:02d}" for number in (*range(1, 10), 13, 12, 15, 14, 16, 10, 11)
 )
 COPIES = protected.COPIES
 SECRET = "keeplane-app-tls"
@@ -134,6 +135,16 @@ FILE_DIGEST = """
 import hashlib, sys
 print(hashlib.sha256(open(sys.argv[1], 'rb').read().strip()).hexdigest())
 """
+
+
+# The guide's commands for one pod, as they are written there.
+CA_COUNT = (
+    "print(open('/run/keeplane-app-tls-ca/ca.crt').read().count('BEGIN CERT'))"
+)
+SERVED_NOW = (
+    "import hashlib, ssl; print(hashlib.sha256(ssl.PEM_cert_to_DER_cert("
+    "ssl.get_server_certificate(('127.0.0.1', 3443)))).hexdigest())"
+)
 
 
 def kubectl(*args, **options):
@@ -230,12 +241,13 @@ def rollouts():
             timeout=440)
 
 
-def helm_arguments(chart, image, link=None, extra=None, close=None):
+def helm_arguments(chart, image, link=None, extra=None, close=None, ca=None):
     values = Path(tempfile.mkstemp(suffix=".json")[1])
     content = {"app": {"image": image, "pullPolicy": "IfNotPresent"}}
     if link is not None:
         content["gatewayLink"] = {
-            "certificateSecret": SECRET, "ca": CA.read_text(), "gatewayCalls": link,
+            "certificateSecret": SECRET, "ca": ca or CA.read_text(),
+            "gatewayCalls": link,
         }
         if close is not None:
             content["gatewayLink"]["closePlainPort"] = close
@@ -245,20 +257,24 @@ def helm_arguments(chart, image, link=None, extra=None, close=None):
             "-f", "deploy/local/protected-values.yaml", "-f", str(values)]
 
 
-def helm_upgrade(chart, image, link=None, extra=None, close=None):
+def helm_upgrade(chart, image, link=None, extra=None, close=None, ca=None):
     upgrade.helm(
-        *helm_arguments(chart, image, link, extra, close), "--wait",
+        *helm_arguments(chart, image, link, extra, close, ca), "--wait",
         "--timeout", "480s", *HISTORY,
         timeout=540,
     )
     rollouts()
 
 
-def try_helm_upgrade(chart, image, link, close=None, dry=False):
+def try_helm_upgrade(chart, image, link, close=None, dry=False, ca=None):
     command = [upgrade.HELM, "--kubeconfig", upgrade.KUBECONFIG, "--namespace",
-               upgrade.NAMESPACE, *helm_arguments(chart, image, link, close=close),
+               upgrade.NAMESPACE,
+               *helm_arguments(chart, image, link, close=close, ca=ca),
+               # An upgrade that fails in a hook makes a revision, and prunes.
+               *HISTORY, "--timeout", "240s",
                *(["--dry-run=server"] if dry else [])]
-    return subprocess.run(command, capture_output=True, text=True, timeout=120,
+    # As long as a refusal by the pre-upgrade check can take.
+    return subprocess.run(command, capture_output=True, text=True, timeout=300,
                           cwd=ROOT, check=False)
 
 
@@ -587,6 +603,147 @@ def closing(calls, chart, image, record):
     record("KTLS-14", ok, observed)
 
 
+def new_authority(folder):
+    """A new CA and a certificate under it, by the guide's commands."""
+    folder.mkdir(mode=0o700, exist_ok=True)
+
+    def openssl(*arguments):
+        result = subprocess.run(["openssl", *arguments], cwd=folder, capture_output=True,
+                                text=True, timeout=60, check=False)
+        assert result.returncode == 0, f"openssl {arguments[0]} failed"
+
+    mask = os.umask(0o077)
+    try:
+        openssl("req", "-x509", "-newkey", "rsa:3072", "-sha256", "-days", "1825",
+                "-subj", "/CN=Keeplane app link CA 2",
+                "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                "-keyout", "ca.key", "-out", "ca.crt", "-nodes")
+        (folder / "leaf.cnf").write_text(
+            f"subjectAltName=DNS:{HOST}\nbasicConstraints=critical,CA:FALSE\n"
+            "extendedKeyUsage=serverAuth\n")
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + HOST,
+                "-keyout", "tls.key", "-out", "tls.csr")
+        openssl("x509", "-req", "-in", "tls.csr", "-CA", "ca.crt", "-CAkey", "ca.key",
+                "-CAcreateserial", "-days", "397", "-extfile", "leaf.cnf",
+                "-out", "tls.crt")
+    finally:
+        os.umask(mask)
+
+
+def fingerprint(certificate):
+    """What the guide's ``openssl x509 ... | sha256sum`` prints."""
+    der = subprocess.run(["openssl", "x509", "-in", str(certificate), "-outform", "DER"],
+                         capture_output=True, timeout=60, check=True).stdout
+    return hashlib.sha256(der).hexdigest()
+
+
+def replace_secret(folder):
+    """The guide's command for a Secret of type kubernetes.io/tls."""
+    rendered = kubectl(
+        "create", "secret", "tls", SECRET, f"--cert={folder / 'tls.crt'}",
+        f"--key={folder / 'tls.key'}", "--dry-run=client", "-o", "yaml")
+    kubectl("apply", "-f", "-", data=rendered)
+
+
+def link_pods():
+    """Every pod that reads the CA, with the container the guide names."""
+    found = [(copy, "model-enroller") for copy in COPIES]
+    return found + [(pod["metadata"]["name"], "app") for pod in app_pods()]
+
+
+def wait_for(found, timeout=300):
+    deadline = time.monotonic() + timeout
+    while not found():
+        assert time.monotonic() < deadline, "the pods did not take the change"
+        time.sleep(5)
+
+
+def authorities(count):
+    return lambda: all(
+        in_pod(pod, container, CA_COUNT) == str(count) for pod, container in link_pods()
+    )
+
+
+def serving(expected):
+    return lambda: all(
+        in_pod(pod["metadata"]["name"], "app", SERVED_NOW) == expected
+        for pod in app_pods()
+    )
+
+
+def copy_identities():
+    return {
+        pod["metadata"]["name"]: pod["metadata"]["uid"]
+        for pod in pods("app.kubernetes.io/name=agentgateway-standalone")
+    }
+
+
+def replace_authority(calls, chart, image, record):
+    """The guide's four steps with calls running, then the old CA's certificate."""
+    global CA  # the cases after this one go on with the new authority
+    folder = RUNTIME / "kind-protected/app-link-replaced"
+    new_authority(folder)
+    old, new = CA.read_text(), (folder / "ca.crt").read_text()
+    wanted = fingerprint(folder / "tls.crt")
+    observed, ok = {}, True
+
+    def note(label, passed, value):
+        nonlocal ok
+        observed[label] = value
+        ok &= bool(passed)
+
+    def upgraded(label, ca, then=None):
+        # A returned upgrade is a passed store check, before and after the roll.
+        def act():
+            helm_upgrade(chart, image, True, ca=ca)
+            if then:
+                wait_for(then)
+
+        settled, seen = step(calls, act)
+        note(label, settled, seen)
+
+    copies, restarted = copy_identities(), restarts()
+    upgraded("1_both_authorities", old + new, authorities(2))
+
+    app_pod = app_pods()[0]["metadata"]["name"]
+    settled, seen = step(calls, lambda: (
+        kubectl("delete", "pod", COPIES[0], app_pod, timeout=300), rollouts()))
+    now = copy_identities()
+    note("a_copy_and_an_app_pod_restarted",
+         settled and authorities(2)() and now[COPIES[1]] == copies[COPIES[1]]
+         and now[COPIES[0]] != copies[COPIES[0]], seen)
+    copies = now
+
+    settled, seen = step(calls, lambda: (
+        replace_secret(folder), wait_for(serving(wanted))))
+    note("3_new_certificate", settled, seen)
+    upgraded("3_the_check_passes", old + new)
+    upgraded("4_new_authority_only", new, authorities(1))
+    note("no_copy_restarted_by_itself",
+         copy_identities() == copies and restarts() == restarted, True)
+
+    # A certificate under the old CA: what make_secret issues.
+    mark = len(calls.rows)
+    make_secret()
+    wait_for(lambda: all(
+        in_pod(pod["metadata"]["name"], "app", SERVED_NOW) != wanted
+        for pod in app_pods()))
+    time.sleep(20)
+    last = len(calls.rows)
+    wait_for(lambda: len(calls.rows) >= last + 6, timeout=180)
+    refused_now = not any(row[1] for row in calls.rows[last:])
+    note("old_authority_refused_by_the_gateway", refused_now, calls.since(mark))
+    result = try_helm_upgrade(chart, image, True, ca=new)
+    note("old_authority_refused_by_the_check",
+         refusal(result, "pre-upgrade hooks failed"), result.returncode)
+    settled, seen = step(calls, lambda: (
+        replace_secret(folder), wait_for(serving(wanted))))
+    note("the_new_certificate_again", settled, seen)
+    CA = folder / "ca.crt"
+    record("KTLS-16", ok, observed)
+
+
 def run_cases():
     env = os.environ
     chart, image = env["KEEPLANE_UPGRADE_CHART"], env["KEEPLANE_UPGRADE_APP_IMAGE"]
@@ -789,6 +946,7 @@ def scenario(calls, chart, image, released, main, record):
     )
 
     closing(calls, chart, image, record)
+    replace_authority(calls, chart, image, record)
 
     # One rollback over both steps, as the guide says not to.
     views = []

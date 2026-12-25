@@ -412,7 +412,7 @@ jobs:
   app-link:
     name: The TLS link to the app on a kind cluster
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       # A failure shows the line that failed, not the values it held.
       PYTEST_ADDOPTS: --tb=short --assert=plain

@@ -460,10 +460,12 @@ out opens the port again.
 #### Replace the keys that crossed in plain HTTP
 
 Before the closing, the gateway's checks could cross the cluster network in
-plain HTTP, with developers' credentials and the callback key.
+plain HTTP, with developers' credentials, the callback key and, for models on a
+developer's own key, that provider key.
 
-- **Provider keys** that crossed in plain HTTP before are not replaced by the
-  closing: replace them at the provider. Developer credentials crossed too.
+- **Developers' own provider keys** are not replaced by the closing. Each
+  developer makes a new key at the provider and saves it with
+  `keeplane keys set --model <model>`. Developer credentials crossed too.
 - **The callback key.** The chart does not replace it. Make a new
   `callback-key` and put it in the keys Secret as when you
   [first added it](kubernetes-installation-reference.md#model-enroller), then
@@ -484,11 +486,26 @@ plain HTTP, with developers' credentials and the callback key.
 Under the same CA nothing changes on the gateway and nothing restarts.
 
 1. Make a new certificate and key for the same name, signed by the same CA.
-2. Replace both in the Secret at once:
+2. Replace both in the Secret at once. The command must match the Secret's
+   type, which this prints:
+
+   ```console
+   kubectl -n keeplane get secret keeplane-app-tls -o jsonpath='{.type}{"\n"}'
+   ```
+
+   For `Opaque`:
 
    ```console
    kubectl -n keeplane create secret generic keeplane-app-tls \
      --from-file=tls.crt --from-file=tls.key --dry-run=client -o yaml |
+     kubectl -n keeplane apply -f -
+   ```
+
+   For `kubernetes.io/tls`:
+
+   ```console
+   kubectl -n keeplane create secret tls keeplane-app-tls \
+     --cert=tls.crt --key=tls.key --dry-run=client -o yaml |
      kubectl -n keeplane apply -f -
    ```
 
@@ -498,7 +515,77 @@ Under the same CA nothing changes on the gateway and nothing restarts.
 
 The same section warns from 30 days before the certificate or the CA expires,
 as do the app's log and `check_credentials`. An app pod that restarts with an
-expired certificate does not start. These steps do not replace the CA itself.
+expired certificate does not start. These steps do not replace the CA itself;
+the next ones do.
+
+#### Replace the certificate authority
+
+Use these steps before the CA expires, or when its key may be known to someone
+else. No pod has to restart. Calls keep being answered; a few may be refused.
+
+1. Make the new CA and a certificate under it away from the cluster: in a new
+   folder, run the `openssl` commands [above](#kubernetes), with another name for
+   the CA (`-subj "/CN=Keeplane app link CA 2"`). Leave out their last two
+   commands, which make the Secret and remove the key. Then upgrade with `ca` set
+   to the old certificate followed by the new one. `values.yaml` holds your other
+   `gatewayLink` values:
+
+   ```console
+   cat <old folder>/ca.crt ca.crt > both.crt
+   helm upgrade keeplane <chart> -n keeplane -f values.yaml \
+     --set-file gatewayLink.ca=both.crt --wait --timeout 10m
+   ```
+
+   Every later upgrade needs the same `ca`, until step 4 changes it. With the old
+   certificate first, **Gateway connection** keeps showing its date until it is
+   gone.
+2. Wait until **every** gateway copy and **every** app pod has both. Helm returns
+   before that. List the pods:
+
+   ```console
+   kubectl -n keeplane get pods -l app.kubernetes.io/name=agentgateway-standalone
+   kubectl -n keeplane get pods -l app=keeplane-app
+   ```
+
+   Run this for each pod until it prints `2`, with container `model-enroller` in
+   the gateway pods and `app` in the app pods:
+
+   ```console
+   kubectl -n keeplane exec <pod> -c <container> -- python -c "print(open('/run/keeplane-app-tls-ca/ca.crt').read().count('BEGIN CERT'))"
+   ```
+
+3. Replace the certificate and key in the Secret together, with the new ones and
+   the [command for the Secret's type](#renew-the-apps-certificate). Then wait
+   until every app pod serves the new certificate; **Gateway connection** answers
+   for one app pod at a time. This prints the new certificate's fingerprint:
+
+   ```console
+   openssl x509 -in tls.crt -outform DER | sha256sum
+   ```
+
+   Run this for each app pod until it prints the same 64 characters:
+
+   ```console
+   kubectl -n keeplane exec <pod> -c app -- python -c "import hashlib, ssl; print(hashlib.sha256(ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate(('127.0.0.1', 3443)))).hexdigest())"
+   ```
+
+   Then `rm tls.key tls.csr`.
+4. Upgrade with `ca` set to the new certificate only:
+
+   ```console
+   helm upgrade keeplane <chart> -n keeplane -f values.yaml \
+     --set-file gatewayLink.ca=ca.crt --wait --timeout 10m
+   ```
+
+   Wait until the command of step 2 prints `1` for every pod, then destroy the old
+   CA's key.
+
+- **Do not use `helm rollback` to a revision from before step 4:** it brings back
+  the old `ca` but not the old Secret, and every protected call is refused. Repair
+  it with an upgrade that has the right `ca`.
+- If the old CA's key may be known to someone else, the old CA stays trusted until
+  step 4 is finished.
+- The callback key does not change in these steps.
 
 #### Go back
 
@@ -549,7 +636,7 @@ copy is listed. Where the table says to run `up.py`, follow
 | Not known: not every gateway copy shows it | A copy cannot be read, or has nothing loaded | Check connection again |
 | Not encrypted, with the reason | The link was left off, or a copy still calls over plain HTTP | Run `up.py` and read what it says |
 | The app's certificate has expired, or does not pass against the CA, or lacks the name | The gateway's checks are refused. An app restarted with an expired certificate does not start, so this section is gone with it | Remove `app-link/server` and run `up.py`; if the CA is the cause, remove `app-link` |
-| The certificate authority has expired or is near its end | The gateway still accepts it | Remove `app-link` and run `up.py` |
+| The certificate authority has expired or is near its end | The gateway still accepts it | Remove `app-link` and run `up.py`; on Kubernetes, [replace it](#replace-the-certificate-authority) |
 | Keeplane does not answer over TLS | The listener is not serving | Run `up.py` again and read the app's log |
 | A gateway copy calls over TLS, but Keeplane has no TLS listener | The app was started without the listener; checks are refused | Run `up.py` again |
 
