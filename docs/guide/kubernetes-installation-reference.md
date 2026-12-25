@@ -707,9 +707,9 @@ are not admitted.
 | Setting | Policy | Pods selected | Allows only |
 | --- | --- | --- | --- |
 | `gatewayIngressEnabled` (managed mode) | `<release>-gateway-ingress` | Gateway copies | In: this release's app pods, TCP 4000; with the [model enroller](#model-enroller) also the pods matching `publicEntry`, TCP 5000 only |
-| `appIngressEnabled` | `<release>-app-ingress` | App pods | In: the pods matching `publicEntry`, TCP 3000; with the [model enroller](#model-enroller) also the gateway copies, TCP 3000, and 3443 with [`gatewayLink`](certificate-operations.md#kubernetes) |
+| `appIngressEnabled` | `<release>-app-ingress` | App pods | In: the pods matching `publicEntry`, TCP 3000; with the [model enroller](#model-enroller) also the gateway copies, TCP 3000, and 3443 with [`gatewayLink`](certificate-operations.md#kubernetes); with `gatewayLink.closePlainPort`, 3443 only |
 | `egressEnabled` | `<release>-app-egress` | App pods | Out (also, when an admin approves [web destinations](web-access.md), TCP 443 to each, which needs a policy of your own: the chart has no setting for it): DNS; the gateway copies on TCP 4000 (managed) or `egress.suppliedGateway` (existing); `egress.postgres`; `egress.modelEndpoints`; `egress.runners` |
-| `egressEnabled` (managed mode) | `<release>-gateway-egress` | Gateway copies | Out: DNS; `egress.gatewayDatabase` (database mode); `egress.modelEndpoints`; with the [model enroller](#model-enroller), `egress.postgres` and this release's app pods on TCP 3000, and 3443 with `gatewayLink` |
+| `egressEnabled` (managed mode) | `<release>-gateway-egress` | Gateway copies | Out: DNS; `egress.gatewayDatabase` (database mode); `egress.modelEndpoints`; with the [model enroller](#model-enroller), `egress.postgres` and this release's app pods on TCP 3000, and 3443 with `gatewayLink`; with `gatewayLink.closePlainPort`, 3443 only |
 | `egressEnabled` (PostgreSQL with the chart's migration Job) | `<release>-accounts-migrate-egress` | Migration Job | Out: DNS; `egress.postgres` |
 | `egressEnabled` (existing mode) | `<release>-gateway-preflight-egress` | Preflight Job | Out: DNS; `egress.suppliedGateway` |
 
@@ -727,7 +727,9 @@ alone admits every pod in that namespace, and a pod map alone means pods in the
 release namespace. Helm refuses `appIngressEnabled` without either, and with an
 app Service other than `ClusterIP`. With the [model enroller](#model-enroller)
 the policy also admits the gateway copies on TCP 3000, whose protected runtime
-sends its checks to the app. No other Keeplane pod calls the app: without the
+sends its checks to the app. Once
+[port 3000 is closed to the gateway](certificate-operations.md#close-port-3000-to-the-gateway),
+it admits them on TCP 3443 only. No other Keeplane pod calls the app: without the
 enroller the gateway copies make no call to it, and the Jobs call only
 PostgreSQL or the supplied gateway. With the model enroller and
 `gatewayIngressEnabled`, the gateway ingress policy admits the same public

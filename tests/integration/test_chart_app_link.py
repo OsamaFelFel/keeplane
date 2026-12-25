@@ -1,6 +1,6 @@
 """The chart's values for the app's TLS link to the managed gateway.
 
-Cases AL-02 to AL-12 in chart-app-link-cases.md. Skipped when Helm is missing.
+Cases AL-02 to AL-19 in chart-app-link-cases.md. Skipped when Helm is missing.
 The rendering with a cluster answers Helm's `lookup` from a local stand-in API
 (`helm template --dry-run=server`).
 """
@@ -25,7 +25,9 @@ SECRET = "installer-link-certificate"
 CA = "-----BEGIN CERTIFICATE-----\nTUlJQmZpeHR1cmU=\n-----END CERTIFICATE-----\n"
 LINK = {"certificateSecret": SECRET, "ca": CA}
 CALLS = {**LINK, "gatewayCalls": True}
+CLOSE = {**CALLS, "closePlainPort": True}
 HOST = "pg-app-tls.keeplane.svc"
+CHECK = "exec deploy/pg-app -c app -- python manage.py check_plain_port_closing"
 
 
 def values(link=None, *, closed=False, **changes):
@@ -185,24 +187,28 @@ def test_al_10_a_customer_run_gateway_and_no_enroller_are_refused(make):
 
 
 # A stand-in for the cluster, for `lookup`.
-def deployment(*, label=True, updated=2, replicas=2, observed=3):
+def deployment(*, label=True, updated=2, replicas=2, observed=3, closed=False):
+    env = [{"name": "KEEPLANE_APP_TLS_CLOSE_PLAIN", "value": "1"}] if closed else []
     return {
         "apiVersion": "apps/v1", "kind": "Deployment",
         "metadata": {"name": "pg-app", "namespace": "keeplane", "generation": 3},
         "spec": {"replicas": 2, "template": {"metadata": {"labels": {
-            "app": "pg-app", **({"keeplane.io/app-tls": "serving"} if label else {})}}}},
+            "app": "pg-app", **({"keeplane.io/app-tls": "serving"} if label else {})}},
+            "spec": {"containers": [{"name": "app", "env": env}]}}},
         "status": {"observedGeneration": observed, "replicas": replicas,
                    "updatedReplicas": updated, "availableReplicas": 2},
     }
 
 
-def statefulset(*, moved):
+def statefulset(*, moved, updated=2, replicas=2, ready=2, observed=4):
     env = [{"name": "KEEPLANE_APP_TLS", "value": "1"}] if moved else []
     return {
         "apiVersion": "apps/v1", "kind": "StatefulSet",
-        "metadata": {"name": "pg-gateway", "namespace": "keeplane"},
-        "spec": {"template": {"spec": {"containers": [
+        "metadata": {"name": "pg-gateway", "namespace": "keeplane", "generation": 4},
+        "spec": {"replicas": 2, "template": {"spec": {"containers": [
             {"name": "agentgateway"}, {"name": "model-enroller", "env": env}]}}},
+        "status": {"observedGeneration": observed, "replicas": replicas,
+                   "updatedReplicas": updated, "readyReplicas": ready},
     }
 
 
@@ -295,11 +301,12 @@ def test_al_11_with_a_cluster_a_rolled_out_app_and_moved_copies_render(make, tmp
         documents(make(values(CALLS), *args))
 
 
-def test_al_11_the_first_upgrade_does_not_ask_the_cluster(make, tmp_path):
+def test_al_11_the_first_upgrade_asks_only_whether_the_port_is_closed(make, tmp_path):
     with cluster(tmp_path, deployment(label=False)) as (args, asked):
         documents(make(values(LINK), *args))
-    # The app and the copies are asked about only when the calls are to move.
-    assert not [path for path in asked if "/apis/apps/" in path]
+    # The copies are asked about only when the calls are to move or the port to close.
+    assert {path for path in asked if "/apis/apps/" in path} == {
+        "/apis/apps/v1/namespaces/keeplane/deployments/pg-app"}
 
 
 def test_al_12_without_a_cluster_it_renders(make):
@@ -325,7 +332,96 @@ def test_al_13_the_notes_say_what_to_confirm_and_how_to_go_back(make, tmp_path):
     first, second = notes(values(LINK)), notes(values(CALLS))
     assert "kubectl -n keeplane rollout status deployment/pg-app" in first
     assert "rollout status deployment/pg-app" in second
+    assert CHECK in second and "Port 3000 stays open to them" in second
+    third = notes(values(CLOSE))
+    assert "Port 3000 is closed to the gateway" in third and CHECK not in third
+    assert "rendered without the cluster" in third
+    assert "first upgrade with closePlainPort=false alone" in third
     assert "one step at a time" in second and "helm rollback" in second
     guide = (ROOT / "docs/guide/certificate-operations.md").read_text()
     for text in (second, guide):
         assert "Do not go back to 0.1.2 or earlier" in " ".join(text.split())
+
+
+@pytest.mark.parametrize("link", [None, LINK, CALLS])
+def test_al_14_not_set_null_and_false_render_the_same(make, link):
+    unset = documents(make(values(link, closed=True)))
+    for value in (None, False):
+        given = {**(link or {}), "closePlainPort": value}
+        assert documents(make(values(given, closed=True))) == unset, value
+
+
+def test_al_15_closing_adds_the_setting_and_takes_3000_from_the_gateway_rules(make):
+    before, after = make(values(CALLS, closed=True)), make(values(CLOSE, closed=True))
+    old, new = documents(before), documents(after)
+    assert changed(old, new) == {
+        ("Deployment", "pg-app"), ("NetworkPolicy", "pg-app-ingress"),
+        ("NetworkPolicy", "pg-gateway-egress")}
+    setting = [line.strip() for line in new[("Deployment", "pg-app")].splitlines()]
+    at = setting.index("- name: KEEPLANE_APP_TLS_CLOSE_PLAIN")
+    assert setting[at + 1] == 'value: "1"'
+    del setting[at:at + 2]
+    assert setting == [line.strip() for line in old[("Deployment", "pg-app")].splitlines()]
+    was = policies.policies(policies.rendered(before))
+    now = policies.policies(policies.rendered(after))
+    for name, rules in (("pg-app-ingress", "ingress"), ("pg-gateway-egress", "egress")):
+        expected = was[name]["spec"]
+        app_rule = [rule for rule in expected[rules]
+                    if 3443 in [int(port["port"]) for port in rule["ports"]]]
+        assert len(app_rule) == 1
+        app_rule[0]["ports"] = [
+            port for port in app_rule[0]["ports"] if int(port["port"]) != 3000]
+        assert now[name]["spec"] == expected, name
+    # The public entry keeps the plain port.
+    entry = now["pg-app-ingress"]["spec"]["ingress"][0]
+    assert [int(port["port"]) for port in entry["ports"]] == [3000]
+
+
+@pytest.mark.parametrize("link", [{**LINK, "closePlainPort": True},
+                                  {"closePlainPort": True}])
+def test_al_16_closing_needs_the_calls_over_tls(make, link):
+    refused(make(values(link)), "closePlainPort needs gatewayLink.gatewayCalls")
+
+
+@pytest.mark.parametrize("validation", [[], ["--skip-schema-validation"]])
+def test_al_16_the_setting_is_true_or_false(make, validation):
+    result = make(values({**CALLS, "closePlainPort": "true"}), *validation)
+    assert result.returncode != 0 and "closePlainPort" in result.stderr
+
+
+@pytest.mark.parametrize("copies", [
+    statefulset(moved=False), statefulset(moved=True, updated=1),
+    statefulset(moved=True, replicas=3), statefulset(moved=True, ready=1),
+    statefulset(moved=True, observed=3),
+])
+def test_al_17_a_first_closing_waits_for_every_copy(make, tmp_path, copies):
+    with cluster(tmp_path, deployment(), copies) as (args, _):
+        refused(make(values(CLOSE), *args), "every gateway copy has been replaced",
+                "rollout status statefulset/pg-gateway")
+
+
+def test_al_17_a_first_closing_of_moved_and_ready_copies_renders(make, tmp_path):
+    with cluster(tmp_path, deployment(), statefulset(moved=True)) as (args, asked):
+        documents(make(values(CLOSE), *args))
+    assert any(path.endswith("/statefulsets/pg-gateway") for path in asked)
+
+
+def test_al_18_a_closed_release_is_not_held_back(make, tmp_path):
+    broken = statefulset(moved=True, updated=0, ready=0)
+    with cluster(tmp_path, deployment(closed=True, updated=0), broken) as (args, _):
+        documents(make(values(CLOSE), *args))
+        documents(make(values({**CALLS, "closePlainPort": False}), *args))
+
+
+@pytest.mark.parametrize("link", [None, LINK, CALLS, {**CALLS, "closePlainPort": None}])
+def test_al_18_a_closed_release_is_not_opened_by_a_missing_value(make, tmp_path, link):
+    with cluster(tmp_path, deployment(closed=True), statefulset(moved=True)) as (args, _):
+        refused(make(values(link), *args), "closePlainPort is not set",
+                "true to stay closed", "false to open port 3000")
+
+
+def test_al_19_on_install_only_the_static_refusal_applies(make, tmp_path):
+    with cluster(tmp_path) as (args, _):
+        documents(make(values(CLOSE), *args))
+        refused(make(values({**LINK, "closePlainPort": True}), *args),
+                "closePlainPort needs gatewayLink.gatewayCalls")

@@ -334,13 +334,15 @@ expired CA, also after a restart of the gateway; only `up.py` refuses it.
 With the managed gateway and its [model enroller](kubernetes-installation-reference.md#model-enroller),
 the chart can send the gateway's checks to Keeplane over TLS. It is off unless
 set, the chart makes no certificate and needs no cert-manager, and port 3000
-stays open. A customer-run gateway refuses these values.
+stays open until `gatewayLink.closePlainPort` is set. A customer-run gateway
+refuses these values.
 
 | Value | What it is |
 | --- | --- |
 | `gatewayLink.certificateSecret` | A Secret you make in the release namespace, with `tls.crt` and `tls.key`: a certificate for `<release>-app-tls.<namespace>.svc` and its unencrypted key. Only the app gets the key |
 | `gatewayLink.ca` | The certificate (PEM) of the CA that signed it, and nothing else. The chart puts it in ConfigMap `<release>-app-tls-ca`. **The CA's private key never goes into the cluster** |
 | `gatewayLink.gatewayCalls` | `true` moves the gateway's calls to TLS, in the second upgrade |
+| `gatewayLink.closePlainPort` | `true` [closes port 3000 to the gateway](#close-port-3000-to-the-gateway), after those two upgrades; `false` leaves it open. Not set is the same as `false` until the port is closed |
 
 Keep a private CA of your own for this link, away from the cluster. For example,
 for release `keeplane` in namespace `keeplane`:
@@ -411,6 +413,72 @@ key that does not match its certificate is refused when the app starts, so the
 new app pods don't become ready and the old ones keep serving.
 `gateway.storeCheck.enabled=false` leaves this check out too.
 
+#### Close port 3000 to the gateway
+
+After both upgrades the app still answers the gateway's checks over plain HTTP
+on port 3000. `gatewayLink.closePlainPort: true` ends that: the app answers 404
+there to everything under `/internal/runtime/`. It takes `gatewayCalls: true`.
+Sign-in, the admin pages and model requests work as before.
+
+1. Check that every gateway copy has moved. It needs at least one model that is
+   ready, and it must end without an error:
+
+   ```console
+   kubectl -n keeplane exec deploy/keeplane-app -c app -- python manage.py check_plain_port_closing
+   ```
+
+2. Add `closePlainPort: true` to `gatewayLink` in your values file, beside
+   `certificateSecret`, `ca` and `gatewayCalls`, and upgrade. Keep it there:
+   every later upgrade needs it.
+
+   ```console
+   helm upgrade keeplane <chart> -n keeplane -f values.yaml --wait --timeout 10m
+   ```
+
+3. **Models and routing**, **Gateway connection**, then says that port 3000 is
+   closed to the gateway.
+4. [Replace the callback key](#replace-the-keys-that-crossed-in-plain-http).
+
+With the [network policies](kubernetes-installation-reference.md#network-policies) on, the upgrade
+also removes TCP 3000 between the gateway pods and the app; 3443 and your public
+entry stay as they are. Where those network rules are off, a copy left on plain
+HTTP is refused but still sends its credentials.
+
+For a first closing Helm reads the running release and refuses it until every
+gateway copy has been replaced by one that calls over TLS and is ready, so do not
+combine it with the upgrade that sets `gatewayCalls`. A release already closed
+is not held back, so that a broken rollout can be repaired; an upgrade of it that
+leaves `closePlainPort` out is refused.
+
+**Where the chart is rendered without the cluster** the chart cannot check. Run
+the command of step 1 first. Closed too early, protected calls are refused until
+every gateway copy has been replaced, and they recover by themselves when that
+rollout ends; if the rollout is stuck, they stay refused until it is repaired. A
+missing value cannot be noticed either, so a render that leaves `closePlainPort`
+out opens the port again.
+
+#### Replace the keys that crossed in plain HTTP
+
+Before the closing, the gateway's checks could cross the cluster network in
+plain HTTP, with developers' credentials and the callback key.
+
+- **Provider keys** that crossed in plain HTTP before are not replaced by the
+  closing: replace them at the provider. Developer credentials crossed too.
+- **The callback key.** The chart does not replace it. Make a new
+  `callback-key` and put it in the keys Secret as when you
+  [first added it](kubernetes-installation-reference.md#model-enroller), then
+  restart the gateway copies at once:
+
+  ```console
+  kubectl -n keeplane rollout restart statefulset keeplane-gateway
+  ```
+
+  Do this when some refused calls are acceptable. In two runs on a one-node test
+  cluster with two app and two gateway copies, protected calls were refused for
+  about half a minute at a stretch, and about half of those made around the step
+  were refused. Restarting only after every app pod had the new key cost more:
+  40 to 50 seconds at a stretch.
+
 #### Renew the app's certificate
 
 Under the same CA nothing changes on the gateway and nothing restarts.
@@ -434,13 +502,20 @@ expired certificate does not start. These steps do not replace the CA itself.
 
 #### Go back
 
-Go one step at a time. First upgrade with `gatewayLink.gatewayCalls: false` and
+Go one step at a time. If port 3000 is closed to the gateway, first upgrade with
+`gatewayLink.closePlainPort: false` alone. Then upgrade with
+`gatewayLink.gatewayCalls: false` and
 wait for `kubectl -n keeplane rollout status statefulset/keeplane-gateway`.
 Only then remove `certificateSecret` and `ca`, or go to a chart without them.
 A single `helm rollback` over both steps takes the port away while gateway
 copies still call it, and protected calls are refused until they have been
 replaced. Do not go back to 0.1.2 or earlier: its gateway does not start on a
 database this release has used.
+
+`helm rollback`, and the automatic rollback of a failed upgrade, run no check and
+can open port 3000 to the gateway again: look at **Gateway connection**
+afterwards. If the gateway copies called over plain HTTP in between, replace the
+callback key again after the next closing.
 
 #### When the gateway cannot reach the app
 
@@ -466,8 +541,9 @@ copy is listed. Where the table says to run `up.py`, follow
 | It says | Meaning | Step on the Docker preview |
 | --- | --- | --- |
 | Encrypted, and two expiry dates | The gateway's checks go over TLS | None. Within 30 days of the app certificate's date, run `up.py`: it renews it |
-| Port 3000 is still open to the gateway | The app also answers those checks over plain HTTP | [Close it](local-preview.md#close-port-3000-to-the-gateway) |
+| Port 3000 is still open to the gateway | The app also answers those checks over plain HTTP | [Close it](local-preview.md#close-port-3000-to-the-gateway); on Kubernetes, [this way](#close-port-3000-to-the-gateway) |
 | Port 3000 is closed to the gateway | The app answers no gateway check over plain HTTP. The app asks its own port; it does not read the setting | None |
+| Port 3000 is closed to the gateway, and a copy still calls over plain HTTP | That copy's checks are refused | On Kubernetes, finish the gateway's rollout |
 | Not known: port 3000 did not answer the check | The app's own request to the port got no answer | Check connection again |
 | Not known | No copy shows how it calls Keeplane, as while no model is set up | Set up a model |
 | Not known: not every gateway copy shows it | A copy cannot be read, or has nothing loaded | Check connection again |

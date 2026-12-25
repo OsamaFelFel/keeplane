@@ -1,4 +1,4 @@
-"""The TLS link from the managed gateway to the app on kind: KTLS-01 to KTLS-11.
+"""The TLS link from the managed gateway to the app on kind: KTLS-01 to KTLS-15.
 
 Runs against the protected developer release on the kind cluster (release
 ``keeplane``, namespace ``keeplane-protected``), which it installs again from
@@ -14,8 +14,10 @@ never prints a key.
 """
 
 import contextlib
+import hashlib
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -38,11 +40,16 @@ pytestmark = [pytest.mark.live, pytest.mark.kubernetes]
 
 ROOT = upgrade.ROOT
 REPORT = report_path("kind-app-link.json")
-CASES = tuple(f"KTLS-{number:02d}" for number in range(1, 12))
+# In the order they run: closing the plain port (12 to 15) starts from KTLS-09.
+CASES = tuple(
+    f"KTLS-{number:02d}" for number in (*range(1, 10), 13, 12, 15, 14, 10, 11)
+)
 COPIES = protected.COPIES
 SECRET = "keeplane-app-tls"
 SERVICE = "keeplane-app-tls"
 HOST = f"{SERVICE}.keeplane-protected.svc"
+# Helm keeps ten revisions; the cases go back further than that.
+HISTORY = ("--history-max", "40")
 CA = RUNTIME / "kind-protected/app-link/ca.pem"
 POLICIES = {
     "gatewayIngressEnabled": True,
@@ -104,6 +111,28 @@ try:
     print('reached')
 except OSError:
     print('blocked')
+"""
+
+
+# The status of a POST to each runtime check on the plain port.
+PLAIN = """
+import json, urllib.error, urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+found = []
+for path in ('installed/entry', 'installed/selected',
+             'installed/operator-validation', 'installed-provider-token'):
+    url = 'http://keeplane-app:3000/internal/runtime/' + path
+    try:
+        found.append(opener.open(url, b'{}', timeout=10).status)
+    except urllib.error.HTTPError as refused:
+        found.append(refused.code)
+    except OSError:
+        found.append('blocked')
+print(json.dumps(found))
+"""
+FILE_DIGEST = """
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], 'rb').read().strip()).hexdigest())
 """
 
 
@@ -201,30 +230,34 @@ def rollouts():
             timeout=440)
 
 
-def helm_arguments(chart, image, link=None, extra=None):
+def helm_arguments(chart, image, link=None, extra=None, close=None):
     values = Path(tempfile.mkstemp(suffix=".json")[1])
     content = {"app": {"image": image, "pullPolicy": "IfNotPresent"}}
     if link is not None:
         content["gatewayLink"] = {
             "certificateSecret": SECRET, "ca": CA.read_text(), "gatewayCalls": link,
         }
+        if close is not None:
+            content["gatewayLink"]["closePlainPort"] = close
     content.update(extra or {})
     values.write_text(json.dumps(content))
     return ["upgrade", upgrade.RELEASE, chart,
             "-f", "deploy/local/protected-values.yaml", "-f", str(values)]
 
 
-def helm_upgrade(chart, image, link=None, extra=None):
+def helm_upgrade(chart, image, link=None, extra=None, close=None):
     upgrade.helm(
-        *helm_arguments(chart, image, link, extra), "--wait", "--timeout", "480s",
+        *helm_arguments(chart, image, link, extra, close), "--wait",
+        "--timeout", "480s", *HISTORY,
         timeout=540,
     )
     rollouts()
 
 
-def try_helm_upgrade(chart, image, link):
+def try_helm_upgrade(chart, image, link, close=None, dry=False):
     command = [upgrade.HELM, "--kubeconfig", upgrade.KUBECONFIG, "--namespace",
-               upgrade.NAMESPACE, *helm_arguments(chart, image, link)]
+               upgrade.NAMESPACE, *helm_arguments(chart, image, link, close=close),
+               *(["--dry-run=server"] if dry else [])]
     return subprocess.run(command, capture_output=True, text=True, timeout=120,
                           cwd=ROOT, check=False)
 
@@ -379,6 +412,179 @@ def shown(report):
         "off_reason": report.get("off_reason"), "problems": report.get("problems"),
         "copies": [row["calls"] for row in report.get("copies", [])],
     }
+
+
+def refusal(result, phrase):
+    return result.returncode != 0 and phrase in result.stderr
+
+
+def check_command():
+    """The guide's check before closing, as it is written there."""
+    result = protected.kubectl(
+        "-n", upgrade.NAMESPACE, "exec", "deploy/keeplane-app", "-c", "app", "--",
+        "python", "manage.py", "check_plain_port_closing")
+    said = "still calls Keeplane over plain HTTP" in result.stderr
+    return {"exit": result.returncode, "says_plain": said}
+
+
+def plain_answers(pod, container):
+    return json.loads(in_pod(pod, container, PLAIN))
+
+
+@contextlib.contextmanager
+def copy_not_ready(copy):
+    """One gateway copy replaced by a pod that cannot be scheduled."""
+    node = protected.kubectl("get", "nodes", "-o", "name").stdout.split()[0]
+    assert protected.kubectl("cordon", node).returncode == 0
+    try:
+        kubectl("delete", "pod", copy, timeout=300)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            status = json.loads(kubectl(
+                "get", "statefulset", "keeplane-gateway", "-o", "json"))["status"]
+            if (status.get("replicas"), status.get("readyReplicas")) == (2, 1):
+                break
+            time.sleep(2)
+        yield status.get("readyReplicas")
+    finally:
+        assert protected.kubectl("uncordon", node).returncode == 0
+        rollouts()
+
+
+def replace_callback_key(wait_for_the_app):
+    """The installation reference's manual step, then the copies' restart."""
+    key = secrets.token_urlsafe(32)
+    # Kept in the run's private folder, so that the result scan knows it.
+    kept = RUNTIME / "kind-protected/rotated-callback-key"
+    kept.touch(mode=0o600)
+    kept.write_text(key)
+    descriptor, patch_file = tempfile.mkstemp()
+    with os.fdopen(descriptor, "w") as stream:
+        json.dump({"stringData": {"callback-key": key}}, stream)
+    try:
+        kubectl("patch", "secret", "keeplane-gateway-keys", "--type", "merge",
+                "--patch-file", patch_file)
+    finally:
+        os.unlink(patch_file)
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    if wait_for_the_app:
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline and any(
+            in_pod(pod["metadata"]["name"], "app", FILE_DIGEST,
+                   "/run/gateway-keys/callback-key") != digest for pod in app_pods()
+        ):
+            time.sleep(5)
+    kubectl("rollout", "restart", "statefulset/keeplane-gateway")
+    rollouts()
+    return digest
+
+
+def closing(calls, chart, image, record):
+    """From both upgrades done: refuse, close, replace the key, open, roll back."""
+    admin = calls.admin
+    observed, ok = {}, True
+
+    def note(label, passed, value):
+        nonlocal ok
+        observed[label] = value
+        ok &= bool(passed)
+
+    def port():
+        return link_view(admin).get("plain_port")
+
+    def refused_closing(**options):
+        before = revision()
+        result = try_helm_upgrade(chart, image, True, close=True, **options)
+        return (refusal(result, "every gateway copy has been replaced")
+                and revision() == before)
+
+    settled, seen = step(calls, lambda: helm_upgrade(chart, image, False))
+    link_only = revision()
+    note("to_link_only", settled, seen)
+    before_move = check_command()
+    note("check_while_plain", before_move["exit"] != 0 and before_move["says_plain"],
+         before_move)
+    note("closing_with_the_move_refused", refused_closing(), True)
+    settled, seen = step(calls, lambda: helm_upgrade(chart, image, True))
+    note("calls_to_tls", settled, seen)
+    after_move = check_command()
+    note("check_after_the_move", after_move["exit"] == 0, after_move)
+    with copy_not_ready(COPIES[1]) as ready_copies:
+        first = refused_closing()
+    note("first_closing_with_a_copy_not_ready_refused",
+         ready_copies == 1 and first and calls.settle(), ready_copies)
+    record("KTLS-13", ok, observed)
+
+    observed, ok = {}, True
+    rules = {"networkPolicy": POLICIES}
+    settled, seen = step(calls, lambda: helm_upgrade(chart, image, True, rules))
+    note("rules_on", settled, seen)
+
+    def reach(port_number):
+        target = app_pods()[0]["status"]["podIP"]
+        return in_pod(COPIES[0], "model-enroller", REACH, target, str(port_number))
+
+    note("gateway_to_3000_before", reach(3000) == "reached", reach(3000))
+    settled, seen = step(calls, lambda: helm_upgrade(
+        chart, image, True, rules, close=True))
+    note("closing", settled, seen)
+    note("gateway_to_3000", reach(3000) == "blocked", reach(3000))
+    note("gateway_to_3443", reach(3443) == "reached", reach(3443))
+    settled, seen = step(calls, lambda: (
+        kubectl("delete", "pod", COPIES[0], timeout=300), rollouts()))
+    note("a_copy_restarted", settled and callbacks(COPIES[0]) == {
+        (HOST + ":3443", True)}, seen)
+    used = connections()
+    note("connections", all(
+        row["3000"] == 0 and row["3443"] > 0 for row in used.values()), used)
+    view = link_view(admin)
+    note("view", view.get("plain_port") == "closed" and view.get("encrypted"),
+         {**shown(view), "plain_port": view.get("plain_port")})
+    # With the rules on a gateway pod cannot connect, so the answers are read off.
+    settled, seen = step(calls, lambda: helm_upgrade(chart, image, True, close=True))
+    note("rules_off", settled, seen)
+    for label, pod, container in (
+        ("from_a_gateway_pod", COPIES[0], "model-enroller"),
+        ("from_an_app_pod", app_pods()[0]["metadata"]["name"], "app"),
+    ):
+        answers = plain_answers(pod, container)
+        note(label, answers == [404] * 4, answers)
+    record("KTLS-12", ok, observed)
+
+    settled, seen = step(calls, lambda: replace_callback_key(False))
+    digests = {
+        in_pod(pod["metadata"]["name"], "app", FILE_DIGEST,
+               "/run/gateway-keys/callback-key") for pod in app_pods()
+    } | {
+        in_pod(copy, "model-enroller", FILE_DIGEST, "/installed/callback-key")
+        for copy in COPIES
+    }
+    record("KTLS-15", settled and len(digests) == 1,
+           {"restart_at_once": seen, "one_key_everywhere": len(digests) == 1})
+
+    observed, ok = {}, True
+    before = revision()
+    result = try_helm_upgrade(chart, image, True)
+    note("missing_value_refused",
+         refusal(result, "closePlainPort is not set") and revision() == before
+         and port() == "closed", result.returncode)
+    with copy_not_ready(COPIES[1]) as ready_copies:
+        result = try_helm_upgrade(chart, image, True, close=True, dry=True)
+    note("closed_release_with_a_copy_not_ready_not_refused",
+         ready_copies == 1 and result.returncode == 0 and calls.settle(),
+         result.returncode)
+    settled, seen = step(calls, lambda: helm_upgrade(chart, image, True, close=False))
+    note("set_to_false", settled and port() == "open", seen)
+    settled, seen = step(calls, lambda: helm_upgrade(chart, image, True, close=True))
+    note("closed_again", settled and port() == "closed", seen)
+    # One rollback over the closing and gatewayCalls, which runs no check.
+    settled, seen = step(calls, lambda: (
+        upgrade.helm("rollback", upgrade.RELEASE, str(link_only), "--wait",
+                     "--timeout", "480s", *HISTORY, timeout=540), rollouts()))
+    note("rollback_over_both", settled and port() == "open", seen)
+    settled, seen = step(calls, lambda: helm_upgrade(chart, image, True))
+    note("calls_to_tls_again", settled, seen)
+    record("KTLS-14", ok, observed)
 
 
 def run_cases():
@@ -582,6 +788,8 @@ def scenario(calls, chart, image, released, main, record):
         observed,
     )
 
+    closing(calls, chart, image, record)
+
     # One rollback over both steps, as the guide says not to.
     views = []
     watching = threading.Event()
@@ -599,7 +807,7 @@ def scenario(calls, chart, image, released, main, record):
     try:
         settled, seen = step(calls, lambda: (
             upgrade.helm("rollback", upgrade.RELEASE, str(before_link), "--wait",
-                         "--timeout", "480s", timeout=540), rollouts()))
+                         "--timeout", "480s", *HISTORY, timeout=540), rollouts()))
     finally:
         watching.set()
         watcher.join(timeout=90)

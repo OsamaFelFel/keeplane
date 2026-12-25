@@ -9,6 +9,9 @@ that no app pod serves:
    The gateway copies still call port 3000.
 2. gatewayLink.gatewayCalls: the copies call the new Service over TLS.
 
+gatewayLink.closePlainPort, after both, makes port 3000 answer no gateway check
+and takes TCP 3000 out of the network rules between the gateway pods and the app.
+
 The certificate Secret is the installer's. Its key is mounted into the app only;
 the upgrade check's Job reads its tls.crt and never its key. The CA certificate is
 public and reaches the gateway, the enroller and the app as a ConfigMap. The
@@ -21,6 +24,11 @@ chart takes no CA key, and makes no certificate.
 
 {{- define "keeplane.link.calls" -}}
 {{- if (.Values.gatewayLink | default dict).gatewayCalls }}true{{ end -}}
+{{- end -}}
+
+{{- define "keeplane.link.closed" -}}
+{{- $close := (.Values.gatewayLink | default dict).closePlainPort -}}
+{{- if and (kindIs "bool" $close) $close }}true{{ end -}}
 {{- end -}}
 
 {{- define "keeplane.link.service" -}}
@@ -44,8 +52,8 @@ keeplane.io/app-tls: "serving"
 {{- fail "gatewayLink must be a mapping" -}}
 {{- end -}}
 {{- range $key, $_ := $link -}}
-{{- if not (has $key (list "certificateSecret" "ca" "gatewayCalls")) -}}
-{{- fail (printf "gatewayLink.%s is not a setting. The chart takes the Secret with the app's certificate and key (certificateSecret), the CA certificate (ca) and gatewayCalls; it never takes a CA's private key." $key) -}}
+{{- if not (has $key (list "certificateSecret" "ca" "gatewayCalls" "closePlainPort")) -}}
+{{- fail (printf "gatewayLink.%s is not a setting. The chart takes the Secret with the app's certificate and key (certificateSecret), the CA certificate (ca), gatewayCalls and closePlainPort; it never takes a CA's private key." $key) -}}
 {{- end -}}
 {{- end -}}
 {{- $secret := $link.certificateSecret | default "" -}}
@@ -58,6 +66,9 @@ keeplane.io/app-tls: "serving"
 {{- end -}}
 {{- if not (or (kindIs "invalid" $link.gatewayCalls) (kindIs "bool" $link.gatewayCalls)) -}}
 {{- fail "gatewayLink.gatewayCalls must be true or false" -}}
+{{- end -}}
+{{- if not (or (kindIs "invalid" $link.closePlainPort) (kindIs "bool" $link.closePlainPort)) -}}
+{{- fail "gatewayLink.closePlainPort must be true or false" -}}
 {{- end -}}
 {{- if or (and $secret (not $ca)) (and $ca (not $secret)) -}}
 {{- fail "gatewayLink needs certificateSecret and ca together" -}}
@@ -73,8 +84,54 @@ keeplane.io/app-tls: "serving"
 {{- fail "gatewayLink needs gateway.enroller.enabled: without the model enroller the gateway copies make no call to the app" -}}
 {{- end -}}
 {{- end -}}
+{{- if and $link.closePlainPort (not $link.gatewayCalls) -}}
+{{- fail "gatewayLink.closePlainPort needs gatewayLink.gatewayCalls. First move the gateway's calls to TLS with gatewayCalls, wait until every gateway copy has been replaced, then set closePlainPort." -}}
+{{- end -}}
 {{- if $link.gatewayCalls -}}
 {{- include "keeplane.link.rolledOut" . -}}
+{{- end -}}
+{{- include "keeplane.link.closing" . -}}
+{{- end -}}
+
+{{- /*
+The third upgrade check asks the running release, linked or not: a closed one is
+not opened by a values file that leaves closePlainPort out. Closing for the first
+time waits until every gateway copy has been replaced by one that calls over TLS.
+A release already closed is not held back, so that a broken rollout can be
+repaired. Without the cluster, and on install, the lookups are empty.
+*/ -}}
+{{- define "keeplane.link.closing" -}}
+{{- $close := (.Values.gatewayLink | default dict).closePlainPort -}}
+{{- $app := lookup "apps/v1" "Deployment" .Release.Namespace (printf "%s-app" .Release.Name) -}}
+{{- if $app -}}
+{{- $closed := false -}}
+{{- range dig "spec" "template" "spec" "containers" (list) $app -}}
+{{- if eq .name "app" -}}
+{{- range .env | default list -}}
+{{- if and (eq .name "KEEPLANE_APP_TLS_CLOSE_PLAIN") (eq (toString .value) "1") -}}{{- $closed = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $closed (kindIs "invalid" $close) -}}
+{{- fail "gatewayLink.closePlainPort is not set, and port 3000 is closed to the gateway in the running release. Set closePlainPort: true to stay closed, or false to open port 3000 to the gateway again." -}}
+{{- end -}}
+{{- if and (include "keeplane.link.closed" .) (not $closed) -}}
+{{- $copies := lookup "apps/v1" "StatefulSet" .Release.Namespace (printf "%s-gateway" .Release.Name) | default dict -}}
+{{- $moved := false -}}
+{{- range dig "spec" "template" "spec" "containers" (list) $copies -}}
+{{- if eq .name "model-enroller" -}}
+{{- range .env | default list -}}
+{{- if and (eq .name "KEEPLANE_APP_TLS") (eq (toString .value) "1") -}}{{- $moved = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $want := int (dig "spec" "replicas" 1 $copies) -}}
+{{- $status := $copies.status | default dict -}}
+{{- $done := and (ge (int ($status.observedGeneration | default 0)) (int (dig "metadata" "generation" 0 $copies))) (eq (int ($status.replicas | default 0)) $want) (eq (int ($status.updatedReplicas | default 0)) $want) (eq (int ($status.readyReplicas | default 0)) $want) -}}
+{{- if not (and $moved $done) -}}
+{{- fail (printf "gatewayLink.closePlainPort: not every gateway copy has been replaced by one that calls over TLS and is ready. First upgrade with gatewayCalls only, wait for `kubectl -n %s rollout status statefulset/%s-gateway`, then set closePlainPort." .Release.Namespace .Release.Name) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

@@ -71,8 +71,11 @@ gatewayLink:
   # The certificate (PEM) of the CA that signed it. Never its private key.
   ca: ""
   # The second upgrade: once the app serves 3443 on every pod, the gateway
-  # copies call it over TLS. Port 3000 stays open.
+  # copies call it over TLS. Port 3000 stays open until closePlainPort is set.
   gatewayCalls: false
+  # true, after that upgrade: port 3000 answers no gateway check. false: it does.
+  # Once true, an upgrade that leaves it out is refused.
+  closePlainPort: null
 
 gateway:
   # managed installs the upstream chart; existing connects to a supplied URL.

@@ -38,7 +38,8 @@
       "properties": {
         "certificateSecret": {"type": "string"},
         "ca": {"type": "string"},
-        "gatewayCalls": {"type": "boolean"}
+        "gatewayCalls": {"type": "boolean"},
+        "closePlainPort": {"type": ["boolean", "null"]}
       }
     },
     "trust": {
