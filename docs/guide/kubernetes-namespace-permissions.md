@@ -74,7 +74,7 @@ subject (group `keeplane-installers`) with your own.
 | `apps`: `deployments/scale` | get, update, patch | Stop and start the app copies during a [PostgreSQL restore](backup-and-restore.md#postgresql) with `kubectl scale`; patching the Deployment can already change its replica count |
 | `batch`: `jobs` | get, list, watch, create, update, patch, delete | Migration and preflight hooks, which Helm watches and then deletes |
 | `policy`: `poddisruptionbudgets` | get, list, watch, create, update, patch, delete | Gateway copies' disruption budget |
-| `networking.k8s.io`: `ingresses`, `networkpolicies` | get, list, watch, create, update, patch, delete | App Ingress and gateway NetworkPolicy |
+| `networking.k8s.io`: `ingresses`, `networkpolicies` | get, list, watch, create, update, patch, delete | App Ingress and gateway NetworkPolicy; with the enroller on, an upgrade needs `get` even with the network rules off |
 | `pods`, `events`, `apps`: `replicasets` | get, list, watch | Follow rollouts and hooks with `helm --wait` and troubleshoot them |
 | `pods/log` | get | Read a failed migration or preflight Job's output |
 

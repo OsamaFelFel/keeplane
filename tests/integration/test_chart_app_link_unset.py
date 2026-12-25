@@ -2,7 +2,8 @@
 
 Case AL-01 in chart-app-link-cases.md. The pinned digests are of the
 render by the chart before the link's values existed, with Helm 3.19.0. A
-change that means to alter one of these renders updates its digest. Skipped
+change that means to alter one of these renders updates its digest: the three
+with the store check's network rules since carry their delete policy. Skipped
 when Helm is missing. NOTES.txt is not part of `helm template`.
 """
 
@@ -65,7 +66,7 @@ PINNED = {
     ),
     "isolated": "ee53afd51c5f3a745568002b7633a4cfdcbc95e4afda2735c84e254c6d3bfad4",
     "isolated-protected": (
-        "63296fc140742ecacc6c61b0177ac337fa219ea41cb37aaa223c2db8cb5abce4"
+        "b066acbf003375443b09368221abde91779a2a12f0e5f5273f4f9805ba7b35bc"
     ),
     "postgres-managed": (
         "23979d5ff954b1379270c6bd79f3711152d77185682d9bd2ce414a346608b2f7"
@@ -74,10 +75,10 @@ PINNED = {
         "4bd92bfb4866d0f0f3884154e57c01aa6b80814aa7a8f417ab4cf6c495ccd4ac"
     ),
     "postgres-enroller": (
-        "c656795741f882e8e3d87673c2f811007d60b55c5a90a62ce2f15461372e1407"
+        "228a5bff4a9ef2d13a372854ec9c8195b7d9d6f5700c1c8a657347e65b5ee6fb"
     ),
     "postgres-enroller-policies": (
-        "e63f3d136486059e7d61f6f9fe263c27019e6edcee2025f4980acc09181d0e5a"
+        "84d483fdd9fa52ad5dba7a83887395a37c6533b2cff455bc9090eb5a6298298c"
     ),
 }
 
