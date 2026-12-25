@@ -70,11 +70,23 @@ prints a value or a key.
   [A gateway that is not answering for another reason](#a-gateway-that-is-not-answering-for-another-reason).
 - A stored `http://` address that is not in `app.runnerUrls` stops an upgrade.
 - With `networkPolicy.gatewayIngressEnabled` or `networkPolicy.egressEnabled`,
-  the check has its own NetworkPolicies, and they stay after the upgrade. The
-  ingress one lets any pod in the namespace labelled
-  `app: <release>-gateway-store-check` reach gateway port 4000; a gateway key is
-  still needed there. To remove both after an upgrade (the next upgrade makes
-  them again):
+  the check has its own NetworkPolicies. Helm removes them once the check has
+  passed or failed (tested with Helm 3.19). While it runs, the ingress one lets
+  any pod in the namespace
+  labelled `app: <release>-gateway-store-check` reach gateway port 4000; a
+  gateway key is still needed there.
+- **An earlier chart left both rules in place.** With the network rules turned
+  off, the ingress one is the only rule left on the gateway, and where the
+  cluster enforces network rules every model call is refused. The next
+  `helm upgrade` removes both. It asks the cluster for them, so the account that
+  upgrades needs `get` on `networkpolicies`
+  ([the installer Role](kubernetes-namespace-permissions.md) has it).
+- **Remove them yourself** if the store check or the enroller is off, or if the
+  chart is rendered without the cluster (`helm template`, a GitOps tool), or if
+  Helm was stopped while the check ran. Rendered without the cluster, the upgrade
+  that turns the network rules off also has no rule for the check, and can be
+  expected to stop at it (not run): set `gateway.storeCheck.enabled=false` for
+  that one upgrade.
 
   ```sh
   kubectl -n <namespace> delete networkpolicy --ignore-not-found \
@@ -229,8 +241,8 @@ The risk: without the check, a stored row that the new base refuses is found
 only after the copies restart, and then
 [A gateway that is cut off](#a-gateway-that-is-cut-off) applies. Change only
 what repairs the gateway in that upgrade, and do not move to another release
-with it. With the check off, the NetworkPolicies it had from an earlier upgrade
-stay in the cluster; [Before an upgrade](#before-an-upgrade) gives the
+with it. With the check off, NetworkPolicies an earlier chart left for it stay
+in the cluster; [Before an upgrade](#before-an-upgrade) gives the
 `kubectl delete networkpolicy` command that removes them.
 
 1. Confirm the cause from the copies' status and log, and from the check's own

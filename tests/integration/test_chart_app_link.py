@@ -73,6 +73,9 @@ def test_al_02_the_first_upgrade_changes_the_app_and_never_the_gateway_copies(ma
         ("Deployment", "pg-app"), ("Service", "pg-app-tls"),
         ("ConfigMap", "pg-app-tls-ca"), ("Job", "pg-gateway-store-check"),
         ("NetworkPolicy", "pg-app-ingress"), ("NetworkPolicy", "pg-gateway-egress"),
+        # The store check's rules run in the check's events, after the roll too.
+        ("NetworkPolicy", "pg-gateway-store-check-egress"),
+        ("NetworkPolicy", "pg-gateway-store-check-ingress"),
     }
     assert before[("StatefulSet", "pg-gateway")] == after[("StatefulSet", "pg-gateway")]
 
@@ -114,7 +117,7 @@ def test_al_05_the_network_rules_add_the_gateway_to_app_port_and_nothing_else(ma
         rule["to"] for rule in before["pg-gateway-egress"]["spec"]["egress"]]
     assert [tcp(rule) for rule in egress if 3443 in tcp(rule)] == [[3000, 3443]]
     for name in set(after) - {"pg-app-ingress", "pg-gateway-egress"}:
-        assert after[name] == before[name], name
+        assert after[name]["spec"] == before[name]["spec"], name
 
 
 def test_al_06_the_private_key_reaches_the_app_container_only(make):
@@ -208,15 +211,26 @@ def cluster(tmp_path, *objects):
     kinds = {"Deployment": "deployments", "StatefulSet": "statefulsets"}
     found = {
         f"/apis/apps/v1/namespaces/keeplane/{kinds[o['kind']]}/{o['metadata']['name']}": o
-        for o in objects
+        for o in objects if o["kind"] in kinds
     }
+    rules = "/apis/networking.k8s.io/v1"
+    found.update({
+        f"{rules}/namespaces/keeplane/networkpolicies/{o['metadata']['name']}": o
+        for o in objects if o["kind"] == "NetworkPolicy"
+    })
     discovery = {
         "/version": {"major": "1", "minor": "33", "gitVersion": "v1.33.0"},
         "/api": {"kind": "APIVersions", "versions": ["v1"]},
         "/api/v1": {"kind": "APIResourceList", "groupVersion": "v1", "resources": []},
         "/apis": {"kind": "APIGroupList", "groups": [{"name": "apps", "versions": [
             {"groupVersion": "apps/v1", "version": "v1"}],
-            "preferredVersion": {"groupVersion": "apps/v1", "version": "v1"}}]},
+            "preferredVersion": {"groupVersion": "apps/v1", "version": "v1"}},
+            {"name": "networking.k8s.io", "versions": [
+                {"groupVersion": "networking.k8s.io/v1", "version": "v1"}],
+             "preferredVersion": {"groupVersion": "networking.k8s.io/v1", "version": "v1"}}]},
+        rules: {"kind": "APIResourceList", "groupVersion": "networking.k8s.io/v1",
+                "resources": [{"name": "networkpolicies", "kind": "NetworkPolicy",
+                               "namespaced": True, "verbs": ["get", "list"]}]},
         "/apis/apps/v1": {"kind": "APIResourceList", "groupVersion": "apps/v1",
                           "resources": [
                               {"name": name, "kind": kind, "namespaced": True,
@@ -284,7 +298,8 @@ def test_al_11_with_a_cluster_a_rolled_out_app_and_moved_copies_render(make, tmp
 def test_al_11_the_first_upgrade_does_not_ask_the_cluster(make, tmp_path):
     with cluster(tmp_path, deployment(label=False)) as (args, asked):
         documents(make(values(LINK), *args))
-    assert not asked
+    # The app and the copies are asked about only when the calls are to move.
+    assert not [path for path in asked if "/apis/apps/" in path]
 
 
 def test_al_12_without_a_cluster_it_renders(make):

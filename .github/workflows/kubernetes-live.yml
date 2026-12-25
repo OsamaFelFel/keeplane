@@ -506,11 +506,12 @@ jobs:
             echo "KEEPLANE_MAIN_CHART=$old/deploy/helm/keeplane"
             echo "KEEPLANE_MAIN_APP_IMAGE=keeplane-registry:5000/$IMAGE_NAME@$digest"
           } >> "$GITHUB_ENV"
-      - name: Turn the link on, renew, and go back, with calls running
+      - name: Turn the link on, renew and go back, then check no store-check rule is left
         run: |
           python3 -B deploy/local/kind_protected.py prepare
           KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
             .venv/bin/python -m pytest -m live -rA -s tests/e2e/test_kind_app_link.py \
+            tests/e2e/test_kind_store_check_rules.py \
             --junitxml="$RESULTS/junit.xml"
       - name: Record the cluster state
         if: ${{ !cancelled() }}

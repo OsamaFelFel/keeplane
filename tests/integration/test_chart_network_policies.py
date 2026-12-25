@@ -10,6 +10,7 @@ import re
 
 import pytest
 
+from tests.integration.test_chart_model_enroller import with_enroller
 from tests.integration.test_chart_installation_shape import (
     name_of,
     pod_labels,
@@ -450,3 +451,64 @@ def test_every_keeplane_pod_is_restricted_when_egress_is_on(make):
                     if "ipBlock" not in peer:
                         assert any(peer[key]["matchLabels"] for key in peer), peer
                 assert item.get("ports"), policy["metadata"]["name"]
+
+
+STORE_CHECK_RULES = ("pg-gateway-store-check-egress", "pg-gateway-store-check-ingress")
+
+
+def store_check_values(**policy):
+    values = with_enroller(postgres_values("managed"))
+    values["networkPolicy"] = {"gatewayIngressEnabled": False,
+                               "appIngressEnabled": True, "publicEntry": PUBLIC_ENTRY,
+                               **policy}
+    return values
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_store_checks_rules_last_only_as_long_as_the_check(make, linked):
+    """NETPOL-11"""
+    values = store_check_values(gatewayIngressEnabled=True, egressEnabled=True, egress=egress())
+    events = "pre-upgrade"
+    if linked:
+        values["gatewayLink"] = {"certificateSecret": "link", "ca": (
+            "-----BEGIN CERTIFICATE-----\nTUlJ\n-----END CERTIFICATE-----\n")}
+        events += ",post-upgrade"
+    output = rendered(make(values))
+    found = policies(output)
+    job = next(doc for doc in workloads(output) if name_of(doc) == "pg-gateway-store-check")
+    assert f'"helm.sh/hook": {events}\n' in job
+    for name in STORE_CHECK_RULES:
+        annotations = found[name]["metadata"]["annotations"]
+        assert annotations == {
+            "helm.sh/hook": events, "helm.sh/hook-weight": "-25",
+            "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded",
+        }
+
+
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("live, made", [
+    ((), ()),
+    # The upgrade that turns the rules off: the chart's rule is still in place.
+    (("pg-gateway-ingress",), ("pg-gateway-store-check-ingress",)),
+    (("pg-gateway-egress",), ("pg-gateway-store-check-egress",)),
+    # What an earlier chart left is made again, so that Helm then removes it.
+    (STORE_CHECK_RULES, STORE_CHECK_RULES),
+])
+def test_with_the_rules_off_the_check_gets_a_rule_only_where_one_is_live(
+        make, tmp_path, live, made, linked):
+    """NETPOL-12"""
+    from tests.integration.test_chart_app_link import cluster  # it imports this module
+
+    values = store_check_values()
+    if linked:
+        values["gatewayLink"] = {"certificateSecret": "link", "ca": (
+            "-----BEGIN CERTIFICATE-----\nTUlJ\n-----END CERTIFICATE-----\n")}
+    objects = [{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+                "metadata": {"name": name, "namespace": "keeplane"},
+                "spec": {"podSelector": {}}} for name in live]
+    with cluster(tmp_path, *objects) as (args, _):
+        found = policies(rendered(make(values, "--namespace", "keeplane", *args)))
+    assert sorted(name for name in found if name in STORE_CHECK_RULES) == sorted(made)
+    for name in made:
+        # Never after the roll: the chart's own rule is gone by then.
+        assert found[name]["metadata"]["annotations"]["helm.sh/hook"] == "pre-upgrade"

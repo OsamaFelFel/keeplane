@@ -48,6 +48,13 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The store check's network rules are removed after the check.** Before, they
+  stayed, and turning the chart's network rules off then left the gateway closed
+  to model calls. The next `helm upgrade` removes what an earlier chart left. With
+  the enroller on, the chart now asks the cluster about these rules, so the
+  account that installs or upgrades needs `get` on `networkpolicies`; see
+  [before an upgrade](gateway-recovery.md#before-an-upgrade) for when to do it
+  yourself.
 - **On Kubernetes the managed gateway can call Keeplane over TLS.** New values
   `gatewayLink.certificateSecret`, `gatewayLink.ca` and, in a second upgrade,
   `gatewayLink.gatewayCalls`. Off unless set; with them unset the chart renders
