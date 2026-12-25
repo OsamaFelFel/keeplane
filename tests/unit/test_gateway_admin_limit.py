@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from gateway_publications.factory import envelope
 from integrations.gateway.agentgateway import admin_limit, runtime_readback
 from integrations.gateway.agentgateway.runtime_config import (
@@ -312,9 +311,15 @@ def test_gal_12_a_running_state_that_does_not_show_the_database_is_refused():
 
 
 def test_gal_13_the_preview_gateway_file_has_the_same_settings():
-    local = yaml.safe_load((ROOT / "integrations/gateway/local.yaml").read_text())
-    assert local["frontendPolicies"]["accessLog"] == PINS["accessLog"]
-    assert local["config"]["logging"] == LOGGING
+    # Read as text: the unit checks install no YAML reader.
+    local = (ROOT / "integrations/gateway/local.yaml").read_text()
+    (removed,) = PINS["accessLog"]["remove"]
+    assert f"\nfrontendPolicies:\n  accessLog:\n    remove: [{removed}]\n" in local
+    assert (
+        f"\n  logging:\n    level: {LOGGING['level']}\n"
+        "    database:\n      enabled: false\n"
+    ) in local
+    assert LOGGING["database"] == {"enabled": False}
 
 
 def pinned_dump():
