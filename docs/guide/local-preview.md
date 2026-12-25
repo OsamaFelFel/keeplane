@@ -181,14 +181,32 @@ problem stops the start and names the step to take; see
 
 **Running an older `up.py` on this installation** undoes this without saying
 so. A release from before the link starts without it: the calls go over port
-3000 again. A release that has the link but not the closing keeps the calls on
-TLS. Either way **a closed port 3000 answers again**, with the key of the last
+3000 again (0.1.2 and earlier
+[do not start at all](#going-back-to-012)). A release that has the link but not
+the closing keeps the calls on TLS. Either way **a closed port 3000 answers again**, with the key of the last
 start. **Models and routing** shows the port as open, if that release has the
 **Gateway connection** view. Run the current `up.py` afterwards: it closes the port again and makes a
 new key. An older release may accept a model address
 on port 3443, and does not check for one when you go back to it. The current
 `up.py` checks the stored models before it turns the link on again, and names
 any to move; see [the admin limit and recovery](gateway-recovery.md).
+
+### Going back to 0.1.2
+
+**Do not run the `up.py` of release 0.1.2 or earlier on an installation a newer
+one has started.** The newer gateway stores things the older one cannot read:
+the older gateway restarts in a loop (`unsupported config resource kind`) and
+`up.py` ends with `Keeplane was not ready`. To return to the current release,
+remove only the gateway container, then run the current `up.py` again:
+
+```sh
+docker compose --env-file "<printed configuration file>" rm --stop --force gateway
+```
+
+Without that first step the current `up.py` stops too, because it cannot read
+the gateway's store. To keep a way back to an older release, back up all the
+parts in [Back up and restore](backup-and-restore.md) before you upgrade;
+going back with such a backup has not been run.
 
 ### Earlier preview data
 

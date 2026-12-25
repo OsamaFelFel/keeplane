@@ -369,3 +369,9 @@ An earlier release's trusted base has no admin limit and no pins, so the stored
 model rows stay as they are. Run the earlier release (`helm rollback`, or check
 out the earlier version and run `up.py`); its gateway starts on the earlier base
 and enrols again. Removing the limit removes this protection.
+
+**Release 0.1.2 and earlier are an exception** with the managed gateway: their
+gateway does not start on a database a newer release has used. See
+[going back to 0.1.2](kubernetes-installation-reference.md#going-back-to-012)
+for Kubernetes and [the preview guide](local-preview.md#going-back-to-012) for
+the Docker preview.
