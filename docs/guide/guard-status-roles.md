@@ -298,7 +298,11 @@ How the app checks a copy is described in
 [runtime authorization](../architecture/runtime-authorization.md#per-copy-guard-status).
 The `check_credentials` lines are covered by GS-26 and GS-PG-11 to GS-PG-14 in
 [the guard-status cases](../../tests/integration/guard-status-cases.md).
-These checks have been tested against PostgreSQL and simulated gateways, and
-the chart's enroller container and protected runtime are checked by rendering
-and by running the init step on its own; a live Kubernetes run, and a run on
-the real gateway image, are still to come.
+These checks are tested against PostgreSQL and simulated gateways, and the
+chart's enroller container and protected runtime are checked by rendering and by
+running the init step on its own. CI also runs the chart on every pull request
+on a one-node kind cluster, with two gateway copies on the real gateway image,
+their enrollers and status roles, and a fixture in place of the model provider:
+models are added, protected calls are answered, and a copy that fell behind
+catches up ([developer cases](../../tests/e2e/kubernetes-developer-cases.md),
+[copy cases](../../tests/e2e/kubernetes-copy-wake-cases.md)).
