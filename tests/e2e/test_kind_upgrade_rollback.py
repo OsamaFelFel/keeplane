@@ -14,7 +14,8 @@ the upgrade, rolls back without ``--wait``, stops the gateway copies, restores
 the dump and starts them. The dump can hold provider keys: it is written in the
 database's own pod, never leaves it and is removed there. In that case it also
 sends marked requests to the upgraded release, before going back, and searches
-the logs and the gateway's database for them.
+the logs and the gateway's database for them; and after going back it upgrades
+once more and checks that release again.
 
 Two environment variables let a release run test the chart it is about to
 publish: ``KEEPLANE_UPGRADE_CHART`` is the chart folder or package to upgrade to
@@ -36,6 +37,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -241,6 +243,63 @@ def search_after_upgrade(calls, database, had_table):
     return clean and not newer, dict(observed, request_rows_since=newer)
 
 
+def add_again(calls):
+    """Delete one model and add it again, calls running: whether both gateway
+    copies answer for it afterwards."""
+    from tests.e2e import test_kind_upgrade_store_check as store
+    from tests.e2e.test_kind_app_link import model_payloads
+
+    model = calls.models[0]
+    deleted, _, _ = calls.admin.fetch(
+        f"/api/models/{model}/setup", {}, method="DELETE"
+    )
+    added, _, _ = calls.admin.fetch(
+        "/api/models", model_payloads(*calls.models)[0], method="POST"
+    )
+    session = SimpleNamespace(token=calls.token, project=calls.project, model=model)
+    deadline = time.monotonic() + 420
+    answered = False
+    while added == 200 and not answered and time.monotonic() < deadline:
+        time.sleep(3)
+        answered = store.Session.copies(session) == [store.ANSWER] * len(store.COPIES)
+    return deleted == 200 and answered, {
+        "deleted": deleted,
+        "added": added,
+        "both_copies_answered": answered,
+    }
+
+
+def upgrade_forward(calls, database, chart, values, image):
+    """After going back: upgrade to the newer release again. Calls are answered,
+    both copies carry the admin rule and pins, a model deleted and added again
+    is answered, and the marked requests leave nothing behind."""
+    from tests.e2e import test_kind_upgrade_store_check as store
+
+    had_table = request_table(database)
+    mark = len(calls.rows)
+    helm(
+        "upgrade", RELEASE, chart, "-f", str(values), "--set", "app.image=" + image,
+        "--wait", "--timeout", "480s", timeout=540,
+    )  # fmt: skip
+    rolled_out()
+    settled = calls.settle(420)
+    seen = calls.since(mark)
+    guarded = settled and store.limited(store.loaded())
+    readded, again = add_again(calls) if guarded else (False, None)
+    settled_again = readded and calls.settle(420)
+    clean, searched = (
+        search_after_upgrade(calls, database, had_table)
+        if settled_again else (False, None)
+    )  # fmt: skip
+    return clean and app_container()["image"] == image, {
+        "calls": seen,
+        "rule_and_pins": guarded,
+        "added_again": again,
+        "settled_after": settled_again,
+        "search": searched,
+    }
+
+
 def check(results, case, passed, observed):
     results.append(
         {"id": case, "verdict": "pass" if passed else "fail", "observed": observed}
@@ -365,19 +424,32 @@ def upgrade_and_go_back(calls):
             answered = calls.settle(420)
             restored = history()[-1]
             container = app_container()
+            since_going_back = calls.since(mark)
+            back_ready, back_images = ready(), running_gateway_images()
+            back_image, back_cpu = (
+                container["image"],
+                container.get("resources", {}).get("requests", {}).get("cpu"),
+            )
+            # Where the gateway's image changed: and forward once more.
+            forward_ok, forward = True, None
+            if changed and answered:
+                forward_ok, forward = upgrade_forward(
+                    calls, database, chart, path, target_image
+                )
             check(
                 results, "UPG-03",
                 restored["revision"] == first + 2
                 and restored["status"] == "deployed"
                 and f"Rollback to {first}" in restored["description"]
-                and container["image"] == start_image
-                and container.get("resources", {}).get("requests", {}).get("cpu") == start_cpu
-                and ready()
-                and running_gateway_images() == running
-                and answered,
+                and back_image == start_image
+                and back_cpu == start_cpu
+                and back_ready
+                and back_images == running
+                and answered
+                and forward_ok,
                 {"revision": restored["revision"], "status": restored["status"],
                  "gateway_image_changed": changed, "gateway_database_restored": changed,
-                 "calls": calls.since(mark)},
+                 "calls": since_going_back, "forward_again": forward},
             )  # fmt: skip
         finally:
             if changed:

@@ -5,7 +5,9 @@ Runs on the protected developer release as ``deploy/local/kind_protected.py``
 installs it fresh with this chart. Such an install has no dump of the older
 gateway's database, so the test follows the guide's steps: ``helm upgrade`` to
 the released chart, the gateway copies stopped, its database emptied, the copies
-started, and the models added again. ``KEEPLANE_BACK_CHART`` is the released
+started, and the models added again. It then upgrades to this chart and image
+again (``KEEPLANE_UPGRADE_CHART``, default the repository's) and checks that
+release. ``KEEPLANE_BACK_CHART`` is the released
 chart's package and ``KEEPLANE_BACK_APP_IMAGE`` its app image by digest. The test
 refuses any Kubernetes context but kind-keeplane and never prints a Secret.
 """
@@ -32,6 +34,8 @@ def approved(admin):
 
 
 def go_back(calls, chart, image):
+    newer_chart = os.environ.get("KEEPLANE_UPGRADE_CHART", "deploy/helm/keeplane")
+    newer_image = upgrade.app_container()["image"]
     supplied = json.loads(
         upgrade.helm("get", "values", upgrade.RELEASE, "--output", "json")
     )
@@ -59,23 +63,34 @@ def go_back(calls, chart, image):
             status, _, _ = calls.admin.fetch("/api/models", payload, method="POST")
             added.append(status)
         answered = calls.settle(420)
-    latest = upgrade.history()[-1]
-    models = approved(calls.admin)
+        since_going_back = calls.since(mark)
+        latest = upgrade.history()[-1]
+        models = approved(calls.admin)
+        back = (
+            upgrade.app_container()["image"],
+            upgrade.running_gateway_images(),
+            upgrade.ready(),
+        )
+        forward_ok, forward = False, None
+        if answered:
+            forward_ok, forward = upgrade.upgrade_forward(
+                calls, database, newer_chart, path, newer_image
+            )
     passed = (
         latest["revision"] == revision + 1
         and latest["status"] == "deployed"
-        and upgrade.app_container()["image"] == image
-        and upgrade.running_gateway_images() == wanted
-        and upgrade.ready()
+        and back == (image, wanted, True)
         and added == [200, 200]
         and models == set(calls.models)
         and answered
+        and forward_ok
     )
     return passed, {
         "revision": latest["revision"],
         "status": latest["status"],
         "models_added_again": added,
-        "calls": calls.since(mark),
+        "calls": since_going_back,
+        "forward_again": forward,
     }
 
 

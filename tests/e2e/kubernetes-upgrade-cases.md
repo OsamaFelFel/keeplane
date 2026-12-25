@@ -31,6 +31,12 @@ mark in any pod's log or in the gateway's database, and no row in the gateway's
 request table that began after the marked requests started, by the database's
 own clock.
 
+Where the upgrade changed the gateway's image, UPG-03, and UPG-09 below, end
+with one more upgrade, to the newer release again. After it they expect the
+developer's calls answered; both gateway copies carrying the admin rule and the
+four pins; a model, deleted and added again while calls run, answered by both
+copies; and the same marked requests and search as above.
+
 ## Going back from a new install
 
 This case runs in `test_kind_back_from_new_install.py`, in the release install

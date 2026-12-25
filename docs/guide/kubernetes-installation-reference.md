@@ -162,10 +162,11 @@ steps would delete accounts and projects.
 Whatever the gateway stored after the dump, such as a model added or changed
 since, is gone. This was run once on a local kind cluster, from 0.1.2 and back,
 with two app and two gateway copies, the trial's PostgreSQL and no change to the
-models in between: protected calls answered again on 0.1.2, the app's database
-was not restored, and a later upgrade forward worked too. 0.1.0 and 0.1.1 were
-not run; they have the same gateway version as 0.1.2. Try it on a copy of your
-installation first.
+models in between: protected calls answered again on 0.1.2 and the app's
+database was not restored. A later upgrade forward was run too: calls were
+answered again, both gateway copies carried the admin rule and pins, and a model
+deleted and added again was answered. 0.1.0 and 0.1.1 were not run; they have
+the same gateway version as 0.1.2. Try it on a copy of your installation first.
 
 Without a dump, upgrade forward again: run `helm upgrade` to the newer release
 with the values you upgraded with. If that upgrade stops because the gateway's
@@ -189,7 +190,8 @@ database (`app.postgres.host` and `app.postgres.database`), do not start: these
 steps would delete accounts and projects.
 
 1. Upgrade to 0.1.2, without `--wait`, with your values and `app.image` set to
-   the 0.1.2 app image:
+   the 0.1.2 app image. If your values set `agentgateway-standalone.image`, set
+   it to your copy of the gateway image that 0.1.2 uses.
 
    ```sh
    helm upgrade keeplane oci://ghcr.io/osamafelfel/charts/keeplane \
@@ -208,8 +210,11 @@ This was run on a local kind cluster, with two app and two gateway copies, the
 trial's PostgreSQL, one model on a shared key and one on the developer's own
 key, with data classes and the gateway link off. Each pull request runs it
 again (UPG-09 in the
-[upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)). An upgrade
-forward afterwards was not run. Try it on a copy of your installation first.
+[upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)). Upgrading
+forward again afterwards, with `helm upgrade` to the newer release, was run too:
+calls were answered again, both gateway copies carried the admin rule and pins,
+and a model deleted and added again was answered. Try it on a copy of your
+installation first.
 
 ## Images
 
