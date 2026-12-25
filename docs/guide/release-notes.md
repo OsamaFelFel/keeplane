@@ -78,8 +78,12 @@ are published together from one commit.
 - **On Kubernetes the managed gateway can call Keeplane over TLS.** New values
   `gatewayLink.certificateSecret`, `gatewayLink.ca` and, in a second upgrade,
   `gatewayLink.gatewayCalls`. Off unless set; with them unset the chart renders
-  as before. You bring the certificate and the CA. Port 3000 stays open. See
+  as before. You bring the certificate and the CA. Port 3000 stays open until
+  `gatewayLink.closePlainPort` is set. See
   [certificate operations](certificate-operations.md#kubernetes).
+- **On Kubernetes port 3000 can be closed to the gateway.** After those two
+  upgrades, `gatewayLink.closePlainPort: true`. Off unless set. See
+  [close port 3000 to the gateway](certificate-operations.md#close-port-3000-to-the-gateway).
 - **The Docker preview can close port 3000 to the gateway.** `up.py
   --close-plain-port` does it once the running gateway calls Keeplane over TLS;
   every start then makes a new callback key. No later start of this release opens

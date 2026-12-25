@@ -1,7 +1,8 @@
 {{- /*
 Opt-in policies for the app pods (label app: <release>-app). Ingress admits
 the installer's public entry on TCP 3000 and, with the model enroller
-(gateway.enroller), the managed gateway copies on TCP 3000: their protected
+(gateway.enroller), the managed gateway copies on TCP 3000, and on 3443 with
+gatewayLink (3443 only once gatewayLink.closePlainPort is set): their protected
 runtime sends its checks to the app. No other Keeplane pod calls the app in
 this chart (the Jobs call only PostgreSQL or the supplied gateway, and without
 the enroller the copies make no callback). Egress allows DNS, the gateway, the
@@ -32,8 +33,10 @@ spec:
             matchLabels:
               {{- include "keeplane.networkPolicy.gatewayPods" . | nindent 14 }}
       ports:
+        {{- if not (include "keeplane.link.closed" .) }}
         - protocol: TCP
           port: 3000
+        {{- end }}
         {{- if include "keeplane.link.on" . }}
         - protocol: TCP
           port: 3443

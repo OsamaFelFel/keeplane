@@ -153,6 +153,10 @@ spec:
             {{- end }}
             {{- if include "keeplane.protectedIngress.on" . }}{{- include "keeplane.gatewayPublicUrl.env" . | trim | nindent 12 }}{{- end }}
             {{- if include "keeplane.link.on" . }}{{- include "keeplane.link.appEnv" . | nindent 12 }}{{- end }}
+            {{- if include "keeplane.link.closed" . }}
+            - name: KEEPLANE_APP_TLS_CLOSE_PLAIN
+              value: "1"
+            {{- end }}
             - name: PREVIEW_RUNNER_URLS
               value: {{ .Values.app.runnerUrls | quote }}
             {{- if .Values.app.personalDataDetection.enabled }}

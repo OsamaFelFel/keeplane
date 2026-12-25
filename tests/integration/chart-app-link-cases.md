@@ -21,4 +21,10 @@
 | AL-10 | Half the settings, a customer-run gateway, or no enroller | Refused with the reason |
 | AL-11 | `gatewayCalls` rendered with a cluster | Refused until the app Deployment serves the port and has rolled out; copies already on TLS are not held back |
 | AL-12 | `gatewayCalls` rendered without a cluster | Renders |
-| AL-13 | The NOTES | Say what to confirm before the move and to go back one step at a time; they and the guide say not to go back to 0.1.2 or earlier |
+| AL-13 | The NOTES | Say what to confirm before each step and how to go back one step at a time, and give the check to run before closing; they and the guide say not to go back to 0.1.2 or earlier |
+| AL-14 | `closePlainPort` not set, `null` and `false`, without the link and at each step of it | The same render |
+| AL-15 | `closePlainPort: true` on top of `gatewayCalls` | The app gets `KEEPLANE_APP_TLS_CLOSE_PLAIN=1`; TCP 3000 leaves the gateway rule of the app's ingress and the app rule of the gateway's egress; the public entry and everything else do not change |
+| AL-16 | `closePlainPort: true` without `gatewayCalls`, or a value that is not true or false, with and without schema validation | Refused |
+| AL-17 | A first closing rendered with a cluster | Refused until every gateway copy calls over TLS, is updated and is ready |
+| AL-18 | A closed release rendered with a cluster | `true` and `false` render, also during a broken rollout; a missing value, also with no `gatewayLink` at all, is refused |
+| AL-19 | An install, with nothing running | Only the static refusal applies |

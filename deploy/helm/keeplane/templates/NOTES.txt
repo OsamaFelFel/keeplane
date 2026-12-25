@@ -7,7 +7,19 @@ The app now serves the gateway's TLS port; the gateway still calls it over plain
 Before you set gatewayLink.gatewayCalls=true, confirm that the app has rolled out:
   kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ .Release.Name }}-app
 {{- else }}
-The gateway copies call the app over TLS. Port 3000 stays open to them.
+The gateway copies call the app over TLS.
+{{- if include "keeplane.link.closed" . }}
+Port 3000 is closed to the gateway: the app answers no gateway check there.
+If the chart was rendered without the cluster, it could not check that every gateway copy
+had been replaced: one that still calls over plain HTTP has its protected calls refused
+until it is replaced. A later render that leaves closePlainPort out opens the port again.
+To go back, first upgrade with closePlainPort=false alone, then as below. helm rollback runs
+no check and can open the port again: look at Gateway connection afterwards.
+{{- else }}
+Port 3000 stays open to them until gatewayLink.closePlainPort is set. Before you set it,
+with at least one model ready, this must succeed:
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ .Release.Name }}-app -c app -- python manage.py check_plain_port_closing
+{{- end }}
 If you set gatewayCalls in this upgrade and the chart was rendered without the cluster,
 confirm that the app had rolled out: until a pod serves the port, protected calls are refused.
   kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ .Release.Name }}-app
