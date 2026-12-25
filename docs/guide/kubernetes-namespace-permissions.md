@@ -70,7 +70,7 @@ subject (group `keeplane-installers`) with your own.
 | --- | --- | --- |
 | `configmaps`, `persistentvolumeclaims`, `serviceaccounts`, `services` | get, list, watch, create, update, patch, delete | Objects the chart and the bundled gateway chart manage; the installer also creates the provider-key claim in PostgreSQL mode |
 | `secrets` | get, list, watch, create, update, patch, delete | Secrets the installer creates before installing (gateway keys, database credentials, identity material, TLS), and Helm's own release records, which Helm keeps in Secrets in the release namespace |
-| `apps`: `deployments`, `statefulsets` | get, list, watch, create, update, patch, delete | App, gateway copies, bundled zero-replica Deployment |
+| `apps`: `deployments`, `statefulsets` | get, list, watch, create, update, patch, delete | App, gateway copies, bundled zero-replica Deployment; every upgrade reads the app Deployment, with or without `gatewayLink` |
 | `apps`: `deployments/scale` | get, update, patch | Stop and start the app copies during a [PostgreSQL restore](backup-and-restore.md#postgresql) with `kubectl scale`; patching the Deployment can already change its replica count |
 | `batch`: `jobs` | get, list, watch, create, update, patch, delete | Migration and preflight hooks, which Helm watches and then deletes |
 | `policy`: `poddisruptionbudgets` | get, list, watch, create, update, patch, delete | Gateway copies' disruption budget |
