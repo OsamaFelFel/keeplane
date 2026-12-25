@@ -551,6 +551,7 @@ TRANSPORT = {
 # Files with such text that reach something other than the gateway.
 NOT_THE_GATEWAY = {
     "integrations/runners.py": "a local model runner serves the same /v1 paths",
+    "request_records/gate.py": "asks only whether copies are listed, to keep records off",
 }
 
 def modules_imported(tree, package):

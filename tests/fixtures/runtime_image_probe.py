@@ -27,6 +27,8 @@ for name in (
     "asgiref",
     "sqlparse",
     "packaging",
+    "google.protobuf",
+    "opentelemetry.proto.collector.logs.v1.logs_service_pb2",
 ):
     importlib.import_module(name)
 notices = next(Path("/usr/share/keeplane/licenses").glob("pip-*"))

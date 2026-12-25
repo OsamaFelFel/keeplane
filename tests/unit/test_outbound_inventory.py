@@ -56,6 +56,9 @@ REVIEWED_PACKAGES = {
     "sqlparse": "none",
     "gunicorn": "Listens only; no statsd host is configured (EGR-05)",
     "packaging": "none",
+    # requirements-records.txt (every app image; imported only with records on)
+    "opentelemetry-proto": "none: message types only",
+    "protobuf": "none",
     # requirements-postgres.txt
     "psycopg": "The configured database only (declared)",
     # requirements-cli-auth.txt (optional sign-in trial)
@@ -616,6 +619,7 @@ NOT_AN_OUTSIDE_CALL = {
     "model_registry/provider_probe.py": {"subprocess"},
     # Loaded offline, or opens nothing.
     "personal_data/engine.py": {"presidio_analyzer", "tldextract"},
+    "request_records/receiver.py": {"socket"},
     "common/certificate_chain.py": {"ctypes"},
     "prepare_trust_bundle.py": {"ssl"},
     # Image build and source collection, never a running installation.

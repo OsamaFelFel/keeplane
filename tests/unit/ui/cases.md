@@ -186,3 +186,4 @@ kind off; the 1280px and 320px looks are in the
 | GL-UI-07 | A gateway left on TLS while the app has no listener. | An alert with the repair. |
 | GL-UI-08 | The page loads while a first read is running. | Asks again by itself and shows the answer. |
 | GL-UI-09 | Port 3000 is closed, then does not answer the check. | Says closed, then not known. |
+| GL-UI-10 | The answer gives a reason why request records are off, then none. | The server's sentence is shown as it is; without one there is no line about records. |

@@ -299,6 +299,11 @@ CALL_SITES = {
         set(),
         "Image build: uninstalls pip; connects nowhere",
     ),
+    "request_records/receiver.py": (
+        {"socket"},
+        set(),
+        "Ends the reading of a connection whose body is too slow; connects nowhere",
+    ),
     "personal_data/engine.py": (
         {"presidio_analyzer", "tldextract"},
         set(),
@@ -323,6 +328,8 @@ CALL_SITE_USERS = {
     "config/asgi.py": {"config/app_tls.py"},
     "config/gunicorn.conf.py": {"config/app_tls.py"},
     "config/tls_wsgi.py": {"config/app_tls.py"},
+    "request_records/gate.py": {"common/certificates.py"},
+    "request_records/tls.py": {"request_records/receiver.py"},
     "config/wsgi.py": {"config/app_tls.py"},
     "accounts/views.py": {"common/extensions.py"},
     "config/settings.py": {"common/extensions.py"},

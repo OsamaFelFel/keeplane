@@ -370,7 +370,7 @@ jobs:
           fi
           "/usr/lib/postgresql/$major/bin/pg_dump" --version
           echo "KEEPLANE_TEST_POSTGRES_BIN=/usr/lib/postgresql/$major/bin" >> "$GITHUB_ENV"
-      - name: Verify settings-change, model-answer and held-back request records, break-glass sign-ins, identity across app copies, level locks, credential rotation, backup/restore, guard-status roles and developer usage on PostgreSQL
+      - name: Verify settings-change, model-answer and held-back request records, break-glass sign-ins, identity across app copies, level locks, credential rotation, backup/restore, guard-status roles and developer usage and request records on PostgreSQL
         env:
           KEEPLANE_TEST_REPORT_DIR: test-results/postgres/settings-cases
           KEEPLANE_TEST_POSTGRES_HOST: 127.0.0.1
@@ -380,7 +380,7 @@ jobs:
           .venv/bin/pip install psycopg==3.3.6
           password_file="$RUNNER_TEMP/settings-postgres-password"
           printf '%s\n' ci-disposable-settings-postgres > "$password_file"
-          KEEPLANE_TEST_POSTGRES_PASSWORD_FILE="$password_file" .venv/bin/python -m pytest tests/integration/test_settings_change_records.py tests/integration/test_model_answer_records.py tests/integration/test_held_request_records.py tests/integration/test_audit_persistence.py tests/integration/test_break_glass_sign_ins.py tests/integration/test_identity_replicas.py tests/integration/test_credential_rotation.py tests/integration/test_backup_restore.py tests/integration/test_guard_status_postgres.py tests/integration/test_developer_usage_storage.py -k postgresql -rs --junitxml=test-results/postgres/settings-junit.xml
+          KEEPLANE_TEST_POSTGRES_PASSWORD_FILE="$password_file" .venv/bin/python -m pytest tests/integration/test_settings_change_records.py tests/integration/test_model_answer_records.py tests/integration/test_held_request_records.py tests/integration/test_audit_persistence.py tests/integration/test_break_glass_sign_ins.py tests/integration/test_identity_replicas.py tests/integration/test_credential_rotation.py tests/integration/test_backup_restore.py tests/integration/test_guard_status_postgres.py tests/integration/test_developer_usage_storage.py tests/integration/test_request_records_databases.py -k postgresql -rs --junitxml=test-results/postgres/settings-junit.xml
           if grep -q '<skipped' test-results/postgres/settings-junit.xml; then
             echo "PostgreSQL settings cases were skipped" >&2
             exit 1
@@ -455,9 +455,27 @@ jobs:
             --entrypoint python \
             keeplane-preview:postgres-detection-local \
             -m pytest /src/tests/integration/test_personal_data_model.py -m optional -p no:cacheprovider -s -rs --junitxml=/results/model-junit.xml
+      # The image has protobuf's pure-Python version (its base has no binary
+      # wheel), while every other job reads posts with the compiled one.
+      - name: Read request-record posts with the image's own packages, offline
+        run: |
+          docker run --rm \
+            --network none \
+            --read-only --tmpfs /tmp \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            -e PYTHONPATH=/opt/test-runner \
+            -e KEEPLANE_EXPECT_PURE_PROTOBUF=1 \
+            -v "$RUNNER_TEMP/image-test-runner:/opt/test-runner:ro" \
+            -v "$PWD/tests:/src/tests:ro" \
+            -v "$PWD/pytest.ini:/src/pytest.ini:ro" \
+            -v "$PWD/test-results/detection-image:/results" \
+            --entrypoint python \
+            keeplane-preview:postgres-detection-local \
+            -m pytest /src/tests/unit/test_record_reader.py -p no:cacheprovider -s -rs --junitxml=/results/records-junit.xml
       - name: Fail if a detection image or detector case was skipped
         run: |
-          for report in junit.xml model-junit.xml; do
+          for report in junit.xml model-junit.xml records-junit.xml; do
             if grep -q '<skipped' "test-results/detection-image/$report"; then
               echo "A detection case was skipped ($report)" >&2
               exit 1
