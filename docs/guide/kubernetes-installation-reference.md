@@ -119,10 +119,12 @@ does **not** undo database changes. Take a [backup](backup-and-restore.md)
 before an upgrade, and restore it if the release notes say the database
 changed in a way the earlier version cannot read. The gateway's database is one
 such case for 0.1.2 and earlier. Each pull request upgrades
-and rolls back the chart in a kind cluster (UPG-01 to UPG-03 in the
-[upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)); a release
-installs the previous release, upgrades it to the new chart and image, and
-rolls back, before anything is published.
+and goes back on the chart in a kind cluster (UPG-01 to UPG-03 in the
+[upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)), also from 0.1.2; a
+release installs the previous release, upgrades it to the new chart and image
+and goes back, before anything is published. Going back is `helm rollback`, and
+where the gateway's version changed, also a restore of the gateway's database
+from a dump taken before the upgrade.
 
 #### Going back to 0.1.2
 

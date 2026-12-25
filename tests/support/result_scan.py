@@ -6,7 +6,8 @@ Run by the workflows as the step before an upload, with the system Python. It
 removes session cookies, tokens and typed values from the text of the results,
 then looks in every file and file name, and inside every zip and gzip, for the
 secret values of this run's preview (read here from its runtime folder) and for
-any cookie or token it could not remove. It exits 1 when it finds one, and the
+any cookie or token it could not remove, and for a PostgreSQL dump, which can
+hold what a database stores. It exits 1 when it finds one, and the
 workflow then uploads nothing. It prints file names and kinds only, never a
 value.
 
@@ -174,6 +175,8 @@ def findings(path, values):
     for data in contents(path.read_bytes()):
         if any(value in data for value in values):
             found.add("a secret value of this run")
+        if data.startswith(b"PGDMP"):  # pg_dump's custom format
+            found.add("a PostgreSQL dump")
         found.update(name for name, shape in SHAPES.items() if shape.search(data))
     return sorted(found)
 

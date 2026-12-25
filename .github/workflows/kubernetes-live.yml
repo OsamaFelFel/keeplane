@@ -41,6 +41,8 @@ jobs:
       # run afterwards with the pinned coding runtime. The runtime is built for
       # musl, so they run in Alpine on the runner's network.
       RUNTIME_LIVE_TESTS: tests/e2e/test_kind_protected.py
+      # A failed assertion shows no values in the log or the results.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
       KEEPLANE_KIND_QWEN: "off"
       # Also install the protected developer release (PostgreSQL, CLI sign-in,
       # the model enroller) at https://keeplane.kind.test.
@@ -234,6 +236,10 @@ jobs:
       IMAGE_TARGET: server
       IMAGE_NAME: keeplane-server
       RESULTS: test-results/release-path
+      # A failed assertion shows no values in the results.
+      PYTEST_ADDOPTS: --tb=short --assert=plain
+      # The released chart the restore run upgrades from.
+      RELEASED_VERSION: 0.1.2
       # A commit from before the gateway's admin limit (test_kind_upgrade_store_check).
       PRELIMIT_COMMIT: 47d40ba13179113a4ccc429cd0c6576d2349331b
     steps:
@@ -318,6 +324,10 @@ jobs:
           KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
             .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_rollback.py \
             --junitxml="$RESULTS/junit.xml"
+      - name: Install the packaged chart again, with nothing stored
+        run: |
+          KEEPLANE_KIND_CHART="$CHART" KEEPLANE_KIND_APP_IMAGE="$NODE_IMAGE" \
+            python3 -B deploy/local/kind_protected.py install
       - name: Build a release from before the gateway's admin limit and push it
         run: |
           git fetch --no-tags --depth 1 origin "$PRELIMIT_COMMIT"
@@ -344,6 +354,21 @@ jobs:
           KEEPLANE_UPGRADE_CHART="$CHART" \
             .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_repair.py \
             --junitxml="$RESULTS/repair-junit.xml"
+      # The release workflow's upgrade from the previous release: the released
+      # chart and image are public, and no login is used.
+      - name: Upgrade from the released chart, and go back with the gateway's database restored
+        run: |
+          mkdir -p "$RUNNER_TEMP/released"
+          helm pull oci://ghcr.io/osamafelfel/charts/keeplane --version "$RELEASED_VERSION" \
+            --destination "$RUNNER_TEMP/released"
+          released="$RUNNER_TEMP/released/keeplane-$RELEASED_VERSION.tgz"
+          KEEPLANE_KIND_CHART="$released" \
+            KEEPLANE_KIND_APP_IMAGE="$(python3 deploy/release_tools.py chart-image "$released")" \
+            python3 -B deploy/local/kind_protected.py install
+          KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
+            KEEPLANE_UPGRADE_EXPECT_RESTORE=1 \
+            .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_rollback.py \
+            --junitxml="$RESULTS/from-released-junit.xml"
       - name: Record the cluster state
         if: ${{ !cancelled() }}
         run: |
@@ -358,10 +383,16 @@ jobs:
             kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=300 \
               >> "$out/logs-previous.txt" 2>&1 || true
           done
+          # One line of the collected gateway logs is redacted, before the check.
+          python3 tests/support/redact_start_line.py "$out/logs.txt" "$out/logs-previous.txt"
           cat "$out/resources.txt"
           tail -n 40 "$out/events.txt"
+      - name: Check the results for this run's secrets
+        id: result_check
+        if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() }}
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: release-path-${{ github.sha }}
           path: test-results/release-path/
@@ -527,6 +558,8 @@ jobs:
             kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=300 \
               >> "$out/logs-previous.txt" 2>&1 || true
           done
+          # One line of the collected gateway logs is redacted, before the check.
+          python3 tests/support/redact_start_line.py "$out/logs.txt" "$out/logs-previous.txt"
           cat "$out/resources.txt"
           tail -n 40 "$out/events.txt"
       - name: Check the results for this run's secrets
