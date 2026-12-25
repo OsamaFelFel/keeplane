@@ -127,7 +127,11 @@ rolls back, before anything is published.
 #### Going back to 0.1.2
 
 Before the upgrade from 0.1.2, dump the managed gateway's database
-(`pg_dump --format=custom`, with the gateway database's own role). To go back:
+(`pg_dump --format=custom`, with the gateway database's own role), as in
+[Back up and restore](backup-and-restore.md#4-back-up-the-gateway-database). The
+dump can hold keys: write it to a private folder (`umask 077`), keep it
+encrypted, give the password in a password file and not on the command line, and
+delete the dump when you no longer need a way back. To go back:
 
 1. `helm rollback keeplane <revision> --namespace keeplane`, without `--wait`.
 2. Stop every gateway copy, so nothing is connected to its database:
@@ -136,10 +140,14 @@ Before the upgrade from 0.1.2, dump the managed gateway's database
    kubectl -n keeplane scale statefulset/keeplane-gateway --replicas=0
    ```
 
-3. Empty the gateway's database (drop it and create it again), then restore the
-   dump into it with
-   `pg_restore --exit-on-error --single-transaction`. Restoring over the newer
-   database leaves what the newer gateway added.
+3. Find the gateway's database in
+   `agentgateway-standalone.database.postgres.url`. If the app uses the same
+   database (`app.postgres.host` and `app.postgres.database`), stop here:
+   emptying it deletes accounts and projects. Dump it as it is now to a second
+   private file, and keep that until calls answer again. Then empty it (drop it
+   and create it again, owned by the gateway's role) and restore the first dump
+   into it with `pg_restore --exit-on-error --single-transaction`. Restoring over
+   the newer database leaves what the newer gateway added.
 4. Start the copies again, with the number you had, and wait for them:
 
    ```sh
@@ -151,8 +159,9 @@ Whatever the gateway stored after the dump, such as a model added or changed
 since, is gone. This was run once on a local kind cluster, from 0.1.2 and back,
 with two app and two gateway copies, the trial's PostgreSQL and no change to the
 models in between: protected calls answered again on 0.1.2, the app's database
-was not restored, and a later upgrade forward worked too. Try it on a copy of
-your installation first.
+was not restored, and a later upgrade forward worked too. 0.1.0 and 0.1.1 were
+not run; they have the same gateway version as 0.1.2. Try it on a copy of your
+installation first.
 
 Without a dump, upgrade forward again: run `helm upgrade` to the newer release
 with the values you upgraded with. If that upgrade stops because the gateway's
