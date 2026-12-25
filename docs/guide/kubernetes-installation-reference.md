@@ -1095,8 +1095,8 @@ survives a Pod replacement.
 
 While the copy runs, the enroller puts back a guard file that differs from the
 one it wrote. If the log of a copy's `model-enroller` container then says that
-this gateway copy must be restarted, delete that Pod
-(`kubectl -n "$NS" delete pod <release>-gateway-<number>`); the new one starts
+this gateway copy must be restarted, restart the copies
+(`kubectl rollout restart statefulset <release>-gateway`); each new Pod starts
 afresh.
 
 Add the callback key to the keys Secret before turning the enroller on. Make
