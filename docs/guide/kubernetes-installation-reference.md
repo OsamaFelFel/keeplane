@@ -165,8 +165,10 @@ with two app and two gateway copies, the trial's PostgreSQL and no change to the
 models in between: protected calls answered again on 0.1.2 and the app's
 database was not restored. A later upgrade forward was run too: calls were
 answered again, both gateway copies carried the admin rule and pins, and a model
-deleted and added again was answered. 0.1.0 and 0.1.1 were not run; they have
-the same gateway version as 0.1.2. Try it on a copy of your installation first.
+deleted and added again was answered after the
+[wait that follows a change](guarded-runtime.md). 0.1.0 and 0.1.1 were not run;
+they have the same gateway version as 0.1.2. Try it on a copy of your
+installation first.
 
 Without a dump, upgrade forward again: run `helm upgrade` to the newer release
 with the values you upgraded with. If that upgrade stops because the gateway's
@@ -213,7 +215,8 @@ again (UPG-09 in the
 [upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)). Upgrading
 forward again afterwards, with `helm upgrade` to the newer release, was run too:
 calls were answered again, both gateway copies carried the admin rule and pins,
-and a model deleted and added again was answered. Try it on a copy of your
+and a model deleted and added again was answered after the
+[wait that follows a change](guarded-runtime.md). Try it on a copy of your
 installation first.
 
 ## Images
