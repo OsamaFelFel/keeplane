@@ -322,6 +322,8 @@ def make_secret():
 
 def developer(folder):
     """An admin, two models and a signed-in developer; the running calls."""
+    # An install has just returned: not yet a judged call.
+    protected.wait_for_gateway()
     suffix = uuid.uuid4().hex[:8]
     shared_model, own_model = "ktls-shared-" + suffix, "ktls-own-" + suffix
     admin = Browser(protected.BASE)

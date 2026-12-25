@@ -115,6 +115,61 @@ def enroller_reports(copy):
     ]
 
 
+# Run inside an app pod: every gateway address the app is given that does not
+# take a connection from that pod.
+REACH = """
+import os, socket, urllib.parse
+copies = os.environ.get("GATEWAY_COPY_URLS", "").split(",")
+for url in filter(None, [os.environ["GATEWAY_URL"], *copies]):
+    address = urllib.parse.urlsplit(url)
+    try:
+        socket.create_connection((address.hostname, address.port), 3).close()
+    except OSError:
+        print(url)
+"""
+
+
+def not_reached():
+    """The app pods' gateway addresses that take no connection yet."""
+    listed = kubectl(
+        "-n", NAMESPACE, "get", "pods", "-l", "app=keeplane-app",
+        "-o", "jsonpath={.items[*].metadata.name}",
+    )  # fmt: skip
+    pods = listed.stdout.split()
+    if listed.returncode or not pods:
+        return ["no app pod was listed"]
+    missing = []
+    for pod in pods:
+        probe = kubectl(
+            "-n", NAMESPACE, "exec", pod, "-c", "app", "--", "python", "-c", REACH,
+        )  # fmt: skip
+        if probe.returncode:
+            missing.append(pod + " could not be asked")
+        missing += [pod + " to " + url for url in probe.stdout.split()]
+    return missing
+
+
+def wait_for_gateway(timeout=180):
+    """Wait, after an install, until the app can reach the gateway.
+
+    The copies can be Ready, and the install returned, a moment before the
+    app's connections to them are taken.
+    """
+    deadline = time.monotonic() + timeout
+    ready = kubectl(
+        "-n", NAMESPACE, "rollout", "status", "statefulset/keeplane-gateway",
+        f"--timeout={timeout}s", timeout=timeout + 30,
+    )  # fmt: skip
+    assert ready.returncode == 0, (
+        f"statefulset/keeplane-gateway was not ready in {timeout} s"
+    )
+    while missing := not_reached():
+        assert time.monotonic() < deadline, (
+            f"The gateway was not reached in {timeout} s: {', '.join(missing)}"
+        )
+        time.sleep(1)
+
+
 def wait_for_enrollers(count, timeout):
     """Wait until every copy's enroller reports exactly `count` models enrolled."""
     expected = preview.settled(count)
