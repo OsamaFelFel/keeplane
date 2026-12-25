@@ -1,0 +1,41 @@
+{
+  "scope": "Request records (requirements-records.txt), installed in every app image and imported only when request records are on. Pure-Python wheels; no compiled code.",
+  "packages": [
+    {
+      "name": "opentelemetry-proto",
+      "version": "1.46.2",
+      "declared_license": "Apache-2.0",
+      "wheel": {
+        "file": "opentelemetry_proto-1.46.2-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/35/f2/07656f29a3b5a5b2377dc7bf2782c8b234313610473055897fac0b57571a/opentelemetry_proto-1.46.2-py3-none-any.whl",
+        "sha256": "541730434c7e286b36add8f6cb9ec999e5ba9d005486e2542d5abe6cab540872"
+      },
+      "source": {
+        "file": "opentelemetry_proto-1.46.2.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/ac/b1/35cee3bff8946309e55c4833ca71783e8fb0bfe51806434befa72e486a41/opentelemetry_proto-1.46.2.tar.gz",
+        "sha256": "2e9a64b5c4ede462fd40fb652df83056ed2dd5b1f0635bc9558bb7363a39a3e9"
+      },
+      "notices": {
+        "opentelemetry_proto-1.46.2.dist-info/licenses/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      }
+    },
+    {
+      "name": "protobuf",
+      "version": "7.37.1",
+      "declared_license": "BSD-3-Clause",
+      "wheel": {
+        "file": "protobuf-7.37.1-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/f3/bc/b6e53029e29a62f5c1d0390027f4e05232454fa94a4dc888e99aaa7d78ae/protobuf-7.37.1-py3-none-any.whl",
+        "sha256": "4bd055200f6efc2ce1a7bdfc73c9849092b2c12b3a3f6be4d39cc1d1c4a7331d"
+      },
+      "source": {
+        "file": "protobuf-7.37.1.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/09/7c/fce343fae4aba7b09f027d29c98eb005dc464f7ba12eb3b6b43187c3a178/protobuf-7.37.1.tar.gz",
+        "sha256": "31850dc4fd9169be656bcf8f02821cf58f952e50470e5d528490e07d0cdf6019"
+      },
+      "notices": {
+        "protobuf-7.37.1.dist-info/LICENSE": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+      }
+    }
+  ]
+}

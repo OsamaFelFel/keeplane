@@ -209,6 +209,8 @@ def test_control_plane_packages_match_requirements():
     assert STACK_LOCK["python_packages"] == pins, UPDATE
 
     optional = control["optional"]
+    records = requirement_pins(CONTROL_PLANE / "requirements-records.txt")
+    assert optional["request_records"] == records, UPDATE
     postgres = requirement_pins(CONTROL_PLANE / "requirements-postgres.txt")
     assert {"psycopg": optional["postgres"]["psycopg"]} == postgres, UPDATE
     libpq = set(

@@ -17,6 +17,7 @@ from django.db import DatabaseError
 from django.views.decorators.cache import never_cache
 from personal_data.inspection import NOT_SENT, Verdict, inspector, request_text
 from projects.access import organization_project_access
+from request_records.tls import ENVIRON_KEY as RECORDS
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.decorators import (
     api_view,
@@ -418,7 +419,15 @@ def authorize_installed(request, *, selected=False):
     if selected:
         # The final check before the model: the request is sent from here on.
         record_sent_request(result)
-    return Response(decision(result))
+    response = Response(decision(result))
+    # Set only by the TLS server with request records turned on. Every check of
+    # the entry call has passed here, so only an allowed request gets an id.
+    records = request.META.get(RECORDS)
+    if records is not None and not selected:
+        request_id = records.give(request.user.pk, result)
+        if request_id is not None:
+            response["x-keeplane-request-id"] = request_id
+    return response
 
 
 @never_cache

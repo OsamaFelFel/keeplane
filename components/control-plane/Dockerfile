@@ -2,6 +2,10 @@ FROM python@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d9
 
 COPY components/control-plane/requirements-account-api.txt /tmp/requirements-account-api.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-account-api.txt
+# The reader of request records: pinned by hash, pure Python, nothing compiled.
+COPY components/control-plane/requirements-records.txt /tmp/requirements-records.txt
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps \
+    -r /tmp/requirements-records.txt
 COPY components/control-plane/ /app/
 COPY components/admin-ui/ /ui/
 RUN mkdir -p /run/keeplane-secrets /gateway-config \

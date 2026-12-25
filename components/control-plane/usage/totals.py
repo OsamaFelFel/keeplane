@@ -18,6 +18,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import DecimalField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
+from request_records import store as record_store
 
 from . import costs, origin_hour
 from . import savings as savings_report
@@ -207,6 +208,9 @@ def retention_cutoff(now=None):
 def delete_old_totals(now=None):
     cutoff = retention_cutoff(now)
     SeenReport.objects.filter(seen_at__lt=cutoff).delete()
+    # Request records are kept as long as the totals. There is one for each
+    # request, so a few go at a time.
+    record_store.delete_old_records(now, record_store.PURGE_ROWS)
     return UsageTotal.objects.filter(hour__lt=cutoff).delete()[0]
 
 

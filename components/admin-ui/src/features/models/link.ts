@@ -9,6 +9,8 @@ export type LinkReport = {
   authority?: CertificateDates | null
   off_reason?: 'certificates' | 'no_answer' | 'not_set_up' | 'gateway_not_moved' | 'app_not_listening' | null
   problems?: string[]
+  // Set only while request records are turned on and something keeps them off.
+  records_off?: string
   copies?: { name: string; calls: 'tls' | 'plain' | 'mixed' | 'none' | 'unknown' }[]
 }
 

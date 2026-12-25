@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     "audit",
     "usage",
     "web_access",
+    "request_records",
     "model_pairs",  # migrations only: they drop the table of a removed feature
 ]
 # Apps that an installed package adds (ADR 034 section 8); none when nothing is installed.

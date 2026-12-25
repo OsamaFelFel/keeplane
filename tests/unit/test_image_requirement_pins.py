@@ -77,7 +77,8 @@ def test_irp_01_shared_packages_in_one_image_target_pin_one_wheel():
     assert "certifi" in shared["postgres-cli-auth-detection"]
     assert requirement_files("postgres-cli-auth-detection", all_stages) == {
         "requirements-account-api.txt", "requirements-postgres.txt",
-        "requirements-cli-auth.txt", "requirements-detection.txt"}
+        "requirements-cli-auth.txt", "requirements-detection.txt",
+        "requirements-records.txt"}
 
 
 # IRP-02 Shared packages are recorded the same way in both licence inventories.

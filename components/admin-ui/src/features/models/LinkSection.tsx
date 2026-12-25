@@ -53,6 +53,7 @@ export function LinkSection({ customerRun }: { customerRun: boolean }) {
       <p>{encryptionText(report)}</p>
       {report.copies?.map(copy => <p key={copy.name}>{copyText(copy)}</p>)}
       {report.plain_port && <p>{portText[report.plain_port]}</p>}
+      {report.records_off && <p>{report.records_off}</p>}
       {report.app_certificate && <p>{datesText("The app's certificate", report.app_certificate, date)}</p>}
       {report.authority && <p>{datesText('The certificate authority', report.authority, date)}</p>}
       {report.problems?.map(problem => <p key={problem} role="alert">{linkProblemText(problem)}</p>)}
