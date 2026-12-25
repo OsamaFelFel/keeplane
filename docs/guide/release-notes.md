@@ -43,7 +43,10 @@ are published together from one commit.
   repository owner must delete that package version in GitHub Packages before
   the workflow is run again with the same version.
 - An upgrade is tested from the previous published release to the new one, and
-  back with `helm rollback`, before a release is published. See
+  back, with protected calls answering, before a release is published. Back is
+  `helm rollback`; where the gateway's version changed, it is `helm rollback`
+  and a restore of the gateway's database from a dump taken before the upgrade,
+  so `helm rollback` alone is not what is tested then. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
 ## Not yet released
