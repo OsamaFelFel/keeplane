@@ -49,6 +49,10 @@
         "packaging": "26.1"
       },
       "optional": {
+        "request_records": {
+          "opentelemetry-proto": "1.46.2",
+          "protobuf": "7.37.1"
+        },
         "postgres": {
           "psycopg": "3.3.6",
           "libpq": "18.7-r0"
@@ -110,6 +114,7 @@
       "model_pairs": "0002_remove_model_pairs",
       "model_registry": "0014_model_change",
       "projects": "0001_initial",
+      "request_records": "0001_initial",
       "usage": "0009_provider_report_day",
       "web_access": "0001_initial"
     },

@@ -477,6 +477,41 @@ copy is listed. Where the table says to run `up.py`, follow
 | Keeplane does not answer over TLS | The listener is not serving | Run `up.py` again and read the app's log |
 | A gateway copy calls over TLS, but Keeplane has no TLS listener | The app was started without the listener; checks are refused | Run `up.py` again |
 
+## Request records
+
+Keeplane can receive the gateway's record of each request and keep its numbers.
+The record can hold text as well; Keeplane keeps no prompt, answer, file name or
+path from it. **This is off, and nothing in this
+release turns it on:** no install script, chart or compose file sets it up, and
+no gateway setting sends records.
+
+When it is on, the TLS server alone has an address for the records, and each
+allowed request gets an id there. For each id, at most one record is kept: the
+developer, project and model Keeplane gave the id to, the time, the provider
+kind, token counts, price and HTTP status. No screen, API or export shows the
+rows, and they change no usage total. They are kept as long as the usage totals
+and go with their user. Old rows are removed a few at a time, when something is
+written or a developer's usage is reported or read, so on an install that nobody
+uses they wait for the next write.
+
+Records stay off unless all of this holds: the app serves its TLS listener with
+port 3000 closed to a managed gateway, it runs as one copy outside Kubernetes,
+it has a record credential of its own, and a check not older than 60 seconds
+finds port 3000 closed and the listener answering with a certificate of the CA.
+The check does not show that every gateway copy has moved; the gateway
+connection section does. Where records are turned on and cannot run, that
+section says why in one sentence.
+
+- An id lasts 2 hours. A record that arrives later is refused, and its request
+  counts as having no record.
+- A request can end without an answer and still have a record, with its status.
+  A record does not show that a model answered.
+- Keeplane counts ids it could not store, ids that got no record and refused
+  records by reason. Counts wait in memory until the next write, so a restart
+  can lose some.
+- If you set a memory limit on the app, leave 400 MB for reading large posts,
+  on top of what the app uses.
+
 ## What these checks prove
 
 The [certificate operations cases](../../tests/unit/certificate-operations-cases.md)

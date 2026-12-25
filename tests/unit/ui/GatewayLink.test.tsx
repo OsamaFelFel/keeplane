@@ -114,3 +114,16 @@ test('GL-UI-09: port 3000 is shown closed, or not known', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
   expect(await screen.findByText('Not known: port 3000 did not answer the check.')).toBeTruthy()
 })
+
+test('GL-UI-10: why request records are off is shown only when the answer says so', async () => {
+  const report = { applies: true, state: 'ok', encrypted: true, plain_port: 'open', problems: [] }
+  const reason = 'Request records are off: port 3000 is still open to the gateway.'
+  const request = vi.fn()
+    .mockImplementationOnce(async () => answer({ ...report, records_off: reason }))
+    .mockImplementation(async () => answer(report))
+  vi.stubGlobal('fetch', request)
+  render(<LinkSection customerRun={false} />)
+  expect(await screen.findByText(reason)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
+  await vi.waitFor(() => expect(screen.queryByText(/records/i)).toBeNull())
+})
