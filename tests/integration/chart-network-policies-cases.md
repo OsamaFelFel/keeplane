@@ -29,7 +29,7 @@ cases do not run.
 | NETPOL-09 | Turn on egress in the local trial (SQLite), and with a read-only managed gateway; then give DNS as an address range. | The local trial's app reaches DNS, the gateway copies and the model endpoints, with no PostgreSQL rule and no Job policy. A read-only gateway gets no database rule and needs no database list. A DNS address range replaces the DNS labels. |
 | NETPOL-10 | Turn every policy on in both modes and match each policy's pod selector against every workload's pod labels. | Every Deployment, StatefulSet and Job pod is selected by an egress policy, so no Keeplane pod is left unrestricted. No rule has an empty peer, an empty label selector or no ports. |
 | NETPOL-11 | Every policy on, with and without the app's TLS link; read the store check's two policies. | Hooks of the same events as the check's Job, deleted once it has run. |
-| NETPOL-12 | Every chart rule off, rendered against a stand-in cluster holding no rule, one of the chart's gateway rules, or what an earlier chart left. | The check's rule of that direction is made only for one that is there, and before the upgrade only. |
+| NETPOL-12 | Every chart rule off, rendered against a stand-in cluster holding no rule, one of the chart's gateway rules, or what an earlier chart left. | The check's rule of that direction is made only for one that is there, and before the upgrade only; an install makes none. |
 
 Not covered here: enforcement on a live cluster, model endpoints that change
 address (NetworkPolicy cannot match host names), and who may set the trusted

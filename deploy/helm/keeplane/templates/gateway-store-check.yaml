@@ -7,21 +7,23 @@ all of it out, for one upgrade that repairs a gateway that is not answering.
 See docs/guide/gateway-recovery.md.
 
 The check's NetworkPolicies live only as long as the check: Helm deletes them
-once the Job has passed or failed. Left behind, the ingress one would be the
-gateway's only rule after the chart's network rules are turned off, and every
-model call would be refused.
+once the hooks before the upgrade have passed, and from Helm 3.19 after a
+failed check too. Left behind, the ingress one would be the gateway's only rule
+after the chart's network rules are turned off, and every model call would be
+refused.
 
 The upgrade that turns the rules off still runs under them, so the check needs
 the same rules then too: each is made whenever the chart's gateway rule of the
-same direction is in the cluster. A rule an earlier chart left is made again for the same reason, and
-so removed. Both ask the cluster (get networkpolicies); a render without it
-goes by the values alone. With the rules off there is no run after the roll:
-the chart's rule is gone by then, and this one would close the gateway.
+same direction is in the cluster. A rule an earlier chart left is made again for
+the same reason, and so removed. Only an upgrade asks the cluster (get
+networkpolicies); a render without it goes by the values alone. With the rules
+off there is no run after the roll: the chart's rule is gone by then, and this
+one would close the gateway.
 */ -}}
 {{- if and .Values.gateway.install (eq .Values.gateway.mode "managed") (include "keeplane.enroller.on" .) (not (include "keeplane.storeCheck.off" .)) }}
 {{- $name := printf "%s-gateway-store-check" .Release.Name }}
 {{- $np := .Values.networkPolicy }}
-{{- if or $np.egressEnabled (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-gateway-egress" .Release.Name)) (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-egress" $name)) }}
+{{- if or $np.egressEnabled (and .Release.IsUpgrade (or (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-gateway-egress" .Release.Name)) (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-egress" $name)))) }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -46,7 +48,7 @@ spec:
           port: 4000
 ---
 {{- end }}
-{{- if or $np.gatewayIngressEnabled (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-gateway-ingress" .Release.Name)) (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-ingress" $name)) }}
+{{- if or $np.gatewayIngressEnabled (and .Release.IsUpgrade (or (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-gateway-ingress" .Release.Name)) (lookup "networking.k8s.io/v1" "NetworkPolicy" .Release.Namespace (printf "%s-ingress" $name)))) }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

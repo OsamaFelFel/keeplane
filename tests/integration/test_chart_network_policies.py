@@ -507,7 +507,11 @@ def test_with_the_rules_off_the_check_gets_a_rule_only_where_one_is_live(
                 "metadata": {"name": name, "namespace": "keeplane"},
                 "spec": {"podSelector": {}}} for name in live]
     with cluster(tmp_path, *objects) as (args, _):
-        found = policies(rendered(make(values, "--namespace", "keeplane", *args)))
+        arguments = ("--namespace", "keeplane", *args)
+        found = policies(rendered(make(values, *arguments, "--is-upgrade")))
+        installed = policies(rendered(make(values, *arguments)))
+    # A first install has nothing to look for, so it does not ask.
+    assert not [name for name in installed if name in STORE_CHECK_RULES]
     assert sorted(name for name in found if name in STORE_CHECK_RULES) == sorted(made)
     for name in made:
         # Never after the roll: the chart's own rule is gone by then.
