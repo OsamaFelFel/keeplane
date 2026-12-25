@@ -4,7 +4,7 @@ name: Release
 # one commit on main. Started by hand only (workflow_dispatch); never by a pull
 # request. Two jobs. build-test has read-only access: it builds everything,
 # installs the chart on a kind cluster from the image that will be published,
-# tests Helm upgrade and rollback there, prepares every file to publish and
+# tests Helm upgrade and going back there, prepares every file to publish and
 # hands them over as a workflow artifact. publish has write access but builds
 # and installs nothing: it checks the hand-over, pushes the image to GitHub
 # Container Registry, the chart as an OCI package, and makes the Git tag and
@@ -42,6 +42,8 @@ env:
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
   REGISTRY_IMAGE: registry:3.1.1@sha256:325b4b29b041e82803abeb703e201655e4e23ab83264ec1a7c9ddb0a5b14a6e0
   RESULTS: test-results/release
+  # A failed assertion shows no values in the results.
+  PYTEST_ADDOPTS: --tb=short --assert=plain
 
 jobs:
   build-test:
@@ -196,7 +198,9 @@ jobs:
           export KEEPLANE_KIND_APP_IMAGE="${INSTALL_IMAGE:-$NODE_IMAGE}"
           python3 -B deploy/local/kind_protected.py prepare
           python3 -B deploy/local/kind_protected.py install
-      - name: Upgrade to this release's chart and image, then roll back
+      # Where the gateway's image changed since the previous release, the test
+      # goes back with the gateway's database restored from before the upgrade.
+      - name: Upgrade to this release's chart and image, then go back
         run: |
           # The image the upgrade runs is the one pushed above, read from the
           # local registry by digest; the chart is the package to be published.
@@ -222,6 +226,8 @@ jobs:
             kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=500 \
               >> "$out/keeplane-protected-logs-previous.txt" 2>&1 || true
           done
+          # A start-up line of the earlier release's gateway, before the check.
+          python3 tests/support/redact_start_line.py "$out"/*-logs.txt "$out"/*-logs-previous.txt
           cat "$out/resources.txt"
           tail -n 40 "$out/events.txt"
       - name: Prepare the files to publish
@@ -261,8 +267,12 @@ jobs:
           path: handoff/
           retention-days: 7
           if-no-files-found: error
+      - name: Check the results for this run's secrets
+        id: result_check
+        if: always()
+        run: python3 tests/support/result_scan.py --runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() }}
+        if: always() && steps.result_check.outcome == 'success'
         with:
           name: release-${{ inputs.version }}-results
           path: test-results/release/

@@ -19,7 +19,7 @@ from urllib.parse import quote
 import pytest
 
 from deploy.local import runtime_folder
-from tests.support import result_scan
+from tests.support import redact_start_line, result_scan
 
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "planted-password-0123456789abcdef"
@@ -392,16 +392,23 @@ def test_rs_20_the_kind_kubeconfig_is_one_of_the_secret_files():
     assert "kind-kubeconfig" in runtime_folder.SECRET_ENTRIES
 
 
-@pytest.mark.parametrize("job", ["kind", "app-link"])
-def test_rs_21_the_jobs_that_hold_the_links_ca_key_check_before_upload(job):
-    before, upload = jobs("kubernetes-live.yml")[job].split(
-        "- uses: actions/upload-artifact@")
+@pytest.mark.parametrize("workflow, job", [
+    ("kubernetes-live.yml", "kind"), ("kubernetes-live.yml", "app-link"),
+    ("kubernetes-live.yml", "release-path"), ("release.yml", "build-test"),
+])
+def test_rs_21_the_jobs_that_hold_the_links_ca_key_check_before_upload(workflow, job):
+    text = jobs(workflow)[job]
+    # The last upload is the results'.
+    before, upload = text.rsplit("- uses: actions/upload-artifact@", 1)
     last = before.rsplit("      - ", 1)[1]
     assert "id: result_check" in last and "if: always()" in last
+    assert "run: python3 tests/support/result_scan.py " in last
     assert '--runtime "$KEEPLANE_RUNTIME_DIR" "$RESULTS"' in last
     assert "if: always() && steps.result_check.outcome == 'success'" in upload
     assert "continue-on-error" not in last and "||" not in last
-    results = re.search(r"RESULTS: (\S+)", before).group(1)
+    results = re.search(r"RESULTS: (\S+)",
+                        (ROOT / ".github/workflows" / workflow).read_text()
+                        if workflow == "release.yml" else text).group(1)
     assert f"path: {results}/" in upload
 
 
@@ -415,3 +422,35 @@ def test_rs_21_a_signing_secret_file_is_looked_for(run, capsys):
     assert "logs.txt: a secret value of this run" in said.err
     assert value not in said.out + said.err
 
+
+@pytest.mark.parametrize("name, pack", [
+    ("gateway.dump", bytes), ("gateway.dump.gz", gzip.compress),
+])
+def test_rs_22_a_database_dump_is_found(run, capsys, name, pack):
+    (run.results / name).write_bytes(pack(b"PGDMP\x01\x10\x00 rows"))
+    assert run() == 1
+    assert f"{name}: a PostgreSQL dump" in capsys.readouterr().err
+
+
+def test_rs_23_a_start_up_line_of_the_earlier_releases_gateway_is_redacted(run):
+    value = "planted-gateway-value-0123456789abcdef"
+    (run.runtime / "kind-protected").mkdir()
+    (run.runtime / "kind-protected/gateway-db-password").write_text(value)
+    log = run.results / "logs.txt"
+    start = "[pod/keeplane-gateway-0/agentgateway]     url: postgresql://keeplane:"
+    other = (start + "${KEEPLANE_DB_PASSWORD}@postgres:5432/keeplane\n"
+             "[pod/keeplane-app-1/app] url: postgresql://keeplane:kept@postgres\n")
+    log.write_text(f"{start}{value}@postgres:5432/keeplane\n{other}")
+    redact_start_line.main([log, run.results / "missing.txt"])
+    assert log.read_text() == f"{start}[redacted]@postgres:5432/keeplane\n{other}"
+    assert run() == 0
+
+
+@pytest.mark.parametrize("workflow, job", [
+    ("kubernetes-live.yml", "release-path"), ("release.yml", "build-test"),
+])
+def test_rs_23_the_collected_logs_are_redacted_before_the_check(workflow, job):
+    text = jobs(workflow)[job]
+    said = text.index("tests/support/redact_start_line.py")
+    assert text.index("name: Record the cluster state") < said
+    assert said < text.index("id: result_check")

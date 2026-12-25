@@ -1,16 +1,25 @@
-"""Helm upgrade and rollback on the protected release in kind: UPG-01 to UPG-03.
+"""Helm upgrade and going back on the protected release in kind: UPG-01 to UPG-03.
 
 Runs against the protected developer release that ``deploy/local/kind_protected.py``
 installs on the kind cluster (release ``keeplane``, namespace
 ``keeplane-protected``). It upgrades that release with a changed value, checks
 the new revision serves and carries the change, rolls back to the first
-revision and checks the revision serves again with the change gone. The
-plain-English cases are in kubernetes-upgrade-cases.md.
+revision and checks the revision serves again with the change gone, a
+developer's protected calls answered. The plain-English cases are in
+kubernetes-upgrade-cases.md.
+
+When the upgrade changes the gateway's image, ``helm rollback`` alone does not
+bring the older gateway back: the test then dumps the gateway's database before
+the upgrade, rolls back without ``--wait``, stops the gateway copies, restores
+the dump and starts them. The dump can hold provider keys: it is written in the
+database's own pod, never leaves it and is removed there.
 
 Two environment variables let a release run test the chart it is about to
 publish: ``KEEPLANE_UPGRADE_CHART`` is the chart folder or package to upgrade to
 (default: the repository's chart), and ``KEEPLANE_UPGRADE_APP_IMAGE`` the app
-image by digest to run after the upgrade (default: the running one). The test
+image by digest to run after the upgrade (default: the running one).
+``KEEPLANE_UPGRADE_EXPECT_RESTORE=1`` fails a run whose upgrade keeps the
+gateway's image, for a run that is there to prove the restore. The test
 refuses any Kubernetes context but kind-keeplane and never prints a Secret.
 """
 
@@ -25,6 +34,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -40,6 +51,10 @@ CONTEXT = "kind-keeplane"
 PUBLIC_URL = "https://keeplane.kind.test"
 CHANGED_CPU = "50m"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+GATEWAY = RELEASE + "-gateway"
+GATEWAY_IMAGE = re.compile(r'image: "?([^"\s]*agentgateway[^"\s]*)')
+# In the database pod's own filesystem.
+DUMP = "/tmp/keeplane-gateway.dump"
 
 
 def run(*command, timeout=600):
@@ -121,6 +136,70 @@ def running_digests():
     return found
 
 
+def gateway_copies():
+    return json.loads(kubectl("get", "statefulset", GATEWAY, "-o", "json"))["spec"]
+
+
+def running_gateway_images():
+    pod = gateway_copies()["template"]["spec"]
+    containers = pod["containers"] + pod.get("initContainers", [])
+    return {row["image"] for row in containers if "agentgateway" in row["image"]}
+
+
+def chart_gateway_images(chart, values, image):
+    """The gateway images the upgrade's chart renders for the copies."""
+    rendered = helm("template", RELEASE, chart, "-f", str(values),
+                    "--set", "app.image=" + image)
+    (copies,) = [
+        document for document in rendered.split("\n---\n")
+        if "\nkind: StatefulSet\n" in "\n" + document
+        and f"\n  name: {GATEWAY}\n" in document
+    ]
+    return set(GATEWAY_IMAGE.findall(copies))
+
+
+def gateway_database(values):
+    """(host, user, name) of the gateway's database, which must not be the app's."""
+    url = urlsplit(values["agentgateway-standalone"]["database"]["postgres"]["url"])
+    name = url.path.lstrip("/")
+    app = values["app"]["postgres"]
+    assert (url.hostname, name) != (app["host"], app["database"]), (
+        "The app uses the gateway's database: emptying it would delete its records"
+    )
+    return url.hostname, url.username, name
+
+
+def in_database(host, *command):
+    """One program in the database's pod. What it printed is not repeated: a
+    failed dump or restore quotes stored rows."""
+    result = subprocess.run(
+        ["kubectl", "--kubeconfig", KUBECONFIG, "-n", NAMESPACE, "exec",
+         "deploy/" + host, "--", *command],
+        capture_output=True, timeout=300, check=False,
+    )
+    assert result.returncode == 0, f"{command[0]} failed: exit {result.returncode}"
+
+
+def dump_gateway_database(host, user, name):
+    in_database(host, "sh", "-c",
+                'umask 077 && pg_dump --format=custom -U "$1" -f "$2" "$3"',
+                "sh", user, DUMP, name)
+
+
+def restore_gateway_database(host, user, name):
+    """Stop every copy, empty the database, restore the dump, start the copies."""
+    copies = gateway_copies()["replicas"]
+    kubectl("scale", "statefulset/" + GATEWAY, "--replicas=0")
+    for copy in range(copies):
+        kubectl("wait", "--for=delete", f"pod/{GATEWAY}-{copy}", "--timeout=300s")
+    server = ("-U", user, "--maintenance-db=postgres")
+    in_database(host, "dropdb", "--force", *server, name)
+    in_database(host, "createdb", *server, "-O", user, name)
+    in_database(host, "pg_restore", "--exit-on-error", "--single-transaction",
+                "-U", user, "-d", name, DUMP)
+    kubectl("scale", "statefulset/" + GATEWAY, f"--replicas={copies}")
+
+
 def check(results, case, passed, observed):
     results.append(
         {"id": case, "verdict": "pass" if passed else "fail", "observed": observed}
@@ -134,6 +213,45 @@ def check(results, case, passed, observed):
 def run_cases():
     context = run("kubectl", "--kubeconfig", KUBECONFIG, "config", "current-context")
     assert context.strip() == CONTEXT, "Not the kind-keeplane context"
+    # Its helpers import this module.
+    from tests.e2e import test_kind_protected as protected
+    from tests.e2e.test_kind_app_link import developer
+
+    # Every HTTPS call to the release trusts its test CA, as the CLI's do.
+    with patch.dict(os.environ, {"SSL_CERT_FILE": str(protected.CA)}):
+        with tempfile.TemporaryDirectory(prefix="keeplane-upgrade-") as folder:
+            calls = developer(folder)
+            calls.thread.start()
+            try:
+                assert calls.settle(), "no protected call was answered before"
+                results = upgrade_and_go_back(calls)
+            finally:
+                calls.stop.set()
+                calls.thread.join(timeout=90)
+                kept = remove_models(calls)
+    # The cases that run next add the same upstream models, or need none stored.
+    assert not kept, f"model removal returned {kept}"
+    print(
+        json.dumps(
+            {"suite": "Keeplane upgrade and going back", "results": results}, indent=2
+        )
+    )
+    return 1 if any(item["verdict"] == "fail" for item in results) else 0
+
+
+def remove_models(calls):
+    """Remove the two models made for the calls: the statuses of any refusal."""
+    refused = []
+    for model in calls.models:
+        status, _, _ = calls.admin.fetch(
+            f"/api/models/{model}/setup", {}, method="DELETE"
+        )
+        if status != 200:
+            refused.append(status)
+    return refused
+
+
+def upgrade_and_go_back(calls):
     results = []
     before = history()[-1]
     first = before["revision"]
@@ -148,54 +266,73 @@ def run_cases():
         path = Path(folder) / "values.json"
         path.write_text(json.dumps(supplied))
         path.chmod(0o600)
-        helm(
-            "upgrade", RELEASE, chart, "-f", str(path),
-            "--set", "app.resources.requests.cpu=" + CHANGED_CPU,
-            "--wait", "--timeout", "480s", timeout=540,
-        )  # fmt: skip
-    rolled_out()
-    upgraded = history()[-1]
-    container = app_container()
-    check(
-        results, "UPG-01",
-        upgraded["revision"] == first + 1
-        and upgraded["status"] == "deployed"
-        and container.get("resources", {}).get("requests", {}).get("cpu") == CHANGED_CPU
-        and container["image"] == target_image
-        and ready(),
-        {"revision": upgraded["revision"], "status": upgraded["status"]},
-    )  # fmt: skip
-    # A release run names the image it pushed: every app pod must run exactly
-    # that digest. Otherwise the pods only have to agree with each other.
-    digests = running_digests()
-    pushed = os.environ.get("KEEPLANE_UPGRADE_APP_IMAGE")
-    wanted = {DIGEST.search(pushed).group(0)} if pushed else digests
-    check(
-        results,
-        "UPG-02",
-        bool(digests) and digests == wanted and len(digests) == 1,
-        {"digests": sorted(digests)},
-    )
-    helm("rollback", RELEASE, str(first), "--wait", "--timeout", "480s", timeout=540)
-    rolled_out()
-    restored = history()[-1]
-    container = app_container()
-    check(
-        results, "UPG-03",
-        restored["revision"] == first + 2
-        and restored["status"] == "deployed"
-        and f"Rollback to {first}" in restored["description"]
-        and container["image"] == start_image
-        and container.get("resources", {}).get("requests", {}).get("cpu") == start_cpu
-        and ready(),
-        {"revision": restored["revision"], "status": restored["status"]},
-    )  # fmt: skip
-    print(
-        json.dumps(
-            {"suite": "Keeplane upgrade and rollback", "results": results}, indent=2
+        running = running_gateway_images()
+        wanted_images = chart_gateway_images(chart, path, target_image)
+        assert running and wanted_images, "No gateway image was found to compare"
+        changed = running != wanted_images
+        assert changed or os.environ.get("KEEPLANE_UPGRADE_EXPECT_RESTORE") != "1", (
+            "The upgrade keeps the gateway's image: this run would restore nothing"
         )
-    )
-    return 1 if any(item["verdict"] == "fail" for item in results) else 0
+        database = gateway_database(supplied) if changed else None
+        try:
+            if changed:
+                dump_gateway_database(*database)
+            helm(
+                "upgrade", RELEASE, chart, "-f", str(path),
+                "--set", "app.resources.requests.cpu=" + CHANGED_CPU,
+                "--wait", "--timeout", "480s", timeout=540,
+            )  # fmt: skip
+            rolled_out()
+            upgraded = history()[-1]
+            container = app_container()
+            check(
+                results, "UPG-01",
+                upgraded["revision"] == first + 1
+                and upgraded["status"] == "deployed"
+                and container.get("resources", {}).get("requests", {}).get("cpu") == CHANGED_CPU
+                and container["image"] == target_image
+                and ready(),
+                {"revision": upgraded["revision"], "status": upgraded["status"]},
+            )  # fmt: skip
+            # A release run names the image it pushed: every app pod must run exactly
+            # that digest. Otherwise the pods only have to agree with each other.
+            digests = running_digests()
+            pushed = os.environ.get("KEEPLANE_UPGRADE_APP_IMAGE")
+            wanted = {DIGEST.search(pushed).group(0)} if pushed else digests
+            check(
+                results,
+                "UPG-02",
+                bool(digests) and digests == wanted and len(digests) == 1,
+                {"digests": sorted(digests)},
+            )
+            mark = len(calls.rows)
+            if changed:
+                helm("rollback", RELEASE, str(first))
+                restore_gateway_database(*database)
+            else:
+                helm("rollback", RELEASE, str(first), "--wait", "--timeout", "480s",
+                     timeout=540)
+            rolled_out()
+            answered = calls.settle(420)
+            restored = history()[-1]
+            container = app_container()
+            check(
+                results, "UPG-03",
+                restored["revision"] == first + 2
+                and restored["status"] == "deployed"
+                and f"Rollback to {first}" in restored["description"]
+                and container["image"] == start_image
+                and container.get("resources", {}).get("requests", {}).get("cpu") == start_cpu
+                and ready()
+                and answered,
+                {"revision": restored["revision"], "status": restored["status"],
+                 "gateway_image_changed": changed, "gateway_database_restored": changed,
+                 "calls": calls.since(mark)},
+            )  # fmt: skip
+        finally:
+            if changed:
+                in_database(database[0], "rm", "-f", DUMP)
+    return results
 
 
 if __name__ == "__main__":

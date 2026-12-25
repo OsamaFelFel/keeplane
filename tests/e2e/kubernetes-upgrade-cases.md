@@ -1,19 +1,28 @@
-# Helm upgrade and rollback on Kubernetes
+# Helm upgrade and going back on Kubernetes
 
 These cases run on the protected developer release in kind (release `keeplane`,
 namespace `keeplane-protected`), in `test_kind_upgrade_rollback.py`. They run on
 every pull request and again in the release workflow, which first installs the
 previous published release (when there is one) and upgrades it to the chart
-about to be published, with the app image it pushed. Rollback restores the
-Kubernetes objects of the earlier revision; it does not reverse database
-changes, so a release that changes the database needs a restore from backup
+about to be published, with the app image it pushed. Every pull request also
+runs them from release 0.1.2. A developer's protected calls, on a shared and on
+their own key, run all the way through.
+
+Rollback restores the Kubernetes objects of the earlier revision; it does not
+reverse database changes. Where the upgrade changes the gateway's image, going
+back therefore also restores the gateway's database from a dump taken just
+before the upgrade, as in [Going back to
+0.1.2](../../docs/guide/kubernetes-installation-reference.md#going-back-to-012).
+The test leaves out two things that section asks for: the dump is not encrypted
+(it stays in the database's pod and is removed there), and the newer store is
+not dumped before it is emptied. The app's database is not restored
 ([backup and restore](../../docs/guide/backup-and-restore.md)).
 
 | Case | Given | Expected result |
 | --- | --- | --- |
 | UPG-01 Upgrade with a changed value | The release at its first revision; `helm upgrade` with the same values and `app.resources.requests.cpu=50m` (and, in a release run, the new chart and image) | The next revision is `deployed`, the app Deployment carries the changed request and the expected image, every Deployment and StatefulSet finishes rolling out and the public address answers `/health/ready`. |
 | UPG-02 The pods run the expected image | The upgraded release | Every app pod runs one image digest; in a release run, exactly the digest that was pushed. |
-| UPG-03 Rollback | `helm rollback` to the first revision | The release gets a new revision described as a rollback to the first, `deployed`; the app Deployment has the first revision's image and request again, and the public address answers `/health/ready`. |
+| UPG-03 Going back | `helm rollback` to the first revision. Where the upgrade changed the gateway's image: without `--wait`, then the gateway copies stopped, its database emptied and the dump restored, and the copies started | The release gets a new revision described as a rollback to the first, `deployed`; the app Deployment has the first revision's image and request again, the public address answers `/health/ready` and the developer's protected calls are answered. |
 
 ## The upgrade check
 
