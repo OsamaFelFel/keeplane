@@ -13,8 +13,8 @@ from the last released chart.
 | KTLS-04 | Upgrade with `gatewayLink.gatewayCalls` | Every copy calls the new Service on 3443 and none connects to 3000; the view shows each copy on TLS |
 | KTLS-05 | A new certificate from the same CA in the Secret | Every app pod serves it; no call refused; no pod restarts |
 | KTLS-06 | The TLS listener of one app pod stops answering | The pod is not ready and in no Service; calls are answered again once it answers, and what they saw meanwhile is recorded |
-| KTLS-07 | Network policies on | A pod outside the release cannot reach 3443; the gateway reaches 3443 and nothing new |
-| KTLS-08 | Network policies off; back one step at a time, then to the chart from before the link | Each step settles with calls answered |
+| KTLS-07 | Network policies on | A pod outside the release cannot reach 3443; the gateway reaches 3443 and nothing new; the store check passes with the rules on |
+| KTLS-08 | Network policies off; back one step at a time, then to the chart from before the link | Each step settles with calls answered; no store-check rule is left |
 | KTLS-09 | From the chart before the link, forward again | Each step settles; copies end on 3443 |
 | KTLS-10 | One `helm rollback` over both steps | The release recovers by itself; how long calls were refused and what the view showed are recorded |
 | KTLS-11 | The second switch rendered without the cluster and applied before any app pod serves 3443 | Calls are refused; no copy falls back to port 3000; they are answered once the listener serves |

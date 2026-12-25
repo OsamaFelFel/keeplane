@@ -51,6 +51,13 @@ are published together from one commit.
 
 ## Not yet released
 
+- **The store check's network rules are removed after the check.** Before, they
+  stayed, and turning the chart's network rules off then left the gateway closed
+  to model calls. The next `helm upgrade` removes what an earlier chart left. With
+  the enroller on, the chart now asks the cluster about these rules, so the
+  account that upgrades needs `get` on `networkpolicies`; see
+  [before an upgrade](gateway-recovery.md#before-an-upgrade) for when to do it
+  yourself.
 - **Going back to 0.1.2 is not a plain rollback.** With the managed gateway, its
   database changes on the upgrade and the 0.1.2 gateway does not start on it, so
   `helm rollback` alone, or the 0.1.2 `up.py`, leaves protected calls refused.
@@ -137,11 +144,8 @@ are published together from one commit.
   went unanswered for about half a minute. While the gateway cannot be reached,
   `helm upgrade` fails until the recovery guide is followed, and a stored `http://` address
   that is not in `app.runnerUrls` stops an upgrade. With the NetworkPolicy
-  switches on, the check's two policies stay after the upgrade: the ingress one
-  lets any pod in the namespace labelled `app: <release>-gateway-store-check`
-  reach gateway port 4000, where a gateway key is still needed.
-  [Before an upgrade](gateway-recovery.md#before-an-upgrade) gives the command
-  that removes both; the next upgrade makes them again.
+  switches on, the check has two policies of its own while it runs; see
+  [before an upgrade](gateway-recovery.md#before-an-upgrade).
 - **An upgrade can repair a gateway that is not answering.** The check of the
   stored rows needs a gateway that answers, so it also stopped the upgrade that
   would have corrected a wrong setting. The new chart value
