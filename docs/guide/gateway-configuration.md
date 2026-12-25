@@ -168,6 +168,11 @@ this mode handles shared or personal keys.
 
 ## Keeplane's checks on a customer-run gateway
 
+A gateway can write parts of a failed request or answer to its log and database.
+Check its log settings; with agentgateway 1.8 these are
+`frontendPolicies.accessLog.remove`, `config.logging.level` and
+`config.logging.database`.
+
 A customer-run gateway asks Keeplane before each model call. Point every check
 at the Keeplane app over the private network, with the request's Bearer
 credential (the developer's session, or Keeplane's runtime key on its own
@@ -364,6 +369,67 @@ The [release journey cases](../../tests/e2e/developer-journey-release-cases.md)
 run the developer journey, DEV-01 to DEV-08, through a customer-run gateway set
 up this way, on PostgreSQL with two app copies (DJR-01), and through the
 managed gateway (DJR-02).
+
+## What the gateway logs and keeps
+
+The managed gateway's log and database keep no request or answer text. This is
+so on the Docker preview and on Kubernetes with the model enroller. Keeplane sets:
+
+```yaml
+frontendPolicies:
+  accessLog:
+    remove: [error]
+config:
+  logging:
+    level: info,agent_llm=error
+    database:
+      enabled: false
+```
+
+The log still has each request's time, route, status, reason, model names, token
+counts and duration. The gateway's own log page stays empty.
+
+Don't run a live install at the `debug` or `trace` log level: the gateway can
+then print request text. `RUST_LOG` in the gateway's environment replaces the
+log level above, and Keeplane can't see that it did, so don't set it.
+
+### Clear entries written before
+
+The settings act from the upgrade on. Keeplane never reads or deletes in the
+gateway's request tables, so clearing earlier entries is your step. Do it after
+the upgrade has finished.
+
+**Container logs.** On the preview, `up.py` replaces the containers, and Docker
+removes a replaced container's log. On Kubernetes, check that every gateway copy
+and app pod is new. Copies that a log collector or another system took stay
+there until you remove them.
+
+**Database rows, Docker preview.** The configuration file is the one `up.py`
+prints:
+
+```sh
+docker compose --env-file "<printed configuration file>" \
+  -f compose.yaml -f deploy/local/runtime.yaml --profile runtime \
+  run --rm --no-deps -T --user 65532:65532 volume-init python -c '
+import sqlite3
+db = sqlite3.connect("/data/agentgateway.db", timeout=20)
+db.execute("PRAGMA secure_delete = ON")
+with db:
+    db.execute("DELETE FROM request_log_payloads")
+    db.execute("DELETE FROM request_logs")
+db.execute("VACUUM")
+'
+```
+
+**Database rows, PostgreSQL.** Connect to the gateway's database as in
+[a gateway that is cut off](gateway-recovery.md#postgresql-kubernetes-several-gateway-copies);
+the gateway copies can keep running. Then:
+
+```sql
+TRUNCATE request_log_payloads, request_logs;
+```
+
+Backups taken earlier still hold the rows.
 
 ## Retry a model that is down
 

@@ -20,7 +20,7 @@ KEEPLANE_OPENCODE_V2_BIN=/path/to/opencode \
 The **Chart on a kind cluster** job of the **Kubernetes live checks** workflow
 runs it on every pull request, after the SQLite trial's cases, in Alpine (the
 runtime is built for musl) on the runner's network, and fails if any case is
-skipped or missing. Without `KEEPLANE_OPENCODE_V2_BIN`, KDEV-01 still runs,
+skipped or missing. Without `KEEPLANE_OPENCODE_V2_BIN`, KDEV-01 and KDEV-05 still run,
 KDEV-02 to KDEV-04 are reported as not run and the suite is skipped. It also
 skips, with the reason, when the Kubernetes context isn't `kind-keeplane`,
 the release's test CA is missing or its gateway copies aren't ready.
@@ -83,6 +83,7 @@ replaces the namespace.
 | KDEV-02 | In the sample repo they run `keeplane models`, then `keeplane code --model <shared-key model> "Say hello"` with no `--gateway`. One request with their sign-in, and one without, go straight to `https://keeplane.kind.test/v1/chat/completions`. | `models` exits 0 and lists both models. The task exits 0, shows "mock cloud answer" and `Answered by <model>.`; the fixture answered the shared key at least once. The request with the sign-in answers 200 with "mock cloud answer"; the one without is refused with 401 or 403 and no answer. The fixture's record holds no key. |
 | KDEV-03 | The developer saves a new key for the own-key model with `keeplane keys set --model <model> --key-stdin` (the provider accepts it), then runs `keeplane code --model <model> "Say hello"`. | Before, `keys list` shows the model needs their own key and it is `missing`; `set` exits 0 with `added`. The task exits 0, shows "mock cloud answer" and `Answered by <model>.` Every answer the fixture gave during the task was to that key, by its hash: the shared key and no other key were sent, and the fixture refused nothing. The runtime keeps no provider sign-in of its own in the developer's home, before or after. `keys list` still shows `added`. Neither the fixture's record nor the CLI's output holds the key. |
 | KDEV-04 | The second developer signs in the same way and saves a new key for the own-key model. Then the provider refuses that key, as when it is revoked, and they run `keeplane code --model <model> "Say hello"` in their clone, then `keeplane keys list`. | Sign-in exits 0 with the code approved; before, the key is `missing`, and `set` exits 0 with `added`. The task exits 1 and says "The provider refused your own key for <model>, so this task stopped. Replace it with `keeplane keys set --model <model>`. Run `keeplane keys list` to see your keys." and not `Answered by`. `keys list` then shows the key as `refused`. The fixture saw that key only refused, never accepted, and neither its record nor the CLI's output holds the key. |
+| KDEV-05 | Marked requests are sent through the public address, to each gateway copy inside the cluster and through Ask; each gets its expected status. Then every pod's log and the gateway's PostgreSQL database are searched | No mark is found; each copy still logs status, reason, route, model, tokens and duration |
 
 These cases run one ingress controller on one node, with kindnet, which
 doesn't enforce NetworkPolicy, so the chart's network policies are off here;

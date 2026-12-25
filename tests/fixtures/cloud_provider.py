@@ -6,6 +6,11 @@ that key's SHA-256 as accepted in ``OWN_KEYS_FILE`` (a test turns it to
 refused there, as a provider revoking it would). It records call counts and a
 SHA-256 of each key it was sent, and never prints, stores or returns a key.
 
+A chat request whose last message starts with ``keeplane-fixture-reply`` gets
+the reply it names, holding the rest of that message: ``plain`` (text that is
+not JSON), ``shape`` (JSON that is no chat answer) or ``refusal`` (a 400 in a
+form of its own). The live checks of the gateway's log use it.
+
 With ``TLS_CERT_FILE`` and ``TLS_KEY_FILE`` it serves HTTPS on 18443, reading
 the certificate for each connection, so a renewed test certificate needs no
 restart; the Docker and kind previews do this. Without them it serves plain
@@ -31,6 +36,17 @@ CERT_FILE, KEY_FILE_TLS = (
     os.environ.get("TLS_CERT_FILE"),
     os.environ.get("TLS_KEY_FILE"),
 )
+
+
+def asked_reply(body):
+    """(kind, rest) when the last message asks for a particular reply."""
+    try:
+        words = body["messages"][-1]["content"].split(" ", 2)
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+    if len(words) == 3 and words[0] == "keeplane-fixture-reply":
+        return words[1], words[2]
+    return None
 
 
 def digest(key):
@@ -61,6 +77,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def reply_as(self, kind, text):
+        status, content_type, payload = {
+            "plain": (200, "application/json", "answer: " + text),
+            "shape": (200, "application/json", json.dumps({"choices": text})),
+            "refusal": (400, "application/json", json.dumps({"detail": text})),
+        }.get(kind, (400, "text/plain", "Unknown reply"))
+        raw = payload.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
     def do_GET(self):
         if self.path == "/health":
@@ -120,6 +149,9 @@ class Handler(BaseHTTPRequestHandler):
                     "usage": {"input_tokens": 2, "output_tokens": 3},
                 },
             )
+        asked = asked_reply(body)
+        if asked:
+            return self.reply_as(*asked)
         if body.get("stream"):
             return self.stream(model, body)
         return self.reply(

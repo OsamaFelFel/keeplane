@@ -825,17 +825,14 @@
   "histograms": "classic",
   "ipv6Enabled": false,
   "logging": {
-   "database": {
-    "maxConnections": null,
-    "url": "<redacted>"
-   },
+   "database": null,
    "fields": {
     "add": {},
     "remove": []
    },
    "filter": null,
    "format": "text",
-   "level": ""
+   "level": "info,agent_llm=error"
   },
   "mcp": {
    "sessionTtl": "30m0s"

@@ -1,4 +1,4 @@
-"""The protected developer path on Kubernetes: KDEV-01 to KDEV-04.
+"""The protected developer path on Kubernetes: KDEV-01 to KDEV-05.
 
 Runs against the protected developer release that
 ``KEEPLANE_KIND_PROTECTED=on deploy/local/kind-up.sh`` installs on the local
@@ -12,7 +12,9 @@ model with the organization's shared key, on their own key, and on an own key
 the provider refuses (DEV-10 and DEV-09 of developer-journey-cases.md, on
 Kubernetes). The provider is the release's HTTPS fixture provider, which
 answers for api.openai.com inside the cluster. Afterwards it signs both CLIs
-out and removes the models and developers. See kubernetes-developer-cases.md.
+out and removes the models and developers. Before that it sends marked
+requests and looks for each mark in every pod's log and in the gateway's
+database (KDEV-05). See kubernetes-developer-cases.md.
 
 The runtime comes from ``KEEPLANE_OPENCODE_V2_BIN``. Without it KDEV-02 to
 KDEV-04 are recorded as not run and the test is skipped, so CI fails. It
@@ -48,6 +50,7 @@ from components.cli import browser_login, coding, device_login, project_identity
 from tests.e2e import test_developer_journey as journey
 from tests.e2e import test_preview_sign_in_live as preview
 from tests.fixtures.installed_cli_journey import HiddenFields, NoRedirects
+from tests.support import log_text
 from tests.support.client import RUNTIME, Browser
 from tests.support.kind_trial import CONTEXT, kind_kubeconfig
 from tests.support.reporting import report_path
@@ -62,7 +65,7 @@ GATEWAY = BASE + "/v1"
 # The release's test CA (kind_protected.py): the public address's certificate.
 CA = RUNTIME / "kind-protected/ca.pem"
 REPORT = report_path("kind-protected.json")
-CASES = ("KDEV-01", "KDEV-02", "KDEV-03", "KDEV-04")
+CASES = ("KDEV-01", "KDEV-02", "KDEV-03", "KDEV-04", "KDEV-05")
 # Two fixture-served OpenAI model names: one on the shared key, one on
 # developers' own keys (each upstream model can be added once).
 SHARED_UPSTREAM = "gpt-5-mini"
@@ -286,13 +289,7 @@ class Developer:
 
 
 def guarded(token, project, model):
-    """One request straight to the public model path: (status or None, answer).
-
-    The opener is made here, with the release's test CA: an opener made
-    earlier keeps the CAs it loaded then.
-    """
-    context = ssl.create_default_context(cafile=str(CA))
-    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
+    """One request straight to the public model path: (status or None, answer)."""
     body = json.dumps(
         {
             "model": model,
@@ -300,6 +297,17 @@ def guarded(token, project, model):
             "max_tokens": 8,
         }
     ).encode()
+    return post(token, project, body)
+
+
+def post(token, project, body):
+    """``body`` to the public model path: (status or None, answer).
+
+    The opener is made here, with the release's test CA: an opener made
+    earlier keeps the CAs it loaded then.
+    """
+    context = ssl.create_default_context(cafile=str(CA))
+    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
     headers = {"Content-Type": "application/json", "X-Keeplane-Project-ID": project}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -318,6 +326,81 @@ def guarded(token, project, model):
     except (ValueError, KeyError, IndexError, TypeError):
         answer = None
     return status, answer
+
+
+def pod_logs():
+    """(every container's log of every pod, the gateway copies' own logs)."""
+    result = kubectl("-n", NAMESPACE, "get", "pods", "-o", "name")
+    if result.returncode:
+        raise RuntimeError("The pods could not be listed")
+    everything, gateway = [], []
+    for pod in result.stdout.split():
+        read = kubectl("-n", NAMESPACE, "logs", pod, "--all-containers=true")
+        if read.returncode:
+            raise RuntimeError("A pod's log could not be read")
+        everything.append(read.stdout)
+        if pod.split("/")[-1] in COPIES:
+            own = kubectl("-n", NAMESPACE, "logs", pod, "-c", "agentgateway")
+            if own.returncode:
+                raise RuntimeError("A gateway copy's log could not be read")
+            gateway.append(own.stdout)
+    return "\n".join(everything), gateway
+
+
+def log_text_case(admin, token, project, model):
+    """KDEV-05: no request or answer text in any log or the gateway's database."""
+    marks, statuses, expected = {}, {}, {}
+    for label, text, body, wanted in log_text.sends(model):
+        marks[label] = text
+        statuses[label] = post(token, project, log_text.as_json(body))[0]
+        expected[label] = wanted
+    inside = log_text.from_inside(model)
+    marks.update({"inside-" + row[0]: row[1] for row in inside})
+    urls = [
+        f"http://{copy}.keeplane-gateway-copies.{NAMESPACE}.svc:4000" for copy in COPIES
+    ]
+    sent = kubectl(
+        "-n", NAMESPACE, "exec", "-i", "deploy/keeplane-app", "-c", "app", "--",
+        "python", "-c", log_text.FROM_APP,
+        data=json.dumps([urls, [row[2] for row in inside]]),
+    )  # fmt: skip
+    inside_statuses = (
+        [] if sent.returncode else json.loads(sent.stdout.splitlines()[-1])
+    )
+    marks["ask-refusal"], prompt = log_text.refused_prompt()
+    ask_status, _, _ = admin.fetch(
+        "/api/ask", {"model": model, "prompt": prompt}, method="POST"
+    )
+    time.sleep(5)
+    everything, gateway = pod_logs()
+    in_logs = log_text.found(marks, everything)
+    missing = log_text.missing_lines("\n".join(gateway), model)
+    dumped = kubectl(
+        "-n", NAMESPACE, "exec", "deploy/postgres", "--",
+        "pg_dump", "-U", "keeplane", "-d", "keeplane",
+    )  # fmt: skip
+    # The dump holds the stored models, so an empty or other one would show.
+    readable = not dumped.returncode and model in dumped.stdout
+    in_database = log_text.found(marks, dumped.stdout)
+    passed = (
+        all(statuses[label] in expected[label] for label in expected)
+        and inside_statuses == [400] * (len(urls) * len(inside))
+        and ask_status == 400
+        and len(gateway) == len(COPIES)
+        and not in_logs
+        and not missing
+        and readable
+        and not in_database
+    )
+    return passed, {
+        "guarded": statuses,
+        "inside": inside_statuses,
+        "ask": ask_status,
+        "marks_in_logs": in_logs,
+        "lines_missing": missing,
+        "database_read": readable,
+        "marks_in_database": in_database,
+    }
 
 
 def key_status(developer, cwd, model):
@@ -632,6 +715,13 @@ def run_cases():
                         "key_in_output": key in raw or key in task[1] + task[2],
                     },
                 )
+            # A fresh pair, in case the cases above outlived the access token.
+            first.run("refresh")
+            token = first.saved().get("access_token")
+            record(
+                "KDEV-05",
+                *verdict(log_text_case(admin, token, project, shared_model)),
+            )
         finally:
             for developer in (first, second):
                 if developer.saved() and developer.run("logout")[0]:
@@ -639,7 +729,7 @@ def run_cases():
             restore(admin, password, state, failures)
     cleanup = "complete" if not failures else "; ".join(failures)
     report = {
-        "suite": "Protected developer path on the kind cluster, KDEV-01 to KDEV-04",
+        "suite": "Protected developer path on the kind cluster, KDEV-01 to KDEV-05",
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "address": BASE,
         "runtime": "OpenCode 2.0.27 (pinned)" if binary else None,
@@ -656,6 +746,11 @@ def run_cases():
     for case in cases:
         print(case["id"], case["verdict"], json.dumps(case["observed"]))
     return report
+
+
+def verdict(case):
+    passed, observed = case
+    return "pass" if passed else "fail", observed
 
 
 def restore(admin, password, state, failures):

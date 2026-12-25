@@ -183,6 +183,12 @@
   }
  ],
  "config": {
+  "logging": {
+   "database": {
+    "enabled": false
+   },
+   "level": "info,agent_llm=error"
+  },
   "adminAddr": "0.0.0.0:15000",
   "database": {
    "url": "sqlite:///data/agentgateway.db"

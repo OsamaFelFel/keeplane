@@ -4,6 +4,14 @@ config:
     mode: hybrid
   database:
     url: sqlite:///data/agentgateway.db
+  # The gateway's log and database keep no request or answer text.
+  logging:
+    level: info,agent_llm=error
+    database:
+      enabled: false
+frontendPolicies:
+  accessLog:
+    remove: [error]
 gateways:
   default:
     port: 4000

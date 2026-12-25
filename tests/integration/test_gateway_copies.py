@@ -910,14 +910,15 @@ def test_gc_38_a_store_read_that_answers_500_is_not_ready(copies):
         ("call_model", 404),
     ],
 )
-def test_gc_39_gateway_text_is_logged_and_not_passed_on(
+def test_gc_39_gateway_text_is_neither_passed_on_nor_logged(
     copies, caplog, failing, status
 ):
     copies.add()
     setattr(copies.store, failing, lambda *args, **limits: (status, TEXT))
 
     assert asked(copies, copies.install()) == (status, {"error": GATEWAY_FAILED})
-    assert TEXT in caplog.text
+    assert TEXT not in caplog.text
+    assert f"{status} with a body of kind str, {len(TEXT)} characters" in caplog.text
 
 
 @pytest.mark.parametrize("failing", ["list_model_definitions", "call_model"])
