@@ -291,12 +291,12 @@ the journal SQLite keeps beside the file), not the signing secret or the rest of
    remove the guard of a model that is being served, leaving the old guard and
    declaration in place. A request keeps the model's name through its retries,
    not its address: each attempt looks the address and key up again, then reads
-   the model's guard, then runs the final check, so replacing or removing a
-   guard earlier could pair an old destination with the new guard, or leave it
-   without a final check. The app refuses the changed model throughout, because
-   its old guard's fingerprint no longer matches the saved approval. Adding a
-   model changes no existing guard and is not held. If the record of served
-   models (`served.json`) is unreadable, every change is held once;
+   the model's guard, then runs the final check. The hold keeps the old guard
+   in place until every request begun before the change has finished its
+   retries. The app refuses the changed model throughout, because its old
+   guard's fingerprint no longer matches the saved approval. Adding a model
+   changes no existing guard and is not held. If the record of served models
+   (`served.json`) is unreadable, every change is held once;
 4. otherwise disables the declaration, writes the new guard, reads it back from
    the applied state, and enables the declaration for exactly those models, as
    the installer does. With nothing to enroll it restores the trusted base and
