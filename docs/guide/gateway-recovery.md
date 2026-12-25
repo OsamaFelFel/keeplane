@@ -70,16 +70,51 @@ prints a value or a key.
   [A gateway that is not answering for another reason](#a-gateway-that-is-not-answering-for-another-reason).
 - A stored `http://` address that is not in `app.runnerUrls` stops an upgrade.
 - With `networkPolicy.gatewayIngressEnabled` or `networkPolicy.egressEnabled`,
-  the check has its own NetworkPolicies, and they stay after the upgrade. The
-  ingress one lets any pod in the namespace labelled
+  the check has its own NetworkPolicies. Helm removes them once the check and
+  the other steps before the upgrade have passed. After a failed check, Helm
+  3.19.0 removes them too; Helm 3.12 to 3.18 leaves them (tested), and then
+  model calls can be refused where the chart's own rule is not in place. Use
+  Helm 3.19 or newer, or delete them with the command below. While the check
+  runs, the ingress one lets any pod in the namespace labelled
   `app: <release>-gateway-store-check` reach gateway port 4000; a gateway key is
-  still needed there. To remove both after an upgrade (the next upgrade makes
-  them again):
+  still needed there. The upgrade that first turns `gatewayIngressEnabled` on
+  refuses model calls while the check and the migration run: about 10 seconds in
+  our run.
+- **An earlier chart left both rules in place.** With the network rules turned
+  off, the ingress one is the only rule left on the gateway, and where the
+  cluster enforces network rules every model call is refused. The next
+  `helm upgrade` removes both. It asks the cluster for them, so the account that
+  upgrades needs `get` on `networkpolicies`
+  ([the installer Role](kubernetes-namespace-permissions.md) has it).
+- **Remove them yourself** if the store check or the enroller is off, or if the
+  chart is rendered without the cluster (`helm template`, a GitOps tool), or if
+  Helm was stopped while the check ran, or if an upgrade failed with Helm older
+  than 3.19.
 
   ```sh
   kubectl -n <namespace> delete networkpolicy --ignore-not-found \
     <release>-gateway-store-check-ingress <release>-gateway-store-check-egress
   ```
+
+  **Turning `networkPolicy.gatewayIngressEnabled` off when the chart is rendered
+  without the cluster.** The check then has no rule that lets it reach the
+  gateway, so it fails and nothing is upgraded. Keep the check on. Just before
+  that upgrade, delete the gateway's rule, which the upgrade removes anyway:
+
+  ```sh
+  kubectl -n <namespace> delete networkpolicy <release>-gateway-ingress
+  ```
+
+  From then on other pods can connect to the gateway's ports 4000 and 5000; a
+  key or a sign-in is still needed there. If the upgrade fails, put the rule back
+  by applying your earlier render again. If your tool restores deleted objects
+  by itself, pause that until the upgrade is done.
+
+  Do not turn the check off for this. Without it nothing looks at the stored
+  rows, the listed model addresses or, with the TLS link, the certificate before
+  the gateway copies restart. A stored row that the admin limit would refuse can
+  then stay in use without anyone being told, and other problems can cut off
+  every model call.
 
 Until an install that was upgraded runs a new trusted base, it keeps serving what
 it had enrolled, Keeplane enrols nothing new, and **Models and routing** says
@@ -229,8 +264,8 @@ The risk: without the check, a stored row that the new base refuses is found
 only after the copies restart, and then
 [A gateway that is cut off](#a-gateway-that-is-cut-off) applies. Change only
 what repairs the gateway in that upgrade, and do not move to another release
-with it. With the check off, the NetworkPolicies it had from an earlier upgrade
-stay in the cluster; [Before an upgrade](#before-an-upgrade) gives the
+with it. With the check off, NetworkPolicies an earlier chart left for it stay
+in the cluster; [Before an upgrade](#before-an-upgrade) gives the
 `kubectl delete networkpolicy` command that removes them.
 
 1. Confirm the cause from the copies' status and log, and from the check's own
