@@ -457,3 +457,16 @@ def test_rs_23_the_collected_logs_are_redacted_before_the_check(workflow, job):
     said = text.index("tests/support/redact_start_line.py")
     assert text.index("name: Record the cluster state") < said
     assert said < text.index("id: result_check")
+
+
+def test_rs_24_a_marked_text_is_removed_or_holds_the_upload(run, capsys):
+    text = "kpmark-" + "0123456789abcdef" * 2
+    report = run.results / "junit.xml"
+    report.write_text(f"<failure>{text}</failure>")
+    assert run() == 0
+    assert report.read_text() == "<failure>kpmark-[removed]</failure>"
+    with zipfile.ZipFile(run.results / "trace.zip", "w") as archive:
+        archive.writestr("log.txt", text)
+    assert run() == 1
+    said = capsys.readouterr()
+    assert "trace.zip: marked text" in said.err and text not in said.out + said.err

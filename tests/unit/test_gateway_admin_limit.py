@@ -6,6 +6,7 @@ Cases GAL-01 to GAL-10 in gateway-admin-limit-cases.md.
 import json
 import uuid
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,7 @@ from integrations.gateway.selection import configured_gateway
 
 from tests.unit.test_gateway_dump_1_8_1 import MODELS, TARGETS, recorded
 
+ROOT = Path(__file__).resolve().parents[2]
 VALUES = admin_limit.InstallValues(("http://model:18080/v1",), "/provider-keys")
 KEY_FILE = "/provider-keys/key-" + "a" * 32
 CUSTOM = {"custom": {"formats": [{"type": "completions"}]}}
@@ -55,7 +57,9 @@ PINS = {
     "connect": {"mode": "deny"},
     "networkAuthorization": {"rules": [{"allow": "true"}]},
     "http": {},
+    "accessLog": {"remove": ["error"]},
 }
+LOGGING = {"level": "info,agent_llm=error", "database": {"enabled": False}}
 
 
 def row(**changes):
@@ -83,6 +87,7 @@ def test_gal_01_the_rule_and_pins_are_exactly_these():
     base = admin_limit.limited_base({"ui": {"gateways": "default"}}, VALUES)
     assert base["ui"]["policies"]["authorization"] == {"rules": [{"require": RULE}]}
     assert base["frontendPolicies"] == PINS
+    assert base["config"]["logging"] == LOGGING
     assert admin_limit.listed_addresses(RULE) == VALUES.http_addresses
 
 
@@ -244,6 +249,77 @@ def test_gal_06_only_a_base_with_this_rule_and_these_pins_is_enrolled():
         conflicting = {"frontendPolicies": {name: {"other": True}}}
         with pytest.raises(admin_limit.AdminLimitRefused, match="already sets"):
             admin_limit.limited_base(conflicting, VALUES)
+
+
+@pytest.mark.parametrize(
+    "name,other",
+    [
+        ("level", "info"),
+        ("level", "debug,agent_llm=error"),
+        ("database", {"enabled": True}),
+        ("database", {"enabled": False, "url": "sqlite:///data/other.db"}),
+    ],
+)
+def test_gal_11_only_these_logging_settings_are_taken(name, other):
+    base = admin_limit.limited_base({}, VALUES)
+    for changed in (deepcopy(base), deepcopy(base)):
+        changed["config"]["logging"][name] = other
+        with pytest.raises(admin_limit.AdminLimitRefused, match="differ"):
+            admin_limit.require_limited(changed, VALUES)
+        del changed["config"]["logging"][name]
+        with pytest.raises(admin_limit.AdminLimitRefused, match="differ"):
+            admin_limit.require_limited(changed, VALUES)
+    with pytest.raises(admin_limit.AdminLimitRefused, match="already sets"):
+        admin_limit.limited_base({"config": {"logging": {name: other}}}, VALUES)
+
+
+def test_gal_11_other_logging_settings_of_an_install_are_kept():
+    base = admin_limit.limited_base(
+        {"config": {"logging": {"format": "json"}}}, VALUES
+    )
+    assert base["config"]["logging"] == {"format": "json", **LOGGING}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"level": ""},
+        {"level": "debug"},
+        {"database": {"url": "<redacted>", "maxConnections": None}},
+        {"level": None},
+    ],
+)
+def test_gal_12_the_read_back_takes_exactly_these_logging_settings(change):
+    dump, generated = pinned_dump()
+    dump["config"]["logging"].update(change)
+    with pytest.raises(RuntimeInstallationUnavailable):
+        runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+def test_gal_12_a_running_state_without_the_logging_settings_is_refused():
+    dump, generated = pinned_dump()
+    del dump["config"]["logging"]
+    with pytest.raises(RuntimeInstallationUnavailable):
+        runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+def test_gal_12_a_running_state_that_does_not_show_the_database_is_refused():
+    dump, generated = pinned_dump()
+    del dump["config"]["logging"]["database"]
+    with pytest.raises(RuntimeInstallationUnavailable):
+        runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+def test_gal_13_the_preview_gateway_file_has_the_same_settings():
+    # Read as text: the unit checks install no YAML reader.
+    local = (ROOT / "integrations/gateway/local.yaml").read_text()
+    (removed,) = PINS["accessLog"]["remove"]
+    assert f"\nfrontendPolicies:\n  accessLog:\n    remove: [{removed}]\n" in local
+    assert (
+        f"\n  logging:\n    level: {LOGGING['level']}\n"
+        "    database:\n      enabled: false\n"
+    ) in local
+    assert LOGGING["database"] == {"enabled": False}
 
 
 def pinned_dump():

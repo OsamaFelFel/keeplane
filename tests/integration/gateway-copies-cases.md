@@ -44,5 +44,5 @@ own. A later time stands for the waiting. No running gateway is used.
 | GC-36 | Key checks named 60 and 61 seconds ahead of this clock. | The first counts as running and stays; the second is removed. |
 | GC-37 | Ask gets a 200 from the model with an empty or null `choices` list. | 502: the model returned no answer. |
 | GC-38 | Ask on the protected install gets a 500 with a text body for the store read. | 503: not ready on every gateway copy; none of the gateway's text. |
-| GC-39 | Ask on the protected install gets another failed answer with a text body, from the store read or the model call. | The same status with a general message; the text is in the log only. |
+| GC-39 | Ask on the protected install gets another failed answer with a text body, from the store read or the model call. | The same status with a general message; the log names the status and the kind and length of the text, not the text. |
 | GC-40 | The same 500 without the protected install. | Passed on as before. |

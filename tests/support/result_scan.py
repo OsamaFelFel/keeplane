@@ -37,6 +37,8 @@ SHAPES = {
         rb"(?!\[removed\])(?P<value>[^\"\\\r\n<]{8,})",
         re.IGNORECASE,
     ),
+    # The marked text of the checks of the gateway's log (log_text.py).
+    "marked text": re.compile(rb"kpmark-(?P<value>[0-9a-f]{32})"),
     "a session cookie": re.compile(
         rb"(?:keeplane_[a-z_]{1,40}|sessionid|csrftoken)="
         rb"(?P<value>[A-Za-z0-9._:~+/-]{16,})"

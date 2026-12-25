@@ -1,5 +1,6 @@
 """Protected preview Ask use case; the gateway performs model transport."""
 
+import json
 import logging
 import time
 
@@ -18,6 +19,17 @@ GATEWAY_FAILED = "The gateway could not answer. Try again."
 log = logging.getLogger(__name__)
 
 
+def _log_unread(status, body):
+    """The kind and length of an answer Ask can't pass on; never its text."""
+    text = body if isinstance(body, str) else json.dumps(body, default=str)
+    log.warning(
+        "The gateway answered %s with a body of kind %s, %d characters long",
+        status,
+        type(body).__name__,
+        len(text),
+    )
+
+
 def _from_gateway(status, result, install):
     """A failed answer as Ask passes it on. On the protected install a body
     that is not an error object goes to the log only."""
@@ -28,7 +40,7 @@ def _from_gateway(status, result, install):
         and isinstance(result.get("error"), (str, dict))
     ):
         return result
-    log.warning("The gateway answered %s: %.500r", status, result)
+    _log_unread(status, result)
     return {"error": GATEWAY_FAILED}
 
 
@@ -55,7 +67,7 @@ def ask_model(body, catalog, gateway, file_config, install=None):
     status, registry = gateway.list_model_definitions()
     # A copy that cannot read its store answers 500.
     if install and status == 500:
-        log.warning("The gateway answered %s: %.500r", status, registry)
+        _log_unread(status, registry)
         return 503, {"error": NOT_READY}
     if status != 200:
         return status, _from_gateway(status, registry, install)

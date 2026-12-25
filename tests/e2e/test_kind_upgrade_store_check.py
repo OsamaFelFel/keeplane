@@ -57,7 +57,7 @@ ANSWER = (200, "mock cloud answer")
 # A second listed runner address: a change that restarts the app and, through
 # the new trusted base, every gateway copy.
 CHANGED_RUNNERS = "http://qwen:8080,http://second-runner:8080"
-PINS = ["connect", "http", "networkAuthorization"]
+PINS = ["accessLog", "connect", "http", "networkAuthorization"]
 GUIDE = ROOT / "docs/guide/gateway-recovery.md"
 # The store check's own last line, when it refuses one row.
 ONE_REFUSED = "CommandError: 1 stored row would not be accepted"

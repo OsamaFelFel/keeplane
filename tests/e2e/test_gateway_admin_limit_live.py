@@ -342,7 +342,8 @@ def run_cases():
             record(
                 "GAL-LIVE-01",
                 running["exact"]
-                and running["pins"] == ["connect", "http", "networkAuthorization"]
+                and running["pins"]
+                == ["accessLog", "connect", "http", "networkAuthorization"]
                 and check == 0
                 and flagged is False,
                 {**running, "store_check_exit": check, "flagged": flagged},

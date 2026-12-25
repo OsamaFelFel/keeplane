@@ -6,7 +6,7 @@ from copy import deepcopy
 from fractions import Fraction
 from urllib.parse import urlsplit
 
-from .admin_limit import PINS
+from .admin_limit import LOGGING, PINS
 from .runtime_config import (
     MARKER,
     RuntimeInstallationUnavailable,
@@ -234,6 +234,7 @@ PINNED_APPLIED = {
         "http2KeepaliveTimeout": None,
         "maxConnectionDuration": None,
     },
+    "accessLog": {"remove": ["error"]},
 }
 
 
@@ -266,6 +267,11 @@ def require_applied_overlay(dump, generated, models, targets, *, app_tls=None):
             raise RuntimeInstallationUnavailable("The native guard is not applied")
 
     same(model_backends(dump, models), targets)
+    # The logging settings are no row: the running state shows them under its
+    # config, the database as null when it is off.
+    logging = (dump.get("config") or {}).get("logging") or {}
+    same(logging.get("level"), LOGGING["level"])
+    same(logging.get("database", "not shown"), None)
     policies = {row["key"]: row for row in dump["policies"]}
     same(len(policies), len(dump["policies"]))
     expected_keys = set()

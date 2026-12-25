@@ -5,7 +5,8 @@ Two controls agentgateway already has, written into the trusted base:
 - an authorization rule on the admin interface (``ui.policies.authorization``)
   that lets the admin key read, delete a model and write a model of the shape
   Keeplane writes, and nothing else;
-- three frontend settings, pinned so that no stored row can replace them.
+- four frontend settings, pinned so that no stored row can replace them;
+- the log level and the request database, under ``config.logging``.
 
 The install's own values (the ``http`` model addresses, the provider key folder
 and the proxy port) come from one place, ``install_values``. The app, the
@@ -42,7 +43,12 @@ PINS = {
     "connect": {"mode": "deny"},
     "networkAuthorization": {"rules": [{"allow": "true"}]},
     "http": {},
+    # The access log's field list.
+    "accessLog": {"remove": ["error"]},
 }
+# Under ``config.logging``, which the gateway reads at start only: the log level,
+# and no database of requests.
+LOGGING = {"level": "info,agent_llm=error", "database": {"enabled": False}}
 
 
 class AdminLimitRefused(ValueError):
@@ -197,7 +203,7 @@ def admin_rule(values):
 
 
 def limited_base(base, values):
-    """``base`` with the rule and the pins added.
+    """``base`` with the rule, the pins and the logging settings added.
 
     A base that already sets one of them to something else is refused rather
     than overwritten.
@@ -205,7 +211,7 @@ def limited_base(base, values):
     result = deepcopy(base)
     refusal = AdminLimitRefused(
         "The gateway configuration already sets the admin authorization rule or a "
-        "pinned frontend setting to something else; remove that setting"
+        "pinned frontend or logging setting to something else; remove that setting"
     )
     wanted = {"rules": [{"require": admin_rule(values)}]}
     policies = result.setdefault("ui", {}).setdefault("policies", {})
@@ -214,6 +220,10 @@ def limited_base(base, values):
     frontend = result.setdefault("frontendPolicies", {})
     for name, value in PINS.items():
         if frontend.setdefault(name, deepcopy(value)) != value:
+            raise refusal
+    logging = result.setdefault("config", {}).setdefault("logging", {})
+    for name, value in LOGGING.items():
+        if logging.setdefault(name, deepcopy(value)) != value:
             raise refusal
     return result
 
@@ -229,17 +239,21 @@ def limit_of(config):
 
 
 def require_limited(base, values):
-    """Enrol only a base with exactly the rule built here, and the pins."""
+    """Enrol only a base with the rule built here, the pins and the logging."""
     if not isinstance(base, dict) or limit_of(base) is None:
         raise AdminLimitRefused(
             "The gateway's admin interface is not limited yet: finish the upgrade "
             "with a new trusted base"
         )
     frontend = base.get("frontendPolicies")
+    config = base.get("config")
+    logging = config.get("logging") if isinstance(config, dict) else None
     if (
         limit_of(base) != admin_rule(values)
         or not isinstance(frontend, dict)
         or any(frontend.get(name) != value for name, value in PINS.items())
+        or not isinstance(logging, dict)
+        or any(logging.get(name) != value for name, value in LOGGING.items())
     ):
         raise AdminLimitRefused(
             "The trusted base's admin rule or pinned settings differ from this "
