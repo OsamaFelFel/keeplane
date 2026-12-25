@@ -520,8 +520,8 @@ the next ones do.
 
 #### Replace the certificate authority
 
-Use these steps before the CA expires, or when its key may be known to someone
-else. No pod has to restart. Calls keep being answered; a few may be refused.
+Use these steps when the CA is close to expiry or has expired, or when its key
+may be known to someone else. No pod has to restart. Calls keep being answered; a few may be refused.
 
 1. Make the new CA and a certificate under it away from the cluster: in a new
    folder, run the `openssl` commands [above](#kubernetes), with another name for
@@ -578,11 +578,15 @@ else. No pod has to restart. Calls keep being answered; a few may be refused.
    ```
 
    Wait until the command of step 2 prints `1` for every pod, then destroy the old
-   CA's key.
+   CA's key. If `values.yaml` holds `ca`, put the new certificate there too.
 
-- **Do not use `helm rollback` to a revision from before step 4:** it brings back
-  the old `ca` but not the old Secret, and every protected call is refused. Repair
-  it with an upgrade that has the right `ca`.
+- **Do not use `helm rollback` to a revision from before step 4.** No check stops
+  it. The revision of step 1 keeps calls working but trusts the old CA again; only
+  the old CA's date in **Gateway connection** shows it. An earlier one with the
+  gateway's calls on TLS has only the old `ca`: every protected call is refused,
+  because the Secret keeps the new certificate. Repair both with an upgrade that
+  has the right `ca`. For a revision from before the gateway's calls moved to TLS,
+  see [Go back](#go-back).
 - If the old CA's key may be known to someone else, the old CA stays trusted until
   step 4 is finished.
 - The callback key does not change in these steps.

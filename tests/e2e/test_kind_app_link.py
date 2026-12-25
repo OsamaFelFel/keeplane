@@ -701,7 +701,7 @@ def replace_authority(calls, chart, image, record):
                 wait_for(then)
 
         settled, seen = step(calls, act)
-        note(label, settled, seen)
+        note(label, settled and seen["longest_refused_seconds"] < 10, seen)
 
     copies, restarted = copy_identities(), restarts()
     upgraded("1_both_authorities", old + new, authorities(2))
@@ -717,7 +717,7 @@ def replace_authority(calls, chart, image, record):
 
     settled, seen = step(calls, lambda: (
         replace_secret(folder), wait_for(serving(wanted))))
-    note("3_new_certificate", settled, seen)
+    note("3_new_certificate", settled and seen["longest_refused_seconds"] < 10, seen)
     upgraded("3_the_check_passes", old + new)
     upgraded("4_new_authority_only", new, authorities(1))
     note("no_copy_restarted_by_itself",
@@ -735,8 +735,10 @@ def replace_authority(calls, chart, image, record):
     refused_now = not any(row[1] for row in calls.rows[last:])
     note("old_authority_refused_by_the_gateway", refused_now, calls.since(mark))
     result = try_helm_upgrade(chart, image, True, ca=new)
+    said = kubectl("logs", "-l", "job-name=keeplane-gateway-store-check", "--tail=20")
     note("old_authority_refused_by_the_check",
-         refusal(result, "pre-upgrade hooks failed"), result.returncode)
+         refusal(result, "pre-upgrade hooks failed")
+         and "does not pass against gatewayLink.ca" in said, result.returncode)
     settled, seen = step(calls, lambda: (
         replace_secret(folder), wait_for(serving(wanted))))
     note("the_new_certificate_again", settled, seen)
