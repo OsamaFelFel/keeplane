@@ -6,8 +6,7 @@ Two controls agentgateway already has, written into the trusted base:
   that lets the admin key read, delete a model and write a model of the shape
   Keeplane writes, and nothing else;
 - four frontend settings, pinned so that no stored row can replace them;
-- the log level and the request database, so that the gateway's log and
-  database keep no request or answer text.
+- the log level and the request database, under ``config.logging``.
 
 The install's own values (the ``http`` model addresses, the provider key folder
 and the proxy port) come from one place, ``install_values``. The app, the
@@ -44,12 +43,11 @@ PINS = {
     "connect": {"mode": "deny"},
     "networkAuthorization": {"rules": [{"allow": "true"}]},
     "http": {},
-    # The access log leaves out the field that can quote a request or answer.
+    # The access log's field list.
     "accessLog": {"remove": ["error"]},
 }
-# Under ``config.logging``, which the gateway reads at start only. The one
-# component that can quote an answer logs its errors only, and the gateway keeps
-# no database of requests.
+# Under ``config.logging``, which the gateway reads at start only: the log level,
+# and no database of requests.
 LOGGING = {"level": "info,agent_llm=error", "database": {"enabled": False}}
 
 

@@ -1,4 +1,4 @@
-"""The gateway's log and database keep no request or answer text (preview).
+"""The gateway's log and database settings on the preview.
 
 Run against the Docker preview started by ``python3 deploy/local/up.py``. It
 adds a fixture cloud model and a developer, sends marked requests through the
@@ -33,16 +33,17 @@ REPORT = report_path("preview-log-text-live.json")
 CASES = ("GLOG-LIVE-01", "GLOG-LIVE-02", "GLOG-LIVE-03")
 UPSTREAM = "gpt-4.1-nano"
 
-# Every table of the gateway's database, read in place. The marks come on
-# standard input and only the labels found go out.
+# Every table of the gateway's database, read in place. The marks come as an
+# argument and only the labels found go out, with whether the model's name is in
+# the dump, so that a dump of the wrong database would show.
 SEARCH = """
 import json, sqlite3, sys
-marks = json.loads(sys.argv[1])
+marks, model = json.loads(sys.argv[1]), sys.argv[2]
 with sqlite3.connect('/data/agentgateway.db', timeout=20) as db:
     text = '\\n'.join(db.iterdump())
 tables = [row[0] for row in sqlite3.connect('/data/agentgateway.db').execute(
     "select name from sqlite_master where type='table'")]
-print(json.dumps({'tables': len(tables),
+print(json.dumps({'tables': len(tables), 'model_seen': model in text,
     'found': sorted(label for label, mark in marks.items() if mark in text)}))
 """
 
@@ -209,14 +210,19 @@ def run_cases():
                 "-c",
                 SEARCH,
                 json.dumps(marks),
+                model,
             )
             if searched.returncode:
                 raise RuntimeError("The gateway's database could not be read")
             database = json.loads(searched.stdout.splitlines()[-1])
             record(
                 "GLOG-LIVE-03",
-                database["tables"] > 0 and not database["found"],
-                {"tables": database["tables"], "marks_in_database": database["found"]},
+                database["model_seen"] and not database["found"],
+                {
+                    "tables": database["tables"],
+                    "model_seen": database["model_seen"],
+                    "marks_in_database": database["found"],
+                },
             )
         finally:
             if profile.exists() and cli.run("logout", "--profile", str(profile))[0]:

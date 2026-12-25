@@ -48,14 +48,14 @@ are published together from one commit.
 
 ## Not yet released
 
-- **The managed gateway's log and database keep no request or answer text.**
-  This covers the Docker preview and Kubernetes with the model enroller. The
-  gateway's request database is off, so its own log page stays empty. It takes a
-  new trusted base and enrolment: `up.py` on the preview, `helm upgrade` with the
-  chart and app image together. On the preview, set up the built-in
-  `local-fixture` model again if you use it. A gateway configuration that sets
-  the access log, the log level or the request database otherwise stops the
-  upgrade until that setting is removed. Entries written before this upgrade
+- **Keeplane sets what the gateway logs.** On the Docker preview and on
+  Kubernetes with the model enroller it sets the access log's fields and the log
+  level, and turns the gateway's request database off. The gateway's own log page
+  stays empty. It takes a new trusted base and enrolment: `up.py` on the preview,
+  `helm upgrade` with the chart and app image together. On the preview, set up
+  the built-in `local-fixture` model again if you use it. A gateway configuration
+  that sets the access log, the log level or the request database otherwise stops
+  the upgrade until that setting is removed. Rows already in the request database
   stay until you remove them: see
   [what the gateway logs and keeps](gateway-configuration.md#what-the-gateway-logs-and-keeps).
 - **On Kubernetes the managed gateway can call Keeplane over TLS.** New values

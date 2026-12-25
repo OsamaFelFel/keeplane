@@ -20,8 +20,7 @@ log = logging.getLogger(__name__)
 
 
 def _log_unread(status, body):
-    """The kind and length of an answer Ask can't pass on; never its text,
-    which can repeat the prompt."""
+    """The kind and length of an answer Ask can't pass on; never its text."""
     text = body if isinstance(body, str) else json.dumps(body, default=str)
     log.warning(
         "The gateway answered %s with a body of kind %s, %d characters long",

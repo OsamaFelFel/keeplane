@@ -7,9 +7,7 @@ refused there, as a provider revoking it would). It records call counts and a
 SHA-256 of each key it was sent, and never prints, stores or returns a key.
 
 A chat request whose last message starts with ``keeplane-fixture-reply`` gets
-the reply it names, holding the rest of that message: ``plain`` (text that is
-not JSON), ``shape`` (JSON that is no chat answer) or ``refusal`` (a 400 in a
-form of its own). The live checks of the gateway's log use it.
+the reply it names (``reply_as``). Live checks use it.
 
 With ``TLS_CERT_FILE`` and ``TLS_KEY_FILE`` it serves HTTPS on 18443, reading
 the certificate for each connection, so a renewed test certificate needs no

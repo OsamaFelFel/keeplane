@@ -348,7 +348,7 @@ def pod_logs():
 
 
 def log_text_case(admin, token, project, model):
-    """KDEV-05: no request or answer text in any log or the gateway's database."""
+    """KDEV-05: marked requests, the pods' logs and the gateway's database."""
     marks, statuses, expected = {}, {}, {}
     for label, text, body, wanted in log_text.sends(model):
         marks[label] = text

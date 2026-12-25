@@ -168,9 +168,8 @@ this mode handles shared or personal keys.
 
 ## Keeplane's checks on a customer-run gateway
 
-A gateway can write parts of a failed request or answer to its log and database.
-Check its log settings; with agentgateway 1.8 these are
-`frontendPolicies.accessLog.remove`, `config.logging.level` and
+Check what your gateway writes to its log and database; with agentgateway 1.8
+the settings are `frontendPolicies.accessLog.remove`, `config.logging.level` and
 `config.logging.database`.
 
 A customer-run gateway asks Keeplane before each model call. Point every check
@@ -372,8 +371,8 @@ managed gateway (DJR-02).
 
 ## What the gateway logs and keeps
 
-The managed gateway's log and database keep no request or answer text. This is
-so on the Docker preview and on Kubernetes with the model enroller. Keeplane sets:
+Keeplane sets these on the Docker preview and on Kubernetes with the model
+enroller. On any other gateway, set them yourself:
 
 ```yaml
 frontendPolicies:
@@ -386,18 +385,19 @@ config:
       enabled: false
 ```
 
-The log still has each request's time, route, status, reason, model names, token
-counts and duration. The gateway's own log page stays empty.
+The log still has each request's time, route, client address, host, path with its
+query, status, reason, model names, finish reason, token counts and duration. The
+gateway's own log page stays empty.
 
 Don't run a live install at the `debug` or `trace` log level: the gateway can
-then print request text. `RUST_LOG` in the gateway's environment replaces the
-log level above, and Keeplane can't see that it did, so don't set it.
+then print request text. Don't set `RUST_LOG` in the gateway's environment: any
+value, `info` or an empty one too, replaces the log level above.
 
-### Clear entries written before
+### Empty the request tables and old logs
 
-The settings act from the upgrade on. Keeplane never reads or deletes in the
-gateway's request tables, so clearing earlier entries is your step. Do it after
-the upgrade has finished.
+Turning the request database off leaves its rows in place. Keeplane never reads
+or deletes in the gateway's request tables, so clearing earlier entries is your
+step. Do it after the upgrade has finished.
 
 **Container logs.** On the preview, `up.py` replaces the containers, and Docker
 removes a replaced container's log. On Kubernetes, check that every gateway copy
@@ -418,6 +418,8 @@ with db:
     db.execute("DELETE FROM request_log_payloads")
     db.execute("DELETE FROM request_logs")
 db.execute("VACUUM")
+busy = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+print("Run this again: the database was busy." if busy else "Cleared.")
 '
 ```
 

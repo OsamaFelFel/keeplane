@@ -6,11 +6,12 @@ Cases GAL-01 to GAL-10 in gateway-admin-limit-cases.md.
 import json
 import uuid
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from gateway_publications.factory import envelope
-from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
 from integrations.gateway.agentgateway import admin_limit, runtime_readback
 from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
@@ -19,6 +20,7 @@ from integrations.gateway.selection import configured_gateway
 
 from tests.unit.test_gateway_dump_1_8_1 import MODELS, TARGETS, recorded
 
+ROOT = Path(__file__).resolve().parents[2]
 VALUES = admin_limit.InstallValues(("http://model:18080/v1",), "/provider-keys")
 KEY_FILE = "/provider-keys/key-" + "a" * 32
 CUSTOM = {"custom": {"formats": [{"type": "completions"}]}}
@@ -300,6 +302,19 @@ def test_gal_12_a_running_state_without_the_logging_settings_is_refused():
     del dump["config"]["logging"]
     with pytest.raises(RuntimeInstallationUnavailable):
         runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+def test_gal_12_a_running_state_that_does_not_show_the_database_is_refused():
+    dump, generated = pinned_dump()
+    del dump["config"]["logging"]["database"]
+    with pytest.raises(RuntimeInstallationUnavailable):
+        runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
+
+
+def test_gal_13_the_preview_gateway_file_has_the_same_settings():
+    local = yaml.safe_load((ROOT / "integrations/gateway/local.yaml").read_text())
+    assert local["frontendPolicies"]["accessLog"] == PINS["accessLog"]
+    assert local["config"]["logging"] == LOGGING
 
 
 def pinned_dump():

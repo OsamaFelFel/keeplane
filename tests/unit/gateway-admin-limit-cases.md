@@ -17,3 +17,4 @@ are sent to a real gateway in `tests/e2e/test_gateway_admin_limit_live.py`.
 | GAL-10 | Write an address on the app's TLS port (3443), on any host, in each way of writing a host and a port. | Each is refused without repeating the address, and the problem for an address on that port says no model can use it. |
 | GAL-11 | Offer a base with another or no log level or request database. | Not enrolled; a base that already sets one otherwise is not overwritten. Other logging settings are kept. |
 | GAL-12 | Read back a gateway whose running state shows another or no log level, or a request database. | Fails. |
+| GAL-13 | Read the preview gateway's file `integrations/gateway/local.yaml` | Its access log and logging settings are exactly the ones built into the trusted base |
