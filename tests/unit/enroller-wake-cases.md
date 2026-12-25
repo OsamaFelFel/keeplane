@@ -18,3 +18,4 @@
 | EW-14 Log | Rows with an address in them | No row, name or address is logged. |
 | EW-15 Reconnect | A pass failed | Both database connections are closed, so the next pass opens new ones. |
 | EW-16 Guard and base | A guard built from a trusted base | It keeps everything the base sets, so the wake may rewrite it. |
+| EW-17 Source | A wake given the bytes to write, over a file that differs; then none | It writes those bytes; with none it writes nothing. |

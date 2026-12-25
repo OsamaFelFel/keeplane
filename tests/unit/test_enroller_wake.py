@@ -1,6 +1,6 @@
 """When the model enroller rewrites its copy's guard file, and when it stops.
 
-Cases EW-01 to EW-16 in enroller-wake-cases.md. The gateway copy is a fake and
+Cases EW-01 to EW-17 in enroller-wake-cases.md. The gateway copy is a fake and
 the clock is set by the test; the guard file is a real file.
 """
 
@@ -391,6 +391,30 @@ def test_ew16_the_docker_previews_guard_keeps_its_base():
         {"demo": "llm:model:demo"},
     )
     assert enroller_wake._keeps(json.loads(json.dumps(guard)), base)
+
+
+def test_ew17_a_rewrite_writes_the_bytes_its_source_gives(copy):
+    given = GUARD
+    copy.path.write_bytes(GUARD + b"\n")
+    wake = enroller_wake.GatewayWake(
+        copy.directory,
+        copy,
+        copy.read_applied,
+        save=atomic_private,
+        now=lambda: copy.clock,
+        sleep=copy.sleep,
+        source=lambda: given,
+    )
+    wake.step(copy.rows, copy.base)
+    assert copy.path.read_bytes() == GUARD
+    # With none, nothing is written, whatever the file holds.
+    given = None
+    copy.path.write_bytes(GUARD + b"\n")
+    before = copy.path.stat().st_ino
+    copy.clock += 2
+    wake.step(copy.rows, copy.base)
+    assert copy.path.stat().st_ino == before
+    assert copy.path.read_bytes() == GUARD + b"\n"
 
 
 def test_ew15_a_failed_pass_drops_both_database_connections(monkeypatch):

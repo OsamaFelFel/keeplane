@@ -284,8 +284,11 @@ def test_gpb_08_the_base_is_not_written_over_a_guard_the_gateway_runs(enrolled):
     add_line_break(f)
     differing = guard(f).read_bytes()
     wrong_digest(f, "digest")
+    inode = guard(f).stat().st_ino
+    f.clock += 2
     assert f.enroller.reconcile().state == "held"
     assert guard(f).read_bytes() == differing and served(f) == before
+    assert guard(f).stat().st_ino == inode
 
 
 @pytest.mark.parametrize("shown", ["no protected port", "not the confirmed guard"])

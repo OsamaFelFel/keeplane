@@ -85,6 +85,7 @@ and the app has no declaration file.
 | Case | Plain-English action | Expected result |
 | --- | --- | --- |
 | GS-26 Not in use | Run the guard-status part of `check_credentials` on SQLite with the per-copy check on, then off; then combine a guard-status problem, a warning or neither with otherwise passing credentials | `"not in use"` with no problem or warning; only a problem fails the check, a warning doesn't. |
+| GS-27 Put back | A guard file with one extra line break, put back by the enroller, and the pass after it failing at the store | No status write; the row stays as confirmed. |
 
 ## PostgreSQL roles
 
