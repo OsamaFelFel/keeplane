@@ -74,7 +74,10 @@ are published together from one commit.
   Upgrade forward again, or dump the gateway's database before the upgrade and
   restore it with the rollback. See
   [going back to 0.1.2](kubernetes-installation-reference.md#going-back-to-012)
-  and [the preview guide](local-preview.md#going-back-to-012).
+  and [the preview guide](local-preview.md#going-back-to-012). On Kubernetes, an
+  install that started on this version has no such dump:
+  [what works then](kubernetes-installation-reference.md#if-the-install-started-on-this-version)
+  loses what the gateway stored.
 - **On Kubernetes the managed gateway can call Keeplane over TLS.** New values
   `gatewayLink.certificateSecret`, `gatewayLink.ca` and, in a second upgrade,
   `gatewayLink.gatewayCalls`. Off unless set; with them unset the chart renders

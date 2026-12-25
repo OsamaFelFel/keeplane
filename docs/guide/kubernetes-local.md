@@ -268,6 +268,7 @@ kubectl --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig -n kee
   free. Follow the port-change steps below if you need another port.
 - **Gateway unavailable:** inspect its pods and logs. Keeplane's UI remains
   available to show the gateway warning; `/health` reports dependency health.
+  Right after an install, wait a few seconds and try again first.
 - **Raw gateway UI returns 401:** gateway management requires its private admin
   key. Use Keeplane's Models and routing screen for normal model management.
 

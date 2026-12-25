@@ -170,6 +170,41 @@ with the values you upgraded with. If that upgrade stops because the gateway's
 store cannot be read, no gateway copy is answering; follow
 [a gateway that is not answering](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason).
 
+#### If the install started on this version
+
+An install that started on a release newer than 0.1.2 has no dump taken on
+0.1.2. `helm upgrade` to 0.1.2 alone does not work: with `--wait` it fails when
+the time limit passes, one gateway copy restarts in a loop and protected calls
+are refused. It works with the gateway's database emptied, at this cost: **what
+the gateway stored is lost.** Add every model again, with its shared provider
+key, and anything else you had added to the gateway. Developers' sign-ins and
+their own saved keys, which the app keeps, stayed. Protected calls are refused
+from the upgrade until the models are added again.
+
+1. Upgrade to 0.1.2, without `--wait`, with your values and `app.image` set to
+   the 0.1.2 app image:
+
+   ```sh
+   helm upgrade keeplane oci://ghcr.io/osamafelfel/charts/keeplane \
+     --version 0.1.2 --namespace keeplane -f values.yaml
+   ```
+
+2. Stop every gateway copy, as in step 2 above.
+3. Find the gateway's database, as in step 3 above; if the app uses the same
+   database, stop here. Dump it to a private file, with the care described above
+   for a dump. Then empty it: drop it and create it again, owned by the
+   gateway's role.
+4. Start the copies again and wait for them, as in step 4 above.
+5. Add each model again on **Models and routing**, under the same name.
+6. When calls answer again, delete the dump.
+
+This was run on a local kind cluster, with two app and two gateway copies, the
+trial's PostgreSQL, one model on a shared key and one on the developer's own
+key, with data classes and the gateway link off. Each pull request runs it
+again (UPG-09 in the
+[upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)). An upgrade
+forward afterwards was not run. Try it on a copy of your installation first.
+
 ## Images
 
 | Installation | App image | Managed gateway image |

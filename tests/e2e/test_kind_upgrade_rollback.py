@@ -12,7 +12,9 @@ When the upgrade changes the gateway's image, ``helm rollback`` alone does not
 bring the older gateway back: the test then dumps the gateway's database before
 the upgrade, rolls back without ``--wait``, stops the gateway copies, restores
 the dump and starts them. The dump can hold provider keys: it is written in the
-database's own pod, never leaves it and is removed there.
+database's own pod, never leaves it and is removed there. In that case it also
+sends marked requests to the upgraded release, before going back, and searches
+the logs and the gateway's database for them.
 
 Two environment variables let a release run test the chart it is about to
 publish: ``KEEPLANE_UPGRADE_CHART`` is the chart folder or package to upgrade to
@@ -186,8 +188,8 @@ def dump_gateway_database(host, user, name):
                 "sh", user, DUMP, name)
 
 
-def restore_gateway_database(host, user, name):
-    """Stop every copy, empty the database, restore the dump, start the copies."""
+def empty_gateway_database(host, user, name):
+    """Stop every copy and empty the database; how many copies there were."""
     copies = gateway_copies()["replicas"]
     kubectl("scale", "statefulset/" + GATEWAY, "--replicas=0")
     for copy in range(copies):
@@ -195,9 +197,44 @@ def restore_gateway_database(host, user, name):
     server = ("-U", user, "--maintenance-db=postgres")
     in_database(host, "dropdb", "--force", *server, name)
     in_database(host, "createdb", *server, "-O", user, name)
+    return copies
+
+
+def restore_gateway_database(host, user, name):
+    """Stop every copy, empty the database, restore the dump, start the copies."""
+    copies = empty_gateway_database(host, user, name)
     in_database(host, "pg_restore", "--exit-on-error", "--single-transaction",
                 "-U", user, "-d", name, DUMP)
     kubectl("scale", "statefulset/" + GATEWAY, f"--replicas={copies}")
+
+
+def query(database, sql):
+    """One value from the gateway's database."""
+    host, user, name = database
+    return kubectl("exec", "deploy/" + host, "--",
+                   "psql", "-U", user, "-d", name, "-Atc", sql).strip()  # fmt: skip
+
+
+def search_after_upgrade(calls, database):
+    """KDEV-05's marked requests to the upgraded release, then its search of
+    every pod's log, each gateway copy's among them, and of the gateway's
+    database. The marks are new, so a line or row that holds one was written
+    after the upgrade. Also counts the request rows that began since now, by
+    the database's own clock."""
+    from tests.e2e import test_kind_protected as protected
+
+    since = query(database, "SELECT now()")
+    clean, observed = protected.log_text_case(
+        calls.admin, calls.token, calls.project, calls.models[0]
+    )
+    newer = 0
+    # A gateway that never kept requests may have made no table for them.
+    if query(database, "SELECT to_regclass('request_logs')"):
+        newer = int(query(
+            database,
+            f"SELECT count(*) FROM request_logs WHERE started_at > '{since}'",
+        ))  # fmt: skip
+    return clean and newer == 0, dict(observed, request_rows_since=newer)
 
 
 def check(results, case, passed, observed):
@@ -285,15 +322,21 @@ def upgrade_and_go_back(calls):
             rolled_out()
             upgraded = history()[-1]
             container = app_container()
+            serving = ready() and calls.settle()
+            # From a release with an older gateway: what the upgraded one keeps.
+            clean, searched = True, None
+            if changed and serving:
+                clean, searched = search_after_upgrade(calls, database)
             check(
                 results, "UPG-01",
                 upgraded["revision"] == first + 1
                 and upgraded["status"] == "deployed"
                 and container.get("resources", {}).get("requests", {}).get("cpu") == CHANGED_CPU
                 and container["image"] == target_image
-                and ready()
-                and calls.settle(),
-                {"revision": upgraded["revision"], "status": upgraded["status"]},
+                and serving
+                and clean,
+                {"revision": upgraded["revision"], "status": upgraded["status"],
+                 "search": searched},
             )  # fmt: skip
             # A release run names the image it pushed: every app pod must run exactly
             # that digest. Otherwise the pods only have to agree with each other.
