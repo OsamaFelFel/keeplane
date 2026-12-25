@@ -620,6 +620,7 @@ NOT_AN_OUTSIDE_CALL = {
     # Loaded offline, or opens nothing.
     "personal_data/engine.py": {"presidio_analyzer", "tldextract"},
     "request_records/receiver.py": {"socket"},
+    "common/certificate_chain.py": {"ctypes"},
     "prepare_trust_bundle.py": {"ssl"},
     # Image build and source collection, never a running installation.
     "collect_runtime_sources.py": {"urllib.request"},

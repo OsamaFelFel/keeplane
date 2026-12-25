@@ -270,9 +270,10 @@ holds the CA that issued the endpoint's certificate, then restart both.
 ## The app's TLS listener
 
 The app image can serve the gateway's calls to Keeplane over TLS on port 3443.
-**The Docker preview turns it on** ([below](#the-docker-preview)). The chart has
-no setting for it yet: on Kubernetes and in customer-run installs leave these
-settings unset.
+**The Docker preview turns it on** ([below](#the-docker-preview)), and on
+Kubernetes you turn it on with the chart's `gatewayLink` values
+([below](#kubernetes)); don't set these environment settings on the chart
+yourself. A customer-run gateway calls the plain port: leave the link off.
 
 | Setting | Effect |
 | --- | --- |
@@ -328,6 +329,126 @@ with it for one run. A gateway that is already running keeps answering with an
 expired CA, also after a restart of the gateway; only `up.py` refuses it.
 `up.py` warns on every run in the CA's last 30 days.
 
+### Kubernetes
+
+With the managed gateway and its [model enroller](kubernetes-installation-reference.md#model-enroller),
+the chart can send the gateway's checks to Keeplane over TLS. It is off unless
+set, the chart makes no certificate and needs no cert-manager, and port 3000
+stays open. A customer-run gateway refuses these values.
+
+| Value | What it is |
+| --- | --- |
+| `gatewayLink.certificateSecret` | A Secret you make in the release namespace, with `tls.crt` and `tls.key`: a certificate for `<release>-app-tls.<namespace>.svc` and its unencrypted key. Only the app gets the key |
+| `gatewayLink.ca` | The certificate (PEM) of the CA that signed it, and nothing else. The chart puts it in ConfigMap `<release>-app-tls-ca`. **The CA's private key never goes into the cluster** |
+| `gatewayLink.gatewayCalls` | `true` moves the gateway's calls to TLS, in the second upgrade |
+
+Keep a private CA of your own for this link, away from the cluster. For example,
+for release `keeplane` in namespace `keeplane`:
+
+```console
+openssl req -x509 -newkey rsa:3072 -sha256 -days 1825 -subj "/CN=Keeplane app link CA" \
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt
+NAME=keeplane-app-tls.keeplane.svc
+printf "subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n" "$NAME" > leaf.cnf
+openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$NAME" -keyout tls.key -out tls.csr
+openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 397 \
+  -extfile leaf.cnf -out tls.crt
+kubectl -n keeplane create secret generic keeplane-app-tls \
+  --from-file=tls.crt --from-file=tls.key
+rm tls.key tls.csr
+```
+
+#### Turn it on, in two upgrades
+
+One `helm upgrade` does not make the app serve the port before new gateway
+copies call it, so use two. Expect some protected calls to be refused for a few
+seconds in each upgrade, as in any upgrade that restarts the gateway copies.
+Coming from 0.1.2, expect about half a minute in the first one. Keep `--wait` on
+both: the check that follows the roll then runs after it.
+
+1. Upgrade with `gatewayLink.certificateSecret` and `gatewayLink.ca`, keeping
+   your values file and the chart you install from:
+
+   ```console
+   helm upgrade keeplane <chart> -n keeplane -f values.yaml \
+     --set gatewayLink.certificateSecret=keeplane-app-tls \
+     --set-file gatewayLink.ca=ca.crt --wait --timeout 10m
+   ```
+
+   The app serves port 3443 beside 3000, behind its own `ClusterIP` Service
+   `<release>-app-tls`, and the network policies allow the gateway to reach it.
+   With the same app image, the gateway copies do not change; with a new one
+   they restart.
+2. Confirm the app has rolled out, then upgrade with
+   `gatewayLink.gatewayCalls: true`:
+
+   ```console
+   kubectl -n keeplane rollout status deployment/keeplane-app
+   helm upgrade keeplane <chart> -n keeplane -f values.yaml \
+     --set gatewayLink.certificateSecret=keeplane-app-tls \
+     --set-file gatewayLink.ca=ca.crt --set gatewayLink.gatewayCalls=true \
+     --wait --timeout 10m
+   ```
+
+   The gateway copies restart one at a time and call the new Service.
+
+In the second upgrade Helm reads the app Deployment and the gateway StatefulSet
+and refuses it until the app serves the port and has rolled out. The account
+that runs Helm needs `get` on Deployments and StatefulSets, which the
+[installer Role](kubernetes-namespace-permissions.md#installer-role) has.
+**Where the chart is rendered without the cluster** (`helm template`,
+`--dry-run`, a GitOps tool that renders for itself) it cannot check: run
+`kubectl -n keeplane rollout status deployment/keeplane-app` yourself first. If the gateway is moved while no app pod serves
+port 3443, protected calls are refused until one does; they are never sent over
+plain HTTP instead.
+
+Before and after each upgrade with the link set, the
+[store check](gateway-recovery.md) also reads `tls.crt` and the CA, never the
+key, and stops on a certificate that has expired, lacks the name or does not
+pass against the CA. An expired CA only warns: the gateway still accepts it. A
+key that does not match its certificate is refused when the app starts, so the
+new app pods don't become ready and the old ones keep serving.
+`gateway.storeCheck.enabled=false` leaves this check out too.
+
+#### Renew the app's certificate
+
+Under the same CA nothing changes on the gateway and nothing restarts.
+
+1. Make a new certificate and key for the same name, signed by the same CA.
+2. Replace both in the Secret at once:
+
+   ```console
+   kubectl -n keeplane create secret generic keeplane-app-tls \
+     --from-file=tls.crt --from-file=tls.key --dry-run=client -o yaml |
+     kubectl -n keeplane apply -f -
+   ```
+
+3. Kubernetes updates the mounted files within a minute or two, and the app
+   serves the new certificate to new connections. **Models and routing**,
+   **Gateway connection**, shows its new date.
+
+The same section warns from 30 days before the certificate or the CA expires,
+as do the app's log and `check_credentials`. An app pod that restarts with an
+expired certificate does not start. These steps do not replace the CA itself.
+
+#### Go back
+
+Go one step at a time. First upgrade with `gatewayLink.gatewayCalls: false` and
+wait for `kubectl -n keeplane rollout status statefulset/keeplane-gateway`.
+Only then remove `certificateSecret` and `ca`, or go to a chart without them.
+A single `helm rollback` over both steps takes the port away while gateway
+copies still call it, and protected calls are refused until they have been
+replaced. Do not go back to 0.1.2 or earlier: its gateway does not start on a
+database this release has used.
+
+#### When the gateway cannot reach the app
+
+A gateway copy that starts without a readable CA file exits, and with a wrong or
+damaged one its checks are refused. Put the CA's certificate back in
+`gatewayLink.ca` and upgrade; with no copy answering, run that one upgrade with
+`gateway.storeCheck.enabled=false`, then turn it back on.
+
 ### What the admin sees
 
 **Models and routing** has a **Gateway connection** section (the same answer is
@@ -337,6 +458,10 @@ has loaded and asks its own TLS listener with the CA and name the gateway uses.
 Opening the page may show an answer up to 30 seconds old; **Check connection**
 reads again, and the section says when its answer was read. The app's log repeats a warning once a day in a
 certificate's last 30 days.
+
+On Kubernetes, each app copy answers from its own listener and every gateway
+copy is listed. Where the table says to run `up.py`, follow
+[Kubernetes](#kubernetes) instead.
 
 | It says | Meaning | Step on the Docker preview |
 | --- | --- | --- |
@@ -352,13 +477,11 @@ certificate's last 30 days.
 | Keeplane does not answer over TLS | The listener is not serving | Run `up.py` again and read the app's log |
 | A gateway copy calls over TLS, but Keeplane has no TLS listener | The app was started without the listener; checks are refused | Run `up.py` again |
 
-On Kubernetes the section says the link is not encrypted: the chart has no
-setting for it yet.
-
 ## Request records
 
-Keeplane can receive the gateway's record of each request: numbers only, never a
-prompt, an answer, a file name or a path. **This is off, and nothing in this
+Keeplane can receive the gateway's record of each request and keep its numbers.
+The record can hold text as well; Keeplane keeps no prompt, answer, file name or
+path from it. **This is off, and nothing in this
 release turns it on:** no install script, chart or compose file sets it up, and
 no gateway setting sends records.
 
@@ -386,7 +509,8 @@ section says why in one sentence.
 - Keeplane counts ids it could not store, ids that got no record and refused
   records by reason. Counts wait in memory until the next write, so a restart
   can lose some.
-- If you set a memory limit on the app, leave 400 MB for reading a large post.
+- If you set a memory limit on the app, leave 400 MB for reading large posts,
+  on top of what the app uses.
 
 ## What these checks prove
 

@@ -61,6 +61,19 @@ app:
     type: ClusterIP
     nodePort: null
 
+# TLS for the managed gateway's calls to Keeplane's app (port 3443). Off unless
+# set; needs the managed gateway with gateway.enroller. Turn it on in two
+# upgrades; see docs/guide/certificate-operations.md, "Kubernetes".
+gatewayLink:
+  # An existing Secret with tls.crt and tls.key: a certificate for the name
+  # <release>-app-tls.<namespace>.svc. The key is mounted into the app only.
+  certificateSecret: ""
+  # The certificate (PEM) of the CA that signed it. Never its private key.
+  ca: ""
+  # The second upgrade: once the app serves 3443 on every pod, the gateway
+  # copies call it over TLS. Port 3000 stays open.
+  gatewayCalls: false
+
 gateway:
   # managed installs the upstream chart; existing connects to a supplied URL.
   mode: managed

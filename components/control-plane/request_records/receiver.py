@@ -10,7 +10,7 @@ import logging
 import socket
 import threading
 from collections import deque
-from time import monotonic
+from time import monotonic, sleep
 
 from django.db import DatabaseError, close_old_connections, connections
 
@@ -126,7 +126,8 @@ class Receiver:
         self.counts = counts
         self.rates = Rates(clock)
         self.places = threading.BoundedSemaphore(POSTS_AT_ONCE)
-        self.decoding = threading.Lock()
+        # One post is decoded and stored at a time.
+        self.working = threading.Lock()
 
     def __call__(self, environ, start_response):
         deadline = monotonic() + ANSWER_SECONDS
@@ -165,11 +166,19 @@ class Receiver:
         if not self.places.acquire(blocking=False):
             raise Refuse(429, "over_rate")
         try:
-            self._store(self._records(environ, deadline), deadline)
+            body = self._body(environ)
+            if not self.working.acquire(timeout=max(deadline - monotonic(), 0)):
+                raise Refuse(429, "over_rate")
+            try:
+                self._store(self._records(body), deadline)
+            finally:
+                # Also between two posts, a waiting id write gets the database.
+                sleep(store.PAUSE_SECONDS)
+                self.working.release()
         finally:
             self.places.release()
 
-    def _records(self, environ, deadline):
+    def _body(self, environ):
         length = environ.get("CONTENT_LENGTH", "")
         if (
             environ.get("REQUEST_METHOD") != "POST"
@@ -181,17 +190,15 @@ class Receiver:
             raise Refuse(400, "bad_post")
         if int(length) > MAX_BYTES:
             raise Refuse(413, "too_large")
-        body = read_body(environ, int(length), BODY_SECONDS)
-        if not self.decoding.acquire(timeout=max(deadline - monotonic(), 0)):
-            raise Refuse(429, "over_rate")
+        return read_body(environ, int(length), BODY_SECONDS)
+
+    def _records(self, body):
         try:
             return self.read(body)
         except BadPost:
             raise Refuse(400, "bad_post") from None
         except TooManyRecords:
             raise Refuse(413, "too_large") from None
-        finally:
-            self.decoding.release()
 
     def _store(self, records, deadline):
         close_old_connections()

@@ -88,12 +88,12 @@ def test_rr_02_providers_are_known_kinds_only():
 def test_rr_03_three_lists_of_names():
     assert not record_reader.KEEP & record_reader.IGNORE
     assert not (record_reader.KEEP | record_reader.IGNORE) & record_reader.CONTENT_NAMES
-    assert one(**{name.replace(".", "__"): "x" for name in ("error", "reason")}).notes == ()
+    assert one(**{name.replace(".", "__"): "x" for name in ("reason",)}).notes == ()
     record = one(CANARY_name="CANARY", another="CANARY")
     assert record.refusal is None and record.notes == ("unknown_field",) * 2
     assert "CANARY" not in repr(record)
     removed = one(**{name.replace(".", "__"): "CANARY" for name in record_reader.BASE_REMOVES})
-    assert removed.refusal is None and removed.notes == ("base_field",) * 5
+    assert removed.refusal is None and removed.notes == ("base_field",) * 6
     assert removed.input_tokens == 11 and "CANARY" not in repr(removed)
 
 

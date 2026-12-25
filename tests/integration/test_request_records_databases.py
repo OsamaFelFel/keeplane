@@ -147,18 +147,28 @@ def test_rr_16_a_server_that_does_not_answer_costs_the_id_in_time(app):
     print(f"a silent server: given up after at most {max(r['seconds'] for r in times) * 1000:.0f} ms")
 
 
-def test_rr_16_writing_600_records_holds_the_database_briefly(app):
-    result = app.ask("posts_beside_ids", 1800, seconds=600)
+def posts_beside_ids(app, senders, rounds, writers, pause):
+    """600-record posts while ids are asked for; all of both must be stored."""
+    result = app.ask("posts_beside_ids", [senders, rounds, writers, pause], seconds=600)
     print(
-        f"records written beside ids: longest hold {result['longest_hold'] * 1000:.0f} ms, "
+        f"{senders} sending: longest hold {result['longest_hold'] * 1000:.0f} ms, "
         f"{result['failed']} of {result['asked']} ids not stored, "
         f"longest {result['longest_id'] * 1000:.0f} ms"
     )
-    assert result["records"] == 1800
-    # Some room for a slow runner; on the machine that chose the batch and the
-    # pause, none failed.
-    assert result["failed"] <= max(2, result["asked"] // 50)
+    assert result["answers"] == ["200"] * (senders * rounds)
+    assert result["records"] == 600 * senders * rounds
+    assert result["failed"] == 0
     if app.proxy is None:
         # On SQLite a record write holds the whole database; PostgreSQL's ids
         # do not wait for it.
         assert result["longest_hold"] < 0.25
+    return result
+
+
+def test_rr_16_writing_600_records_keeps_no_id_waiting(app):
+    result = posts_beside_ids(app, senders=1, rounds=3, writers=1, pause=0)
+    assert result["longest_id"] < 0.2
+
+
+def test_rr_16_two_posts_sent_at_once_lose_no_id(app):
+    posts_beside_ids(app, senders=2, rounds=2, writers=4, pause=0.1)

@@ -1,3 +1,21 @@
 {{- if and .Values.gateway.install (eq .Values.gateway.mode "managed") (include "keeplane.enroller.on" .) (include "keeplane.storeCheck.off" .) -}}
 The gateway store check is off (gateway.storeCheck.enabled=false): an upgrade restarts the gateway copies without checking their stored rows. Turn it back on. See docs/guide/gateway-recovery.md.
 {{- end -}}
+{{- if include "keeplane.link.on" . }}
+{{ if not (include "keeplane.link.calls" .) }}
+The app now serves the gateway's TLS port; the gateway still calls it over plain HTTP.
+Before you set gatewayLink.gatewayCalls=true, confirm that the app has rolled out:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ .Release.Name }}-app
+{{- else }}
+The gateway copies call the app over TLS. Port 3000 stays open to them.
+If you set gatewayCalls in this upgrade and the chart was rendered without the cluster,
+confirm that the app had rolled out: until a pod serves the port, protected calls are refused.
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ .Release.Name }}-app
+To go back, go one step at a time: first upgrade with gatewayCalls=false and wait for
+  kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ .Release.Name }}-gateway
+and only then remove certificateSecret and ca, or go to an earlier release. A single
+helm rollback over both steps refuses protected calls while the copies are replaced.
+Do not go back to 0.1.2 or earlier: its gateway does not start on a database this release has used.
+{{- end }}
+See docs/guide/certificate-operations.md, "Kubernetes".
+{{- end -}}

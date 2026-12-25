@@ -59,7 +59,7 @@ export function LinkSection({ customerRun }: { customerRun: boolean }) {
       {report.problems?.map(problem => <p key={problem} role="alert">{linkProblemText(problem)}</p>)}
       {report.state === 'warning' && <p role="alert">A certificate expires within 30 days.</p>}
       {report.state !== 'ok' && <p className="text-muted-foreground">{report.off_reason === 'not_set_up'
-        ? 'The Docker preview turns it on when you run up.py. On Kubernetes there is no setting for it yet.'
+        ? 'The Docker preview turns it on when you run up.py. On Kubernetes, set the chart values gatewayLink.certificateSecret and gatewayLink.ca, then gatewayLink.gatewayCalls; see the certificate operations guide.'
         : 'The certificate operations guide in the documentation says what to do.'}</p>}
       {report.read_at && <p className="text-muted-foreground">Read at {new Date(report.read_at).toLocaleTimeString()}.</p>}
     </div>}

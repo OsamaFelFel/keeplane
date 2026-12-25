@@ -18,6 +18,7 @@ import time
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from accounts.models import User
@@ -356,6 +357,23 @@ def test_rr_08_a_records_time_is_kept_only_near_the_ids(installed, records, offs
         assert before <= stored <= timezone.now()
 
 
+def test_rr_08_an_id_that_expires_before_its_record_is_stored_is_refused(
+    installed, records, monkeypatch
+):
+    request_id = issue(installed, records)
+    real = timezone.now
+    IssuedRequestId.objects.filter(pk=request_id).update(expires_at=real())
+    # The first look is from before the expiry; the moment of storing is not.
+    times = iter([real() - timedelta(minutes=1)])
+    monkeypatch.setattr(
+        store, "timezone", SimpleNamespace(now=lambda: next(times, None) or real())
+    )
+    assert deliver(records, post(attributes(request_id)))[0] == 200
+    assert not RequestRecord.objects.exists()
+    assert not IssuedRequestId.objects.get(pk=request_id).used
+    assert counted(records) == {"expired_id": 1}
+
+
 def test_rr_08_a_record_never_changes_a_usage_total(installed, records):
     before = list(totals.UsageTotal.objects.values())
     deliver(records, post(attributes(issue(installed, records))))
@@ -487,9 +505,9 @@ def test_rr_09_at_most_two_posts_at_a_time(records):
     assert status == 429 and headers["Retry-After"] == "2" and body.reads == 0
 
 
-def test_rr_09_one_post_is_decoded_at_a_time(records, monkeypatch):
+def test_rr_09_one_post_is_decoded_and_stored_at_a_time(records, monkeypatch):
     monkeypatch.setattr(receiver, "ANSWER_SECONDS", 0.1)
-    records.receiver.decoding.acquire()
+    records.receiver.working.acquire()
     status, headers = deliver(records, post(attributes()))
     assert status == 429 and headers["Retry-After"] == "2"
 

@@ -76,7 +76,6 @@ IGNORE = frozenset(
         "server.port",
         "retry.attempt",
         "reason",
-        "error",
     }
 )
 # A record with one of these is refused whole. A setting that adds content
@@ -97,7 +96,7 @@ CONTENT_NAMES = frozenset(
 # The gateway's settings remove these; seeing one means they are not the
 # expected ones, which is counted and is no reason to lose the numbers.
 BASE_REMOVES = frozenset(
-    {"src.addr", "http.path", "server.address", "client.address", "url.path"}
+    {"src.addr", "http.path", "server.address", "client.address", "url.path", "error"}
 )
 # The gateway's provider names Keeplane knows; its "custom" provider is how
 # Keeplane connects an OpenAI-compatible server.

@@ -32,6 +32,15 @@
     }
   },
   "properties": {
+    "gatewayLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "certificateSecret": {"type": "string"},
+        "ca": {"type": "string"},
+        "gatewayCalls": {"type": "boolean"}
+      }
+    },
     "trust": {
       "type": "object",
       "additionalProperties": false,

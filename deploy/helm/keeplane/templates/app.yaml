@@ -46,6 +46,9 @@ spec:
     metadata:
       labels:
         app: {{ .Release.Name }}-app
+        {{- if include "keeplane.link.on" . }}
+        {{- include "keeplane.link.podLabel" . | nindent 8 }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -119,6 +122,9 @@ spec:
           imagePullPolicy: {{ .Values.app.pullPolicy }}
           ports:
             - containerPort: 3000
+            {{- if include "keeplane.link.on" . }}
+            - containerPort: 3443
+            {{- end }}
           env:
             - name: GATEWAY_URL
               value: {{ if eq .Values.gateway.mode "managed" }}{{ if not .Values.gateway.install }}{{ fail "gateway.install must be true in managed mode" }}{{ end }}{{ printf "http://%s:4000" .Release.Name | quote }}{{ else if eq .Values.gateway.mode "existing" }}{{ if .Values.gateway.install }}{{ fail "gateway.install must be false in existing mode" }}{{ end }}{{ required "gateway.url is required in existing mode" .Values.gateway.url | quote }}{{ else }}{{ fail "gateway.mode must be managed or existing" }}{{ end }}
@@ -146,6 +152,7 @@ spec:
               value: /run/gateway-keys/callback-key
             {{- end }}
             {{- if include "keeplane.protectedIngress.on" . }}{{- include "keeplane.gatewayPublicUrl.env" . | trim | nindent 12 }}{{- end }}
+            {{- if include "keeplane.link.on" . }}{{- include "keeplane.link.appEnv" . | nindent 12 }}{{- end }}
             - name: PREVIEW_RUNNER_URLS
               value: {{ .Values.app.runnerUrls | quote }}
             {{- if .Values.app.personalDataDetection.enabled }}
@@ -205,6 +212,10 @@ spec:
           volumeMounts:
             {{- if .Values.gateway.caSecret }}{{- include "keeplane.gatewayCa.mount" . | trim | nindent 12 }}{{- end }}
             {{- if include "keeplane.trust.on" . }}{{- include "keeplane.trust.appMount" . | trim | nindent 12 }}{{- end }}
+            {{- if include "keeplane.link.on" . }}
+            {{- include "keeplane.link.certMount" . | nindent 12 }}
+            {{- include "keeplane.link.caMount" . | nindent 12 }}
+            {{- end }}
             {{- if .Values.gateway.keysSecret }}
             - name: gateway-keys
               mountPath: /run/gateway-keys
@@ -264,6 +275,10 @@ spec:
       volumes:
         {{- if .Values.gateway.caSecret }}{{- include "keeplane.gatewayCa.volume" . | trim | nindent 8 }}{{- end }}
         {{- if include "keeplane.trust.on" . }}{{- include "keeplane.trust.appVolumes" . | trim | nindent 8 }}{{- end }}
+        {{- if include "keeplane.link.on" . }}
+        {{- include "keeplane.link.certVolume" (dict "root" . "keys" (list "tls.crt" "tls.key")) | nindent 8 }}
+        {{- include "keeplane.link.caVolume" . | nindent 8 }}
+        {{- end }}
         {{- if .Values.app.postgres.enabled }}
         {{- include "keeplane.postgres.ca" . | nindent 8 }}
         - name: database-credentials

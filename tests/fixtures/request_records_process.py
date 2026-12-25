@@ -4,15 +4,21 @@ Used by tests/integration/test_request_records_databases.py. Prints one JSON
 line for each command. Nothing here reaches a gateway or a provider.
 """
 
+import contextlib
+import io
 import json
+import secrets
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 import django
 
 django.setup()
 
+from django.conf import settings  # noqa: E402
 from django.core.management import call_command  # noqa: E402
 from django.db import connection, connections, transaction  # noqa: E402
 
@@ -118,53 +124,104 @@ def receiver_records(*pairs):
     return record_reader()(post(*pairs))
 
 
-def posts_beside_ids(number):
-    """600-record posts written one after another while ids are asked for."""
-    ids = [give(None)["id"] for _ in range(number)]
-    batches = [
-        receiver_records(*[attributes(i) for i in ids[start : start + 600]])
-        for start in range(0, number, 600)
+class Open:
+    def open(self):
+        return True
+
+
+def posts_beside_ids(argument):
+    """600-record posts to the receiver while ``writers`` others ask for ids.
+
+    ``senders`` posts are sent at the same moment, ``rounds`` times over. Each
+    writer waits ``pause`` seconds between ids: writers that never wait keep one
+    another out of SQLite with no post at all.
+    """
+    senders, rounds, writers, pause = argument
+    ids = []
+    while len(ids) < 600 * senders * rounds:
+        # Asked again if a busy machine cost one: only the writers' are judged.
+        if request_id := give(None)["id"]:
+            ids.append(request_id)
+    bodies = [
+        post(*[attributes(i) for i in ids[start : start + 600]])
+        for start in range(0, len(ids), 600)
     ]
-    holds, done = [], threading.Event()
-    real = store.transaction_within
+    key = secrets.token_urlsafe(32)
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "record-key"
+        path.write_text(key + "\n")
+        path.chmod(0o600)
+        callback = Path(folder) / "callback-key"
+        callback.write_text(secrets.token_urlsafe(32) + "\n")
+        environ = {
+            "KEEPLANE_REQUEST_RECORDS_CREDENTIAL_FILE": str(path),
+        }
+        settings.RUNTIME_AUTHORIZER_KEY_FILE = str(callback)
+        from integrations.gateway.selection import record_reader
 
-    class Timed:
-        def __init__(self, seconds):
-            self.inner = real(seconds)
+        records = receiver.Receiver(environ, Open(), record_reader(), counts)
+        answers, holds, posting = [], [], set()
+        real = store.transaction_within
 
-        def __enter__(self):
-            value = self.inner.__enter__()
-            self.started = time.monotonic()
-            return value
+        @contextlib.contextmanager
+        def timed(seconds):
+            with real(seconds) as before_commit:
+                started = time.monotonic()
+                try:
+                    yield before_commit
+                finally:
+                    # Only the receiver's own transactions, not the id writes.
+                    if threading.current_thread() in posting:
+                        holds.append(time.monotonic() - started)
 
-        def __exit__(self, *args):
-            try:
-                return self.inner.__exit__(*args)
-            finally:
-                holds.append(time.monotonic() - self.started)
-
-    def write():
-        try:
-            store.transaction_within = Timed
-            for batch in batches:
-                # Only the receiver's thread is timed.
-                store.keep(batch, counts, time.monotonic() + receiver.ANSWER_SECONDS)
-        finally:
-            done.set()
+        def send(body, start):
+            environ = {
+                "REQUEST_METHOD": "POST",
+                "CONTENT_TYPE": receiver.CONTENT_TYPE,
+                "CONTENT_LENGTH": str(len(body)),
+                receiver.HEADER: key,
+                "wsgi.input": io.BytesIO(body),
+            }
+            start.wait()
+            records(environ, lambda line, headers: answers.append(line.split()[0]))
             connections.close_all()
 
-    thread = threading.Thread(target=write)
-    thread.start()
-    asked, failed, longest = 0, 0, 0.0
-    while not done.is_set():
-        result = give(None)
-        asked += 1
-        failed += result["id"] is None
-        longest = max(longest, result["seconds"])
-    thread.join()
-    store.transaction_within = real
-    return {"asked": asked, "failed": failed, "longest_id": longest,
-            "longest_hold": max(holds), "records": RequestRecord.objects.count()}
+        asked, done = [], threading.Event()
+
+        def ask():
+            while not done.is_set():
+                asked.append(give(None))
+                time.sleep(pause)
+
+        writers = [threading.Thread(target=ask) for _ in range(writers)]
+        store.transaction_within = timed
+        try:
+            for writer_thread in writers:
+                writer_thread.start()
+            for first in range(0, len(bodies), senders):
+                start = threading.Barrier(senders)
+                threads = [
+                    threading.Thread(target=send, args=(body, start))
+                    for body in bodies[first : first + senders]
+                ]
+                posting.update(threads)
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+        finally:
+            done.set()
+            for writer_thread in writers:
+                writer_thread.join()
+            store.transaction_within = real
+    return {
+        "answers": answers,
+        "asked": len(asked),
+        "failed": sum(result["id"] is None for result in asked),
+        "longest_id": max(result["seconds"] for result in asked),
+        "longest_hold": max(holds),
+        "records": RequestRecord.objects.count(),
+    }
 
 
 COMMANDS = {f.__name__: f for f in (migrate, give, locked_give, stored, races, posts_beside_ids)}
