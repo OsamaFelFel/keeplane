@@ -432,7 +432,7 @@ def test_rs_22_a_database_dump_is_found(run, capsys, name, pack):
     assert f"{name}: a PostgreSQL dump" in capsys.readouterr().err
 
 
-def test_rs_23_a_start_up_line_of_the_earlier_releases_gateway_is_redacted(run):
+def test_rs_23_one_line_of_a_gateway_log_is_redacted(run):
     value = "planted-gateway-value-0123456789abcdef"
     (run.runtime / "kind-protected").mkdir()
     (run.runtime / "kind-protected/gateway-db-password").write_text(value)
@@ -440,14 +440,17 @@ def test_rs_23_a_start_up_line_of_the_earlier_releases_gateway_is_redacted(run):
     start = "[pod/keeplane-gateway-0/agentgateway]     url: postgresql://keeplane:"
     other = (start + "${KEEPLANE_DB_PASSWORD}@postgres:5432/keeplane\n"
              "[pod/keeplane-app-1/app] url: postgresql://keeplane:kept@postgres\n")
-    log.write_text(f"{start}{value}@postgres:5432/keeplane\n{other}")
+    # Nothing after the value changes, a later "@" on the line included.
+    rest = "@postgres:5432/keeplane?application_name=a@b"
+    log.write_text(f"{start}{value}{rest}\n{other}")
     redact_start_line.main([log, run.results / "missing.txt"])
-    assert log.read_text() == f"{start}[redacted]@postgres:5432/keeplane\n{other}"
+    assert log.read_text() == f"{start}[redacted]{rest}\n{other}"
     assert run() == 0
 
 
 @pytest.mark.parametrize("workflow, job", [
     ("kubernetes-live.yml", "release-path"), ("release.yml", "build-test"),
+    ("kubernetes-live.yml", "app-link"),
 ])
 def test_rs_23_the_collected_logs_are_redacted_before_the_check(workflow, job):
     text = jobs(workflow)[job]

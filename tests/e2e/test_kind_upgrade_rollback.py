@@ -291,7 +291,8 @@ def upgrade_and_go_back(calls):
                 and upgraded["status"] == "deployed"
                 and container.get("resources", {}).get("requests", {}).get("cpu") == CHANGED_CPU
                 and container["image"] == target_image
-                and ready(),
+                and ready()
+                and calls.settle(),
                 {"revision": upgraded["revision"], "status": upgraded["status"]},
             )  # fmt: skip
             # A release run names the image it pushed: every app pod must run exactly
@@ -324,6 +325,7 @@ def upgrade_and_go_back(calls):
                 and container["image"] == start_image
                 and container.get("resources", {}).get("requests", {}).get("cpu") == start_cpu
                 and ready()
+                and running_gateway_images() == running
                 and answered,
                 {"revision": restored["revision"], "status": restored["status"],
                  "gateway_image_changed": changed, "gateway_database_restored": changed,

@@ -27,4 +27,4 @@ Automated in `test_result_scan.py`; the script is
 | RS-20 | The kind trial's kubeconfig | Checked as a secret file |
 | RS-21 | The kind jobs that hold the app link's CA key, the release-path job, the release workflow's test job, and a `*-secret` file of the runtime folder | Each checks before it uploads and uploads only after a pass; the value is looked for |
 | RS-22 | A PostgreSQL custom-format dump in a result, also gzipped | Fails |
-| RS-23 | A start-up line of the earlier release's gateway in a collected log; the jobs that start that release | The line is redacted and nothing else changes; each job does it after collecting and before the check |
+| RS-23 | One line of a collected gateway log; the jobs that upgrade from a release and go back | The line is redacted and nothing else changes; each job does it after collecting and before the check |

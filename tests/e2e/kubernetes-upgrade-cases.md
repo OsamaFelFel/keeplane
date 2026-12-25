@@ -20,7 +20,7 @@ not dumped before it is emptied. The app's database is not restored
 
 | Case | Given | Expected result |
 | --- | --- | --- |
-| UPG-01 Upgrade with a changed value | The release at its first revision; `helm upgrade` with the same values and `app.resources.requests.cpu=50m` (and, in a release run, the new chart and image) | The next revision is `deployed`, the app Deployment carries the changed request and the expected image, every Deployment and StatefulSet finishes rolling out and the public address answers `/health/ready`. |
+| UPG-01 Upgrade with a changed value | The release at its first revision; `helm upgrade` with the same values and `app.resources.requests.cpu=50m` (and, in a release run, the new chart and image) | The next revision is `deployed`, the app Deployment carries the changed request and the expected image, every Deployment and StatefulSet finishes rolling out and the public address answers `/health/ready` and the developer's protected calls are answered. |
 | UPG-02 The pods run the expected image | The upgraded release | Every app pod runs one image digest; in a release run, exactly the digest that was pushed. |
 | UPG-03 Going back | `helm rollback` to the first revision. Where the upgrade changed the gateway's image: without `--wait`, then the gateway copies stopped, its database emptied and the dump restored, and the copies started | The release gets a new revision described as a rollback to the first, `deployed`; the app Deployment has the first revision's image and request again, the public address answers `/health/ready` and the developer's protected calls are answered. |
 

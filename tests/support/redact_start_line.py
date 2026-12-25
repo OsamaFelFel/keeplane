@@ -1,4 +1,4 @@
-"""Redact a start-up line of the earlier release's gateway in collected logs.
+"""Redact one line in collected gateway logs.
 
     python3 tests/support/redact_start_line.py <log file>...
 

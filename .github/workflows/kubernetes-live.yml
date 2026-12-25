@@ -383,7 +383,7 @@ jobs:
             kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=300 \
               >> "$out/logs-previous.txt" 2>&1 || true
           done
-          # A start-up line of the earlier release's gateway, before the check.
+          # One line of the collected gateway logs is redacted, before the check.
           python3 tests/support/redact_start_line.py "$out/logs.txt" "$out/logs-previous.txt"
           cat "$out/resources.txt"
           tail -n 40 "$out/events.txt"
@@ -558,6 +558,8 @@ jobs:
             kubectl --kubeconfig "$KEEPLANE_KUBECONFIG" -n keeplane-protected logs "$pod" --all-containers --prefix --previous --tail=300 \
               >> "$out/logs-previous.txt" 2>&1 || true
           done
+          # One line of the collected gateway logs is redacted, before the check.
+          python3 tests/support/redact_start_line.py "$out/logs.txt" "$out/logs-previous.txt"
           cat "$out/resources.txt"
           tail -n 40 "$out/events.txt"
       - name: Check the results for this run's secrets
