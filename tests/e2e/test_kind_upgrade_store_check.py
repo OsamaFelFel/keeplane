@@ -637,6 +637,7 @@ def from_before_the_limit(folder, chart, image, old_chart, old_image, record):
         timeout=1200,
     )
     assert installed.returncode == 0, "The earlier release did not install"
+    protected.wait_for_gateway()
     session = Session(folder)
     old = loaded("present")
     served_before = [session.served(), *session.copies()]
