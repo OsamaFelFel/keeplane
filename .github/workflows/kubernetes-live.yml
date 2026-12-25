@@ -369,6 +369,17 @@ jobs:
             KEEPLANE_UPGRADE_EXPECT_RESTORE=1 \
             .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_upgrade_rollback.py \
             --junitxml="$RESULTS/from-released-junit.xml"
+      # No dump from the released version exists here: the guide's steps for an
+      # install that started on this one.
+      - name: Install this chart fresh, then go back to the released chart
+        run: |
+          released="$RUNNER_TEMP/released/keeplane-$RELEASED_VERSION.tgz"
+          KEEPLANE_KIND_CHART="$CHART" KEEPLANE_KIND_APP_IMAGE="$NODE_IMAGE" \
+            python3 -B deploy/local/kind_protected.py install
+          KEEPLANE_BACK_CHART="$released" \
+            KEEPLANE_BACK_APP_IMAGE="$(python3 deploy/release_tools.py chart-image "$released")" \
+            .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_back_from_new_install.py \
+            --junitxml="$RESULTS/back-from-new-junit.xml"
       - name: Record the cluster state
         if: ${{ !cancelled() }}
         run: |

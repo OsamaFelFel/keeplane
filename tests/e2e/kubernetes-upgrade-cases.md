@@ -24,6 +24,25 @@ not dumped before it is emptied. The app's database is not restored
 | UPG-02 The pods run the expected image | The upgraded release | Every app pod runs one image digest; in a release run, exactly the digest that was pushed. |
 | UPG-03 Going back | `helm rollback` to the first revision. Where the upgrade changed the gateway's image: without `--wait`, then the gateway copies stopped, its database emptied and the dump restored, and the copies started | The release gets a new revision described as a rollback to the first, `deployed`; the app Deployment has the first revision's image and request again, the public address answers `/health/ready` and the developer's protected calls are answered. |
 
+Where the upgrade changed the gateway's image, UPG-01 also sends the marked
+requests of KDEV-05 ([developer cases](kubernetes-developer-cases.md)) to the
+upgraded release, before going back. Each run makes new marks. It expects no
+mark in any pod's log or in the gateway's database, and no row in the gateway's
+request table that began after the marked requests started, by the database's
+own clock.
+
+## Going back from a new install
+
+This case runs in `test_kind_back_from_new_install.py`, in the release install
+path job on every pull request, on a release installed fresh from this chart. It
+follows [If the install started on this
+version](../../docs/guide/kubernetes-installation-reference.md#if-the-install-started-on-this-version),
+to release 0.1.2. It leaves out the dump, which nothing here restores.
+
+| Case | Given | Expected result |
+| --- | --- | --- |
+| UPG-09 Back to an older gateway without its dump | Two models, a developer's protected calls answered; `helm upgrade` to the released chart and app image, the gateway copies stopped, its database emptied, the copies started and both models added again | The release gets a new revision, `deployed`; the app and the gateway run the released images; both models are added and approved; the developer's calls, with the same sign-in and saved key, are answered. |
+
 ## The upgrade check
 
 These cases run on the same release, in `test_kind_upgrade_store_check.py`, in

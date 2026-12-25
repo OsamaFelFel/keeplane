@@ -320,6 +320,18 @@ def make_secret():
     assert result.returncode == 0, result.stderr[-600:]
 
 
+def model_payloads(shared_model, own_model):
+    """What an admin enters for the two models: one shared key, one own key."""
+    shared_key = (RUNTIME / "cloud-provider-key").read_text().strip()
+    return (
+        {"name": shared_model, "model": protected.SHARED_UPSTREAM, "source": "openai",
+         "key_choice": "shared", "shared_key": shared_key,
+         "approved_classes": ["Public"]},
+        {"name": own_model, "model": protected.OWN_UPSTREAM, "source": "openai",
+         "key_choice": "personal", "approved_classes": ["Public"]},
+    )
+
+
 def developer(folder):
     """An admin, two models and a signed-in developer; the running calls."""
     # An install has just returned: not yet a judged call.
@@ -335,14 +347,7 @@ def developer(folder):
         method="POST",
     )
     assert status == 201, status
-    shared_key = (RUNTIME / "cloud-provider-key").read_text().strip()
-    for payload in (
-        {"name": shared_model, "model": protected.SHARED_UPSTREAM, "source": "openai",
-         "key_choice": "shared", "shared_key": shared_key,
-         "approved_classes": ["Public"]},
-        {"name": own_model, "model": protected.OWN_UPSTREAM, "source": "openai",
-         "key_choice": "personal", "approved_classes": ["Public"]},
-    ):
+    for payload in model_payloads(shared_model, own_model):
         status, result, _ = admin.fetch("/api/models", payload, method="POST")
         assert status == 200, (status, result)
     assert protected.wait_for_enrollers(2, timeout=300), "the models were not enrolled"

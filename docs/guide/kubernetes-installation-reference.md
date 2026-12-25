@@ -135,6 +135,11 @@ dump can hold keys: write it to a private folder (`umask 077`), keep it
 encrypted, give the password in a password file and not on the command line, and
 delete the dump when you no longer need a way back. To go back:
 
+First find the gateway's database in
+`agentgateway-standalone.database.postgres.url`. If the app uses the same
+database (`app.postgres.host` and `app.postgres.database`), do not start: these
+steps would delete accounts and projects.
+
 1. `helm rollback keeplane <revision> --namespace keeplane`, without `--wait`.
 2. Stop every gateway copy, so nothing is connected to its database:
 
@@ -142,14 +147,11 @@ delete the dump when you no longer need a way back. To go back:
    kubectl -n keeplane scale statefulset/keeplane-gateway --replicas=0
    ```
 
-3. Find the gateway's database in
-   `agentgateway-standalone.database.postgres.url`. If the app uses the same
-   database (`app.postgres.host` and `app.postgres.database`), stop here:
-   emptying it deletes accounts and projects. Dump it as it is now to a second
-   private file, and keep that until calls answer again. Then empty it (drop it
-   and create it again, owned by the gateway's role) and restore the first dump
-   into it with `pg_restore --exit-on-error --single-transaction`. Restoring over
-   the newer database leaves what the newer gateway added.
+3. Dump the gateway's database as it is now to a second private file, and keep
+   that until calls answer again. Then empty it (drop it and create it again,
+   owned by the gateway's role) and restore the first dump into it with
+   `pg_restore --exit-on-error --single-transaction`. Restoring over the newer
+   database leaves what the newer gateway added.
 4. Start the copies again, with the number you had, and wait for them:
 
    ```sh
@@ -169,6 +171,45 @@ Without a dump, upgrade forward again: run `helm upgrade` to the newer release
 with the values you upgraded with. If that upgrade stops because the gateway's
 store cannot be read, no gateway copy is answering; follow
 [a gateway that is not answering](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason).
+
+#### If the install started on this version
+
+An install that started on a release newer than 0.1.2 has no dump taken on
+0.1.2. `helm upgrade` to 0.1.2 alone does not work: with `--wait` it fails when
+the time limit passes, one gateway copy restarts in a loop and protected calls
+are refused. It works with the gateway's database emptied, at this cost: **what
+the gateway stored is lost.** Add every model again, with its shared provider
+key, and anything else you had added to the gateway. Developers' sign-ins and
+their own saved keys, which the app keeps, stayed. Protected calls are refused
+from the upgrade until the models are added again.
+
+First find the gateway's database in
+`agentgateway-standalone.database.postgres.url`. If the app uses the same
+database (`app.postgres.host` and `app.postgres.database`), do not start: these
+steps would delete accounts and projects.
+
+1. Upgrade to 0.1.2, without `--wait`, with your values and `app.image` set to
+   the 0.1.2 app image:
+
+   ```sh
+   helm upgrade keeplane oci://ghcr.io/osamafelfel/charts/keeplane \
+     --version 0.1.2 --namespace keeplane -f values.yaml
+   ```
+
+2. Stop every gateway copy, as in step 2 above.
+3. Dump the gateway's database to a private file, with the care described above
+   for a dump. Then empty it: drop it and create it again, owned by the
+   gateway's role.
+4. Start the copies again and wait for them, as in step 4 above.
+5. Add each model again on **Models and routing**, under the same name.
+6. When calls answer again, delete the dump.
+
+This was run on a local kind cluster, with two app and two gateway copies, the
+trial's PostgreSQL, one model on a shared key and one on the developer's own
+key, with data classes and the gateway link off. Each pull request runs it
+again (UPG-09 in the
+[upgrade cases](../../tests/e2e/kubernetes-upgrade-cases.md)). An upgrade
+forward afterwards was not run. Try it on a copy of your installation first.
 
 ## Images
 
