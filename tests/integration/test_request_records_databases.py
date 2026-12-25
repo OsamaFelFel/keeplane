@@ -12,6 +12,7 @@ import select
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -165,10 +166,22 @@ def posts_beside_ids(app, senders, rounds, writers, pause):
     return result
 
 
-def test_rr_16_writing_600_records_keeps_no_id_waiting(app):
+@pytest.fixture
+def in_memory(database):
+    """SQLite's file in memory: these cases judge waits for the lock, not a slow disk."""
+    memory = "/dev/shm"
+    if "KEEPLANE_SQLITE_PATH" not in database or not os.access(memory, os.W_OK):
+        yield
+        return
+    with tempfile.TemporaryDirectory(dir=memory) as folder:
+        database["KEEPLANE_SQLITE_PATH"] = os.path.join(folder, "keeplane.sqlite3")
+        yield
+
+
+def test_rr_16_writing_600_records_keeps_no_id_waiting(in_memory, app):
     result = posts_beside_ids(app, senders=1, rounds=3, writers=1, pause=0)
     assert result["longest_id"] < 0.2
 
 
-def test_rr_16_two_posts_sent_at_once_lose_no_id(app):
-    posts_beside_ids(app, senders=2, rounds=2, writers=4, pause=0.1)
+def test_rr_16_two_posts_sent_at_once_lose_no_id(in_memory, app):
+    posts_beside_ids(app, senders=2, rounds=4, writers=4, pause=0.1)

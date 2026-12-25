@@ -104,16 +104,22 @@ class BoundedWrite:
 
     The thread has its own database connection, so opening it, a lock and a
     server that stops answering are all inside the limit. A write the caller has
-    given up on is rolled back; one already committing is waited for once more.
+    given up on is rolled back; one already committing is waited for once more,
+    and may still be committed after that.
     """
 
     def __init__(self, threads=8):
         self._pool = ThreadPoolExecutor(threads, thread_name_prefix="request-id")
         self._places = threading.BoundedSemaphore(threads)
 
-    def run(self, write, seconds):
-        """Whether ``write`` was committed within ``seconds``."""
+    def run(self, write, seconds, not_committed=lambda: None):
+        """Whether ``write`` was committed within ``seconds``.
+
+        ``not_committed`` is called once it is known that it was not and will
+        not be, which can be after this has returned.
+        """
         if not self._places.acquire(blocking=False):
+            not_committed()
             return False
         deadline = monotonic() + seconds
         state = {"given_up": False, "committing": False}
@@ -141,12 +147,21 @@ class BoundedWrite:
                 state["given_up"] = True
                 committing = state["committing"]
             if not committing:
+                not_committed()
                 return False
         except Exception:  # noqa: BLE001 - a failed write only loses the id
+            not_committed()
             return False
         try:
             return future.result(seconds)
+        except Late:
+            # Still committing: how it ends is not known yet.
+            future.add_done_callback(
+                lambda done: done.exception() is None or not_committed()
+            )
+            return False
         except Exception:  # noqa: BLE001
+            not_committed()
             return False
 
 
@@ -169,9 +184,9 @@ def give_id(writer, counts, user_id, project_id, model_id, seconds=ID_WRITE_SECO
         )
         write_counts(taken + Counter(no_record_by_expiry=missing))
 
-    if writer.run(write, seconds):
+    # The waiting counts go back only when the write did not store them.
+    if writer.run(write, seconds, lambda: counts.put_back(taken)):
         return request_id
-    counts.put_back(taken)
     counts.add("id_not_stored")
     return None
 

@@ -7,6 +7,7 @@ export (tests/support/record_posts.py).
 
 import hmac
 import io
+import contextlib
 import json
 import logging
 import os
@@ -23,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 from accounts.models import User
 from config import app_tls
-from django.db import connection, connections
+from django.db import OperationalError, connection, connections
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from model_registry import views as model_views
@@ -607,6 +608,40 @@ def test_rr_11_a_write_that_never_returns_is_given_up_and_rolled_back(installed,
     release.set()
     time.sleep(0.5)
     assert not RecordCount.objects.exists()
+
+
+@pytest.mark.parametrize("ends", ["committed", "failed"])
+def test_rr_11_counts_of_a_commit_given_up_on_are_kept_once(
+    installed, records, monkeypatch, ends
+):
+    real = store.transaction_within
+    finished = threading.Event()
+
+    @contextlib.contextmanager
+    def slow_commit(seconds):
+        try:
+            with real(seconds) as before_commit:
+                yield before_commit
+                # Past the write's limit and the one more wait for a commit.
+                time.sleep(1)
+                if ends == "failed":
+                    raise OperationalError("the commit failed")
+        finally:
+            finished.set()
+
+    records.counts.add("received")
+    monkeypatch.setattr(store, "transaction_within", slow_commit)
+    owner = installed.actor["id"]
+    given = store.give_id(records.writer, records.counts, owner, "p", "m")
+    assert given is None and not finished.is_set()
+    assert finished.wait(5)
+    time.sleep(0.3)
+    stored = dict(RecordCount.objects.values_list("name", "count"))
+    waiting = records.counts.pending()
+    if ends == "committed":
+        assert stored == {"received": 1} and waiting == {"id_not_stored": 1}
+    else:
+        assert stored == {} and waiting == {"received": 1, "id_not_stored": 1}
 
 
 def test_rr_11_expired_ids_are_counted_and_deleted_a_few_at_a_time(installed, records):

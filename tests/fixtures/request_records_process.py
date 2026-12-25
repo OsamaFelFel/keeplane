@@ -165,14 +165,15 @@ def posts_beside_ids(argument):
 
         @contextlib.contextmanager
         def timed(seconds):
-            with real(seconds) as before_commit:
-                started = time.monotonic()
-                try:
+            started = None
+            try:
+                with real(seconds) as before_commit:
+                    started = time.monotonic()
                     yield before_commit
-                finally:
-                    # Only the receiver's own transactions, not the id writes.
-                    if threading.current_thread() in posting:
-                        holds.append(time.monotonic() - started)
+            finally:
+                # With the commit; only the receiver's own transactions.
+                if started and threading.current_thread() in posting:
+                    holds.append(time.monotonic() - started)
 
         def send(body, start):
             environ = {
