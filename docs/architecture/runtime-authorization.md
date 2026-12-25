@@ -289,8 +289,9 @@ the journal SQLite keeps beside the file), not the signing secret or the rest of
 3. holds the change for `HOLD_SECONDS` (196 seconds: three 60-second attempts,
    two 0.5-second backoffs and 15 seconds' margin) when it would change or
    remove the guard of a model that is being served, leaving the old guard and
-   declaration in place. A request keeps its backend snapshot through its
-   retries while it reads backend policy afresh, so replacing or removing a
+   declaration in place. A request keeps the model's name through its retries,
+   not its address: each attempt looks the address and key up again, then reads
+   the model's guard, then runs the final check, so replacing or removing a
    guard earlier could pair an old destination with the new guard, or leave it
    without a final check. The app refuses the changed model throughout, because
    its old guard's fingerprint no longer matches the saved approval. Adding a
