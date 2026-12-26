@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import time
 from copy import deepcopy
 from pathlib import Path
 from urllib.error import HTTPError
@@ -18,6 +19,7 @@ from ..interface import (
 
 APPLIED_PATH = "/internal/keeplane/applied"
 MAX_APPLIED_BYTES = MAX_CONFIG_BYTES
+APPLIED_TIMEOUT = 3
 
 
 class AppliedRouteAbsent(AppliedStateUnavailable):
@@ -49,8 +51,29 @@ def private_applied_route(api_key):
     }
 
 
+def open_applied(opener, request):
+    """Open the applied route, and once more only if the answer is 503.
+
+    The gateway closes its inner connection after two seconds without use; a
+    read sent at that moment is answered 503. The second try has only what the
+    first left of the timeout.
+    """
+    deadline = time.monotonic() + APPLIED_TIMEOUT
+    try:
+        return opener.open(request, timeout=APPLIED_TIMEOUT)
+    except HTTPError as error:
+        left = deadline - time.monotonic()
+        if error.code != 503 or left <= 0:
+            raise
+        error.close()
+    return opener.open(request, timeout=left)
+
+
 def read_applied(gateway):
-    """Use a 3-second socket timeout, bounded body, no redirect and no retry."""
+    """Use a 3-second socket timeout, bounded body and no redirect.
+
+    A 503 is tried once more, within the same 3 seconds; nothing else is.
+    """
     try:
         if any(ord(char) < 33 or ord(char) > 126 for char in gateway.base_url):
             raise ValueError()
@@ -77,7 +100,7 @@ def read_applied(gateway):
             headers={"Authorization": "Bearer " + raw.strip().decode("ascii")},
         )
         opener = build_opener(ProxyHandler({}), NoRedirect())
-        with opener.open(request, timeout=3) as response:
+        with open_applied(opener, request) as response:
             if (
                 response.status != 200
                 or response.headers.get_content_type() != "application/json"
