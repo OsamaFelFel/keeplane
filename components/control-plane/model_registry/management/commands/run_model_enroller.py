@@ -116,15 +116,15 @@ def drop_database_connections():
 def changed_report(last, result):
     """Whether the loop reports this pass after the one before it (``last``).
 
-    A pass that finds nothing new stays quiet, but the end of a hold is always
-    reported, even when it leaves the same models or none (#253): otherwise
-    the last line would still say a change is waiting.
+    A pass that finds nothing new stays quiet, but the end of a hold or of a
+    put-back is always reported, even when it leaves the same models or none
+    (#253): otherwise the last line would still say it goes on.
     """
     if result == last:
         return False
     return not (
         last is not None
-        and last.state != "held"
+        and last.state not in ("held", "restoring")
         and result.state == "unchanged"
         and result.models == last.models
     )
@@ -210,6 +210,11 @@ class Command(BaseCommand):
     @staticmethod
     def _summary(result):
         count = len(result.models)
+        if result.state == "restoring":
+            return (
+                "The guard file was put back; the gateway is not yet shown to "
+                "have taken it."
+            )
         if result.state == "held":
             return (
                 "A model change is waiting for requests already under way to "

@@ -28,8 +28,8 @@ from it:
   variables written out and the gateway's limit on admin writes added, byte
   for byte the same in both files.
 
-What an earlier start of this Pod left there (the record of served models and
-any candidate declaration) is removed: the gateway starts afresh with the Pod,
+What an earlier start of this Pod left there (the record of served models, any
+candidate declaration and the enroller's kept copy of the guard) is removed: the gateway starts afresh with the Pod,
 so no request can still hold an older guard. The enroller's first pass then
 enrols the saved models from that fresh base (ADR 027).
 """
@@ -72,7 +72,7 @@ HASH_VARIABLES = (
 )
 REQUIRED_HASHES = HASH_VARIABLES[:2]
 DISABLED = b'{"enabled":false,"version":2}'
-STALE = ("served.json", "candidate.json")
+STALE = ("served.json", "candidate.json", "kept-guard.json", "confirmed-guard.json")
 
 
 class Unprepared(ValueError):

@@ -11,6 +11,7 @@ restart only the gateway container and leave the enrolment as it is.
 | GRS-LIVE-03, a second model is set up, nothing done to the enroller | Docker has started the enroller again, it reports up to date, it enrols the second model and both models are served. |
 | GRS-LIVE-04, restart with the model enroller stopped | No digest differs; served, with nothing to enrol again. |
 | GRS-LIVE-05, a second restart without it | The same. |
+| GRS-LIVE-06, the enroller is started again, and the guard file gets one extra line break, then is removed | Each time the enroller puts back the bytes it wrote; no digest differs from the enrolment and a request through port 5000 is served. |
 
 In the Docker preview the enroller shares the gateway container's network and
 keeps the one it started in. After about half a minute without the gateway's

@@ -470,7 +470,8 @@ request. Stable model IDs keep the file-owned final guard attached during normal
 model updates; its constant definition fingerprint rejects a changed definition.
 The installer must disable enrollment before changing those guard policies.
 Arbitrary concurrent operator replacement of the guard file is outside this
-fixed installation's supported boundary.
+fixed installation's supported boundary. The enroller puts back a guard file
+that differs from the one it wrote.
 
 Shared keys use immutable filenames. Replace a key through model management,
 which creates a new filename and resource revision, then enroll the new binding.

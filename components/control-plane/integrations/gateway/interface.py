@@ -289,6 +289,17 @@ class Gateway(ABC):
         """A digest of the served config that request traffic and restarts don't change."""
 
     @abstractmethod
+    def applied_guard_digest(self, applied_config):
+        """A digest of the served listeners, policies and start-up settings only.
+
+        Stored models don't change it; ``KeyError`` or ``TypeError`` without them.
+        """
+
+    @abstractmethod
+    def serves_protected(self, applied_config):
+        """Whether the served config has the protected listener."""
+
+    @abstractmethod
     def read_own_applied_config(self):
         """The served config, read by a process beside the gateway, with no key.
 
@@ -471,6 +482,8 @@ ROWS = {
         "verify_applied_models",
         "model_targets",
         "applied_config_digest",
+        "applied_guard_digest",
+        "serves_protected",
         "read_own_applied_config",
         "loaded_config",
         "effective_config",

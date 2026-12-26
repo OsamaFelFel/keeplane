@@ -19,10 +19,11 @@ The server reaches the gateway through one interface
 
 Not covered here:
 
-- Thirteen methods are in no conformance case: `guarded_config` (GWF-01 compares
+- Fifteen methods are in no conformance case: `guarded_config` (GWF-01 compares
   its bytes), `entry_check`, `checked_copies`, `developer_key_exchange`,
   `read_applied_config`, `verify_applied_config`, `verify_applied_models`,
-  `model_targets`, `applied_config_digest`, `read_own_applied_config`,
+  `model_targets`, `applied_config_digest`, `applied_guard_digest`,
+  `serves_protected`, `read_own_applied_config`,
   `check_compatibility`, `serving_copies` and `read_model_serving`. Each needs a
   product's own applied config or a live gateway.
 - The conformance cases prove the verb, path and body agentgateway's strategy

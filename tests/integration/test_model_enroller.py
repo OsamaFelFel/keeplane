@@ -377,6 +377,9 @@ def test_an_unfit_guard_file_is_written_again_and_then_woken(gateway, when, cont
     f.resources.append(model("unapproved"))
     if when == "between passes":
         finish_wake(f)
+    kept, enabled, swaps = guard.read_bytes(), None, len(f.swaps)
+    if when == "between passes":
+        enabled = declaration(f)
     if content is None:
         guard.unlink()
     else:
@@ -385,8 +388,15 @@ def test_an_unfit_guard_file_is_written_again_and_then_woken(gateway, when, cont
         # Nothing is enabled yet, so calls are refused.
         with pytest.raises(ModelPolicyUnavailable):
             f.gate.require_installed("demo")
-    # The same pass goes on to the normal check and writes a good file.
-    assert f.enroller.reconcile().state == "enrolled"
+        # The same pass goes on to the normal check and writes a good file.
+        assert f.enroller.reconcile().state == "enrolled"
+    else:
+        # The kept bytes are put back: no new guard and no new declaration.
+        assert f.enroller.reconcile().state == "restoring"
+        assert guard.read_bytes() == kept and declaration(f) == enabled
+        f.clock += 2
+        assert f.enroller.reconcile().state == "unchanged"
+        assert len(f.swaps) == swaps
     assert f.swaps[-1] == {"demo": fingerprint("demo", f.resources)}
     assert f.gate.require_installed("demo")
     assert set(declaration(f)["models"]) == {"demo"}
@@ -405,30 +415,34 @@ def test_an_unfit_guard_file_is_written_again_and_then_woken(gateway, when, cont
     assert guard.read_bytes() == written and f.enroller.wake.wake is None
 
 
-def test_a_missing_file_stays_missing_while_the_store_cannot_be_read(gateway):
+def test_a_missing_file_is_put_back_while_the_store_cannot_be_read(gateway):
     # The native gateway's admin interface may not answer without its file.
     f = gateway
     finish_wake(f)
     guard = f.directory / "gateway.json"
+    kept = guard.read_bytes()
     guard.unlink()
     f.refused = True
+    assert f.enroller.reconcile().state == "restoring"
+    assert guard.read_bytes() == kept
+    f.clock += 2
     with pytest.raises(RuntimeInstallationUnavailable):
         f.enroller.reconcile()
-    assert not guard.exists()
-    with pytest.raises(ModelPolicyUnavailable):
-        f.gate.require_installed("demo")
+    assert guard.read_bytes() == kept
 
 
-def test_a_file_removed_during_a_wake_is_written_and_the_wake_completes(gateway):
+def test_a_file_removed_during_a_wake_is_put_back_and_the_wake_completes(gateway):
     f = gateway
     guard = f.directory / "gateway.json"
     f.enroller.reconcile()  # enrolled, one of the two rewrites done
     assert f.enroller.wake.wake.count == 1
+    written = guard.read_bytes()
     guard.unlink()
     f.clock += 2
-    assert f.enroller.reconcile().state == "enrolled"
-    written, inode = guard.read_bytes(), guard.stat().st_ino
-    assert f.enroller.wake.wake.count == 1
+    assert f.enroller.reconcile().state == "restoring"
+    assert guard.read_bytes() == written
+    inode = guard.stat().st_ino
+    f.clock += 2
     finish_wake(f)
     assert guard.stat().st_ino != inode and guard.read_bytes() == written
 

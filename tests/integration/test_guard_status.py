@@ -1,6 +1,6 @@
 """Each gateway copy's confirmed guard, recorded and checked per copy (ADR 027).
 
-Cases GS-01 to GS-26 in guard-status-cases.md. These run on SQLite with the
+Cases GS-01 to GS-27 in guard-status-cases.md. These run on SQLite with the
 fake gateway of test_model_enroller and the HTTP checks of
 test_installed_runtime. The PostgreSQL roles and row-level security are in
 test_guard_status_postgres.py.
@@ -117,6 +117,23 @@ def test_gs_02_an_unchanged_guard_writes_nothing_again(copy):
     f.status.writes.clear()
     assert f.enroller.reconcile().state == "unchanged"
     assert f.status.writes == []
+
+
+def test_gs_27_putting_back_a_guard_file_writes_no_status(copy):
+    f = copy
+    f.enroller.reconcile()
+    f.status.writes.clear()
+    before, confirmed = (f.directory / "gateway.json").read_bytes(), row()
+    (f.directory / "gateway.json").write_bytes(before + b"\n")
+    f.refused = True
+    f.clock += 2
+    assert f.enroller.reconcile().state == "restoring"
+    assert (f.directory / "gateway.json").read_bytes() == before
+    f.clock += 2
+    # The pass that goes on to the store fails there, with the guard shown.
+    with pytest.raises(RuntimeInstallationUnavailable):
+        f.enroller.reconcile()
+    assert f.status.writes == [] and row() == confirmed
 
 
 def test_gs_03_the_first_pass_after_the_operator_enrolment_records_it(copy):

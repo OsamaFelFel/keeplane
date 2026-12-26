@@ -13,8 +13,9 @@ The rules:
   keeps the same distance from a rewrite. There is at most one rewrite a pass.
 - After ``QUICK`` rewrites without the expected state the log says the copy is
   behind, and rewrites go on every ``SLOW`` seconds.
-- Only a file that keeps everything the trusted base sets is rewritten. A
-  missing, empty or other file is left for the next guard write to replace.
+- Only bytes that keep everything the trusted base sets are written: the ones
+  its ``source`` names, which for the enroller are the kept guard's (see
+  guard_keeper). Without such bytes nothing is written.
 - While the stored rows cannot be read through the copy, nothing is rewritten.
   The first read that succeeds again counts as a change.
 - A wake is complete when, in a later pass than its last rewrite, the rows
@@ -85,24 +86,32 @@ def _keeps(value, base):
     return type(value) is type(base) and value == base
 
 
-def fit_content(path, base):
-    """The guard file's bytes when they keep ``base``, else None."""
+def file_content(path):
+    """The file's bytes, or None without one."""
     try:
-        content = Path(path).read_bytes()
-        if _keeps(json.loads(content), base):
+        return Path(path).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def fit_content(content, base):
+    """``content`` when it keeps ``base``, else None."""
+    try:
+        if content is not None and _keeps(json.loads(content), base):
             return content
-    except (FileNotFoundError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         pass
     return None
 
 
-def replace_unchanged(path, base):
-    """Replace a guard file atomically with exactly the bytes it holds now.
+def replace_unchanged(path, base, source=None):
+    """Replace a guard file atomically with exactly the bytes ``source`` gives.
 
-    Returns False, writing nothing, when there is no file that keeps ``base``.
+    Without ``source``, the bytes the file holds now. Returns False, writing
+    nothing, when there are none that keep ``base``.
     """
     path = Path(path)
-    content = fit_content(path, base)
+    content = fit_content(source() if source else file_content(path), base)
     if content is None:
         return False
     descriptor, temporary = tempfile.mkstemp(prefix=".guard-", dir=path.parent)
@@ -168,8 +177,12 @@ class _Wake:
 class GatewayWake:
     """The wake of one gateway copy. It lives as long as its enroller."""
 
-    def __init__(self, directory, facade, read_applied, *, save, now, sleep):
+    def __init__(
+        self, directory, facade, read_applied, *, save, now, sleep, source=None
+    ):
         self.directory = Path(directory)
+        # The bytes to write; the file's own when not given.
+        self.source = source or (lambda: file_content(self.directory / "gateway.json"))
         self.facade, self.read_applied, self.save = facade, read_applied, save
         self.now, self.sleep = now, sleep
         self.wake = None
@@ -219,7 +232,7 @@ class GatewayWake:
             behind = self.wake is not None and self.wake.behind
             self.wake = _Wake(state, gone - set(file_models), behind)
             # An unfit file is not rewritten; only that is logged, below.
-            if fit_content(self.directory / "gateway.json", base) is not None:
+            if fit_content(self.source(), base) is not None:
                 log.warning(WOKEN, reason)
         self.started, self.read_failed = True, False
         self._advance(rows, file_models)
@@ -243,7 +256,8 @@ class GatewayWake:
                     return
         if self.written_at is not None and now - self.written_at < SPACING:
             return
-        if not replace_unchanged(self.directory / "gateway.json", self.base):
+        guard = self.directory / "gateway.json"
+        if not replace_unchanged(guard, self.base, self.source):
             if not self.unfit:
                 log.warning(UNFIT)
             self.unfit = True

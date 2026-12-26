@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import pytest
+from model_registry.runtime_installation import CONFIRMED_GUARD, KEPT_GUARD
 from prepare_enroller_files import (
     MAX_BASE, Unprepared, plan, prepare, prepare_copy, runtime_plan,
 )
@@ -256,11 +257,15 @@ def test_ef_09_a_restarted_pod_starts_its_guard_afresh(tmp_path):
     (guard / "served.json").write_text('{"served":{"m":"f"},"pending":null}')
     (guard / "candidate.json").write_text("{}")
     (guard / "gateway.json").write_text('{"guarded":true}')
+    for name in (KEPT_GUARD, CONFIRMED_GUARD):
+        (guard / name).write_text("{}")
     (guard / ".installation.lock").write_text("")
     rotated = "d" * 64
     prepare_copy(runtime_settings(KEEPLANE_ENROLLER_CALLBACK_KEY=rotated), files, guard)
     assert json.loads((guard / "manifest.json").read_text())["enabled"] is False
     assert not (guard / "served.json").exists() and not (guard / "candidate.json").exists()
+    # A kept copy of the earlier start's guard is not for this one.
+    assert not (guard / KEPT_GUARD).exists() and not (guard / CONFIRMED_GUARD).exists()
     assert (guard / "gateway.json").read_bytes() == (guard / "trusted.json").read_bytes()
     assert (guard / "callback-key").read_text() == rotated
     # The enroller's lock stays; no temporary file is left.

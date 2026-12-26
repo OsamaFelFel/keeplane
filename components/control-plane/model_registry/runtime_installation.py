@@ -1,6 +1,8 @@
 """Install the fixed managed runtime guard after an operator starts a fresh gateway."""
 
+import base64
 import fcntl
+import hashlib
 import json
 import os
 import stat
@@ -36,15 +38,29 @@ class AdminLimitMissing(RuntimeInstallationUnavailable):
     """The trusted base doesn't limit the gateway's admin writes as built here."""
 
 
+# Beside the guard file: the bytes of the last guard written, and what the
+# gateway showed when a guard was last confirmed. Both set-up scripts delete
+# them at a fresh start (see guard_keeper).
+KEPT_GUARD = "kept-guard.json"
+CONFIRMED_GUARD = "confirmed-guard.json"
+
+
+def private_bytes(value):
+    """The bytes atomic_private writes for ``value``."""
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode()
+
+
 def atomic_private(path, value):
+    atomic_private_bytes(path, private_bytes(value))
+
+
+def atomic_private_bytes(path, content):
     descriptor, temporary = tempfile.mkstemp(prefix=".guard-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as output:
-            output.write(
-                json.dumps(
-                    value, sort_keys=True, separators=(",", ":"), allow_nan=False
-                ).encode()
-            )
+            output.write(content)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
@@ -55,6 +71,25 @@ def atomic_private(path, value):
             os.close(directory)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def keep_guard(directory, content, base, *, putting_back=False):
+    """Keep the bytes of a guard, before it is written, for one trusted base."""
+    value = {
+        "content": base64.b64encode(content).decode("ascii"),
+        "digest": hashlib.sha256(content).hexdigest(),
+        "base": digest(base),
+    }
+    if putting_back:
+        value["putting_back"] = True
+    atomic_private(Path(directory) / KEPT_GUARD, value)
+
+
+def record_confirmed(directory, guard, shown):
+    """Keep what the gateway showed of ``guard`` when it was confirmed."""
+    atomic_private(
+        Path(directory) / CONFIRMED_GUARD, {"file": digest(guard), "applied": shown}
+    )
 
 
 @contextmanager
@@ -326,6 +361,7 @@ class DjangoRuntimeInstallation:
         )
         expected = deepcopy(generated)
         expected["llm"]["models"].extend(deepcopy([row["value"] for row in resources]))
+        keep_guard(self.directory, private_bytes(generated), base)
         atomic_private(config_file, generated)
         deadline = time.monotonic() + 15
         while True:
@@ -363,6 +399,7 @@ class DjangoRuntimeInstallation:
         )
         for identifier in identifiers:
             final.require_installed(identifier)
+        record_confirmed(self.directory, generated, gateway.applied_guard_digest(applied))
         try:
             atomic_private(active, declaration)
         except OSError:
