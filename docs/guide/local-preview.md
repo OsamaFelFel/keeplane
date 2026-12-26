@@ -208,7 +208,7 @@ the gateway's store. To keep a way back to an older release, back up all the
 parts in [Back up and restore](backup-and-restore.md) before you upgrade, and
 follow the order below. Try either way on a copy of your installation first.
 
-You also lose what the newer release added, such as the
+Either way you lose what the newer release added, such as the
 [gateway's admin limit](gateway-recovery.md) and the encrypted connection to
 Keeplane.
 
@@ -220,8 +220,14 @@ This needs a backup of all the parts in
 then is back: see
 [after restoring an older backup](backup-and-restore.md#after-restoring-an-older-backup).
 
-Take a backup of the installation as it is now first, in a folder of its own: it
-is your way forward again, and holds the Audit records written since.
+Before you start, take a backup of the installation as it is now. It is your way
+forward again, and holds the Audit records written since. Then swap the folders,
+because the steps below restore what is in `keeplane-backup`:
+
+```sh
+mv keeplane-backup keeplane-backup-now
+mv keeplane-backup-0.1.2 keeplane-backup
+```
 
 The gateway's database must be back **before** the 0.1.2 `up.py` starts, so
 restore while the newer release is still checked out:
@@ -247,6 +253,7 @@ restore while the newer release is still checked out:
    options you use:
 
    ```sh
+   umask 022
    git checkout v0.1.2
    python3 deploy/local/up.py
    ```
@@ -301,6 +308,7 @@ has passed. A further change starts that wait again.
    options you use:
 
    ```sh
+   umask 022
    git checkout v0.1.2
    python3 deploy/local/up.py
    ```

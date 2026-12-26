@@ -117,6 +117,9 @@ The two database copies get mode 0644 whatever `umask` says, so this folder is
 what keeps other users of the machine out. Keep the copies in it, and set mode
 0600 on any copy you move elsewhere.
 
+In this shell, run `umask 022` before you run `up.py` or `git checkout`: the
+preview's containers must be able to read the files those write.
+
 Run Docker preview commands with the configuration file the launcher printed,
 as in [Run locally](local-preview.md); the examples write `docker compose` for
 short.
@@ -368,13 +371,12 @@ checked the restore, so you can go back to it.
 
 7. Only for a Docker preview restored into a **new** installation: put the saved
    credential folder in place of the one the new installation made, then start
-   again with the options you use:
-
-   This deletes the credentials the new installation made. If the first command
-   finds no file, nothing is deleted: skip this step. Use your own folder if you
-   chose another.
+   again with the options you use. This deletes the credentials the new
+   installation made. If the `ls` finds no file, nothing is deleted: skip this
+   step. Use your own folder if you chose another.
 
    ```sh
+   umask 022
    ls keeplane-backup/credential-folder/first-admin-password && \
      rm -rf .keeplane/local && \
      cp -a keeplane-backup/credential-folder .keeplane/local && \
