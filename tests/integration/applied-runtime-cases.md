@@ -11,6 +11,7 @@ management/applied-state reader. No shared gateway is changed.
 | Private runtime credential is replaced | The next read uses the new server-held value. |
 | Redirect, non-200 response, wrong content type, malformed/duplicate JSON or body over 1 MiB | Fail closed; do not redirect or retry. A 503 alone is read once more, within the same 3-second timeout, and the second answer passes the same checks. |
 | An answer cut off in its first line, or a chunked body cut off partway | Read once. Either callback answers 503; the log and the error hold nothing the gateway sent. |
+| A 503, then an answer cut off in either of those ways | Exactly two reads; unavailable. |
 | Bad URL or absent, relative, malformed or oversized private secret | Refuse before contact. |
 | Native request latency, pending/total counts, health or consecutive failures change | Keep the same signature only at the exact active endpoint-info path. Health must be finite and between 0 and 1; failures must be an unsigned 64-bit integer. |
 | Health/failure measurements are missing or malformed | Deny. |
