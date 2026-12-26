@@ -27,14 +27,14 @@ fingerprint. A request already in flight under an older guard carries the older
 fingerprint, which no longer matches the saved approval, so it is refused.
 
 The pinned gateway reads routing and a model's backend policy at different
-stages, and a request keeps its backend snapshot through its retries. If a
-model's guard were replaced or removed while such a request is in flight, its
-next final check could pair the old destination with the new guard, or find no
-guard at all. So when the plan would change or remove the guard of a model that
-is being served, the enroller first waits until every request routed before the
-change has passed its last final check (HOLD_SECONDS). Meanwhile the old guard
-and declaration stay as they are: the app refuses the changed or removed model,
-and every model if the gateway's own state moved. Adding a model changes no
+stages, and a request keeps the model's name through its retries, not its
+address: each attempt looks the address and key up again, then reads the
+model's guard, then runs the final check. So the old guard must stay in place
+until every request begun before a change has finished its retries. When the
+plan would change or remove the guard of a model that is being served, the
+enroller first waits that long (HOLD_SECONDS). Meanwhile the old guard and
+declaration stay as they are: the app refuses the changed or removed model, and
+every model if the gateway's own state moved. Adding a model changes no
 existing guard and is enrolled at once.
 
 In Kubernetes the app cannot read the copy's private declaration, so the
@@ -79,9 +79,10 @@ from .runtime_installation import (
 MAX_MODELS = 32
 DISABLED = {"version": 2, "enabled": False}
 RECORD = "served.json"
-# The longest a request can keep an old backend snapshot before its last final
-# check: each native attempt may wait for the provider's headers, plus the
-# backoffs between attempts and a margin for the entry check.
+# The longest a request, which keeps the model's name through its retries and
+# not its address, can take to reach its last final check: each native attempt
+# may wait for the provider's headers, plus the backoffs between attempts and a
+# margin for the entry check.
 ATTEMPT_TIMEOUT, RETRY_ATTEMPTS, RETRY_BACKOFF = configured_gateway().retry_policy()
 if ATTEMPT_TIMEOUT != "60s" or RETRY_BACKOFF != "500ms":
     raise ImportError("Recalculate the enroller's hold for the new retry policy")
@@ -341,7 +342,7 @@ class DjangoModelEnroller:
                 wanted.get(key) != value for key, value in served.items()
             ):
                 # A served model's guard would change or go: wait out requests
-                # that may still hold its old backend.
+                # begun before the change.
                 pending = record.get("pending") if record else None
                 key = digest(wanted)
                 now = self.now()
