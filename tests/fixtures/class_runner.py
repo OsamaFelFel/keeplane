@@ -50,7 +50,8 @@ class ClassRunner:
                 except (ValueError, UnicodeError):
                     self.reply(400, {"error": "invalid JSON"})
                     return
-                if self.path != "/v1/chat/completions" or not isinstance(request, dict):
+                paths = ("/v1/chat/completions", "/chat/completions")
+                if self.path not in paths or not isinstance(request, dict):
                     self.reply(404, {"error": "unknown path"})
                     return
                 model = request.get("model")

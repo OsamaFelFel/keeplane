@@ -72,6 +72,49 @@ print(json.dumps({'exact': exact, 'pins': sorted(loaded.get('frontendPolicies', 
     'stored': sorted(row['kind'] + ' ' + row['id'] for row in rows['resources'] if row.get('source') != 'file')}))
 """
 
+# The stored row of one model, as the gateway holds it. These rows hold no key.
+ROW = """
+import json, os, sys
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
+import django; django.setup()
+from common.api import MODEL_GATEWAY as gateway
+status, rows = gateway.list_stored_rows()
+print(json.dumps(next((row['value'] for row in rows['resources']
+    if row['id'] == sys.argv[1] and row.get('source') != 'file'), None)))
+"""
+
+# The app's own removal with its first commit made to fail, so it has to write
+# the deleted model back through the gateway's limit.
+RESTORE = """
+import json, os, sys
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
+import django; django.setup()
+from unittest.mock import patch
+from django.db import OperationalError, connections
+from common.api import CATALOG, MODEL_GATEWAY, MODEL_GATEWAY_COPIES
+from model_registry.removal import remove_model_setup
+# The app's stores commit while they are first set up: do that before.
+if CATALOG.get(sys.argv[1]) is None:
+    raise SystemExit('no such model setup')
+database = connections['default']
+real_commit, commits = database.commit, []
+def commit_fails_once():
+    if not commits:
+        commits.append('failed')
+        raise OperationalError('commit failed')
+    return real_commit()
+with patch.object(database, 'commit', commit_fails_once):
+    status, body = remove_model_setup(sys.argv[1], ('live-test', 'live-test'), CATALOG,
+        MODEL_GATEWAY, os.environ.get('GATEWAY_FILE_CONFIG'),
+        os.environ.get('PROVIDER_KEY_DIR', ''), MODEL_GATEWAY_COPIES)
+print(json.dumps([status, body.get('error')]))
+"""
+PUT_BACK = [
+    503,
+    "Keeplane couldn't record the removal. "
+    "The model is back in the gateway and nothing changed.",
+]
+
 # The store check's own judgement of each row, from the same parts as the rule.
 JUDGE = """
 import json, os, sys
@@ -224,11 +267,12 @@ def judged_rows(prefix):
     return [model_row(f"{prefix}-{number}", **changes) for number, changes in enumerate(values)]
 
 
-def other_calls(admin, cloud, suffix):
-    """The rest of Keeplane's model writes: statuses by step.
+def other_calls(admin, cloud, suffix, upstream):
+    """The rest of Keeplane's model writes: statuses by step, and what was stored.
 
     A replaced shared key, an Anthropic model, a model on a connection and its
-    replaced key, and a move to developers' own keys. Leaves only ``cloud``.
+    replaced key, a move to developers' own keys, a connection's new address and
+    a removed model that is put back. Leaves only ``cloud``.
     """
     key = (RUNTIME / "cloud-provider-key").read_text().strip()
     other, connected = "gal-anthropic-" + suffix, "gal-connected-" + suffix
@@ -259,7 +303,26 @@ def other_calls(admin, cloud, suffix):
     call("replace_connection_key", path, {"key": key}, "PATCH")
     call("remove_on_connection", f"/api/models/{connected}/setup", {}, "DELETE")
     call("remove_connection", path, {}, "DELETE")
-    return steps
+
+    moved = "gal-moved-" + suffix
+    connection = call("add_keyless_connection", "/api/connections",
+                      {"name": "gal moved " + suffix, "kind": "openai_compatible",
+                       "base_url": classes.RUNNER_ADDRESS + "/v1"})
+    path = "/api/connections/" + str(connection.get("id"))
+    call("add_to_move", "/api/models",
+         {"name": moved, "model": upstream, "connection": connection.get("id")})
+    call("change_address", path, {"base_url": classes.RUNNER_ADDRESS}, "PATCH")
+    row = in_app(ROW, moved)
+    put_back = in_app(RESTORE, moved)
+    stored = {
+        "new_address_stored": bool(row)
+        and row["params"].get("baseUrl") == classes.RUNNER_ADDRESS,
+        "put_back": put_back == PUT_BACK,
+        "stored_again": bool(row) and in_app(ROW, moved) == row,
+    }
+    call("remove_moved", f"/api/models/{moved}/setup", {}, "DELETE")
+    call("remove_keyless_connection", path, {}, "DELETE")
+    return steps, stored
 
 
 def restore(password, models, state, failures):
@@ -365,18 +428,19 @@ def run_cases():
             )[0]
             enrolled = preview.wait_for_report(preview.settled(count + 2), timeout=180)
             served = [preview.guarded(token, project, item)[0] for item in (name, cloud)]
-            more = other_calls(admin, cloud, suffix)
+            more, stored_checks = other_calls(admin, cloud, suffix, upstream)
             removed = admin.fetch(f"/api/models/{cloud}/setup", {}, method="DELETE")[0]
             kept = loaded()["stored"]
             record(
                 "GAL-LIVE-02",
                 (added, cloud_added, removed) == (200, 200, 200)
                 and set(more.values()) <= {200, 201}
+                and all(stored_checks.values())
                 and bool(enrolled)
                 and served == [200, 200]
                 and kept == [f"llm.model {name}"],
                 {"added": added, "cloud_added": cloud_added, "served": served,
-                 "removed": removed, **more},
+                 "removed": removed, **more, **stored_checks},
             )
 
             # 03: other writes are refused and store nothing.
@@ -466,7 +530,7 @@ def run_cases():
                 service("start", "model-enroller")
             except (RuntimeError, OSError, subprocess.TimeoutExpired):
                 failures.append("the gateway or the model enroller did not start again")
-            restore(password, (name, cloud), state, failures)
+            restore(password, (name, cloud, "gal-moved-" + suffix), state, failures)
             if count is not None and not preview.wait_for_report(
                 preview.settled(count), timeout=setup.HOLD_TIMEOUT
             ):
