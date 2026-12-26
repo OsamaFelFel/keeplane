@@ -12,9 +12,9 @@ on port 4000 accepts, with the admin key:
 
 Everything else is answered with 403, the gateway's own web page included: it
 can no longer write other settings. Use Keeplane's **Models and routing** to
-remove a model. The rule and three pinned frontend settings (`connect`,
-`networkAuthorization`, `http`) are part of the trusted base, so a stored row
-cannot replace them. The raw admin interface on the gateway's loopback port
+remove a model. The rule and four pinned frontend settings (`accessLog`,
+`connect`, `networkAuthorization`, `http`) are part of the trusted base, so a
+stored row cannot replace them. The raw admin interface on the gateway's loopback port
 15000 is not covered by the rule; it is reachable only inside the gateway's own
 network.
 
@@ -60,9 +60,11 @@ prints a value or a key.
   with the enroller on. It does not run on `helm rollback`. In a cluster, the
   project's own tests run a check that stops an upgrade, recovery by
   [the PostgreSQL steps](#postgresql-kubernetes-several-gateway-copies), and an
-  upgrade from a release without the limit with two gateway copies. Replacing
-  the admin key afterwards is not in those tests. During that upgrade from
-  before the limit, model calls went unanswered for about half a minute.
+  upgrade from a release without the limit with two gateway copies. They also
+  replace both gateway keys with
+  [the managed gateway's steps](gateway-configuration.md#rotate-the-gateway-keys).
+  During that upgrade from before the limit, model calls went unanswered for
+  about half a minute.
 - While the gateway cannot be reached, `helm upgrade` fails at this check. If
   stored rows cut the gateway off, follow
   [A gateway that is cut off](#a-gateway-that-is-cut-off). If it is down for a
