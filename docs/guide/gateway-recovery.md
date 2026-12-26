@@ -80,8 +80,8 @@ prints a value or a key.
   runs, the ingress one lets any pod in the namespace labelled
   `app: <release>-gateway-store-check` reach gateway port 4000; a gateway key is
   still needed there. The upgrade that first turns `gatewayIngressEnabled` on
-  refuses model calls while the check and the migration run: about 10 seconds in
-  our run.
+  refuses model calls while the check and the migration run: about 10 to 15
+  seconds in our runs. It takes longer if the check or the migration does.
 - **An earlier chart left both rules in place.** With the network rules turned
   off, the ingress one is the only rule left on the gateway, and where the
   cluster enforces network rules every model call is refused. The next
