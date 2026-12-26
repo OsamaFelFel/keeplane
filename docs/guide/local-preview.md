@@ -272,6 +272,7 @@ Keeplane.
    ```sh
    umask 077
    mkdir -p keeplane-backup
+   chmod 700 keeplane-backup
    compose run --rm --no-deps -v "$PWD/keeplane-backup:/backup" volume-init \
      python -c "import sqlite3,sys; s=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close(); s.close()" /data/agentgateway.db /backup/gateway.sqlite3
    ```

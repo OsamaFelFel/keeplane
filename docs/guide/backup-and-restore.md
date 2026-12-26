@@ -104,7 +104,12 @@ repository root: the Docker commands below run there and write into
 # Docker preview: from the repository root
 umask 077
 mkdir -p keeplane-backup
+chmod 700 keeplane-backup
 ```
+
+The two database copies get mode 0644 whatever `umask` says, so this folder is
+what keeps other users of the machine out. Keep the copies in it, and set mode
+0600 on any copy you move elsewhere.
 
 Run Docker preview commands with the configuration file the launcher printed,
 as in [Run locally](local-preview.md); the examples write `docker compose` for
