@@ -110,6 +110,12 @@ Run Docker preview commands with the configuration file the launcher printed,
 as in [Run locally](local-preview.md); the examples write `docker compose` for
 short.
 
+Some of these commands print `Found orphan containers` and name the model
+enroller. That is expected, because they leave out the file that defines it.
+**Don't add `--remove-orphans`, although the message suggests it:** it would
+remove the enroller's container, and model changes would no longer reach
+developers. If that happened, run `python3 deploy/local/up.py` again.
+
 For Kubernetes, work inside the backup folder: the Kubernetes commands read and
 write their files in the current folder.
 
@@ -230,6 +236,17 @@ kubectl -n "$NS" exec deploy/"$RELEASE"-app -c app -- \
   cat /state/django-secret-key > django-secret-key
 ```
 
+In the Docker preview, copy the credential folder too. This is its default place;
+use the folder printed at start if you chose another:
+
+```sh
+# Docker preview
+cp -a .keeplane/local keeplane-backup/credential-folder
+```
+
+It holds the first-admin password and the gateway keys: keep it as privately as
+the rest.
+
 Expected result: the file is one line of at least 48 characters. It signs
 every browser session and CLI sign-in, so keep it as privately as the
 database backup.
@@ -327,9 +344,31 @@ checked the restore, so you can go back to it.
    `agentgateway.db` and of any other file there, and
    `docker compose logs gateway` shows no database error after the start.
 
+   Then wait before you check the restore. The model enroller reports `Model
+   enrolment did not complete` for up to about half a minute, starts again by
+   itself and then reports `Protected access is ready`. On a new installation
+   developers' calls get no answer until then. If it does not recover, run
+   `python3 deploy/local/up.py` again.
+
    In the Kubernetes trial the managed gateway keeps its models in
    PostgreSQL: restore it as in step 6 of the
    [PostgreSQL restore](#postgresql).
+
+7. Only for a Docker preview restored into a **new** installation: put the saved
+   credential folder in place of the one the new installation made, then start
+   again with the options you use:
+
+   ```sh
+   rm -rf .keeplane/local
+   cp -a keeplane-backup/credential-folder .keeplane/local
+   python3 deploy/local/up.py
+   ```
+
+   The first admin's password is then the saved one again. If you use the
+   fixture provider, also run
+   `docker compose up -d --no-deps --force-recreate cloud-provider`: its key is in
+   that folder, and until then it refuses the restored models. A real
+   provider's key is not in that folder.
 
 ### PostgreSQL
 
@@ -493,8 +532,8 @@ backup, do all of these before reopening access:
   commands above.
 - Don't restore the app database without the provider-key folder from the same
   backup, or the other way round.
-- Don't restore into the database the app copies are using, or into an older
-  Keeplane version.
+- Don't restore into the database the app copies are using, or into a Keeplane
+  version older than the one the backup was taken on.
 - Don't let people back in before `verify_restore` passes and you have done the
   steps after an older backup.
 - Don't keep backups in Git, in a shared folder or unencrypted: they hold
