@@ -6,7 +6,7 @@
 isolated-network job reuses its steps through
 `tests/fixtures/isolated-network/protected.py` for the protected release's
 [isolated-network cases](../e2e/kubernetes-isolated-cases.md) (ISO-13 to
-ISO-20). KPS-01 to KPS-06, KPS-08 and KPS-09 are in
+ISO-20). KPS-01 to KPS-06, KPS-08, KPS-09 and KPS-12 are in
 `tests/unit/test_kind_protected_setup.py`; KPS-07 and KPS-10 render the chart
 with Helm in `tests/integration/test_kind_protected_values.py` and are skipped
 without Helm.
@@ -24,3 +24,4 @@ without Helm.
 | KPS-09 | Set up the isolated network's install of the same release: run its install with a kubeconfig on the local kind cluster, give it app images that are not the internal registry's by digest, and read where it puts the provider and which values it installs. | Only `kind-keeplane-isolated` is accepted: on `kind-keeplane` it stops at the context check with no other command and no credential made. The app image must be `172.30.0.200:5000/…@sha256:<digest>`; anything else is refused. The provider is the runner's address on the network, 172.30.0.1, with a certificate for `api.openai.com` and that address; the public address is `https://keeplane-protected.isolated.test`; both values files are installed, the kind release's first. No provider runs in the namespace: only the CA ConfigMap the release trusts is made. |
 | KPS-10 | Render the release with the isolated network's values on top, with the app image in the internal registry by digest. | It renders with the public `/v1` address on `keeplane-protected.isolated.test`, every image pinned by digest, no `Never` pull policy, and seven NetworkPolicies: the store check's ingress and egress (admin port only), app ingress and egress, gateway ingress and egress, and the migration Job's egress. The app's and the copies' egress reach the provider only at 172.30.0.1/32 on 443 and the account database; only the copies reach the gateway database. Only the ingress controller is admitted to the app and the protected port 5000. |
 | KPS-11 | Prepare the private files in an empty folder, twice; then give the install an app image by digest, and a tag. | The seven files are made with mode 0600 and the second run changes nothing; the admin key's hash matches its key; the database password file has no newline (the gateway puts it in a URL). The image by digest is used with nothing built or loaded; a tag is refused. |
+| KPS-12 | Fetch an outside file from a server that answers 503 twice and then 200, one that answers 404, and one that only answers 503. | The first gives the file on the third request. The 404 fails after one request. The last fails with that error after five requests, each 5 seconds after the one before. |

@@ -87,11 +87,11 @@ jobs:
         # and Helm v3.19.0 as in checks.yml.
         run: |
           cd "$RUNNER_TEMP"
-          curl --fail --location -sS --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
           echo "$KIND_SHA256  bin/kind" | sha256sum --check
-          curl --fail --location -sS --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
           echo "$KUBECTL_SHA256  bin/kubectl" | sha256sum --check
-          curl --fail --location -sS --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
           echo "$HELM_SHA256  helm.tar.gz" | sha256sum --check
           tar -xzf helm.tar.gz linux-amd64/helm
           mv linux-amd64/helm bin/helm
@@ -113,7 +113,7 @@ jobs:
       - name: Download and check the pinned coding runtime
         if: ${{ !cancelled() }}
         run: |
-          curl --fail --location -sS --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output "$RUNNER_TEMP/runtime.tgz" "$RUNTIME_ARCHIVE_URL"
           echo "$RUNTIME_ARCHIVE_SHA256  $RUNNER_TEMP/runtime.tgz" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/runtime"
           tar -xzf "$RUNNER_TEMP/runtime.tgz" -C "$RUNNER_TEMP/runtime"
@@ -265,11 +265,11 @@ jobs:
       - name: Install pinned kind, kubectl and Helm and check their checksums
         run: |
           cd "$RUNNER_TEMP"
-          curl --fail --location -sS --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
           echo "$KIND_SHA256  bin/kind" | sha256sum --check
-          curl --fail --location -sS --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
           echo "$KUBECTL_SHA256  bin/kubectl" | sha256sum --check
-          curl --fail --location -sS --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
           echo "$HELM_SHA256  helm.tar.gz" | sha256sum --check
           tar -xzf helm.tar.gz linux-amd64/helm
           mv linux-amd64/helm bin/helm
@@ -461,11 +461,11 @@ jobs:
       - name: Install pinned kind, kubectl and Helm and check their checksums
         run: |
           cd "$RUNNER_TEMP"
-          curl --fail --location -sS --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
           echo "$KIND_SHA256  bin/kind" | sha256sum --check
-          curl --fail --location -sS --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
           echo "$KUBECTL_SHA256  bin/kubectl" | sha256sum --check
-          curl --fail --location -sS --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
           echo "$HELM_SHA256  helm.tar.gz" | sha256sum --check
           tar -xzf helm.tar.gz linux-amd64/helm
           mv linux-amd64/helm bin/helm
@@ -480,7 +480,7 @@ jobs:
           docker build -f components/control-plane/Dockerfile --target "$IMAGE_TARGET" -t keeplane-release:local .
       - name: Start a kind cluster and a registry its node can pull from
         run: |
-          curl --fail --location -sS --output "$RUNNER_TEMP/calico.yaml" \
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output "$RUNNER_TEMP/calico.yaml" \
             "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml"
           echo "$CALICO_SHA256  $RUNNER_TEMP/calico.yaml" | sha256sum --check
           sed -i \
@@ -650,15 +650,15 @@ jobs:
       - name: Install pinned kind, kubectl, Helm and crane and check their checksums
         run: |
           cd "$RUNNER_TEMP"
-          curl --fail --location -sS --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
           echo "$KIND_SHA256  bin/kind" | sha256sum --check
-          curl --fail --location -sS --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
           echo "$KUBECTL_SHA256  bin/kubectl" | sha256sum --check
-          curl --fail --location -sS --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
           echo "$HELM_SHA256  helm.tar.gz" | sha256sum --check
           tar -xzf helm.tar.gz linux-amd64/helm
           mv linux-amd64/helm bin/helm
-          curl --fail --location -sS --output crane.tar.gz "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output crane.tar.gz "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz"
           echo "$CRANE_SHA256  crane.tar.gz" | sha256sum --check
           tar -xzf crane.tar.gz -C bin crane
           chmod 755 bin/kind bin/kubectl bin/helm bin/crane
@@ -666,9 +666,9 @@ jobs:
       - name: Fetch the network plugin and ingress controller manifests and pin their images
         run: |
           cd "$RUNNER_TEMP"
-          curl --fail --location -sS --output calico.yaml "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output calico.yaml "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml"
           echo "$CALICO_SHA256  calico.yaml" | sha256sum --check
-          curl --fail --location -sS --output ingress-nginx.yaml "https://raw.githubusercontent.com/kubernetes/ingress-nginx/$INGRESS_NGINX_VERSION/deploy/static/provider/kind/deploy.yaml"
+          curl --fail --location -sS --retry 5 --retry-delay 5 --retry-all-errors --retry-max-time 120 --output ingress-nginx.yaml "https://raw.githubusercontent.com/kubernetes/ingress-nginx/$INGRESS_NGINX_VERSION/deploy/static/provider/kind/deploy.yaml"
           echo "$INGRESS_NGINX_SHA256  ingress-nginx.yaml" | sha256sum --check
           sed -i \
             -e "s|quay.io/calico/calico:$CALICO_VERSION\$|quay.io/calico/calico:$CALICO_VERSION@$CALICO_DIGEST_CALICO|" \
