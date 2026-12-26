@@ -205,8 +205,128 @@ docker compose --env-file "<printed configuration file>" rm --stop --force gatew
 
 Without that first step the current `up.py` stops too, because it cannot read
 the gateway's store. To keep a way back to an older release, back up all the
-parts in [Back up and restore](backup-and-restore.md) before you upgrade;
-going back with such a backup has not been run.
+parts in [Back up and restore](backup-and-restore.md) before you upgrade, and
+follow the order below. Try either way on a copy of your installation first.
+
+Either way you lose what the newer release added, such as the
+[gateway's admin limit](gateway-recovery.md) and the encrypted connection to
+Keeplane.
+
+#### With a backup taken on 0.1.2
+
+This needs a backup of all the parts in
+[Back up and restore](backup-and-restore.md), taken on 0.1.2 before the upgrade.
+**Everything changed since that backup is lost**, and access you took away since
+then is back: see
+[after restoring an older backup](backup-and-restore.md#after-restoring-an-older-backup).
+
+Release 0.1.2's guide puts its backup in `keeplane-backup`, and the next backup
+would replace it. If yours is still there, rename it first:
+
+```sh
+mv keeplane-backup keeplane-backup-0.1.2
+```
+
+Then take a backup of the installation as it is now, from the set-up on. It is
+your way forward again, and holds the Audit records written since. Then swap the
+folders, because the steps below restore what is in `keeplane-backup`:
+
+```sh
+mv keeplane-backup keeplane-backup-now && \
+  mv keeplane-backup-0.1.2 keeplane-backup
+```
+
+The gateway's database must be back **before** the 0.1.2 `up.py` starts, so
+restore while the newer release is still checked out:
+
+1. Stop the model enroller and the gateway. Leave the app running:
+
+   ```sh
+   docker compose --env-file "<printed configuration file>" \
+     -f compose.yaml -f deploy/local/runtime.yaml --profile runtime stop model-enroller gateway
+   ```
+
+2. Follow the Docker preview commands of steps 2, 3 and 4 in
+   [Restore](backup-and-restore.md#sqlite-docker-preview-and-kubernetes-trial).
+   Leave out step 5: the older release does not need the newer one's migrations.
+3. Follow step 6 there, without its first command (the gateway is already
+   stopped) and without its last (do not start the gateway).
+4. If anything was changed since the backup, sign everyone out now: run the first
+   Docker preview command of step 1 in
+   [after restoring an older backup](backup-and-restore.md#after-restoring-an-older-backup),
+   which writes a new signing secret. Leave out its restart; `up.py` starts the
+   app again.
+5. Check out release 0.1.2 in the same folder and run its `up.py` with the
+   options you use:
+
+   ```sh
+   umask 022
+   git checkout v0.1.2
+   python3 deploy/local/up.py
+   ```
+
+6. Before anyone uses it, do steps 2 to 4 of that section: check users, models
+   and developers' keys again.
+
+This was run once, with two models and nothing changed since the backup: both
+models were answered again without adding them, and calls went unanswered for
+about 40 seconds.
+
+#### If the installation started on this version
+
+An installation that started on a release newer than 0.1.2 has no backup taken
+on 0.1.2. Release 0.1.2 starts on it only with the gateway's database emptied,
+at this cost: **what the gateway stored is lost.** Add every model again, one by
+one, with its shared provider key, and anything else you had added to the
+gateway. Accounts, developers' sign-ins and their own saved keys, which the app
+keeps, stayed. Developers are refused from the first step until the models are
+added again and the wait after a model change, about 3 minutes and 16 seconds,
+has passed. A further change starts that wait again.
+
+1. Stop the model enroller and the gateway:
+
+   ```sh
+   compose() { docker compose --env-file "<printed configuration file>" \
+     -f compose.yaml -f deploy/local/runtime.yaml --profile runtime "$@"; }
+   compose stop model-enroller gateway
+   ```
+
+2. Copy the gateway's database to a private folder. The copy can hold keys: keep
+   it private and delete the folder `keeplane-gateway-copy` when calls answer
+   again.
+
+   ```sh
+   umask 077
+   mkdir -p keeplane-gateway-copy
+   chmod 700 keeplane-gateway-copy
+   compose run --rm --no-deps -v "$PWD/keeplane-gateway-copy:/backup" volume-init \
+     python -c "import sqlite3,sys; s=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close(); s.close()" /data/agentgateway.db /backup/gateway.sqlite3
+   ```
+
+   Go on only if this ends without an error.
+
+3. Empty the gateway's database. It prints nothing when the folder is empty:
+
+   ```sh
+   compose run --rm --no-deps volume-init sh -c 'rm /data/agentgateway.db*; ls -A /data'
+   ```
+
+4. Check out release 0.1.2 in the same folder and run its `up.py` with the
+   options you use:
+
+   ```sh
+   umask 022
+   git checkout v0.1.2
+   python3 deploy/local/up.py
+   ```
+
+5. Add each model again on **Models and routing**, under the same name. The
+   model enroller's log says `Protected access is ready` when the wait is over.
+
+This was run once, with one model on a shared key and one on the developer's own
+key, answered by the fixture provider, and data classes off. Calls went
+unanswered for about 4 minutes. Running the current `up.py` again afterwards was
+run too, and calls were answered again.
 
 ### Earlier preview data
 
