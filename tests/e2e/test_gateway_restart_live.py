@@ -24,6 +24,7 @@ from tests.e2e import test_preview_sign_in_live as preview
 from tests.e2e import test_project_classes_live as classes
 from tests.fixtures.class_runner import ClassRunner
 from tests.support.client import RUNTIME, Browser
+from tests.support.compose_stop import wait_until_stopped
 from tests.support.reporting import report_path
 
 pytestmark = [pytest.mark.live, pytest.mark.docker_only]
@@ -141,6 +142,19 @@ def enroller(command):
     )
     if result.returncode:
         raise RuntimeError(f"Could not {command} the model enroller")
+    if command == "stop":
+        wait_until_stopped(enroller_running, "model-enroller")
+
+
+def enroller_running():
+    """The ids Compose lists as running for the model enroller."""
+    result = classes.compose(
+        "--profile", "runtime", "ps", "-q", "--status", "running", "model-enroller",
+        runtime=True, timeout=30,
+    )
+    if result.returncode:
+        raise RuntimeError("Could not list the model enroller")
+    return result.stdout
 
 
 def restart_gateway():
