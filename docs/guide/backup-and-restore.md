@@ -105,7 +105,13 @@ repository root: the Docker commands below run there and write into
 umask 077
 mkdir -p keeplane-backup
 chmod 700 keeplane-backup
+echo '/keeplane-*/' >> .git/info/exclude
 ```
+
+Start each backup with an empty folder: these commands replace the files of an
+earlier backup. Rename an earlier one first, for example
+`mv keeplane-backup keeplane-backup-0.1.2`, and rename it back before you
+restore it.
 
 The two database copies get mode 0644 whatever `umask` says, so this folder is
 what keeps other users of the machine out. Keep the copies in it, and set mode
@@ -246,14 +252,15 @@ use the folder printed at start if you chose another:
 
 ```sh
 # Docker preview
+rm -rf keeplane-backup/credential-folder
 cp -a .keeplane/local keeplane-backup/credential-folder
 ```
 
-It holds the first-admin password and the gateway keys: keep it as privately as
-the rest.
+It holds the first-admin password, the gateway keys and the key of the link's
+CA: keep it as privately as the rest.
 
-Expected result: the file is one line of at least 48 characters. It signs
-every browser session and CLI sign-in, so keep it as privately as the
+Expected result: `django-secret-key` is one line of at least 48 characters. It
+signs every browser session and CLI sign-in, so keep it as privately as the
 database backup.
 
 If the signing secret is lost (it wasn't copied, or the volume holding it is
@@ -363,10 +370,15 @@ checked the restore, so you can go back to it.
    credential folder in place of the one the new installation made, then start
    again with the options you use:
 
+   This deletes the credentials the new installation made. If the first command
+   finds no file, nothing is deleted: skip this step. Use your own folder if you
+   chose another.
+
    ```sh
-   rm -rf .keeplane/local
-   cp -a keeplane-backup/credential-folder .keeplane/local
-   python3 deploy/local/up.py
+   ls keeplane-backup/credential-folder/first-admin-password && \
+     rm -rf .keeplane/local && \
+     cp -a keeplane-backup/credential-folder .keeplane/local && \
+     python3 deploy/local/up.py
    ```
 
    The first admin's password is then the saved one again. If you use the

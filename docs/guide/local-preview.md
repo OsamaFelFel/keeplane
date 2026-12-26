@@ -208,6 +208,10 @@ the gateway's store. To keep a way back to an older release, back up all the
 parts in [Back up and restore](backup-and-restore.md) before you upgrade, and
 follow the order below. Try either way on a copy of your installation first.
 
+You also lose what the newer release added, such as the
+[gateway's admin limit](gateway-recovery.md) and the encrypted connection to
+Keeplane.
+
 #### With a backup taken on 0.1.2
 
 This needs a backup of all the parts in
@@ -215,6 +219,9 @@ This needs a backup of all the parts in
 **Everything changed since that backup is lost**, and access you took away since
 then is back: see
 [after restoring an older backup](backup-and-restore.md#after-restoring-an-older-backup).
+
+Take a backup of the installation as it is now first, in a folder of its own: it
+is your way forward again, and holds the Audit records written since.
 
 The gateway's database must be back **before** the 0.1.2 `up.py` starts, so
 restore while the newer release is still checked out:
@@ -231,13 +238,21 @@ restore while the newer release is still checked out:
    Leave out step 5: the older release does not need the newer one's migrations.
 3. Follow step 6 there, without its first command (the gateway is already
    stopped) and without its last (do not start the gateway).
-4. Check out release 0.1.2 in the same folder and run its `up.py` with the
+4. If anything was changed since the backup, sign everyone out now: run the first
+   Docker preview command of step 1 in
+   [after restoring an older backup](backup-and-restore.md#after-restoring-an-older-backup),
+   which writes a new signing secret. Leave out its restart; `up.py` starts the
+   app again.
+5. Check out release 0.1.2 in the same folder and run its `up.py` with the
    options you use:
 
    ```sh
    git checkout v0.1.2
    python3 deploy/local/up.py
    ```
+
+6. Before anyone uses it, do steps 2 to 4 of that section: check users, models
+   and developers' keys again.
 
 This was run once, with two models and nothing changed since the backup: both
 models were answered again without adding them, and calls went unanswered for
@@ -254,10 +269,6 @@ keeps, stayed. Developers are refused from the first step until the models are
 added again and the wait after a model change, about 3 minutes and 16 seconds,
 has passed. A further change starts that wait again.
 
-You also lose what the newer release added, such as the
-[gateway's admin limit](gateway-recovery.md) and the encrypted connection to
-Keeplane.
-
 1. Stop the model enroller and the gateway:
 
    ```sh
@@ -267,13 +278,14 @@ Keeplane.
    ```
 
 2. Copy the gateway's database to a private folder. The copy can hold keys: keep
-   it private and delete it when calls answer again.
+   it private and delete the folder `keeplane-gateway-copy` when calls answer
+   again.
 
    ```sh
    umask 077
-   mkdir -p keeplane-backup
-   chmod 700 keeplane-backup
-   compose run --rm --no-deps -v "$PWD/keeplane-backup:/backup" volume-init \
+   mkdir -p keeplane-gateway-copy
+   chmod 700 keeplane-gateway-copy
+   compose run --rm --no-deps -v "$PWD/keeplane-gateway-copy:/backup" volume-init \
      python -c "import sqlite3,sys; s=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close(); s.close()" /data/agentgateway.db /backup/gateway.sqlite3
    ```
 
