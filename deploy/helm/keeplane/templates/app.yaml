@@ -258,6 +258,11 @@ spec:
               path: {{ if or .Values.app.postgres.enabled .Values.app.personalDataDetection.enabled }}/health/ready{{ else }}/health/app{{ end }}
               port: 3000
             periodSeconds: 5
+            {{- /* With the link on, /health/ready also asks the TLS server,
+            which can take more than the default 1 s. */}}
+            {{- if include "keeplane.link.on" . }}
+            timeoutSeconds: 3
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /health/app

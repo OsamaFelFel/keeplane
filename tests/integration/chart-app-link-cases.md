@@ -28,3 +28,4 @@
 | AL-17 | A first closing rendered with a cluster | Refused until every gateway copy calls over TLS, is updated and is ready |
 | AL-18 | A closed release rendered with a cluster | `true` and `false` render, also during a broken rollout; a missing value, also with no `gatewayLink` at all, is refused |
 | AL-19 | An install, with nothing running | Only the static refusal applies |
+| AL-20 | The link at each of its steps, and unset | With the link on, the app's readiness check has `timeoutSeconds: 3` and its liveness check none; unset, the app has no `timeoutSeconds` |
