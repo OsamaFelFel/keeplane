@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from unittest.mock import patch
 
+import pytest
 from integrations.gateway.agentgateway import preflight
 
 
@@ -122,3 +123,23 @@ def test_gateway_preflight_read_retry(monkeypatch, report_file, request, capsys)
     output = capsys.readouterr()
     print(output.out, end="")
     verify_cases(__file__, output.out, globals().get("REPORT", report_file))
+
+
+@pytest.mark.parametrize("cut", ["first-line", "chunked-body"])
+def test_a_cut_off_answer_fails_with_the_preflights_own_message(cut, capsys):
+    from tests.unit.test_applied_gateway import CUT_OFF, SENT, cut_off_server
+
+    with cut_off_server(CUT_OFF[cut]) as (address, seen):
+        with (
+            patch.object(preflight, "URL", address),
+            patch.object(preflight, "EXPECTED_VERSION", "1.8.1"),
+            patch.object(preflight, "RUNTIME_KEY_FILE", ""),
+            patch.object(preflight, "ADMIN_KEY_FILE", ""),
+            patch.object(preflight.time, "sleep"),
+        ):
+            assert preflight.main() == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out)["message"] == "Gateway runtime API did not answer"
+    assert SENT.decode() not in output.out + output.err
+    # The preflight's usual tries for an answer that did not come.
+    assert seen == ["/api/runtime"] * 3

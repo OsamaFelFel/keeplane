@@ -1,5 +1,6 @@
 """Check compatibility without changing a supplied gateway's configuration."""
 
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -56,7 +57,14 @@ def fetch(path, body=None):
         if isinstance(error.reason, ssl.SSLCertVerificationError):
             return TLS_REFUSED, error.reason.verify_message or "certificate not trusted"
         return 0, None
-    except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+    except (
+        URLError,
+        TimeoutError,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+        HTTPException,
+    ):
         return 0, None
 
 

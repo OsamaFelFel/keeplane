@@ -598,13 +598,15 @@ OUTBOUND_POINT = "common/outbound/"
 # only shrink. Never add a file or a
 # module to it: outside calls belong in the outbound point.
 GATEWAY_FACING = {
-    # One exception to that: the adapter's http.client entry is for
-    # HTTPException alone, which a dropped connection raises.
+    # One exception to that: the http.client entries are for HTTPException
+    # alone, which a dropped or cut-off answer raises.
     "integrations/gateway/agentgateway/adapter.py": {
         "http.client", "ssl", "urllib.request"
     },
-    "integrations/gateway/agentgateway/applied.py": {"urllib.request"},
-    "integrations/gateway/agentgateway/preflight.py": {"ssl", "urllib.request"},
+    "integrations/gateway/agentgateway/applied.py": {"http.client", "urllib.request"},
+    "integrations/gateway/agentgateway/preflight.py": {
+        "http.client", "ssl", "urllib.request"
+    },
 }
 
 # Network-capable imports that are not calls of the running server to an
@@ -704,8 +706,9 @@ def test_egr_20_the_check_fails_on_an_offending_source(name, source, expected):
     assert beyond_the_outbound_point(name, ast.parse(source)) == expected
 
 
-def test_egr_20_the_adapter_takes_only_the_exception_from_http_client():
-    path = SERVER / "integrations/gateway/agentgateway/adapter.py"
+@pytest.mark.parametrize("name", ["adapter", "applied", "preflight"])
+def test_egr_20_gateway_files_take_only_the_exception_from_http_client(name):
+    path = SERVER / f"integrations/gateway/agentgateway/{name}.py"
     taken = set()
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):

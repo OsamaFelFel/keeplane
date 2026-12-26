@@ -2,11 +2,15 @@
 
 import json
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 from data_classes.models import ProjectClass
 from django.test import override_settings
-from integrations.gateway.agentgateway.applied import applied_fingerprint
+from integrations.gateway.agentgateway.applied import (
+    applied_fingerprint,
+    read_applied,
+)
 from model_registry import installed_runtime, runtime_callback
 from model_registry.fingerprints import fingerprint
 from model_registry.installed_runtime import digest
@@ -14,7 +18,7 @@ from model_registry.models import ModelApproval
 from model_registry.provider_keys import managed_key_digest
 
 from tests.support.read_denial import deny_read, skip_as_root
-from tests.unit.test_applied_gateway import dump
+from tests.unit.test_applied_gateway import CUT_OFF, SENT, cut_off_server, dump
 
 pytest_plugins = ("tests.integration.test_runtime_callback",)
 
@@ -262,6 +266,29 @@ def test_both_stages_require_fresh_complete_applied_state(
             "integrations.gateway.agentgateway.applied.read_applied", unavailable
         )
     assert send(installed, selected).status_code == 503
+
+
+@pytest.mark.parametrize("selected", [False, True])
+@pytest.mark.parametrize("cut", CUT_OFF)
+def test_a_cut_off_applied_answer_answers_503(
+    installed, monkeypatch, caplog, cut, selected
+):
+    with cut_off_server(CUT_OFF[cut]) as (address, seen):
+        gateway = SimpleNamespace(
+            base_url=address,
+            runtime_key_file=str(installed.manifest_file.with_name("runtime-key")),
+        )
+        installed.manifest_file.with_name("runtime-key").write_text("k" * 43)
+        # The real reader, in place of the fixture's stand-in.
+        monkeypatch.setattr(
+            "integrations.gateway.agentgateway.applied.read_applied",
+            lambda _: read_applied(gateway),
+        )
+        response = send(installed, selected)
+    assert response.status_code == 503
+    assert response.json() == {"error": "Gateway authorization is unavailable"}
+    assert seen == ["/internal/keeplane/applied"]
+    assert SENT.decode() not in caplog.text
 
 
 def test_name_only_resource_cannot_be_enrolled_with_an_indexed_native_target(installed):

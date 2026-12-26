@@ -1,10 +1,11 @@
 """What the model enroller's loop reports after each pass.
 
-Cases ER-01 to ER-10 in enroller-reports-cases.md (issue #253). The loop is
+Cases ER-01 to ER-11 in enroller-reports-cases.md (issue #253). The loop is
 driven with a fake enroller that returns set results, and stops on the sleep
 after the last one; nothing is enrolled and no gateway or database is used.
 """
 
+from http.client import BadStatusLine, IncompleteRead
 from io import BytesIO, StringIO
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
@@ -12,6 +13,7 @@ from urllib.error import HTTPError, URLError
 import pytest
 from django.core.management import load_command_class
 from django.core.management.base import CommandError, OutputWrapper
+from integrations.gateway.agentgateway import applied
 from integrations.gateway.agentgateway.runtime_config import (
     RuntimeInstallationUnavailable,
 )
@@ -19,6 +21,13 @@ from model_registry import runtime_installation
 from model_registry.management.commands import run_model_enroller as command
 from model_registry.model_enroller import Enrolment
 from model_registry.runtime_installation import AdminAnswerUnusable
+
+from tests.unit.test_applied_gateway import (
+    CUT_OFF,
+    SENT,
+    cut_off_server,
+    redirected,
+)
 
 HELD = (
     "A model change is waiting for requests already under way to finish. "
@@ -150,8 +159,20 @@ def test_er06_which_passes_are_reported(last, result, reported):
     assert command.changed_report(last, result) is reported
 
 
-def loop(monkeypatch, settings, passes, *, readable, copy_name=None, failure=None):
-    """Run the loop over passes, each a result or a failure; what ended it."""
+def loop(
+    monkeypatch,
+    settings,
+    passes,
+    *,
+    readable=True,
+    copy_name=None,
+    failure=None,
+    read=None,
+):
+    """Run the loop over passes, each a result or a failure; what ended it.
+
+    ``read``, when given, is what a failed pass and the check after it call.
+    """
     remaining = list(passes)
 
     class FakeEnroller:
@@ -159,7 +180,9 @@ def loop(monkeypatch, settings, passes, *, readable, copy_name=None, failure=Non
 
         def __init__(self, *args, **kwargs):
             def read_applied():
-                if not readable:
+                if read:
+                    read()
+                elif not readable:
                     raise (failure or RuntimeInstallationUnavailable)(
                         "synthetic-private-detail"
                     )
@@ -168,6 +191,8 @@ def loop(monkeypatch, settings, passes, *, readable, copy_name=None, failure=Non
 
         def reconcile(self):
             result = remaining.pop(0)
+            if result is None and read:
+                read()
             if result is None:
                 raise RuntimeInstallationUnavailable("synthetic-private-detail")
             return result
@@ -248,6 +273,33 @@ def test_er09_an_unusable_answer_is_not_out_of_reach(monkeypatch, settings, capl
     assert "synthetic-private-detail" not in caplog.text
 
 
+@pytest.mark.parametrize("path", ["loopback", "private-route"])
+@pytest.mark.parametrize("cut", CUT_OFF)
+def test_er11_a_cut_off_answer_leaves_the_enroller_in_its_loop(
+    monkeypatch, settings, caplog, tmp_path, cut, path
+):
+    key = tmp_path / "runtime-key"
+    key.write_text("k" * 43)
+    passes = [None] * (LIMIT + 3)
+    with cut_off_server(CUT_OFF[cut]) as (address, seen):
+        if path == "loopback":
+            redirected(monkeypatch, address)
+            read = runtime_installation.local_applied
+        else:
+            gateway = SimpleNamespace(base_url=address, runtime_key_file=str(key))
+
+            def read():
+                applied.read_applied(gateway)
+
+        ended, ran = loop(
+            monkeypatch, settings, passes, copy_name="keeplane-gateway-0", read=read
+        )
+    assert isinstance(ended, Stop) and ran == len(passes)
+    assert len(seen) == len(passes)
+    assert command.FAILED in caplog.text
+    assert SENT.decode() not in caplog.text
+
+
 class Answered:
     """One answer of the loopback admin service, as ``urlopen`` gives it."""
 
@@ -265,6 +317,13 @@ class Answered:
         return self.body[:limit]
 
 
+class CutBody(Answered):
+    """An answer whose body stops partway."""
+
+    def read(self, limit):
+        raise IncompleteRead(b"private-sent")
+
+
 @pytest.mark.parametrize(
     ("answer", "unusable"),
     [
@@ -274,6 +333,8 @@ class Answered:
         (HTTPError("http://admin.invalid", 500, "no", {}, BytesIO()), True),
         (URLError(ConnectionRefusedError()), False),
         (TimeoutError(), False),
+        (BadStatusLine("private-sent"), False),
+        (CutBody(200, "application/json", b""), False),
     ],
 )
 def test_er10_which_admin_answers_count_as_out_of_reach(monkeypatch, answer, unusable):

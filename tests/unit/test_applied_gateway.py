@@ -3,8 +3,10 @@
 import io
 import json
 import secrets
+import socket
 import threading
 import time
+from contextlib import contextmanager
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ from urllib.error import HTTPError
 import pytest
 from integrations.gateway.agentgateway.applied import (
     MAX_APPLIED_BYTES,
+    AppliedRouteAbsent,
     AppliedStateUnavailable,
     applied_fingerprint,
     read_applied,
@@ -418,6 +421,78 @@ def test_both_reads_share_the_three_seconds(native):
         read_applied(native.gateway)
     assert time.monotonic() - started < 3.5
     assert len(native.calls) == 2
+
+
+# What a cut-off answer holds of the other side's bytes; never to be repeated.
+SENT = b"private-sent"
+CUT_OFF = {
+    "first-line": SENT,
+    "chunked-body": b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+    b"Transfer-Encoding: chunked\r\n\r\nff\r\n" + SENT,
+}
+
+
+@contextmanager
+def cut_off_server(answer):
+    """Read each request, send ``answer`` and close: the address and the paths."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    seen = []
+
+    def serve():
+        while True:
+            try:
+                connection = listener.accept()[0]
+            except OSError:
+                return
+            with connection:
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    request += connection.recv(4096)
+                seen.append(request.split(b" ", 2)[1].decode())
+                connection.sendall(answer)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield "http://127.0.0.1:" + str(listener.getsockname()[1]), seen
+    finally:
+        listener.shutdown(socket.SHUT_RDWR)
+        listener.close()
+        thread.join()
+
+
+@pytest.mark.parametrize("cut", CUT_OFF)
+def test_a_cut_off_answer_reads_as_unavailable_and_is_read_once(native, cut):
+    with cut_off_server(CUT_OFF[cut]) as (address, seen):
+        native.gateway.base_url = address
+        with pytest.raises(AppliedStateUnavailable) as error:
+            read_applied(native.gateway)
+    assert not isinstance(error.value, AppliedRouteAbsent)
+    assert str(error.value) == "Applied runtime configuration is unavailable"
+    assert error.value.__suppress_context__
+    assert seen == ["/internal/keeplane/applied"]
+
+
+def redirected(monkeypatch, address):
+    """Send the loopback read, whose address is fixed, to ``address``."""
+    opener = applied.build_opener(applied.ProxyHandler({}), applied.NoRedirect())
+
+    def open_(url, timeout):
+        return opener.open(address + "/config_dump", timeout=timeout)
+
+    monkeypatch.setattr(applied, "build_opener", lambda *a: SimpleNamespace(open=open_))
+
+
+@pytest.mark.parametrize("cut", CUT_OFF)
+def test_a_cut_off_loopback_answer_is_out_of_reach(monkeypatch, cut):
+    with cut_off_server(CUT_OFF[cut]) as (address, seen):
+        redirected(monkeypatch, address)
+        with pytest.raises(applied.RuntimeInstallationUnavailable) as error:
+            applied.read_local_applied()
+    assert not isinstance(error.value, applied.AdminAnswerUnusable)
+    assert str(error.value) == "The applied gateway is unavailable"
+    assert error.value.__suppress_context__
+    assert seen == ["/config_dump"]
 
 
 @pytest.mark.parametrize(
