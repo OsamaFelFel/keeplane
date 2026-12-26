@@ -221,8 +221,10 @@ then is back: see
 [after restoring an older backup](backup-and-restore.md#after-restoring-an-older-backup).
 
 Release 0.1.2's guide puts its backup in `keeplane-backup`, and the next backup
-would replace it. If yours is still there, rename it first. If you already have a
-`keeplane-backup-0.1.2`, give that one another name before this:
+would replace it. If yours is already in `keeplane-backup-0.1.2`, leave it there
+and skip this command; give a later backup in `keeplane-backup` another name.
+If yours is still in `keeplane-backup`, rename it. A `keeplane-backup-0.1.2` that
+is not the one you want needs another name first:
 
 ```sh
 mv keeplane-backup keeplane-backup-0.1.2
