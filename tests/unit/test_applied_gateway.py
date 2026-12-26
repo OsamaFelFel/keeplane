@@ -4,6 +4,7 @@ import io
 import json
 import secrets
 import threading
+import time
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -266,6 +267,9 @@ def native(tmp_path):
         content_type="application/json",
         body=json.dumps(dump()).encode(),
         calls=[],
+        # Statuses and delays for the first reads; then ``status``, at once.
+        first=[],
+        delays=[],
     )
     key = secrets.token_urlsafe(32)
     key_file = tmp_path / "runtime-key"
@@ -284,10 +288,13 @@ def native(tmp_path):
                     == "Bearer " + state.key,
                 }
             )
-            self.send_response(state.status)
+            status = state.first.pop(0) if state.first else state.status
+            if state.delays:
+                time.sleep(state.delays.pop(0))
+            self.send_response(status)
             self.send_header("Content-Type", state.content_type)
             self.send_header("Content-Length", str(len(state.body)))
-            if state.status == 302:
+            if status == 302:
                 self.send_header("Location", "/redirect-target")
             self.end_headers()
             try:
@@ -338,13 +345,21 @@ def test_fault_injected_http_error_response_is_explicitly_closed(native, monkeyp
 
 @pytest.mark.parametrize(
     "failure",
-    ["redirect", "denied", "outage", "content-type", "oversized", "json", "duplicate"],
+    [
+        "redirect",
+        "unauthorized",
+        "denied",
+        "content-type",
+        "oversized",
+        "json",
+        "duplicate",
+    ],
 )
 def test_unavailable_or_malformed_response_denies_without_redirect_or_retry(
     native, failure
 ):
-    if failure in ("redirect", "denied", "outage"):
-        native.status = {"redirect": 302, "denied": 403, "outage": 503}[failure]
+    if failure in ("redirect", "unauthorized", "denied"):
+        native.status = {"redirect": 302, "unauthorized": 401, "denied": 403}[failure]
     elif failure == "content-type":
         native.content_type = "text/plain"
     else:
@@ -360,6 +375,38 @@ def test_unavailable_or_malformed_response_denies_without_redirect_or_retry(
         len(native.calls) == 1
         and native.calls[0]["path"] == "/internal/keeplane/applied"
     )
+
+
+def test_one_503_is_read_once_more(native):
+    native.first = [503]
+    assert read_applied(native.gateway) == dump()
+    assert [call["key_matches"] for call in native.calls] == [True, True]
+
+
+def test_two_503_answers_deny_after_exactly_two_reads(native):
+    native.status = 503
+    with pytest.raises(AppliedStateUnavailable) as error:
+        read_applied(native.gateway)
+    assert str(error.value) == "Applied runtime configuration is unavailable"
+    assert len(native.calls) == 2
+
+
+@pytest.mark.parametrize("second", [302, 401, 403])
+def test_the_second_answer_is_checked_as_the_first(native, second):
+    native.first, native.status = [503], second
+    with pytest.raises(AppliedStateUnavailable):
+        read_applied(native.gateway)
+    assert len(native.calls) == 2
+
+
+def test_both_reads_share_the_three_seconds(native):
+    # Each answer alone is inside 3 seconds; together they are not.
+    native.first, native.delays = [503], [2.0, 2.0]
+    started = time.monotonic()
+    with pytest.raises(AppliedStateUnavailable):
+        read_applied(native.gateway)
+    assert time.monotonic() - started < 3.5
+    assert len(native.calls) == 2
 
 
 @pytest.mark.parametrize(

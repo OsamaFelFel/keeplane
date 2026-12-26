@@ -455,12 +455,14 @@ index that can change when unrelated models are added or removed.
 
 Both callbacks also read the current applied configuration through an exact
 operator-authenticated private route on port 4000. The read is limited to 1 MiB,
-does not follow redirects and never uses developer credentials. It does not
-expose the native admin listener to developers. The applied digest excludes only
-`requestLatency`, `pendingRequests` and `totalRequests` inside the native AI
-provider's endpoint measurement object. Health, eviction, capacity, provider
-addresses, policies, creation times and unknown fields remain bound. Fields with
-those measurement names elsewhere also remain bound.
+does not follow redirects and never uses developer credentials. If the gateway
+answers 503, it is read once more, within the same 3-second socket timeout; no
+other answer is tried again. It does not expose the native admin listener to
+developers. The applied digest excludes only `requestLatency`, `pendingRequests`
+and `totalRequests` inside the native AI provider's endpoint measurement object.
+Health, eviction, capacity, provider addresses, policies, creation times and
+unknown fields remain bound. Fields with those measurement names elsewhere also
+remain bound.
 
 Applied readback is a current snapshot, not a lock across inference. The pinned
 gateway can read routing and selected-backend policy at different stages of a

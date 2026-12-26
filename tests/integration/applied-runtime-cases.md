@@ -9,7 +9,7 @@ management/applied-state reader. No shared gateway is changed.
 | Either callback sees changed, absent or unavailable applied state | Deny. |
 | Raw model lacks an explicit stable ID | Deny enrollment even with a matching fresh approval. |
 | Private runtime credential is replaced | The next read uses the new server-held value. |
-| Redirect, non-200 response, wrong content type, malformed/duplicate JSON or body over 1 MiB | Fail closed; do not redirect or retry. |
+| Redirect, non-200 response, wrong content type, malformed/duplicate JSON or body over 1 MiB | Fail closed; do not redirect or retry. A 503 alone is read once more, within the same 3-second timeout, and the second answer passes the same checks. |
 | Bad URL or absent, relative, malformed or oversized private secret | Refuse before contact. |
 | Native request latency, pending/total counts, health or consecutive failures change | Keep the same signature only at the exact active endpoint-info path. Health must be finite and between 0 and 1; failures must be an unsigned 64-bit integer. |
 | Health/failure measurements are missing or malformed | Deny. |
