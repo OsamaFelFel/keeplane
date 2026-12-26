@@ -209,7 +209,7 @@ CALL_SITES = {
         "Builds the app pods' CA bundle (trust.extraCaBundle); opens no connection",
     ),
     "integrations/gateway/agentgateway/adapter.py": (
-        {"ssl", "urllib.request"},
+        {"http.client", "ssl", "urllib.request"},
         {"gateway", "gateway-loopback"},
         "Every model call and management request (GATEWAY_URL, GATEWAY_COPY_URLS)",
     ),
