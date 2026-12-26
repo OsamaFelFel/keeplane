@@ -1,4 +1,4 @@
-"""The upgrade check on Kubernetes: UPG-04 to UPG-06 and UPG-08.
+"""The upgrade check on Kubernetes: UPG-04 to UPG-06, UPG-08, UPG-10 and UPG-11.
 
 Runs against the protected developer release that
 ``deploy/local/kind_protected.py`` installs on the kind cluster, after
@@ -8,7 +8,10 @@ UPG-04 and UPG-05 put a stored row the gateway's
 admin limit would not accept in the gateway's database: ``helm upgrade`` must
 stop before it changes anything, and succeed once the row is removed with the
 recovery guide's Kubernetes steps, whose commands are read from
-docs/guide/gateway-recovery.md and run as written. UPG-06 installs the release
+docs/guide/gateway-recovery.md and run as written. UPG-10 removes, with the same
+steps, a stored row that has cut every copy off. UPG-11 replaces both gateway
+keys with the steps of docs/guide/gateway-configuration.md, run as written
+except the values it adds, which are written here. UPG-06 installs the release
 of a commit from before the admin limit and upgrades it to this one.
 See kubernetes-upgrade-cases.md.
 
@@ -21,6 +24,8 @@ refuses any Kubernetes context but kind-keeplane and never prints a key or a
 token.
 """
 
+import base64
+import copy
 import json
 import os
 import re
@@ -46,7 +51,7 @@ from tests.support.reporting import report_path
 pytestmark = [pytest.mark.live, pytest.mark.kubernetes]
 
 REPORT = report_path("kind-upgrade-store-check.json")
-CASES = ("UPG-08", "UPG-04", "UPG-05", "UPG-06")
+CASES = ("UPG-08", "UPG-04", "UPG-05", "UPG-10", "UPG-11", "UPG-06")
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = protected.NAMESPACE
 RELEASE = upgrade.RELEASE
@@ -59,6 +64,11 @@ ANSWER = (200, "mock cloud answer")
 CHANGED_RUNNERS = "http://qwen:8080,http://second-runner:8080"
 PINS = ["accessLog", "connect", "http", "networkAuthorization"]
 GUIDE = ROOT / "docs/guide/gateway-recovery.md"
+CONFIG_GUIDE = ROOT / "docs/guide/gateway-configuration.md"
+ACCOUNTS_GUIDE = ROOT / "docs/guide/postgres-accounts.md"
+# A provider model name the fixture serves that the session's model has not.
+SECOND_UPSTREAM = protected.OWN_UPSTREAM
+NEXT_CHECKS = ("admin_key_next", "runtime_key_next")
 # The store check's own last line, when it refuses one row.
 ONE_REFUSED = "CommandError: 1 stored row would not be accepted"
 
@@ -109,6 +119,27 @@ for url in given['urls']:
     except OSError:
         status, answer = None, None
     found.append([status, answer])
+print(json.dumps(found))
+"""
+
+
+# Run in the app container: each address's status for /api/config with the key
+# given on standard input, or the app's own. None where nothing answers.
+ADMIN = """
+import json, os, pathlib, sys, urllib.error, urllib.request
+given = json.load(sys.stdin)
+key = given['key'] or pathlib.Path(os.environ['GATEWAY_ADMIN_KEY_FILE']).read_text().strip()
+found = []
+for url in given['urls']:
+    request = urllib.request.Request(url + '/api/config',
+        headers={'Authorization': 'Bearer ' + key})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            found.append(response.status)
+    except urllib.error.HTTPError as error:
+        found.append(error.code)
+    except OSError:
+        found.append(None)
 print(json.dumps(found))
 """
 
@@ -192,9 +223,16 @@ def recreated(before, after):
     }
 
 
-def upgrade_release(chart, image, runners=None):
-    """`helm upgrade` with the release's own values: (exit code, stderr, seconds)."""
-    values = json.loads(upgrade.helm("get", "values", RELEASE, "--output", "json"))
+def release_values(*extra):
+    return json.loads(
+        upgrade.helm("get", "values", RELEASE, *extra, "--output", "json")
+    )
+
+
+def upgrade_release(chart, image, runners=None, values=None):
+    """`helm upgrade` with the release's own values, or those given:
+    (exit code, stderr, seconds)."""
+    values = copy.deepcopy(values) if values else release_values()
     values["app"]["image"] = image
     if runners:
         values["app"]["runnerUrls"] = runners
@@ -344,13 +382,13 @@ class Session:
             answer = self.call()
         return answer
 
-    def copies(self):
+    def copies(self, urls=None, model=None):
         """Each copy's own answer."""
         given = {
-            "urls": copy_urls(5000),
+            "urls": urls or copy_urls(5000),
             "token": self.token,
             "project": self.project,
-            "model": self.model,
+            "model": model or self.model,
         }
         try:
             found = in_app(CALL_COPIES, data=json.dumps(given))
@@ -476,9 +514,9 @@ def stopped_upgrade(session, chart, image, stray, record):
     )
 
 
-def guide_commands(language, start, end):
-    """The guide's code blocks of one language between two of its headings."""
-    text = GUIDE.read_text()
+def guide_commands(language, start, end, guide=GUIDE):
+    """A guide's code blocks of one language between two of its headings."""
+    text = guide.read_text()
     section = text[text.index(start) : text.index(end)]
     found = re.findall(
         rf"^( *)```{language}\n(.*?)^\1```", section, re.MULTILINE | re.DOTALL
@@ -493,7 +531,7 @@ def filled(command, places):
     return command
 
 
-def shell(command, folder=ROOT):
+def shell(command, folder=ROOT, env=None):
     """One of the guide's commands, as an operator's shell runs it."""
     path = os.environ.get("PATH", "")
     helm_folder = Path(upgrade.HELM).parent
@@ -501,7 +539,12 @@ def shell(command, folder=ROOT):
         path = f"{helm_folder}{os.pathsep}{path}"
     result = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", command],
-        env={**os.environ, "PATH": path, "KUBECONFIG": protected.KUBECONFIG},
+        env={
+            **os.environ,
+            "PATH": path,
+            "KUBECONFIG": protected.KUBECONFIG,
+            **(env or {}),
+        },
         capture_output=True, text=True, timeout=400, cwd=folder, check=False,
     )  # fmt: skip
     if result.returncode:
@@ -518,7 +561,7 @@ def database_pod(script, data):
     ).stdout  # fmt: skip
 
 
-def guided_removal(stray):
+def guided_removal(stray, kind="llm.model"):
     """Run the guide's PostgreSQL steps: the rows listed, then what psql said."""
     select, delete = guide_commands("sql", "## A gateway that is cut off", "### SQLite")
     values, write, connect, stop, remove, start = guide_commands(
@@ -558,7 +601,7 @@ def guided_removal(stray):
     )
     then = f"cd /tmp\n{filled(connect, places)}\n{filled(remove, places)}"
     statements = (
-        select + "\n" + delete.replace("KIND", "llm.model").replace("ID'", stray + "'")
+        select + "\n" + delete.replace("KIND", kind).replace("ID'", stray + "'")
     )
     with tempfile.TemporaryDirectory() as folder:
         try:
@@ -617,6 +660,343 @@ def recovered_upgrade(session, chart, image, stray, record):
             "pods_recreated": recreated(before, pods()),
             "copies": [status for status, _ in copies],
             "limit_on_each_copy": limited(running),
+        },
+    )
+
+
+def admin_answers(urls, key=None):
+    try:
+        return in_app(ADMIN, data=json.dumps({"urls": urls, "key": key}))
+    except Exception as error:  # noqa: BLE001 - re-raised without frames.
+        # The report of the failing call, and of this one, would print the key.
+        key = None
+        raise RuntimeError(f"Asking each copy failed: {type(error).__name__}") from None
+
+
+def until(condition, message, timeout=240):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, message
+        time.sleep(3)
+
+
+def gateway_pods():
+    """Each gateway copy's pod: identity, address, readiness and whether its
+    gateway has been running for a while or has already restarted."""
+    found = {}
+    for pod in json.loads(kubectl("get", "pods", "-o", "json").stdout)["items"]:
+        name = pod["metadata"]["name"]
+        if name not in COPIES or pod["metadata"].get("deletionTimestamp"):
+            continue
+        status = pod["status"]
+        gateway = next(
+            (
+                item
+                for item in status.get("containerStatuses", [])
+                if item["name"] == "agentgateway"
+            ),
+            {},
+        )
+        since = gateway.get("state", {}).get("running", {}).get("startedAt")
+        running = (
+            since
+            and (
+                datetime.now(timezone.utc)
+                - datetime.fromisoformat(since.replace("Z", "+00:00"))
+            ).total_seconds()
+        )
+        found[name] = {
+            "uid": pod["metadata"]["uid"],
+            "address": status.get("podIP"),
+            "ready": any(
+                item["type"] == "Ready" and item["status"] == "True"
+                for item in status.get("conditions", [])
+            ),
+            "started": bool(gateway.get("restartCount") or (running or 0) > 30),
+        }
+    return found
+
+
+def each_answer(session, pods):
+    """What each copy answers at its pod's own address, which does not depend
+    on the pod being ready: (admin port statuses, model call statuses)."""
+    addresses = [pods[name]["address"] for name in COPIES]
+    admin = admin_answers([f"http://{address}:4000" for address in addresses])
+    calls = session.copies([f"http://{address}:5000" for address in addresses])
+    return admin, [status for status, _ in calls]
+
+
+def cut_off(session, chart, image, record):
+    """UPG-10: a stored setting cuts every copy off; the guide's steps bring
+    them back."""
+    began = time.monotonic()
+    kind, row = "frontend.policy", "connect"
+    before = gateway_pods()
+    reached = each_answer(session, before)
+    try:
+        database(
+            "INSERT INTO agw_config_resources"
+            " (kind, id, value_json, created_at, updated_at)"
+            f" SELECT '{kind}', '{row}', '{json.dumps({'mode': 'tunnel'})}',"
+            " created_at, updated_at FROM agw_config_resources"
+            f" WHERE kind = 'llm.model' AND id = '{session.model}';"
+        )
+        kubectl("delete", "pod", *COPIES, timeout=180)
+        old = {pod["uid"] for pod in before.values()}
+
+        def none_ready():
+            pods = gateway_pods()
+            return sorted(pods) == sorted(COPIES) and all(
+                pod["uid"] not in old
+                and pod["address"]
+                and pod["started"]
+                and not pod["ready"]
+                for pod in pods.values()
+            )
+
+        until(none_ready, "The copies are still ready")
+        answered = each_answer(session, gateway_pods())
+        code, message, _ = upgrade_release(chart, image)
+        job = json.loads(kubectl("get", "job", CHECK_JOB, "-o", "json").stdout)
+        named = (
+            "'A gateway that is cut off'" in kubectl("logs", "job/" + CHECK_JOB).stdout
+        )
+        listed, deleted = guided_removal(row, kind)
+        enrolled = protected.wait_for_enrollers(1, timeout=300)
+        served = session.served()
+        copies, running = session.copies(), loaded()
+        check = kubectl(
+            "exec", "deploy/" + RELEASE + "-app", "-c", "app", "--",
+            "python", "manage.py", "check_gateway_store", check=False,
+        ).returncode  # fmt: skip
+    finally:
+        database(
+            f"DELETE FROM agw_config_resources WHERE kind = '{kind}' AND id = '{row}';"
+        )
+    none = [None] * len(COPIES)
+    record(
+        "UPG-10",
+        reached == ([200] * len(COPIES), [200] * len(COPIES))
+        and answered == (none, none)
+        and code != 0
+        and "pre-upgrade" in message
+        and job.get("status", {}).get("failed") == 1
+        and named
+        and (kind, row) in listed
+        and deleted
+        and enrolled
+        and served == ANSWER
+        and copies == [ANSWER] * len(COPIES)
+        and limited(running)
+        and check == 0,
+        {
+            "answers_before": reached,
+            "answers_while_cut_off": answered,
+            "helm_exit": code,
+            "job_failed": job.get("status", {}).get("failed"),
+            "section_named": named,
+            "row_listed": (kind, row) in listed,
+            "one_row_deleted": deleted,
+            "served_after_steps": served[0],
+            "copies": [status for status, _ in copies],
+            "limit_on_each_copy": limited(running),
+            "check_exit": check,
+            "case_seconds": round(time.monotonic() - began),
+        },
+    )
+
+
+def check_credentials():
+    """The report of `manage.py check_credentials`, which holds no secret."""
+    result = kubectl(
+        "exec", "deploy/" + RELEASE + "-app", "-c", "app", "--",
+        "python", "manage.py", "check_credentials", check=False,
+    )  # fmt: skip
+    try:
+        return json.loads(result.stdout[result.stdout.index("{") :])
+    except ValueError:
+        return {"passed": False, "gateway": []}
+
+
+def next_keys_accepted(report):
+    """The shared address and each copy accept both next keys."""
+    return (
+        report["passed"]
+        and len(report["gateway"]) == len(COPIES) + 1
+        and all(
+            row.get(name) == "accepted"
+            for row in report["gateway"]
+            for name in NEXT_CHECKS
+        )
+    )
+
+
+def with_next_keys(values, block, secret):
+    """The release's values with the lines of the guide's step 3 added. The
+    test environment has no YAML reader, so they are written here and the
+    guide's block is checked for the same names."""
+    kinds = ("RUNTIME", "ADMIN")
+    entries = [
+        {
+            "name": f"GATEWAY_{kind}_KEY_HASH_NEXT",
+            "valueFrom": {
+                "secretKeyRef": {
+                    "name": secret,
+                    "key": f"{kind.lower()}-key-hash-next",
+                }
+            },
+        }
+        for kind in kinds
+    ]
+    references = [entry["valueFrom"]["secretKeyRef"] for entry in entries]
+    assert (
+        re.findall(r"- name: (\S+)", block) == [entry["name"] for entry in entries]
+        and re.findall(r"^ +name: (\S+)", block, re.MULTILINE) == [secret] * 2
+        and re.findall(r"^ +key: (\S+)", block, re.MULTILINE)
+        == [reference["key"] for reference in references]
+        and re.findall(r"keyHash: \$\{(\w+)\}", block)
+        == [
+            f"GATEWAY_{kind}_KEY_HASH{suffix}"
+            for kind in ("ADMIN", "RUNTIME")
+            for suffix in ("", "_NEXT")
+        ]
+    ), "The guide's step 3 does not add the names this case writes"
+    loaded_now = release_values("--all")["agentgateway-standalone"]
+    added = copy.deepcopy(values)
+    bundled = added.setdefault("agentgateway-standalone", {})
+    bundled["extraEnv"] = loaded_now["extraEnv"] + entries
+    for part, kind in (("ui", "ADMIN"), ("llm", "RUNTIME")):
+        key_policy = bundled.setdefault("config", {})
+        for name in (part, "policies", "apiKey"):
+            key_policy = key_policy.setdefault(name, {})
+        key_policy["keys"] = loaded_now["config"][part]["policies"]["apiKey"][
+            "keys"
+        ] + [{"keyHash": "${GATEWAY_" + kind + "_KEY_HASH_NEXT}"}]
+    return added
+
+
+def admin_key(secret):
+    data = json.loads(kubectl("get", "secret", secret, "-o", "json").stdout)["data"]
+    return base64.b64decode(data["admin-key"]).decode().strip()
+
+
+def replaced_keys(session, chart, image, record):
+    """UPG-11: both gateway keys replaced with the guide's managed steps."""
+    began = time.monotonic()
+    make, add, switch, compare, current, remove = guide_commands(
+        "sh", "### Managed gateway", "### Customer-run gateway", CONFIG_GUIDE
+    )
+    [lines] = guide_commands(
+        "yaml", "### Managed gateway", "### Customer-run gateway", CONFIG_GUIDE
+    )
+    mounted_sha = re.search(
+        r"^mounted_sha\(\) \{\n.*?^\}",
+        ACCOUNTS_GUIDE.read_text(),
+        re.MULTILINE | re.DOTALL,
+    ).group(0)
+    values = release_values()
+    secret = release_values("--all")["gateway"]["keysSecret"]
+    added = with_next_keys(values, lines, secret)
+    urls = copy_urls(4000)
+    old_key = admin_key(secret)
+    old_before = admin_answers(urls, old_key)
+    first = check_credentials()
+    env = {"NS": NAMESPACE, "RELEASE": RELEASE}
+
+    with tempfile.TemporaryDirectory() as folder:
+
+        def run(command):
+            return shell(filled(command, {"keys-secret": secret}), folder, env)
+
+        def next_accepted():
+            return next_keys_accepted(check_credentials())
+
+        def app_holds_new_files():
+            said = run(mounted_sha + "\n" + compare)
+            rows = [line.split() for line in said.splitlines()]
+            pods = [row[1:] for row in rows if row and row[0].startswith("pod/")]
+            local = [row[0] for row in rows if row[1:] == ["-"]]
+            return (
+                len(pods) == len(COPIES)
+                and len(local) == 2
+                and all(pod == local for pod in pods)
+            )
+
+        with Calls(session) as calls:
+            run(make)
+            # Kept where the result scan reads this run's secrets.
+            for kind in ("admin", "runtime"):
+                kept = RUNTIME / f"rotated-gateway-{kind}-key"
+                kept.touch(mode=0o600)
+                kept.write_bytes((Path(folder) / f"{kind}-key-next").read_bytes())
+            run(add)
+            code_add, _, _ = upgrade_release(chart, image, values=added)
+            until(next_accepted, "Not every address accepts the next keys", 300)
+            run(switch)
+            until(app_holds_new_files, "The app pods do not hold the new keys", 300)
+            run(current)
+            code_end, _, _ = upgrade_release(chart, image, values=values)
+            run(remove)
+
+            last = {}
+
+            def done():
+                last.update(check_credentials())
+                return last["passed"] and not any(
+                    name in row for row in last["gateway"] for name in NEXT_CHECKS
+                )
+
+            until(done, "The check does not pass without next keys", 300)
+            old_after = admin_answers(urls, old_key)
+            new_after = admin_answers(urls, admin_key(secret))
+            same = all(
+                first[name] == last[name] for name in ("gateway_models", "approvals")
+            )
+
+            model = session.model + "-new"
+            status, _, _ = session.admin.fetch(
+                "/api/models",
+                {
+                    "name": model,
+                    "model": SECOND_UPSTREAM,
+                    "source": "openai",
+                    "key_choice": "shared",
+                    "shared_key": (RUNTIME / "cloud-provider-key").read_text().strip(),
+                    "approved_classes": ["Public"],
+                },
+                method="POST",
+            )
+            if status == 200:
+                session.state["models"].append(model)
+            enrolled = status == 200 and protected.wait_for_enrollers(2, timeout=420)
+            deadline = time.monotonic() + 120
+            copies = session.copies(model=model)
+            while copies != [ANSWER] * len(COPIES) and time.monotonic() < deadline:
+                time.sleep(3)
+                copies = session.copies(model=model)
+    refused, accepted = [401] * len(COPIES), [200] * len(COPIES)
+    record(
+        "UPG-11",
+        old_before == accepted
+        and code_add == 0
+        and code_end == 0
+        and old_after == refused
+        and new_after == accepted
+        and first["passed"]
+        and same
+        and enrolled
+        and copies == [ANSWER] * len(COPIES),
+        {
+            "old_key_before": old_before,
+            "helm_exits": [code_add, code_end],
+            "old_key_after": old_after,
+            "new_key_after": new_after,
+            "same_models_and_approvals": same,
+            "model_added": status,
+            "enrolled": enrolled,
+            "copies": [code for code, _ in copies],
+            "calls_during_replacement": calls.report(),
+            "case_seconds": round(time.monotonic() - began),
         },
     )
 
@@ -725,6 +1105,8 @@ def run_cases():
         stray = "kupg-stray-" + uuid.uuid4().hex[:8]
         stopped_upgrade(session, chart, image, stray, record)
         recovered_upgrade(session, chart, image, stray, record)
+        cut_off(session, chart, image, record)
+        replaced_keys(session, chart, image, record)
         # Reinstalls in a new namespace: nothing above is left.
         session = from_before_the_limit(
             folder, chart, image, old_chart, old_image, record
@@ -734,7 +1116,10 @@ def run_cases():
         )
     cleanup = "complete" if not failures else "; ".join(failures)
     report = {
-        "suite": "The upgrade check on Kubernetes, UPG-04 to UPG-06 and UPG-08",
+        "suite": (
+            "The upgrade check on Kubernetes, UPG-04 to UPG-06, UPG-08, "
+            "UPG-10 and UPG-11"
+        ),
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "cases": cases,
         "cleanup": cleanup,
