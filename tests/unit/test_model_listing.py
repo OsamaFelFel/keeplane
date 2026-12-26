@@ -3,8 +3,12 @@
 import json
 from io import BytesIO
 from pathlib import Path
+import socket
+import struct
 import sys
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -13,9 +17,17 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "components/control-plane")
 )
 
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import RequestFactory
+
 from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
+from integrations.gateway.agentgateway.strategy import AgentgatewayGateway
+from model_registry import views
 from model_registry.fingerprints import fingerprint
 from model_registry.listing import list_models
+from model_registry.management.commands import check_gateway_store
 
 
 RESOURCE = {
@@ -171,6 +183,59 @@ class ModelListingTests(unittest.TestCase):
             (result["models"][0]["provider"], result["models"][0]["kind"]),
             ("Local runner", "real-local"),
         )
+
+
+def dropping_server(ending):
+    """A gateway that reads each request and then drops the connection."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    seen = []
+
+    def serve():
+        while True:
+            try:
+                connection = listener.accept()[0]
+            except OSError:
+                return
+            with connection:
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    request += connection.recv(4096)
+                seen.append(request.split(b" ", 2)[1].decode())
+                if ending == "reset":
+                    connection.setsockopt(
+                        socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+                    )
+                elif ending != "no answer":
+                    status = b"500 Error" if ending == "partial error" else b"200 OK"
+                    connection.sendall(
+                        b"HTTP/1.1 " + status + b"\r\nContent-Length: 100\r\n\r\n{"
+                    )
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return listener, seen
+
+
+@pytest.mark.parametrize(
+    "ending", ["no answer", "reset", "partial answer", "partial error"]
+)
+def test_ml_06_a_dropped_connection_reads_as_gateway_unavailable(ending, monkeypatch):
+    listener, seen = dropping_server(ending)
+    with listener:
+        gateway = AgentgatewayGateway(
+            f"http://127.0.0.1:{listener.getsockname()[1]}", "", ""
+        )
+        monkeypatch.setattr(check_gateway_store, "MODEL_GATEWAY", gateway)
+        monkeypatch.setattr(views, "MODEL_GATEWAY", gateway)
+        monkeypatch.setattr(views, "admin", lambda request: (SimpleNamespace(), None))
+        with pytest.raises(CommandError) as stopped:
+            call_command("check_gateway_store")
+        assert str(stopped.value) == check_gateway_store.UNREADABLE
+        response = views.models(RequestFactory().get("/api/models"))
+        assert response.status_code == 503
+        assert response.data == {"error": "Gateway unavailable"}
+        listener.shutdown(socket.SHUT_RDWR)
+    assert seen[0] == "/api/config/resources" and len(seen) >= 2
 
 
 if __name__ == "__main__":

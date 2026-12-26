@@ -4,6 +4,7 @@ import json
 import os
 import ssl
 import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import quote
 from urllib.error import HTTPError, URLError
@@ -109,12 +110,14 @@ class AgentgatewayModelAdapter:
                 return error.code, json.load(error)
             except (ValueError, TypeError):
                 return error.code, {"error": f"Gateway returned HTTP {error.code}"}
+            except (ConnectionError, HTTPException):
+                return 503, {"error": "Gateway unavailable"}
         except URLError as error:
             if connection_retries and isinstance(error.reason, ConnectionRefusedError):
                 time.sleep(0.25)
                 return self._request(path, body, method, connection_retries - 1, timeout)
             return 503, {"error": "Gateway unavailable"}
-        except TimeoutError:
+        except (TimeoutError, ConnectionError, HTTPException):
             return 503, {"error": "Gateway unavailable"}
 
     def models(self):

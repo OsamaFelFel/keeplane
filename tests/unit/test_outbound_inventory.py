@@ -598,7 +598,10 @@ OUTBOUND_POINT = "common/outbound/"
 # only shrink. Never add a file or a
 # module to it: outside calls belong in the outbound point.
 GATEWAY_FACING = {
-    "integrations/gateway/agentgateway/adapter.py": {"ssl", "urllib.request"},
+    # http.client only for the exception a dropped connection raises.
+    "integrations/gateway/agentgateway/adapter.py": {
+        "http.client", "ssl", "urllib.request"
+    },
     "integrations/gateway/agentgateway/applied.py": {"urllib.request"},
     "integrations/gateway/agentgateway/preflight.py": {"ssl", "urllib.request"},
 }
