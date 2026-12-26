@@ -74,6 +74,9 @@ INGRESS_NGINX_URL = (
 INGRESS_NGINX_SHA256 = (
     "2a3ae008c8786431115502644e77ab398fdebfb721a5d1195ed3089cde3299df"
 )
+# An outside download that answers 5xx or not at all is asked again.
+FETCH_TRIES = 5
+FETCH_WAIT_SECONDS = 5
 # One status role per gateway copy, in copy order (protected-values.yaml).
 STATUS_ROLES = ("keeplane_status_0", "keeplane_status_1")
 MARK = "# keeplane-kind-protected"
@@ -170,6 +173,21 @@ def with_provider_host(corefile, address):
         "    }",
     ]
     return "\n".join(lines[: ready + 1] + block + lines[ready + 1 :])
+
+
+def fetch(url, limit, timeout=60):
+    """The body at an outside address. A server error, a failed connection or a
+    timeout is tried again; any other status fails at once."""
+    for attempt in range(1, FETCH_TRIES + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return response.read(limit)
+        except (urllib.error.URLError, TimeoutError) as error:
+            # An HTTPError is a URLError too: only a 5xx one may pass by itself.
+            final = isinstance(error, urllib.error.HTTPError) and error.code < 500
+            if final or attempt == FETCH_TRIES:
+                raise
+            time.sleep(FETCH_WAIT_SECONDS)
 
 
 def checked_runtime(runtime, create=False):
@@ -609,8 +627,7 @@ class Installer:
             not manifest.is_file()
             or hashlib.sha256(manifest.read_bytes()).hexdigest() != INGRESS_NGINX_SHA256
         ):
-            with urllib.request.urlopen(INGRESS_NGINX_URL, timeout=60) as response:
-                body = response.read(4 * 1024 * 1024)
+            body = fetch(INGRESS_NGINX_URL, 4 * 1024 * 1024)
             if hashlib.sha256(body).hexdigest() != INGRESS_NGINX_SHA256:
                 raise SystemExit(
                     "The ingress controller manifest checksum does not match"

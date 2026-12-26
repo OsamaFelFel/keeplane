@@ -1,4 +1,4 @@
-"""The protected kind release's setup: cases KPS-01 to KPS-06 and KPS-08.
+"""The protected kind release's setup: cases KPS-01 to KPS-06, KPS-08 and KPS-12.
 
 See kind-protected-setup-cases.md. KPS-01 to KPS-05 check
 deploy/local/kind_protected.py's own steps and KPS-06 the launcher's settings
@@ -12,6 +12,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import urllib.error
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -315,3 +319,59 @@ def test_kps_11_a_release_check_installs_from_a_registry(tmp_path, monkeypatch):
     monkeypatch.setenv("KEEPLANE_KIND_APP_IMAGE", "registry.test/keeplane:0.1.0")
     with pytest.raises(SystemExit):
         installer.image()
+
+
+@contextmanager
+def outside(*statuses):
+    """A local server that answers these statuses in turn, the last one for
+    every later request. Yields its address and the requests it took."""
+    asked = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            status = statuses[min(len(asked), len(statuses) - 1)]
+            asked.append(self.path)
+            self.send_response(status)
+            self.send_header("Content-Length", "8")
+            self.end_headers()
+            self.wfile.write(b"manifest")
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/deploy.yaml", asked
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The waits between tries, recorded instead of slept."""
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    taken = []
+    monkeypatch.setattr(setup.time, "sleep", taken.append)
+    return taken
+
+
+def test_kps_12_a_server_error_is_tried_again(waits):
+    with outside(503, 503, 200) as (url, asked):
+        assert setup.fetch(url, 100) == b"manifest"
+    assert len(asked) == 3 and waits == [5, 5]
+
+
+def test_kps_12_a_refusal_fails_at_once(waits):
+    with outside(404) as (url, asked):
+        with pytest.raises(urllib.error.HTTPError) as error:
+            setup.fetch(url, 100)
+    assert error.value.code == 404 and len(asked) == 1 and not waits
+
+
+def test_kps_12_five_tries_then_the_error(waits):
+    with outside(503) as (url, asked):
+        with pytest.raises(urllib.error.HTTPError) as error:
+            setup.fetch(url, 100)
+    assert error.value.code == 503 and len(asked) == 5 and waits == [5] * 4
