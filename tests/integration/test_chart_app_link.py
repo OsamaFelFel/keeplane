@@ -1,6 +1,6 @@
 """The chart's values for the app's TLS link to the managed gateway.
 
-Cases AL-02 to AL-19 in chart-app-link-cases.md. Skipped when Helm is missing.
+Cases AL-02 to AL-20 in chart-app-link-cases.md. Skipped when Helm is missing.
 The rendering with a cluster answers Helm's `lookup` from a local stand-in API
 (`helm template --dry-run=server`).
 """
@@ -425,3 +425,13 @@ def test_al_19_on_install_only_the_static_refusal_applies(make, tmp_path):
         documents(make(values(CLOSE), *args))
         refused(make(values({**LINK, "closePlainPort": True}), *args),
                 "closePlainPort needs gatewayLink.gatewayCalls")
+
+
+@pytest.mark.parametrize("link", [LINK, CALLS, CLOSE])
+def test_al_20_the_readiness_check_gets_three_seconds_with_the_link_on(make, link):
+    app = documents(make(values(link, closed=True)))[("Deployment", "pg-app")]
+    readiness, liveness = app.split("readinessProbe:")[1].split("livenessProbe:")
+    assert "timeoutSeconds: 3\n" in readiness and "timeoutSeconds" not in liveness
+    assert app.count("timeoutSeconds") == 1
+    unset = documents(make(values(closed=True)))[("Deployment", "pg-app")]
+    assert "timeoutSeconds" not in unset
