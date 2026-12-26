@@ -156,8 +156,8 @@ are published together from one commit.
   On Kubernetes with the enroller, the check is a `pre-upgrade` Job. In a
   cluster, the project's own tests run a check that stops an upgrade, recovery
   by the recovery guide's PostgreSQL steps, and an upgrade from a release
-  without the limit with two gateway copies; replacing the admin key afterwards
-  is not in those tests. During that upgrade from before the limit, model calls
+  without the limit with two gateway copies. They also replace both
+  gateway keys with the configuration guide's steps. During that upgrade from before the limit, model calls
   went unanswered for about half a minute. While the gateway cannot be reached,
   `helm upgrade` fails until the recovery guide is followed, and a stored `http://` address
   that is not in `app.runnerUrls` stops an upgrade. With the NetworkPolicy

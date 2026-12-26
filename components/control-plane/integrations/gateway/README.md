@@ -37,8 +37,8 @@ Keeplane depends on three things of the gateway's here, all in
 
 - an authorization rule on the admin interface
   (`ui.policies.authorization`), written for the layout of its admin routes;
-- three frontend policies pinned in the config so no stored row can replace
-  them: `connect`, `networkAuthorization` and `http`;
+- four frontend policies pinned in the config so no stored row can replace
+  them: `accessLog`, `connect`, `networkAuthorization` and `http`;
 - the layout of the gateway's store, listed row by row with its `kind` and
   `source`.
 

@@ -668,7 +668,8 @@ def admin_answers(urls, key=None):
     try:
         return in_app(ADMIN, data=json.dumps({"urls": urls, "key": key}))
     except Exception as error:  # noqa: BLE001 - re-raised without frames.
-        # The report of the failing call would print the key.
+        # The report of the failing call, and of this one, would print the key.
+        key = None
         raise RuntimeError(f"Asking each copy failed: {type(error).__name__}") from None
 
 
