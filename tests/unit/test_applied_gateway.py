@@ -349,6 +349,9 @@ def test_fault_injected_http_error_response_is_explicitly_closed(native, monkeyp
         "redirect",
         "unauthorized",
         "denied",
+        "not-found",
+        "server-error",
+        "bad-gateway",
         "content-type",
         "oversized",
         "json",
@@ -358,8 +361,16 @@ def test_fault_injected_http_error_response_is_explicitly_closed(native, monkeyp
 def test_unavailable_or_malformed_response_denies_without_redirect_or_retry(
     native, failure
 ):
-    if failure in ("redirect", "unauthorized", "denied"):
-        native.status = {"redirect": 302, "unauthorized": 401, "denied": 403}[failure]
+    statuses = {
+        "redirect": 302,
+        "unauthorized": 401,
+        "denied": 403,
+        "not-found": 404,
+        "server-error": 500,
+        "bad-gateway": 502,
+    }
+    if failure in statuses:
+        native.status = statuses[failure]
     elif failure == "content-type":
         native.content_type = "text/plain"
     else:
