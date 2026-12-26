@@ -220,13 +220,20 @@ This needs a backup of all the parts in
 then is back: see
 [after restoring an older backup](backup-and-restore.md#after-restoring-an-older-backup).
 
-Before you start, take a backup of the installation as it is now. It is your way
-forward again, and holds the Audit records written since. Then swap the folders,
-because the steps below restore what is in `keeplane-backup`:
+Release 0.1.2's guide puts its backup in `keeplane-backup`, and the next backup
+would replace it. If yours is still there, rename it first:
 
 ```sh
-mv keeplane-backup keeplane-backup-now
-mv keeplane-backup-0.1.2 keeplane-backup
+mv keeplane-backup keeplane-backup-0.1.2
+```
+
+Then take a backup of the installation as it is now, from the set-up on. It is
+your way forward again, and holds the Audit records written since. Then swap the
+folders, because the steps below restore what is in `keeplane-backup`:
+
+```sh
+mv keeplane-backup keeplane-backup-now && \
+  mv keeplane-backup-0.1.2 keeplane-backup
 ```
 
 The gateway's database must be back **before** the 0.1.2 `up.py` starts, so

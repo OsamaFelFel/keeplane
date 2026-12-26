@@ -100,6 +100,11 @@ Set up once in the shell you'll use. For the Docker preview, stay at the
 repository root: the Docker commands below run there and write into
 `keeplane-backup/`.
 
+Start each backup with an empty folder: these commands replace the files of an
+earlier backup. Before you run the block below, rename an earlier one, for example
+`mv keeplane-backup keeplane-backup-0.1.2`, and rename it back before you
+restore it.
+
 ```sh
 # Docker preview: from the repository root
 umask 077
@@ -107,11 +112,6 @@ mkdir -p keeplane-backup
 chmod 700 keeplane-backup
 echo '/keeplane-*/' >> .git/info/exclude
 ```
-
-Start each backup with an empty folder: these commands replace the files of an
-earlier backup. Rename an earlier one first, for example
-`mv keeplane-backup keeplane-backup-0.1.2`, and rename it back before you
-restore it.
 
 The two database copies get mode 0644 whatever `umask` says, so this folder is
 what keeps other users of the machine out. Keep the copies in it, and set mode
