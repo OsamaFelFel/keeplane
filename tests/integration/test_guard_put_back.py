@@ -223,6 +223,26 @@ def test_gpb_07_writes_are_spaced_while_the_guard_is_not_shown(
     assert len(writes) == count
 
 
+def test_gpb_07_the_copys_start_up_settings_must_be_shown_too(enrolled, caplog):
+    f = enrolled
+    caplog.set_level(logging.WARNING, "model_registry.guard_keeper")
+    state = declaration(f), served(f)
+    add_line_break(f)
+    read = f.enroller.installation.read_applied
+    f.enroller.installation.read_applied = lambda: {
+        **read(),
+        "config": {"synthetic": True},
+    }
+    assert set(passes(f, 10)) == {"restoring"}
+    assert caplog.messages == [
+        guard_keeper.PUT_BACK,
+        guard_keeper.RESTART % (5, 30),
+    ]
+    assert (declaration(f), served(f)) == state
+    f.enroller.installation.read_applied = read
+    assert f.enroller.reconcile().state == "unchanged"
+
+
 def test_gpb_07_an_unreadable_applied_state_fails_the_pass_and_writes_go_on(
     enrolled, writes
 ):
@@ -289,6 +309,22 @@ def test_gpb_08_the_base_is_not_written_over_a_guard_the_gateway_runs(enrolled):
     assert f.enroller.reconcile().state == "held"
     assert guard(f).read_bytes() == differing and served(f) == before
     assert guard(f).stat().st_ino == inode
+
+
+def test_gpb_08_the_base_is_not_written_while_a_change_waits(enrolled):
+    f = enrolled
+    before = waiting(f)
+    add_line_break(f)
+    differing = guard(f).read_bytes()
+    (f.directory / KEPT_GUARD).unlink()
+    read = f.enroller.installation.read_applied
+    f.enroller.installation.read_applied = lambda: {
+        **read(),
+        "policies": [{"key": "synthetic"}],
+    }
+    f.clock += 2
+    assert f.enroller.reconcile().state == "held"
+    assert guard(f).read_bytes() == differing and served(f) == before
 
 
 @pytest.mark.parametrize("shown", ["no protected port", "not the confirmed guard"])

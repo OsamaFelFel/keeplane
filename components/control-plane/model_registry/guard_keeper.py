@@ -6,10 +6,10 @@ file with those bytes before anything else, under the lock of a guard write,
 and replaces a different or missing file with them.
 
 A gateway can miss a replacement, so the same bytes are written again until the
-copy's applied listeners and policies are those shown when the guard was
-confirmed: a few quick writes, then one every ``SLOW`` seconds. With nothing
-confirmed for those bytes, they are written ``UNRECORDED_WRITES`` times. No
-declaration and no status row is written here.
+copy's applied listeners, policies and start-up settings are those shown when
+the guard was confirmed: a few quick writes, then one every ``SLOW`` seconds.
+With nothing confirmed for those bytes, they are written ``UNRECORDED_WRITES``
+times. No declaration and no status row is written here.
 """
 
 import base64

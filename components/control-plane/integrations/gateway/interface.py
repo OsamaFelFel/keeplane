@@ -290,7 +290,7 @@ class Gateway(ABC):
 
     @abstractmethod
     def applied_guard_digest(self, applied_config):
-        """A digest of the served listeners and policies only.
+        """A digest of the served listeners, policies and start-up settings only.
 
         Stored models don't change it; ``KeyError`` or ``TypeError`` without them.
         """

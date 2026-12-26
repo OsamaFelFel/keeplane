@@ -139,6 +139,8 @@ def test_er05_passes_with_nothing_new_stay_quiet(monkeypatch, settings):
         (Enrolment("held", ()), Enrolment("held", ()), False),
         (Enrolment("held", ()), Enrolment("unchanged", ()), True),
         (Enrolment("held", ()), Enrolment("unchanged", ("a",)), True),
+        (Enrolment("restoring", ()), Enrolment("restoring", ()), False),
+        (Enrolment("restoring", ()), Enrolment("unchanged", ()), True),
         (Enrolment("unchanged", ()), Enrolment("unchanged", ()), False),
         (Enrolment("enrolled", ("a",)), Enrolment("unchanged", ("a",)), False),
         (Enrolment("enrolled", ("a",)), Enrolment("unchanged", ()), True),
