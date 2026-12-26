@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.request import urlopen
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "components/control-plane")
@@ -22,6 +23,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import RequestFactory
 
+from integrations.gateway.agentgateway import adapter
 from integrations.gateway.agentgateway.adapter import AgentgatewayModelAdapter
 from integrations.gateway.agentgateway.strategy import AgentgatewayGateway
 from model_registry import views
@@ -185,8 +187,8 @@ class ModelListingTests(unittest.TestCase):
         )
 
 
-def dropping_server(ending):
-    """A gateway that reads each request and then drops the connection."""
+def dropping_server(ending, error_read):
+    """A gateway that reads each request and then drops or stalls the connection."""
     listener = socket.create_server(("127.0.0.1", 0))
     seen = []
 
@@ -206,10 +208,20 @@ def dropping_server(ending):
                         socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
                     )
                 elif ending != "no answer":
-                    status = b"500 Error" if ending == "partial error" else b"200 OK"
+                    status = b"500 Error" if "error" in ending else b"200 OK"
                     connection.sendall(
                         b"HTTP/1.1 " + status + b"\r\nContent-Length: 100\r\n\r\n{"
                     )
+                if ending == "reset error":
+                    # Only once the client has the status, so its body read fails.
+                    error_read.wait(5)
+                    error_read.clear()
+                    connection.setsockopt(
+                        socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+                    )
+                elif ending == "stalled error":
+                    connection.settimeout(10)
+                    connection.recv(1)  # returns when the client gives up
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -217,10 +229,29 @@ def dropping_server(ending):
 
 
 @pytest.mark.parametrize(
-    "ending", ["no answer", "reset", "partial answer", "partial error"]
+    "ending",
+    [
+        "no answer",
+        "reset",
+        "partial answer",
+        "partial error",
+        "reset error",
+        "stalled error",
+    ],
 )
 def test_ml_06_a_dropped_connection_reads_as_gateway_unavailable(ending, monkeypatch):
-    listener, seen = dropping_server(ending)
+    error_read = threading.Event()
+
+    def read(request, timeout, **options):
+        try:
+            limit = 0.5 if ending == "stalled error" else timeout
+            return urlopen(request, timeout=limit, **options)
+        except HTTPError:
+            error_read.set()
+            raise
+
+    monkeypatch.setattr(adapter, "urlopen", read)
+    listener, seen = dropping_server(ending, error_read)
     with listener:
         gateway = AgentgatewayGateway(
             f"http://127.0.0.1:{listener.getsockname()[1]}", "", ""

@@ -598,7 +598,8 @@ OUTBOUND_POINT = "common/outbound/"
 # only shrink. Never add a file or a
 # module to it: outside calls belong in the outbound point.
 GATEWAY_FACING = {
-    # http.client only for the exception a dropped connection raises.
+    # One exception to that: the adapter's http.client entry is for
+    # HTTPException alone, which a dropped connection raises.
     "integrations/gateway/agentgateway/adapter.py": {
         "http.client", "ssl", "urllib.request"
     },
@@ -701,6 +702,18 @@ def test_egr_20_no_undeclared_network_import_outside_the_outbound_point():
 )
 def test_egr_20_the_check_fails_on_an_offending_source(name, source, expected):
     assert beyond_the_outbound_point(name, ast.parse(source)) == expected
+
+
+def test_egr_20_the_adapter_takes_only_the_exception_from_http_client():
+    path = SERVER / "integrations/gateway/agentgateway/adapter.py"
+    taken = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            taken |= {a.name for a in node.names if a.name.split(".")[0] == "http"}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            if node.module.split(".")[0] == "http":
+                taken |= {f"{node.module}.{a.name}" for a in node.names}
+    assert taken == {"http.client.HTTPException"}
 
 
 # EGR-21 The way out is one setting: direct by default; any other value, the
