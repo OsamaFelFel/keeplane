@@ -5,6 +5,7 @@ import json
 import re
 import time
 from copy import deepcopy
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -118,7 +119,14 @@ def read_applied(gateway):
         raise (AppliedRouteAbsent if absent else AppliedStateUnavailable)(
             "Applied runtime configuration is unavailable"
         ) from None
-    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+        HTTPException,
+    ):
         raise AppliedStateUnavailable(
             "Applied runtime configuration is unavailable"
         ) from None
@@ -142,7 +150,7 @@ def read_local_applied():
     except HTTPError as error:
         error.close()
         raise AdminAnswerUnusable(unusable) from None
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         raise RuntimeInstallationUnavailable(unreachable) from None
     try:
         if len(raw) > MAX_APPLIED_BYTES:

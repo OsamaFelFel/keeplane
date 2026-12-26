@@ -214,12 +214,12 @@ CALL_SITES = {
         "Every model call and management request (GATEWAY_URL, GATEWAY_COPY_URLS)",
     ),
     "integrations/gateway/agentgateway/applied.py": (
-        {"urllib.request"},
+        {"http.client", "urllib.request"},
         {"gateway", "gateway-loopback"},
         "Reads a gateway copy's applied configuration, and the enroller's own copy's on loopback; never through a proxy",
     ),
     "integrations/gateway/agentgateway/preflight.py": (
-        {"ssl", "urllib.request"},
+        {"http.client", "ssl", "urllib.request"},
         {"gateway"},
         "The customer-run gateway compatibility Job",
     ),
