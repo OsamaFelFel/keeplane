@@ -110,7 +110,7 @@ class AgentgatewayModelAdapter:
                 return error.code, json.load(error)
             except (ValueError, TypeError):
                 return error.code, {"error": f"Gateway returned HTTP {error.code}"}
-            except (ConnectionError, HTTPException):
+            except (TimeoutError, ConnectionError, HTTPException):
                 return 503, {"error": "Gateway unavailable"}
         except URLError as error:
             if connection_retries and isinstance(error.reason, ConnectionRefusedError):
