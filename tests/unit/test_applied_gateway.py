@@ -433,8 +433,11 @@ CUT_OFF = {
 
 
 @contextmanager
-def cut_off_server(answer):
-    """Read each request, send ``answer`` and close: the address and the paths."""
+def cut_off_server(answer, first=None):
+    """Read each request, send ``answer`` and close: the address and the paths.
+
+    The first request is sent ``first`` instead, when one is given.
+    """
     listener = socket.create_server(("127.0.0.1", 0))
     seen = []
 
@@ -449,7 +452,7 @@ def cut_off_server(answer):
                 while b"\r\n\r\n" not in request:
                     request += connection.recv(4096)
                 seen.append(request.split(b" ", 2)[1].decode())
-                connection.sendall(answer)
+                connection.sendall(first if first and len(seen) == 1 else answer)
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -471,6 +474,18 @@ def test_a_cut_off_answer_reads_as_unavailable_and_is_read_once(native, cut):
     assert str(error.value) == "Applied runtime configuration is unavailable"
     assert error.value.__suppress_context__
     assert seen == ["/internal/keeplane/applied"]
+
+
+@pytest.mark.parametrize("cut", CUT_OFF)
+def test_a_cut_off_answer_after_a_503_denies_after_two_reads(native, cut):
+    busy = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    with cut_off_server(CUT_OFF[cut], first=busy) as (address, seen):
+        native.gateway.base_url = address
+        with pytest.raises(AppliedStateUnavailable) as error:
+            read_applied(native.gateway)
+    assert not isinstance(error.value, AppliedRouteAbsent)
+    assert str(error.value) == "Applied runtime configuration is unavailable"
+    assert seen == ["/internal/keeplane/applied"] * 2
 
 
 def redirected(monkeypatch, address):
