@@ -11,17 +11,17 @@ model, with these columns:
 
 | Column | Meaning |
 | --- | --- |
-| Estimate | Keeplane's figure, from the price list named under the table. A model with no price shows "no list price". |
+| Estimate | Keeplane's figure: the model's own rates if it has them, else the price list named under the table. A model with no price shows "no list price". |
 | Confirmed | What the provider said it charged. "Not confirmed" where it has not. A part-confirmed row says how many of its requests the figure covers. |
-| Difference | How far the two figures are apart, once they are more than one cent and more than 5% apart; "None" when they agree. |
+| Difference | How far the two figures are apart, once they are more than one cent and more than 5% apart; "None" when they agree. "Not known yet" on a partly confirmed row, "Not known" where there is nothing to compare. |
 | Status | Confirmed by the provider's answers, confirmed by the provider's report of a date, partly confirmed, differs, or estimate only. |
 
 The screen shows totals only. Nobody's own usage is shown on it.
 
 ## How each connection is confirmed
 
-A provider that states its charge in each answer needs nothing. For one that does not,
-choose **Upload report** on its row, then choose a file. Until the reader for a provider's own export is built, Keeplane reads only
+A provider that states its charge in each answer needs nothing. Every connection its answers do not confirm has
+**Upload report** on its row; choose it, then choose a file. Until the reader for a provider's own export is built, Keeplane reads only
 its own CSV: day, model, cost in US dollars (the dialog's hint still names the provider's
 report, as the design does). The file is read in your browser, as UTF-8, and its text is
 sent to Keeplane. If it cannot be read, the dialog says why
@@ -39,4 +39,4 @@ model Keeplane does not know is shown under the provider's own model name.
 - Why a row differs: the screen does not explain a difference yet.
 - Confirming by a key that lets Keeplane read the provider's report daily: only upload is
   built. The provider's own export is not read yet either; send Keeplane's CSV.
-- The price list: it is held by the gateway and is not edited on this screen yet.
+- The price list ships with the Keeplane server and is not edited on this screen yet. A model on a connection can carry its own rates, set when it is added.
