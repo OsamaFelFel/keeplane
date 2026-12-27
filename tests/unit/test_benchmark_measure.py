@@ -623,6 +623,48 @@ class RunTests(unittest.TestCase):
             )
         self.assertEqual(spent, 2)
 
+    def charged(self, *tasks, cost="0.10"):
+        """A report whose tasks show these (estimate, provider charge) figures."""
+        document = report(1, 5, cost)
+        document["tasks"] = [
+            {"cost_usd": estimate, "provider_charge_floor_usd": charge}
+            for estimate, charge in tasks
+        ]
+        return document
+
+    def test_bx_11_the_providers_charge_counts_toward_the_runs_limit(self):
+        names = [f"claude-{letter}" for letter in "abcde"]
+        models = " ".join(f"{name}=anthropic:{name}" for name in names)
+        reports = {name: self.charged(*[("0.02", "0.40")] * 5) for name in names}
+        calls = []
+        with tempfile.TemporaryDirectory() as scratch:
+            rows, spent, _ = measure.run_plan(
+                self.plan(models), self.options(scratch), self.runner(reports, calls)
+            )
+        self.assertEqual([c[0] for c in calls], names[:3])
+        self.assertEqual(spent, Decimal(6))
+        self.assertEqual([r["status"] for r in rows[3:]], ["skipped"] * 2)
+        text = measure.report_text(rows, Decimal(2), Decimal(6), spent)
+        self.assertIn("the cost counted for the limit $6.0000", text)
+        self.assertIn("not started: the run's limit was reached", text)
+
+    def test_bx_12_each_task_counts_the_larger_figure_it_has(self):
+        for name, document, expected in (
+            ("charge below", self.charged(("0.06", "0.01"), ("0.04", "0.02")), "0.10"),
+            ("no charge", self.charged(("0.06", None), ("0.04", None)), "0.10"),
+            ("no task rows", report(1, 5, "0.10"), "0.10"),
+            ("each in turn", self.charged(("0.08", "0.01"), ("0.02", "0.50")), "0.58"),
+            ("no estimate", self.charged((None, "0.50"), cost=None), "2"),
+            ("no estimate, high charge", self.charged((None, "3"), cost=None), "3"),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as scratch:
+                _, spent, _ = measure.run_plan(
+                    self.plan("claude-a=anthropic:claude-a"),
+                    self.options(scratch),
+                    self.runner({"claude-a": document}, []),
+                )
+                self.assertEqual(spent, Decimal(expected))
+
     def test_the_benchmark_command_gets_the_limit_and_the_model(self):
         options = argparse.Namespace(
             benchmark=["bench"],
