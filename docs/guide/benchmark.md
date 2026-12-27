@@ -377,8 +377,8 @@ How it works:
   (the Estimate where no charge was recorded), and a model counts the key's movement
   where that is larger. A model with no report counts its whole limit; one refused before
   a task started counts nothing. A model whose report has no Estimate counts its whole
-  limit, or its charges when they are higher (nothing when the provider refused it and it
-  used no tokens).
+  limit, or its charges or the key's movement when higher. One that was refused and used no
+  tokens counts only the charges or the movement its report shows.
 - The report (step summary and artifact, kept 30 days, with every JSON report) is one
   table: model id, provider model, tasks finished of planned, the Estimate per finished task, the total Estimate, seconds,
   share of failed tool calls, and whether the run stopped

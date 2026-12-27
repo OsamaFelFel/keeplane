@@ -658,6 +658,7 @@ class RunTests(unittest.TestCase):
             ("movement below", {"movement_usd": "0.01"}, 5, "0.50"),
             ("no movement known", {"movement_usd": None}, 5, "0.50"),
             ("no key reading", None, 5, "0.50"),
+            ("bad movement", {"movement_usd": "NaN"}, 5, "0.50"),
         ):
             document = self.charged(("0.10", None))
             if block is not None:
