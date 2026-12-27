@@ -348,7 +348,13 @@ class Stack:
     # Restarts and outages ------------------------------------------------
 
     def stop(self, service):
+        # Imported here: in a container this file is /fixture.py, on its own.
+        from tests.support.compose_stop import wait_until_stopped
+
         self.compose("stop", "--timeout", "10", service)
+        wait_until_stopped(
+            lambda: self.compose("ps", "-q", "--status", "running", service), service
+        )
 
     def start(self, service):
         self.compose("start", service)
