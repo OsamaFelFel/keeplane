@@ -647,6 +647,30 @@ class RunTests(unittest.TestCase):
         text = measure.report_text(rows, Decimal(2), Decimal(6), spent)
         self.assertIn("the cost counted for the limit $6.0000", text)
         self.assertIn("not started: the run's limit was reached", text)
+        self.assertIn("the larger of the Estimate and the provider's charge", text)
+        self.assertIn("for each model the larger of that and the key's movement", text)
+
+    def test_bx_33_the_keys_movement_counts_toward_the_runs_limit(self):
+        names = [f"claude-{letter}" for letter in "abcde"]
+        models = " ".join(f"{name}=anthropic:{name}" for name in names)
+        for case, block, started, expected in (
+            ("movement above", {"movement_usd": "2.00"}, 3, "6"),
+            ("movement below", {"movement_usd": "0.01"}, 5, "0.50"),
+            ("no movement known", {"movement_usd": None}, 5, "0.50"),
+            ("no key reading", None, 5, "0.50"),
+        ):
+            document = self.charged(("0.10", None))
+            if block is not None:
+                document["key_usage"] = block
+            calls = []
+            with self.subTest(case), tempfile.TemporaryDirectory() as scratch:
+                _, spent, _ = measure.run_plan(
+                    self.plan(models),
+                    self.options(scratch),
+                    self.runner(dict.fromkeys(names, document), calls),
+                )
+                self.assertEqual([c[0] for c in calls], names[:started])
+                self.assertEqual(spent, Decimal(expected))
 
     def test_bx_12_each_task_counts_the_larger_figure_it_has(self):
         for name, document, expected in (

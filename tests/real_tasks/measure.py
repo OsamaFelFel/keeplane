@@ -696,7 +696,8 @@ def report_text(
         "Costs in the table are the Estimate `keeplane usage` shows for each task, at the "
         "rates registered on the connection or in the shipped price list (an "
         "estimate, never a bill). The run's cost counted for the limit takes, for each "
-        "task, the larger of the Estimate and the provider's charge.",
+        "task, the larger of the Estimate and the provider's charge, and for each "
+        "model the larger of that and the key's movement.",
     ]
     note = too_easy(rows, suite, partial)
     if note:
@@ -845,7 +846,8 @@ def run_plan(plan, options, run_one=execute):
                                     "cache_read_tokens", "output_tokens"))
         estimate = Decimal(cost) if cost is not None else Decimal(0) if used_nothing else limit
         # A provider's charge above the estimate counts, as in the model's own limit.
-        spent += max(estimate, counted_by_tasks(report))
+        moved = provider_charge.amount((report.get("key_usage") or {}).get("movement_usd"))
+        spent += max(estimate, counted_by_tasks(report), moved or Decimal(0))
         rows.append(row)
         if row.get("stop_kind") == "sign_in":
             state["sign_in"] = True  # nothing more can be sent, to any connection
