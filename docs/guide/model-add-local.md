@@ -131,10 +131,11 @@ api/connections/<id>`.
   `keeplane-keycheck-*` model on the connection, points every model on the
   connection at it in one request, checks that every gateway copy reads it, then
   deletes the old file. If a step fails, Keeplane puts everything back and says
-  "Nothing was changed." If it could not, it says "Some models may need admin
-  attention. Check Models." The message "New key saved, but the previous key file
-  needs cleanup" means the new key is in use and the old key's file is still on
-  the server: remove it, and withdraw the old key at the provider.
+  "Nothing was changed." Any other message says what to check, for example "Some
+  models may need admin attention. Check Models." The message "New key saved, but
+  the previous key file needs cleanup" means the new key is in use and the old
+  key's file is still on the server. Withdraw the old key at the provider, so
+  that the file is of no use.
 
 **Removing.** A connection is refused (409) while any model uses it. Removing a
 model never deletes its connection's key.

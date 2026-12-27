@@ -164,7 +164,7 @@ Known limits:
   input at its input price, and its saving is **not priced** (never guessed).
   It is never a bill. Amounts under $1 show to the millionth of a
   dollar; from $1 they are rounded to the cent.
-- **—** is a model your admin added from a local runner, or on a connection with no key, unless it has its own rates. It has no cost.
+- **—** is a model your admin added from a local runner, or one on a connection with no key that has no rates of its own. It has no cost.
 - **no list price** is a cloud model Keeplane has no price for. Its tokens
   still show.
 
@@ -376,9 +376,10 @@ disk is full) the turn carries on and reports at its end, as before.
 The counts come from the gateway's own answers. For one turn, `keeplane code`
 starts a small relay on `127.0.0.1` and points the coding runtime at it. The
 relay sends the runtime's requests on to your gateway with your sign-in in place
-of the one-turn token. It may shorten old tool output, add cache marks and ask
-for the usage figures, as described above. It passes each answer back and keeps
-only its token counts, the provider's charge and the status class. So every model call is counted, including the turn's last
+of the one-turn token. It may shorten old tool output and ask
+for the usage figures, as described above, and add cache marks for the provider.
+It passes each answer back and, for your usage, keeps only its token counts, the
+provider's charge and the status class. So every model call is counted, including the turn's last
 answer and calls made by subagents. See
 [Developers' computers](outbound-connections.md#developers-computers).
 

@@ -1100,7 +1100,9 @@ def build_in(
         if overview is None and not missing:
             # One more ask, with the format restated, before giving up (counted).
             # The first ask may already have been repeated inside `complete`, so this
-            # one is not: at most three requests for the overview.
+            # one is not. It asks again when the answer is an error, has no text or
+            # can't be used; all the requests of one build together ask for at most
+            # 16,800 output tokens.
             unusable = "usable "
             try:
                 answer = (complete_once or complete)(

@@ -31,7 +31,7 @@ read, both tables are read again.
 
 ## Limits
 
-Past days are priced with today's price list, not the list of their day. A report row for a
+Past days are priced with today's price list, not the list of their day. A model on a connection can carry its own rates, set when it is added. A report row for a
 model Keeplane does not know is shown under the provider's own model name.
 
 ## Not there yet
@@ -39,4 +39,4 @@ model Keeplane does not know is shown under the provider's own model name.
 - Why a row differs: the screen does not explain a difference yet.
 - Confirming by a key that lets Keeplane read the provider's report daily: only upload is
   built. The provider's own export is not read yet either; send Keeplane's CSV.
-- The price list ships with the Keeplane server and is not edited on this screen yet. A model on a connection can carry its own rates, set when it is added.
+- The price list: it ships with the Keeplane server and is not edited on this screen yet.

@@ -350,10 +350,10 @@ same time.
 | `models` | Space-separated `id=provider:model` entries, up to 8. The id is the Keeplane model id (lower-case letters, numbers, dots, dashes). The provider is `openrouter` or `anthropic`; the model is the provider's own name, which may hold `/` and `:`. An `anthropic` model uses its own name as its id. For example `ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5`. |
 | `suite` | `ready-made` (the default) or `ready-made-java`. For the Java tier the workflow sets up a JDK on the host with a pinned action and fetches the jar with its hash checked, in steps that come before the step that reads a secret. The tasks run in an Alpine container, whose JDK is the distribution's OpenJDK 17 package (`openjdk17-jdk`); the pinned action is only on the host. The Java tier runs with a task limit of 900 seconds and a scoring limit of 600 (compiling and running one task takes a few seconds). The jar is mounted read-only for root only, so the model's turn has the JDK on `PATH` but no jar. |
 | `tasks` | Optional task ids of the chosen suite to run instead of all of them, separated by commas or spaces (for example `exclusion, generic-types`). Each id is lower-case letters, numbers and dashes, none twice, at most as many as the suite has tasks, and each must be a task of the chosen suite (the plan step reads the suite's own task folders and refuses an unknown id, naming it, before any model request). Empty runs every task. The value reaches the shell only through the environment. The summary and the report say which tasks were chosen; the finished counts use only them, and the "tier was too easy" note is not written for part of the tier. "Five tasks are too few to judge." stays true for a part. |
-| `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
-| `max_total_usd` | The most the whole run may cost: above 0, at most 15, default 6. |
 | `max_usd_per_task` | Optional. The most one task may cost: above 0, at most `max_usd_per_model`. Empty means no cap of its own; a task is still stopped at what is left of its model's limit. |
 | `lane` | `main` (the default), `b` or `c`. |
+| `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
+| `max_total_usd` | The most the whole run may cost: above 0, at most 15, default 6. |
 
 How it works:
 
@@ -374,7 +374,7 @@ How it works:
   again after the run and shows before, after and the difference in the step summary. A request
   that carries the key refuses every redirect.
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
-  --json <file>`, and `--max-task-usd <N>` when `max_usd_per_task` is given. `<N>` is the lower of `max_usd_per_model` and what is left of
+  --json <file>`. When `max_usd_per_task` is given, the command also gets `--max-task-usd` with that value. `<N>` is the lower of `max_usd_per_model` and what is left of
   `max_total_usd`. No new model starts once the costs counted for the limit add up to
   `max_total_usd`; a model with no report counts its whole limit.
 - The report (step summary and artifact, kept 30 days, with every JSON report) is one

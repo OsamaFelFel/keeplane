@@ -180,10 +180,11 @@ see its columns) and a report key with its daily read.
 ## The estimate against what confirms it
 
 `GET /api/cost?period=today|this_month|last_month` (an admin) compares, per connection and
-provider model, Keeplane's estimate with what confirms it. With no `period` it is `today`. It is worked out when it is read, in
+provider model, Keeplane's estimate with what confirms it. With no `period`, the answer is for `today`. The comparison is worked out when it is read, in
 UTC, from the hourly usage totals and the uploaded report days already stored: no table, no job
 and no call to a provider. The totals cover every developer, and the answer holds no developer's
 ID, name or figure. A model with no connection (a local model) is not in it.
+The [Cost screen](cost-screen.md) shows this comparison.
 
 A row is one connection and one provider model. Keeplane models that share the provider model
 of a connection are one row, and `models` names them. For each UTC day, what confirms it is, in
@@ -231,7 +232,7 @@ runtime route, changes because a report was uploaded.
 
 **Limits.** Past days are priced with today's price list, not the list of their day. The reasons
 a difference exists need each request's numbers and are not given. The daily read of a report
-key is not built. The [Cost screen](cost-screen.md) shows this comparison.
+key is not built.
 
 ## One estimate
 
