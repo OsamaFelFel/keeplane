@@ -180,7 +180,15 @@ def in_memory(database):
 
 def test_rr_16_writing_600_records_keeps_no_id_waiting(in_memory, app):
     result = posts_beside_ids(app, senders=1, rounds=3, writers=1, pause=0)
-    assert result["longest_id"] < 0.2
+    if app.proxy is None:
+        assert result["longest_id"] < 0.2
+        return
+    # PostgreSQL: the order, not a time. A shared runner can be slow.
+    held = app.ask("id_beside_a_held_write", seconds=600)
+    assert held["held"] and held["committed_while_held"] == 600 * 3
+    assert held["id"], "no id was given"
+    assert held["before_release"], "the id waited for the record write"
+    assert held["answers"] == ["200"] and held["records"] == 600 * 4
 
 
 def test_rr_16_two_posts_sent_at_once_lose_no_id(in_memory, app):
