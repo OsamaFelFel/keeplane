@@ -41,12 +41,12 @@ else:
 
 FORMAT = 1
 README_TOKENS = 800
-# All the output tokens the overview's requests may ask for together: the first
-# request, a repeat at four times its limit and one more at four times that (a model
-# that reasons can spend a whole limit before it writes): 800, 3,200 and 12,800, and
-# nothing more. A request that would pass it is not sent (see
-# knowledge_model.Gateway.output_budget), which keeps the build in its reserve (see
-# knowledge_backtest.BUILD_RESERVE).
+# All the output tokens the overview's requests may ask for together. It has room for
+# a first request and two repeats, each at four times the limit before it (a model
+# that reasons can spend a whole limit before it writes): 800, 3,200 and 12,800.
+# Smaller requests can be more than three. A request that would pass the total is not
+# sent (see knowledge_model.Gateway.output_budget), which keeps the build in its
+# reserve (see knowledge_backtest.BUILD_RESERVE).
 OVERVIEW_OUTPUT_BUDGET = README_TOKENS * (1 + 4 + 16)
 # index.json says when the overview was put together from the index (no model text).
 OVERVIEW_FROM_INDEX = "index"
@@ -1099,10 +1099,9 @@ def build_in(
         overview, lines = (None, {}) if missing else parse_readme(answer, components)
         if overview is None and not missing:
             # One more ask, with the format restated, before giving up (counted).
-            # The first ask may already have been repeated inside `complete`, so this
-            # one is not. It asks again when the answer is an error, has no text or
-            # can't be used; all the requests of one build together ask for at most
-            # 16,800 output tokens.
+            # The first ask may already have been repeated inside `complete`; this
+            # one is not repeated. OVERVIEW_OUTPUT_BUDGET limits all of them
+            # together: a request that would pass it is not sent.
             unusable = "usable "
             try:
                 answer = (complete_once or complete)(
