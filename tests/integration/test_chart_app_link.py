@@ -340,7 +340,10 @@ def test_al_13_the_notes_say_what_to_confirm_and_how_to_go_back(make, tmp_path):
     assert "one step at a time" in second and "helm rollback" in second
     guide = (ROOT / "docs/guide/certificate-operations.md").read_text()
     for text in (second, guide):
-        assert "Do not go back to 0.1.2 or earlier" in " ".join(text.split())
+        assert (
+            "Do not go back to 0.1.2 or earlier with helm rollback alone: its gateway "
+            "does not start on a database this release has used."
+        ) in " ".join(text.replace("`", "").split())
 
 
 @pytest.mark.parametrize("link", [None, LINK, CALLS])

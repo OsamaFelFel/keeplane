@@ -20,12 +20,14 @@ are published together from one commit.
 - A release is made only by the release workflow, started by hand on `main`.
   It refuses a version that the wheel, the chart and the manifest do not all
   state, or a tag that exists. A published version is never replaced.
-- **Owner step after the first release (once).** GitHub creates the two
+- **Owner step after the first release (once; done for these two packages).** GitHub creates the two
   packages private. In GitHub Packages, set `keeplane-server` and
   `charts/keeplane` to public, then check as an anonymous user (no login):
   `helm pull oci://ghcr.io/osamafelfel/charts/keeplane --version X.Y.Z` and
   `crane digest ghcr.io/osamafelfel/keeplane-server:X.Y.Z`. Both must succeed;
-  an install following the guide needs them public.
+  an install following the guide needs them public. Later versions of the same
+  packages are public too. Check it after each release with the two commands
+  above.
 - If a release run stops after it pushed the image or the chart but before the
   GitHub release exists, nothing is half-trusted: the run's second job pushes
   only what the first job tested, and it asks the registry first. Open the
@@ -49,7 +51,112 @@ are published together from one commit.
   so `helm rollback` alone is not what is tested then. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
-## Not yet released
+## 0.2.0
+
+Version 0.2.0 is a minor version: it adds chart values, changes some defaults,
+adds HTTP paths and changes the database. No chart value was removed or renamed.
+The managed gateway moves from agentgateway 1.6.0 to 1.8.1. Read
+[how to upgrade](#how-to-upgrade) before you start.
+
+### How to upgrade
+
+In this order.
+
+1. Read these notes and keep your own values file.
+2. [Back up the app database](backup-and-restore.md), and
+   [dump the gateway's database](kubernetes-installation-reference.md#going-back-to-012).
+   Going back needs that dump.
+3. Check before you start:
+   - with the model enroller, the account that upgrades has `get` on
+     `networkpolicies` ([before an upgrade](gateway-recovery.md#before-an-upgrade)),
+     every `http://` model address is in `app.runnerUrls`, and no model address
+     uses port 3443 ([the admin limit and recovery](gateway-recovery.md));
+   - if you mirror images, the new gateway image is in your registry by digest and
+     your value names it
+     ([release images](kubernetes-installation-reference.md#copy-the-images-into-a-private-registry));
+   - without the model enroller, look for an access log setting stored in the
+     gateway's database
+     ([before an upgrade without the model enroller](gateway-configuration.md#before-an-upgrade-without-the-model-enroller)).
+4. `helm upgrade` with the new chart and its app image together, with `-f` your
+   values file and `--wait`. Do not use `--reuse-values`: it can bring back old
+   chart defaults
+   ([preserve settings when upgrading Helm](kubernetes-local.md#preserve-settings-when-upgrading-helm)).
+   Model calls are refused for about half a minute.
+5. Wait until every gateway copy runs the new version and is confirmed
+   ([upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back),
+   [gateway copies](gateway-copies.md)). Replace no gateway key before that.
+6. **After the upgrade, change the gateway database's password.** This is for the managed gateway on Kubernetes with PostgreSQL. Do it once every gateway copy runs the new version, and also change it wherever else the same database role is used: see [gateway database password](gateway-database-secret.md).
+7. Optional, afterwards: TLS from the gateway to the app, in
+   [its own two upgrades](certificate-operations.md#turn-it-on-in-two-upgrades).
+8. Replace the [CLI wheel](cli-install.md) on developer machines.
+9. [Docker preview](local-preview.md): run `python3 deploy/local/up.py`.
+
+### Changed settings, values, paths and database
+
+**New chart values.** `gatewayLink.certificateSecret`, `gatewayLink.ca`,
+`gatewayLink.gatewayCalls` and `gatewayLink.closePlainPort`, all off unless set,
+and `gateway.storeCheck.enabled`, on by default. `values.schema.json` checks
+them; an unknown key under `gatewayLink` or `gateway.storeCheck` is refused.
+
+**Changed chart defaults.**
+
+- `agentgateway-standalone.image`: a new digest.
+- `gateway.expectedVersion`: `1.6.0` to `1.8.1`. An install with
+  `gateway.mode=existing` that relied on the default is stopped by the
+  pre-upgrade check unless its gateway is 1.8.1 or it sets its own value. No
+  customer-run gateway version is supported yet.
+- Three settings of the managed gateway's file, which the chart did not set
+  before ([what the gateway logs and keeps](gateway-configuration.md#what-the-gateway-logs-and-keeps)):
+
+| Value under `agentgateway-standalone.config` | Before | Now |
+| --- | --- | --- |
+| `frontendPolicies.accessLog.remove` | not set | `[error]` |
+| `config.logging.level` | not set | `info,agent_llm=error` |
+| `config.logging.database.enabled` | not set | `false` |
+
+**App settings (environment).** None was removed or renamed. New:
+`KEEPLANE_OUTBOUND`, where `direct` is the default and the only value and any
+other stops the start ([outbound connections](outbound-connections.md)), and the
+`KEEPLANE_APP_TLS` names of the TLS link, which the chart sets
+([certificate operations](certificate-operations.md#the-apps-tls-listener)).
+
+**Docker preview.** `PREVIEW_RUNNER_URLS` and `PROVIDER_KEY_DIR` moved from
+`compose.yaml` and `deploy/local/runtime.yaml` to the new file
+`deploy/local/gateway-limit.env`. If you edited them in the old place, make the
+change in the new file, then run `up.py`.
+
+**HTTP paths.** None was removed. New: `api/connections` and
+`api/connections/<id>`, `api/gateway-copies`, `api/gateway-link`,
+`api/usage/reading`, `api/cost`, `api/cost/reports`, `api/web/destinations` and
+`api/web/destinations/<id>`, `api/web/requests`, `api/runtime/web/status`,
+`api/runtime/web/turn`, `api/runtime/web/open`, `api/runtime/model-price` and
+`api/runtime/usage/reading`; and the pages `cost` and `web-access`.
+
+**Database.** The migration Job applies: data classes 0005, model registry 0012
+to 0014, usage 0007 to 0009, request records 0001, web access 0001, and model
+pairs 0001 and 0002, which make and remove again a table no release had. The
+gateway's own database is changed by the new gateway.
+
+### New
+
+- [Provider connections](model-add-local.md#provider-connections), and a price
+  per model.
+- [Web access](web-access.md) to destinations an admin approved. An empty list
+  means off. A data class allows it by default.
+- [`keeplane benchmark`](benchmark.md). It spends real money: a run's limit is
+  $2 unless you set another, at most $20.
+- The [Cost screen](cost-screen.md) and
+  [uploaded provider reports](cost-sources.md#uploading-a-cost-report).
+- [`keeplane usage`](cli-usage.md) shows an Estimate beside the Confirmed figure.
+- New options of the [knowledge backtest](knowledge-backtest.md):
+  `--max-case-usd`, `--key-reading`, `--key-start`, `--start-before-build` and
+  `--unfinished`.
+- The extension point
+  [`keeplane.access_layers`](server-extensions.md#access-layers).
+- A receiver for request records is built, but nothing turns it on
+  ([request records](certificate-operations.md#request-records)).
+
+### Gateway, upgrades and going back
 
 - **Keeplane sets what the gateway logs.** On the Docker preview and on every
   gateway the chart installs it sets the access log's fields and the log level,
@@ -66,78 +173,6 @@ are published together from one commit.
     Upgrade with your own values file, not with `--reuse-values`. Before the
     upgrade, look for an access log setting stored in the gateway's database:
     [before an upgrade without the model enroller](gateway-configuration.md#before-an-upgrade-without-the-model-enroller).
-- **The store check's network rules are removed after the check.** Before, they
-  stayed, and turning the chart's network rules off then left the gateway closed
-  to model calls. The next `helm upgrade` removes what an earlier chart left. With
-  the enroller on, the chart now asks the cluster about these rules, so the
-  account that upgrades needs `get` on `networkpolicies`; see
-  [before an upgrade](gateway-recovery.md#before-an-upgrade) for when to do it
-  yourself.
-- **Going back to 0.1.2 is not a plain rollback.** With the managed gateway, its
-  database changes on the upgrade and the 0.1.2 gateway does not start on it, so
-  `helm rollback` alone, or the 0.1.2 `up.py`, leaves protected calls refused.
-  Upgrade forward again, or dump the gateway's database before the upgrade and
-  restore it with the rollback. See
-  [going back to 0.1.2](kubernetes-installation-reference.md#going-back-to-012)
-  and [the preview guide](local-preview.md#going-back-to-012). On Kubernetes, an
-  install that started on this version has no such dump:
-  [what works then](kubernetes-installation-reference.md#if-the-install-started-on-this-version)
-  loses what the gateway stored.
-- **On Kubernetes the managed gateway can call Keeplane over TLS.** New values
-  `gatewayLink.certificateSecret`, `gatewayLink.ca` and, in a second upgrade,
-  `gatewayLink.gatewayCalls`. Off unless set; with them unset the chart renders
-  as before. You bring the certificate and the CA. Port 3000 stays open until
-  `gatewayLink.closePlainPort` is set. See
-  [certificate operations](certificate-operations.md#kubernetes).
-- **On Kubernetes port 3000 can be closed to the gateway.** After those two
-  upgrades, `gatewayLink.closePlainPort: true`. Off unless set. See
-  [close port 3000 to the gateway](certificate-operations.md#close-port-3000-to-the-gateway).
-- **The Docker preview can close port 3000 to the gateway.** `up.py
-  --close-plain-port` does it once the running gateway calls Keeplane over TLS;
-  every start then makes a new callback key. No later start of this release opens
-  it again, but running an older `up.py`, or restoring an earlier copy of the
-  credential directory, does. The admin view shows open or
-  closed as the port answers. See
-  [the preview guide](local-preview.md#close-port-3000-to-the-gateway).
-- **The local kind trial keeps its kubeconfig with its other credentials.**
-  `kind-up.sh` writes `kind-kubeconfig` in the private credential folder. A
-  file left at the earlier temporary path is not used; delete it.
-- **Model pairs are removed.** This includes the advisor and executor roles, and
-  `--pair` on `keeplane code` and `keeplane benchmark run`. No release had them.
-  An install that ran an unreleased `main` loses the pairs it had set up:
-  `migrate` drops their table. Usage already recorded stays.
-- **Admins see the state of the gateway's connection to Keeplane.** **Models and
-  routing** says whether the gateway's checks are encrypted, that port 3000 is
-  open, when the certificates expire, and what is wrong when they are refused.
-  Where the link is not set up, it says so. A customer-run
-  gateway only reads that it does not apply. See
-  [what the admin sees](certificate-operations.md#what-the-admin-sees).
-- **The local preview checks its credential folder.** `up.py`, `ask.py` and
-  `kind-up.sh` use it only when it is a real folder of your own that no one else
-  can open. An install whose folder is only readable by others is closed to
-  `0700` and keeps working; other findings stop the start and name the step. See
-  [the preview guide](local-preview.md).
-- **The Docker preview's gateway calls the app over TLS.** `up.py` makes a
-  private CA and a certificate for the app, keeps them, and sends the gateway's
-  checks to port 3443; port 3000 stays open. Approved models keep their approval. See
-  [the preview guide](local-preview.md#the-gateways-calls-to-keeplane-are-on-tls).
-- **Admins can see what each gateway copy shows.** With the managed gateway and
-  its protected runtime, **Models and routing** has a **Gateway copies** section,
-  and **Ask** uses a model only when every copy shows it; for a few minutes
-  after a model that is set up is changed or removed, it says the model is not
-  ready. A key replacement retries
-  its undo and removes temporary key check models it left behind. The database
-  gets one new table (`migrate` runs at upgrade). A customer-run gateway is
-  unchanged. Replace no keys until the upgrade has finished rolling out: an
-  app replica of the earlier release still names and removes those check models
-  the old way. See [gateway copies](gateway-copies.md).
-- **A model change is confirmed from what each gateway copy has loaded.** With
-  the managed gateway and its protected runtime, Keeplane no longer reports an
-  add, change or removal as done while a copy has not loaded it: the message
-  names the copy, and a saved change it can't yet show says "saved, not yet
-  confirmed". That notice is normal for a few minutes after another model was
-  changed or removed. A customer-run gateway is unchanged. See
-  [what each copy has loaded](../architecture/model-registration.md#what-each-copy-has-loaded).
 - **No model address may use port 3443.** The protected gateway refuses a model
   on that port on any host, over `https` and a listed `http` address alike; the
   port is kept for the TLS port of Keeplane's app. An outside provider on port
@@ -168,6 +203,13 @@ are published together from one commit.
   that is not in `app.runnerUrls` stops an upgrade. With the NetworkPolicy
   switches on, the check has two policies of its own while it runs; see
   [before an upgrade](gateway-recovery.md#before-an-upgrade).
+- **The store check's network rules are removed after the check.** Before, they
+  stayed, and turning the chart's network rules off then left the gateway closed
+  to model calls. The next `helm upgrade` removes what an earlier chart left. With
+  the enroller on, the chart now asks the cluster about these rules, so the
+  account that upgrades needs `get` on `networkpolicies`; see
+  [before an upgrade](gateway-recovery.md#before-an-upgrade) for when to do it
+  yourself.
 - **An upgrade can repair a gateway that is not answering.** The check of the
   stored rows needs a gateway that answers, so it also stopped the upgrade that
   would have corrected a wrong setting. The new chart value
@@ -175,6 +217,16 @@ are published together from one commit.
   one upgrade, and the check's failure message now says so. On the Docker
   preview, remove the gateway container and run `up.py` again. See
   [a gateway that is not answering for another reason](gateway-recovery.md#a-gateway-that-is-not-answering-for-another-reason).
+- **Going back to 0.1.2 is not a plain rollback.** With the managed gateway, its
+  database changes on the upgrade and the 0.1.2 gateway does not start on it, so
+  `helm rollback` alone, or the 0.1.2 `up.py`, leaves protected calls refused.
+  Upgrade forward again, or dump the gateway's database before the upgrade and
+  restore it with the rollback. See
+  [going back to 0.1.2](kubernetes-installation-reference.md#going-back-to-012)
+  and [the preview guide](local-preview.md#going-back-to-012). On Kubernetes, an
+  install that started on this version has no such dump:
+  [what works then](kubernetes-installation-reference.md#if-the-install-started-on-this-version)
+  loses what the gateway stored.
 - **A plain restart of the managed gateway keeps protected models serving.**
   Before, the check saw the restarted gateway as changed and refused requests
   until the model was enrolled again. An existing install needs a new trusted
@@ -183,6 +235,13 @@ are published together from one commit.
   Kubernetes see
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
   A customer-run gateway needs nothing.
+- **A model change is confirmed from what each gateway copy has loaded.** With
+  the managed gateway and its protected runtime, Keeplane no longer reports an
+  add, change or removal as done while a copy has not loaded it: the message
+  names the copy, and a saved change it can't yet show says "saved, not yet
+  confirmed". That notice is normal for a few minutes after another model was
+  changed or removed. A customer-run gateway is unchanged. See
+  [what each copy has loaded](../architecture/model-registration.md#what-each-copy-has-loaded).
 - **The Docker preview's model enroller comes back after a gateway restart.** It
   kept the network the gateway had before and enrolled nothing afterwards. It now
   exits after about half a minute without the gateway and Docker starts it again.
@@ -194,6 +253,60 @@ are published together from one commit.
   connects to Keeplane's database again by itself after the connection is lost.
   See [a copy that falls behind](kubernetes-installation-reference.md#model-enroller).
   A customer-run gateway has no enroller and is unchanged.
+
+### The connection to the gateway, and what admins see
+
+- **On Kubernetes the managed gateway can call Keeplane over TLS.** New values
+  `gatewayLink.certificateSecret`, `gatewayLink.ca` and, in a second upgrade,
+  `gatewayLink.gatewayCalls`. Off unless set; with them unset the chart renders
+  as before. You bring the certificate and the CA. Port 3000 stays open until
+  `gatewayLink.closePlainPort` is set. See
+  [certificate operations](certificate-operations.md#kubernetes).
+- **On Kubernetes port 3000 can be closed to the gateway.** After those two
+  upgrades, `gatewayLink.closePlainPort: true`. Off unless set. See
+  [close port 3000 to the gateway](certificate-operations.md#close-port-3000-to-the-gateway).
+- **The Docker preview's gateway calls the app over TLS.** `up.py` makes a
+  private CA and a certificate for the app, keeps them, and sends the gateway's
+  checks to port 3443; port 3000 stays open. Approved models keep their approval. See
+  [the preview guide](local-preview.md#the-gateways-calls-to-keeplane-are-on-tls).
+- **The Docker preview can close port 3000 to the gateway.** `up.py
+  --close-plain-port` does it once the running gateway calls Keeplane over TLS;
+  every start then makes a new callback key. No later start of this release opens
+  it again, but running an older `up.py`, or restoring an earlier copy of the
+  credential directory, does. The admin view shows open or
+  closed as the port answers. See
+  [the preview guide](local-preview.md#close-port-3000-to-the-gateway).
+- **Admins see the state of the gateway's connection to Keeplane.** **Models and
+  routing** says whether the gateway's checks are encrypted, that port 3000 is
+  open, when the certificates expire, and what is wrong when they are refused.
+  Where the link is not set up, it says so. A customer-run
+  gateway only reads that it does not apply. See
+  [what the admin sees](certificate-operations.md#what-the-admin-sees).
+- **Admins can see what each gateway copy shows.** With the managed gateway and
+  its protected runtime, **Models and routing** has a **Gateway copies** section,
+  and **Ask** uses a model only when every copy shows it; for a few minutes
+  after a model that is set up is changed or removed, it says the model is not
+  ready. A key replacement retries
+  its undo and removes temporary key check models it left behind. The database
+  gets one new table (`migrate` runs at upgrade). A customer-run gateway is
+  unchanged. Replace no keys until the upgrade has finished rolling out: an
+  app replica of the earlier release still names and removes those check models
+  the old way. See [gateway copies](gateway-copies.md).
+
+### Preview, local trial and removals
+
+- **The local kind trial keeps its kubeconfig with its other credentials.**
+  `kind-up.sh` writes `kind-kubeconfig` in the private credential folder. A
+  file left at the earlier temporary path is not used; delete it.
+- **The local preview checks its credential folder.** `up.py`, `ask.py` and
+  `kind-up.sh` use it only when it is a real folder of your own that no one else
+  can open. An install whose folder is only readable by others is closed to
+  `0700` and keeps working; other findings stop the start and name the step. See
+  [the preview guide](local-preview.md).
+- **Model pairs are removed.** This includes the advisor and executor roles, and
+  `--pair` on `keeplane code` and `keeplane benchmark run`. No release had them.
+  An install that ran an unreleased `main` loses the pairs it had set up:
+  `migrate` drops their table. Usage already recorded stays.
 
 ## 0.1.2
 
