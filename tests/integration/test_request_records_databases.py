@@ -154,16 +154,19 @@ def posts_beside_ids(app, senders, rounds, writers, pause):
     print(
         f"{senders} sending: longest hold {result['longest_hold'] * 1000:.0f} ms, "
         f"{result['failed']} of {result['asked']} ids not stored, "
-        f"longest {result['longest_id'] * 1000:.0f} ms"
+        f"longest {result['longest_id'] * 1000:.0f} ms, passed by at most "
+        f"{result['passed_by']} of {result['transactions']} record transactions"
     )
     assert result["answers"] == ["200"] * (senders * rounds)
     assert result["records"] == 600 * senders * rounds
     assert result["failed"] == 0
+    # Each post is written in 12 transactions of 50 records.
+    assert result["transactions"] == 12 * senders * rounds
     if app.proxy is None:
         # On SQLite a record write holds the whole database; PostgreSQL's ids
-        # do not wait for it.
-        assert result["longest_hold"] < 0.25
-    return result
+        # do not wait for it. An id gets its turn between two of a post's
+        # transactions, so fewer than one whole post's go before it.
+        assert result["passed_by"] < 12
 
 
 @pytest.fixture
@@ -179,8 +182,15 @@ def in_memory(database):
 
 
 def test_rr_16_writing_600_records_keeps_no_id_waiting(in_memory, app):
-    result = posts_beside_ids(app, senders=1, rounds=3, writers=1, pause=0)
-    assert result["longest_id"] < 0.2
+    posts_beside_ids(app, senders=1, rounds=3, writers=1, pause=0)
+    if app.proxy is None:
+        return
+    # On PostgreSQL an id does not wait for a record write at all.
+    held = app.ask("id_beside_a_held_write", seconds=600)
+    assert held["held"] and held["committed_while_held"] == 600 * 3
+    assert held["id"], "no id was given"
+    assert held["before_release"], "the id waited for the record write"
+    assert held["answers"] == ["200"] and held["records"] == 600 * 4
 
 
 def test_rr_16_two_posts_sent_at_once_lose_no_id(in_memory, app):
