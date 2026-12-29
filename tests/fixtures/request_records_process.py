@@ -52,11 +52,11 @@ def developer():
 USER = []
 
 
-def give(_):
+def give(_, seconds=store.ID_WRITE_SECONDS):
     if not USER:
         USER.append(developer())
     started = time.monotonic()
-    request_id = store.give_id(writer, counts, USER[0], "project", "model")
+    request_id = store.give_id(writer, counts, USER[0], "project", "model", seconds)
     return {"id": request_id, "seconds": time.monotonic() - started}
 
 
@@ -129,23 +129,18 @@ class Open:
         return True
 
 
-def posts_beside_ids(argument):
-    """600-record posts to the receiver while ``writers`` others ask for ids.
-
-    ``senders`` posts are sent at the same moment, ``rounds`` times over. Each
-    writer waits ``pause`` seconds between ids: writers that never wait keep one
-    another out of SQLite with no post at all.
-    """
-    senders, rounds, writers, pause = argument
+def ids_stored(number):
     ids = []
-    while len(ids) < 600 * senders * rounds:
-        # Asked again if a busy machine cost one: only the writers' are judged.
+    while len(ids) < number:
+        # Asked again if a busy machine cost one: the caller judges its own.
         if request_id := give(None)["id"]:
             ids.append(request_id)
-    bodies = [
-        post(*[attributes(i) for i in ids[start : start + 600]])
-        for start in range(0, len(ids), 600)
-    ]
+    return ids
+
+
+@contextlib.contextmanager
+def a_receiver():
+    """The receiver with keys of its own, and the key a post must carry."""
     key = secrets.token_urlsafe(32)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "record-key"
@@ -159,9 +154,95 @@ def posts_beside_ids(argument):
         settings.RUNTIME_AUTHORIZER_KEY_FILE = str(callback)
         from integrations.gateway.selection import record_reader
 
-        records = receiver.Receiver(environ, Open(), record_reader(), counts)
+        yield receiver.Receiver(environ, Open(), record_reader(), counts), key
+
+
+def send_post(records, key, body):
+    """The status the receiver answers one post with."""
+    environ = {
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": receiver.CONTENT_TYPE,
+        "CONTENT_LENGTH": str(len(body)),
+        receiver.HEADER: key,
+        "wsgi.input": io.BytesIO(body),
+    }
+    answer = []
+    records(environ, lambda line, headers: answer.append(line.split()[0]))
+    connections.close_all()
+    return answer[0]
+
+
+def id_beside_a_held_write(_):
+    """An id asked for while a 600-record write is open and not committed.
+
+    All 600 records are put in one transaction, which is held before its
+    commit until the id has answered, or for ``patience`` seconds if it has
+    not. The id's own limit is longer than that, so an id that waits for the
+    write is still waiting at the release and is seen to come after it.
+    """
+    patience, limit = 20, 60
+    body = post(*[attributes(i) for i in ids_stored(600)])
+    held, release = threading.Event(), threading.Event()
+    real, size = store.transaction_within, store.RECORDS_IN_A_TRANSACTION
+    answers, given = [], []
+    with a_receiver() as (records, key):
+        poster = threading.Thread(target=lambda: answers.append(send_post(records, key, body)))
+
+        @contextlib.contextmanager
+        def holding(seconds):
+            with real(seconds) as before_commit:
+                yield before_commit
+                if threading.current_thread() is poster:
+                    held.set()
+                    release.wait(limit)
+
+        def ask():
+            given.append(store.give_id(writer, counts, USER[0], "project", "model", limit))
+            connections.close_all()
+
+        asker = threading.Thread(target=ask)
+        store.transaction_within, store.RECORDS_IN_A_TRANSACTION = holding, 600
+        try:
+            poster.start()
+            was_held = held.wait(limit)
+            committed = RequestRecord.objects.count()
+            asker.start()
+            asker.join(patience)
+            before_release = not asker.is_alive()
+        finally:
+            release.set()
+            poster.join()
+            if asker.ident:
+                asker.join()
+            store.transaction_within, store.RECORDS_IN_A_TRANSACTION = real, size
+    return {
+        "held": was_held,
+        "committed_while_held": committed,
+        "id": given[0],
+        "before_release": before_release,
+        "answers": answers,
+        "records": RequestRecord.objects.count(),
+    }
+
+
+def posts_beside_ids(argument):
+    """600-record posts to the receiver while ``writers`` others ask for ids.
+
+    ``senders`` posts are sent at the same moment, ``rounds`` times over. Each
+    writer waits ``pause`` seconds between ids: writers that never wait keep one
+    another out of SQLite with no post at all.
+    """
+    senders, rounds, writers, pause = argument
+    ids = ids_stored(600 * senders * rounds)
+    bodies = [
+        post(*[attributes(i) for i in ids[start : start + 600]])
+        for start in range(0, len(ids), 600)
+    ]
+    with a_receiver() as (records, key):
         answers, holds, posting = [], [], set()
-        real = store.transaction_within
+        real, answer_within = store.transaction_within, receiver.ANSWER_SECONDS
+        # Nothing is judged by time here: a shared runner can be slow.
+        receiver.ANSWER_SECONDS = id_within = 60
 
         @contextlib.contextmanager
         def timed(seconds):
@@ -176,22 +257,17 @@ def posts_beside_ids(argument):
                     holds.append(time.monotonic() - started)
 
         def send(body, start):
-            environ = {
-                "REQUEST_METHOD": "POST",
-                "CONTENT_TYPE": receiver.CONTENT_TYPE,
-                "CONTENT_LENGTH": str(len(body)),
-                receiver.HEADER: key,
-                "wsgi.input": io.BytesIO(body),
-            }
             start.wait()
-            records(environ, lambda line, headers: answers.append(line.split()[0]))
-            connections.close_all()
+            answers.append(send_post(records, key, body))
 
         asked, done = [], threading.Event()
 
         def ask():
             while not done.is_set():
-                asked.append(give(None))
+                before = len(holds)
+                result = give(None, id_within)
+                # The record transactions that ended while this id was asked for.
+                asked.append({**result, "passed_by": len(holds) - before})
                 time.sleep(pause)
 
         writers = [threading.Thread(target=ask) for _ in range(writers)]
@@ -214,18 +290,21 @@ def posts_beside_ids(argument):
             done.set()
             for writer_thread in writers:
                 writer_thread.join()
-            store.transaction_within = real
+            store.transaction_within, receiver.ANSWER_SECONDS = real, answer_within
     return {
         "answers": answers,
         "asked": len(asked),
         "failed": sum(result["id"] is None for result in asked),
         "longest_id": max(result["seconds"] for result in asked),
         "longest_hold": max(holds),
+        "transactions": len(holds),
+        "passed_by": max(result["passed_by"] for result in asked),
         "records": RequestRecord.objects.count(),
     }
 
 
-COMMANDS = {f.__name__: f for f in (migrate, give, locked_give, stored, races, posts_beside_ids)}
+COMMANDS = {f.__name__: f for f in (migrate, give, locked_give, stored, races, posts_beside_ids,
+                                  id_beside_a_held_write)}
 
 for line in sys.stdin:
     name, argument = json.loads(line)
