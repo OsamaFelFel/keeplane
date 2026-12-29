@@ -241,10 +241,8 @@ def posts_beside_ids(argument):
     with a_receiver() as (records, key):
         answers, holds, posting = [], [], set()
         real, answer_within = store.transaction_within, receiver.ANSWER_SECONDS
-        id_within = store.ID_WRITE_SECONDS
-        if connection.vendor != "sqlite":
-            # Nothing is judged by time on PostgreSQL: a shared runner can be slow.
-            receiver.ANSWER_SECONDS = id_within = 60
+        # Nothing is judged by time here: a shared runner can be slow.
+        receiver.ANSWER_SECONDS = id_within = 60
 
         @contextlib.contextmanager
         def timed(seconds):
@@ -266,7 +264,10 @@ def posts_beside_ids(argument):
 
         def ask():
             while not done.is_set():
-                asked.append(give(None, id_within))
+                before = len(holds)
+                result = give(None, id_within)
+                # The record transactions that ended while this id was asked for.
+                asked.append({**result, "passed_by": len(holds) - before})
                 time.sleep(pause)
 
         writers = [threading.Thread(target=ask) for _ in range(writers)]
@@ -296,6 +297,8 @@ def posts_beside_ids(argument):
         "failed": sum(result["id"] is None for result in asked),
         "longest_id": max(result["seconds"] for result in asked),
         "longest_hold": max(holds),
+        "transactions": len(holds),
+        "passed_by": max(result["passed_by"] for result in asked),
         "records": RequestRecord.objects.count(),
     }
 
