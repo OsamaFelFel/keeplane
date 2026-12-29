@@ -28,6 +28,7 @@ EXPECTED_CASES = {
     "test_kind_upgrade_rollback": "UPG-01 UPG-02 UPG-03",
     "test_kind_back_from_new_install": "UPG-09",
     "test_kind_private_ca": "KCA-01 KCA-02 KCA-03 KCA-04",
+    "test_kind_log_settings": "GLK-01 GLK-02",
     "test_kind_protected": "KDEV-01 KDEV-02 KDEV-03 KDEV-04 KDEV-05",
     "test_kubernetes_isolated": "ISO-01 ISO-02 ISO-03 ISO-04 ISO-05 ISO-06 ISO-07 ISO-08 ISO-09 ISO-10 ISO-11 ISO-12",
     "test_kubernetes_isolated_protected": "ISO-13 ISO-14 ISO-15 ISO-16 ISO-17 ISO-18 ISO-19 ISO-20",

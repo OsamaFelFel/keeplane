@@ -51,16 +51,21 @@ are published together from one commit.
 
 ## Not yet released
 
-- **Keeplane sets what the gateway logs.** On the Docker preview and on
-  Kubernetes with the model enroller it sets the access log's fields and the log
-  level, and turns the gateway's request database off. The gateway's own log page
-  stays empty. It takes a new trusted base and enrolment: `up.py` on the preview,
-  `helm upgrade` with the chart and app image together. On the preview, set up
-  the built-in `local-fixture` model again if you use it. A gateway configuration
-  that sets the access log, the log level or the request database otherwise stops
-  the upgrade until that setting is removed. Rows already in the request database
-  stay until you remove them: see
+- **Keeplane sets what the gateway logs.** On the Docker preview and on every
+  gateway the chart installs it sets the access log's fields and the log level,
+  and turns the gateway's request database off. The gateway's own log page stays
+  empty. Rows already in the request database stay until you remove them: see
   [what the gateway logs and keeps](gateway-configuration.md#what-the-gateway-logs-and-keeps).
+  - On the preview and on Kubernetes with the model enroller it takes a new
+    trusted base and enrolment: `up.py` on the preview, `helm upgrade` with the
+    chart and app image together. On the preview, set up the built-in
+    `local-fixture` model again if you use it. A gateway configuration that sets
+    the access log, the log level or the request database otherwise stops the
+    upgrade until that setting is removed.
+  - On Kubernetes without the enroller, a value of your own replaces Keeplane's.
+    Upgrade with your own values file, not with `--reuse-values`. Before the
+    upgrade, look for an access log setting stored in the gateway's database:
+    [before an upgrade without the model enroller](gateway-configuration.md#before-an-upgrade-without-the-model-enroller).
 - **The store check's network rules are removed after the check.** Before, they
   stayed, and turning the chart's network rules off then left the gateway closed
   to model calls. The next `helm upgrade` removes what an earlier chart left. With

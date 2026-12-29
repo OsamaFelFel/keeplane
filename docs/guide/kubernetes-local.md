@@ -295,6 +295,9 @@ addresses. This preserves the default addresses and the installed release's
 other values, including its image and Secret names. If you already added custom
 aliases, include them in the comma-separated list too.
 
+`--reuse-values` below is for an upgrade to the same chart version only; see
+[preserve settings when upgrading Helm](#preserve-settings-when-upgrading-helm).
+
 ```sh
 helm upgrade keeplane deploy/helm/keeplane \
   --kubeconfig /private/tmp/keeplane-accounts-trial/kind-kubeconfig --namespace keeplane \

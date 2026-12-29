@@ -380,6 +380,16 @@ jobs:
             KEEPLANE_BACK_APP_IMAGE="$(python3 deploy/release_tools.py chart-image "$released")" \
             .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_back_from_new_install.py \
             --junitxml="$RESULTS/back-from-new-junit.xml"
+      # A managed install without the model enroller, in a namespace of its
+      # own: fresh, and upgraded from the released chart.
+      - name: Check the gateway's log settings without the model enroller
+        run: |
+          released="$RUNNER_TEMP/released/keeplane-$RELEASED_VERSION.tgz"
+          KEEPLANE_UPGRADE_CHART="$CHART" KEEPLANE_UPGRADE_APP_IMAGE="$NODE_IMAGE" \
+            KEEPLANE_RELEASED_CHART="$released" \
+            KEEPLANE_RELEASED_APP_IMAGE="$(python3 deploy/release_tools.py chart-image "$released")" \
+            .venv/bin/python -m pytest -m live -rA tests/e2e/test_kind_log_settings.py \
+            --junitxml="$RESULTS/log-settings-junit.xml"
       - name: Record the cluster state
         if: ${{ !cancelled() }}
         run: |
