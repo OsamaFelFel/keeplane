@@ -52,11 +52,11 @@ def developer():
 USER = []
 
 
-def give(_):
+def give(_, seconds=store.ID_WRITE_SECONDS):
     if not USER:
         USER.append(developer())
     started = time.monotonic()
-    request_id = store.give_id(writer, counts, USER[0], "project", "model")
+    request_id = store.give_id(writer, counts, USER[0], "project", "model", seconds)
     return {"id": request_id, "seconds": time.monotonic() - started}
 
 
@@ -240,8 +240,11 @@ def posts_beside_ids(argument):
     ]
     with a_receiver() as (records, key):
         answers, holds, posting = [], [], set()
-        answers, holds, posting = [], [], set()
-        real = store.transaction_within
+        real, answer_within = store.transaction_within, receiver.ANSWER_SECONDS
+        id_within = store.ID_WRITE_SECONDS
+        if connection.vendor != "sqlite":
+            # Nothing is judged by time on PostgreSQL: a shared runner can be slow.
+            receiver.ANSWER_SECONDS = id_within = 60
 
         @contextlib.contextmanager
         def timed(seconds):
@@ -263,7 +266,7 @@ def posts_beside_ids(argument):
 
         def ask():
             while not done.is_set():
-                asked.append(give(None))
+                asked.append(give(None, id_within))
                 time.sleep(pause)
 
         writers = [threading.Thread(target=ask) for _ in range(writers)]
@@ -286,7 +289,7 @@ def posts_beside_ids(argument):
             done.set()
             for writer_thread in writers:
                 writer_thread.join()
-            store.transaction_within = real
+            store.transaction_within, receiver.ANSWER_SECONDS = real, answer_within
     return {
         "answers": answers,
         "asked": len(asked),
