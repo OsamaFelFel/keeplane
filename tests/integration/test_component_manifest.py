@@ -303,7 +303,11 @@ CHART_SWITCHES = {
     "gateway.enroller.enabled": "model_enroller",
 }
 # Sub-settings that apply only once their parent feature is turned on.
-CHART_SUB_SETTINGS = {"app.postgres.migration.enabled", "gateway.storeCheck.enabled"}
+CHART_SUB_SETTINGS = {
+    "app.postgres.migration.enabled",
+    "gateway.storeCheck.enabled",
+    "agentgateway-standalone.config.config.logging.database.enabled",
+}
 
 
 def test_default_features_match_chart_values_and_stored_defaults():

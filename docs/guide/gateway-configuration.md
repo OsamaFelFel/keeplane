@@ -371,8 +371,8 @@ managed gateway (DJR-02).
 
 ## What the gateway logs and keeps
 
-Keeplane sets these on the Docker preview and on Kubernetes with the model
-enroller. On any other gateway, set them yourself:
+Keeplane sets these on the Docker preview and on every gateway the chart
+installs. On a gateway you run yourself, set them yourself:
 
 ```yaml
 frontendPolicies:
@@ -392,6 +392,64 @@ gateway's own log page stays empty.
 Don't run a live install at the `debug` or `trace` log level: the gateway can
 then print request text. Don't set `RUST_LOG` in the gateway's environment: any
 value, `info` or an empty one too, replaces the log level above.
+
+### Override them
+
+The chart's values hold the three under `agentgateway-standalone.config`, which
+is the gateway's whole file: the last two are under `config.config`.
+
+```yaml
+agentgateway-standalone:
+  config:
+    frontendPolicies:
+      accessLog:
+        remove: [error]
+    config:
+      logging:
+        level: info,agent_llm=error
+        database:
+          enabled: false
+```
+
+With the model enroller, leave them as they are: the trusted base carries them,
+and another value is refused. Without it, a value of yours replaces Keeplane's.
+Your own `remove` list replaces the whole list, so it must include `error` to
+keep Keeplane's setting. Keys you add beside the three are kept.
+
+Without the enroller the chart refuses an install or upgrade in which one of the
+three is absent or `null`, and names it. Upgrade with your own values file, or
+with the output of `helm get values` and `--reset-values`, as
+[preserve settings when upgrading Helm](kubernetes-local.md#preserve-settings-when-upgrading-helm)
+shows. `--reuse-values` keeps the previous chart's defaults in place of the new
+chart's, so use it only to upgrade to the same chart version.
+
+### Before an upgrade without the model enroller
+
+The gateway takes the access log's setting from its file or from its database,
+not both. The chart now sets it in the file. A setting stored in the database,
+for example one added in the gateway's own web page, keeps a gateway copy from
+starting. So before the upgrade, connect to the gateway's database as in
+[a gateway that is cut off](gateway-recovery.md#postgresql-kubernetes-several-gateway-copies),
+keeping the copies running, and look for it:
+
+```sql
+SELECT value_json FROM agw_config_resources
+  WHERE kind = 'frontend.policy' AND id = 'accessLog' AND deleted_at IS NULL;
+```
+
+No row means there is nothing to do. Otherwise, copy what you want to keep into
+your values file under `agentgateway-standalone.config.frontendPolicies.accessLog`,
+keeping `error` in its `remove` list. Then delete the row:
+
+```sql
+DELETE FROM agw_config_resources
+  WHERE kind = 'frontend.policy' AND id = 'accessLog';
+```
+
+Upgrade next. From then on, change this setting in your values, not in the
+gateway's page: the gateway refuses to store it. If you upgraded before doing
+this, see
+[a stored access log setting](gateway-recovery.md#a-stored-access-log-setting-without-the-model-enroller).
 
 ### Empty the request tables and old logs
 

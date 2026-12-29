@@ -588,6 +588,8 @@ def test_me_12_each_copy_starts_from_the_charts_own_gateway_configuration(
     # The sensitive headers are read at start, so the base lists them.
     assert base["config"] == {"adminAddr": "127.0.0.1:15000", "storage": {"mode": "hybrid"},
                               "database": {"url": GATEWAY_DATABASE_URL},
+                              "logging": {"level": "info,agent_llm=error",
+                                          "database": {"enabled": False}},
                               "sensitiveHeaders": ["authorization", "x-api-key",
                                                    "x-keeplane-gateway-credential"]}
     assert base["gateways"] == {"default": {"port": 4000}}

@@ -57,28 +57,28 @@ def digest(args):
 
 
 PINNED = {
-    "local": "b91bf9f3b4936e3b6d42e0dc6599cf4bc4a639b5d5bab47b69eb9357c632da9a",
+    "local": "49e78fd7453e32da4772b219109125d9171c9db902f0919c027e56e3a9ba0262",
     "local-existing": (
         "0a63023a8d7127019e205925f9b28217750f64b869ba14b143f32b63e7ec25ba"
     ),
     "protected": (
-        "52705b2af45cf7cec5e4d00b40d0b44d94bcbea1d712ca8d1f5b669f5ad6c01f"
+        "f57daeb79d0a06a174e7cd9389aa85f557e58125d3162ac3beec983b3895ec29"
     ),
-    "isolated": "ee53afd51c5f3a745568002b7633a4cfdcbc95e4afda2735c84e254c6d3bfad4",
+    "isolated": "eea25d91a9bfc9d39e9a373e4f8638ef564368693f1da4f7b0e96286b277f6ff",
     "isolated-protected": (
-        "b066acbf003375443b09368221abde91779a2a12f0e5f5273f4f9805ba7b35bc"
+        "327ecbbc86c7e9beacee93415a919357c52af968f45a6d39fc552b9eb06c0b82"
     ),
     "postgres-managed": (
-        "23979d5ff954b1379270c6bd79f3711152d77185682d9bd2ce414a346608b2f7"
+        "c27b648a94b8a54daddc5a80c4150df3a954862432a31a4b78b322cf6a7cd9c3"
     ),
     "postgres-existing": (
         "4bd92bfb4866d0f0f3884154e57c01aa6b80814aa7a8f417ab4cf6c495ccd4ac"
     ),
     "postgres-enroller": (
-        "228a5bff4a9ef2d13a372854ec9c8195b7d9d6f5700c1c8a657347e65b5ee6fb"
+        "1bf85ddf781065f187ffcdcc06be27d780a7dd9114e2f535abee9b8240c70dcb"
     ),
     "postgres-enroller-policies": (
-        "84d483fdd9fa52ad5dba7a83887395a37c6533b2cff455bc9090eb5a6298298c"
+        "eac18f3b5460dc8281130396b985114a8026e5bbc8ccd3f5a0ea9aa8e49fd357"
     ),
 }
 

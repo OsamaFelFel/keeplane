@@ -1,0 +1,38 @@
+{{- /*
+What the gateway logs and keeps, on a managed gateway without the model
+enroller. The chart's values set three settings of the gateway's file; this
+file renders no object and refuses an install in which one of them is absent or
+null. Another value is rendered as given. With the enroller the trusted base
+carries the settings.
+Helm renders these names in reverse order: this one runs before the check of
+the gateway keys, so an install that removed all of the gateway's file is told
+of these settings too.
+*/ -}}
+{{- $enroller := .Values.gateway.enroller | default dict }}
+{{- if and (eq .Values.gateway.mode "managed") .Values.gateway.install (not $enroller.enabled) }}
+{{- $config := (index .Values "agentgateway-standalone").config }}
+{{- /* Each setting's path in the gateway's file, and the chart's default. */}}
+{{- $settings := list
+  (dict "path" (list "frontendPolicies" "accessLog" "remove") "default" "[error]")
+  (dict "path" (list "config" "logging" "level") "default" "info,agent_llm=error")
+  (dict "path" (list "config" "logging" "database" "enabled") "default" "false") }}
+{{- $missing := list }}
+{{- range $setting := $settings }}
+{{- $path := get $setting "path" }}
+{{- $value := $config }}
+{{- $present := true }}
+{{- range $key := $path }}
+{{- if and $present (kindIs "map" $value) (hasKey $value $key) }}
+{{- $value = get $value $key }}
+{{- else }}
+{{- $present = false }}
+{{- end }}
+{{- end }}
+{{- if or (not $present) (kindIs "invalid" $value) }}
+{{- $missing = append $missing (printf "agentgateway-standalone.config.%s (the chart's default is %s)" (join "." $path) (get $setting "default")) }}
+{{- end }}
+{{- end }}
+{{- if $missing }}
+{{- fail (printf "The managed gateway needs a value for %s. Upgrade with your own values file, or with the output of helm get values and --reset-values, not with --reuse-values. See docs/guide/gateway-configuration.md#what-the-gateway-logs-and-keeps." (join " and for " $missing)) }}
+{{- end }}
+{{- end }}

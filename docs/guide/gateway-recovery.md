@@ -247,6 +247,21 @@ Each copy's enroller enrols again. Replace the admin key as in
 which keeps the copies answering while the key changes. Only then run the
 `helm upgrade` you were making: its store check needs a copy that answers.
 
+### A stored access log setting, without the model enroller
+
+An upgrade without the model enroller can stop on an access log setting stored
+in the gateway's database: the new gateway copy does not start, and its log says
+`config resource frontend.policy/accessLog conflicts with file-owned resource`.
+`helm upgrade --wait` then fails, and the copies not yet replaced keep running.
+
+Don't stop the copies. Connect to the database as above and follow
+[before an upgrade without the model enroller](gateway-configuration.md#before-an-upgrade-without-the-model-enroller)
+to look for the row, keep what you want in your values, and delete it. Then run
+the same `helm upgrade` again, with `--wait --timeout 10m`: the copy that did
+not start does so at its next restart, which can take five minutes, and the rest
+follow. Steps 3 and 4 above don't apply: there is no trusted base or enrolment,
+and the admin key stays.
+
 ## A gateway that is not answering for another reason
 
 A working install can stop answering for a reason no stored row causes: a wrong

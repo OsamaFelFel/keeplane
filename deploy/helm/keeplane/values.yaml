@@ -272,6 +272,16 @@ agentgateway-standalone:
   # same way (keys runtime-key-hash-next and admin-key-hash-next, not optional).
   extraEnv: []
   config:
+    # What the gateway logs and keeps:
+    # docs/guide/gateway-configuration.md#what-the-gateway-logs-and-keeps
+    frontendPolicies:
+      accessLog:
+        remove: [error]
+    config:
+      logging:
+        level: info,agent_llm=error
+        database:
+          enabled: false
     gateways:
       default:
         port: 4000
