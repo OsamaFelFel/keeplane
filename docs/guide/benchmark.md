@@ -117,7 +117,7 @@ the numbers under the new names. The keys `cost_of_record_usd` and
 are gone; a report written with them is read as before and written without them when its totals
 are built again.
 
-**The key's own usage.** Where the server can read what the provider says the model's key has spent (see [cost sources](cost-sources.md)), the run reads it before its first request, after each task and after the last, never during a turn and with no waiting. The first reading works out the first task's project and records it once; every later reading names that project and makes one request, the reading itself, and a model the server says has no reading (or whose reading was lost) is not asked again. With the reading setting off, a run process makes at most one project registration (the same one a turn makes) and one reading request more than before, at its start, and nothing after. The run's total limit (`--max-usd`) then counts the larger of the cost counted for the limit and the key's movement: the readings now less the start reading of each distinct key the run uses, each never below zero. So a run may stop earlier than before and never later, and the stop line says "The key's own usage since the run began (...) reached the limit of ..., though the run's own requests came to ...". The per-task cap and what is left for the next task are worked out from the run's own figure exactly as before. Without a reading (the setting off, a refusal, an outage, a failed or changed key) every figure and output is what it was; a reading that fails is noted once in the report and never stops the run. `--key-start` replaces the run's own start reading; a key that does not match the handed one is not counted. The key's reading covers the whole key, so other runs on it move it too. The report adds "The key's own usage moved $X during the run." (a single reading on a key is no movement, and so no line). The comparison of that movement with the cost of the run's own requests is not in this change: the JSON stores `unexplained_usd` as null with `not_compared_reason` saying so, and the report says nothing about it. The JSON gains `key_usage` (`start` and `end` readings with `key_id`, `usd` and `taken_at`, each model's own `by_model` readings, `movement_usd`, `unexplained_usd`, `not_compared_reason`, `notes`). A kept report without `key_usage` loads as before. The workflow's own run total (`max_total_usd`) counts estimates only and is not changed.
+**The key's own usage.** Where the server can read what the provider says the model's key has spent (see [cost sources](cost-sources.md)), the run reads it before its first request, after each task and after the last, never during a turn and with no waiting. The first reading works out the first task's project and records it once; every later reading names that project and makes one request, the reading itself, and a model the server says has no reading (or whose reading was lost) is not asked again. With the reading setting off, a run process makes at most one project registration (the same one a turn makes) and one reading request more than before, at its start, and nothing after. The run's total limit (`--max-usd`) then counts the larger of the cost counted for the limit and the key's movement: the readings now less the start reading of each distinct key the run uses, each never below zero. So a run may stop earlier than before and never later, and the stop line says "The key's own usage since the run began (...) reached the limit of ..., though the run's own requests came to ...". The per-task cap and what is left for the next task are worked out from the run's own figure exactly as before. Without a reading (the setting off, a refusal, an outage, a failed or changed key) every figure and output is what it was; a reading that fails is noted once in the report and never stops the run. `--key-start` replaces the run's own start reading; a key that does not match the handed one is not counted. The key's reading covers the whole key, so other runs on it move it too. The report adds "The key's own usage moved $X during the run." (a single reading on a key is no movement, and so no line). The comparison of that movement with the cost of the run's own requests is not in this change: the JSON stores `unexplained_usd` as null with `not_compared_reason` saying so, and the report says nothing about it. The JSON gains `key_usage` (`start` and `end` readings with `key_id`, `usd` and `taken_at`, each model's own `by_model` readings, `movement_usd`, `unexplained_usd`, `not_compared_reason`, `notes`). A kept report without `key_usage` loads as before. The workflow's own run total (`max_total_usd`) counts, for each task of each model, the larger of the Estimate and the provider's charge, and, for each model, the larger of that and the key's movement.
 
 A model with no price (a local model, or one the list has no row for) is refused,
 because no cost can be worked out. `--unpriced` runs it with no cost figures
@@ -353,7 +353,7 @@ same time.
 | `max_usd_per_task` | Optional. The most one task may cost: above 0, at most `max_usd_per_model`. Empty means no cap of its own; a task is still stopped at what is left of its model's limit. |
 | `lane` | `main` (the default), `b` or `c`. |
 | `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
-| `max_total_usd` | The most the whole run may cost: above 0, at most 15, default 6. |
+| `max_total_usd` | The most the whole run may cost, by the cost counted for the limit (for each task, the larger of the Estimate and the provider's charge; for each model, the key's movement where that is larger): above 0, at most 15, default 6. |
 
 How it works:
 
@@ -376,11 +376,16 @@ How it works:
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
   --json <file>`. When `max_usd_per_task` is given, the command also gets `--max-task-usd` with that value. `<N>` is the lower of `max_usd_per_model` and what is left of
   `max_total_usd`. No new model starts once the costs counted for the limit add up to
-  `max_total_usd`; a model with no report counts its whole limit.
+  `max_total_usd`. A task counts the larger of its Estimate and the provider's charge
+  (the Estimate where no charge was recorded), and a model counts the key's movement
+  where that is larger. A model with no report counts its whole limit; one refused before
+  a task started counts nothing. A model whose report has no Estimate counts its whole
+  limit, or its charges or the key's movement when higher. One that was refused and used no
+  tokens counts only the charges or the movement its report shows.
 - The report (step summary and artifact, kept 30 days, with every JSON report) is one
-  table: model id, provider model, tasks finished of planned, the Estimate per finished
-  task, the Estimate in total, seconds, share of failed tool calls, and whether the run stopped
-  and why.
+  table: model id, provider model, tasks finished of planned, the Estimate per finished task, the total Estimate, seconds,
+  share of failed tool calls, and whether the run stopped
+  and why. The cost counted for the limit, for the whole run, is on the line above the table.
 - The run's container writes the results as root, and some files are readable by root only.
   Before the upload a step copies the reports, the plan, the usage numbers and the logs
   as root into a fresh folder, with names cut down to `a-z`, `0-9`, `.` and `-` (a model
