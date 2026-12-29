@@ -15,11 +15,12 @@ estimate and the provider's charge) reaches the limit.
 ```sh
 keeplane benchmark list
 keeplane benchmark run --model <id> [--max-usd N] [--max-task-usd N] [--unpriced] \
-  [--suite <name>] [--tasks <id>,<id>] [--json FILE]
+  [--suite <name>] [--junit-jar FILE] [--tasks <id>,<id>] [--json FILE] [--key-start KEY_ID=USD]
 ```
 
-- `list` shows the suites the command can run. On its own Keeplane has one,
-  `ready-made`: five small Python tasks with hidden tests. An installed package may
+- `list` shows the suites the command can run. On its own Keeplane has two:
+  `ready-made`, five small Python tasks with hidden tests, and `ready-made-java`,
+  eight harder Java tasks (see below). An installed package may
   add more (see "More suites" below).
 - `--model` is a model `keeplane models` lists. The command signs in as `keeplane
   code` does; run `keeplane login` first.
@@ -46,7 +47,7 @@ recorded tokens per task times the model's list rates and the number of tasks, w
 no cache discount, and the limit. The rates are the ones `keeplane usage` prices
 with. It is a rough figure, not a promise.
 
-The **the cost counted for the limit** for a task is the larger of the Estimate and the provider's charge that `keeplane usage` shows for the tokens the task
+The **cost counted for the limit** for a task is the larger of the Estimate and the provider's charge that `keeplane usage` shows for the tokens the task
 used. The limit is also checked after each task, and the run stops once it is reached;
 the report says so ("Stopped: the limit of $X was reached (the cost counted for the limit $Y)"). If a task used
 tokens but its cost can't be read (usage unreadable, a model with no price among
@@ -334,8 +335,8 @@ turn as an unprivileged user and the suite out of its reach
 
 ## Measuring several models
 
-The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the ready-made
-benchmark on several models, one after another, against the real-provider preview.
+The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs one of the two
+shipped suites on several models, one after another, against the real-provider preview.
 It starts only when someone runs it by
 hand, never on a pull request, a push or a schedule, and it does nothing when the
 repository has no provider key secret. It spends real money. Runs in different lanes
@@ -349,6 +350,8 @@ same time.
 | `models` | Space-separated `id=provider:model` entries, up to 8. The id is the Keeplane model id (lower-case letters, numbers, dots, dashes). The provider is `openrouter` or `anthropic`; the model is the provider's own name, which may hold `/` and `:`. An `anthropic` model uses its own name as its id. For example `ergo=openrouter:amazon/ergo-1.0 claude-haiku-4-5=anthropic:claude-haiku-4-5`. |
 | `suite` | `ready-made` (the default) or `ready-made-java`. For the Java tier the workflow sets up a JDK on the host with a pinned action and fetches the jar with its hash checked, in steps that come before the step that reads a secret. The tasks run in an Alpine container, whose JDK is the distribution's OpenJDK 17 package (`openjdk17-jdk`); the pinned action is only on the host. The Java tier runs with a task limit of 900 seconds and a scoring limit of 600 (compiling and running one task takes a few seconds). The jar is mounted read-only for root only, so the model's turn has the JDK on `PATH` but no jar. |
 | `tasks` | Optional task ids of the chosen suite to run instead of all of them, separated by commas or spaces (for example `exclusion, generic-types`). Each id is lower-case letters, numbers and dashes, none twice, at most as many as the suite has tasks, and each must be a task of the chosen suite (the plan step reads the suite's own task folders and refuses an unknown id, naming it, before any model request). Empty runs every task. The value reaches the shell only through the environment. The summary and the report say which tasks were chosen; the finished counts use only them, and the "tier was too easy" note is not written for part of the tier. "Five tasks are too few to judge." stays true for a part. |
+| `max_usd_per_task` | Optional. The most one task may cost: above 0, at most `max_usd_per_model`. Empty means no cap of its own; a task is still stopped at what is left of its model's limit. |
+| `lane` | `main` (the default), `b` or `c`. |
 | `max_usd_per_model` | The most one model's run may cost: above 0, at most 5, default 2. |
 | `max_total_usd` | The most the whole run may cost, by the cost counted for the limit (for each task, the larger of the Estimate and the provider's charge; for each model, the key's movement where that is larger): above 0, at most 15, default 6. |
 
@@ -371,7 +374,7 @@ How it works:
   again after the run and shows before, after and the difference in the step summary. A request
   that carries the key refuses every redirect.
 - For each model the workflow runs `keeplane benchmark run --model <id> --max-usd <N>
-  --json <file>`. `<N>` is the lower of `max_usd_per_model` and what is left of
+  --json <file>`. When `max_usd_per_task` is given, the command also gets `--max-task-usd` with that value. `<N>` is the lower of `max_usd_per_model` and what is left of
   `max_total_usd`. No new model starts once the costs counted for the limit add up to
   `max_total_usd`. A task counts the larger of its Estimate and the provider's charge
   (the Estimate where no charge was recorded), and a model counts the key's movement
@@ -400,7 +403,7 @@ the provider's list must give a cache read rate or no case is started; a missing
 results for each condition.
 
 In the measurement workflow, the summary also shows the change in the key's own spend over
-the run beside Keeplane's provider-charge total for the same run, with the same flag.
+the run beside Keeplane's provider-charge total for the same run, and flags the two when they differ by more than the larger of $0.01 and 5% of the key's change; a total that not every request had a charge for is not flagged.
 Keeplane's total covers the reports that carry a charge, which are the models on the
 OpenRouter key.
 
@@ -413,7 +416,7 @@ packages are trusted code; with none installed nothing changes.
   At most 3 packages are used, each with 10 seconds, in a child process. A source
   that fails, times out or returns something else is left out with a one-line
   warning. Every suite is checked against format 1 and one that fails is left out
-  with a warning. A suite can't take the name `ready-made`.
+  with a warning. A suite can't take the name `ready-made` or `ready-made-java`, or that of a suite already loaded; it is left out with a warning.
 - `keeplane.benchmark_results`: a handler called with the finished run's report (the
   JSON `--json` writes), in a child process with 10 seconds, before the report is
   printed. A failure is a one-line warning, never a failed run.

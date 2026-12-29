@@ -28,12 +28,10 @@ The [plain-English cases](../../tests/e2e/model-add-cases.md) and `.venv/bin/pyt
 
 Both managed protected previews also let you select **OpenAI** or **Anthropic** in
 Add model, enter a model ID and a shared provider key, and optionally approve data classes when the mode is on.
-This currently exercises each provider's API format against a local
-authenticated mock; it does **not** call a live provider. The route still goes
+By default the preview answers with a local authenticated mock and does **not** call a live provider. Started with `--real-providers` (or `KEEPLANE_REAL_PROVIDERS=1`) it sends the key you enter to the real provider, and usage is billed; see [Use real model providers](local-preview.md#use-real-model-providers). The route still goes
 through agentgateway, and Keeplane checks one answer before saving approval.
 The shared key is stored in a restricted file mounted read-only into the
-gateway. Only a file reference is held in its model definition. **Each
-developer's own key** is visible but disabled until the CLI flow is built.
+gateway. Only a file reference is held in its model definition. Choose **Each developer adds their own key** to have developers save their own with `keeplane keys`; a customer-run gateway refuses it.
 The [cloud registration cases](../../tests/e2e/cloud-add-cases.md) and
 `.venv/bin/python -m pytest tests/e2e/test_cloud_add.py -m live` verify both provider formats, key
 handling, rejection, class editing, and removal. In **Edit**, leave **Replace
@@ -75,8 +73,8 @@ metadata is informational. Changing the gateway registration does not increase
 a runner's allocated context. The [local guide](local-preview.md#model-limits)
 shows how to configure the bundled demo runner.
 
-Temperature and output limits are request parameters. The planned client passes
-those through the gateway; Add model does not edit or restart a customer's runner.
+Temperature and output limits are request parameters. `keeplane code` passes those
+through the gateway; Add model does not edit or restart a customer's runner.
 
 ## Provider connections
 
@@ -130,9 +128,14 @@ api/connections/<id>`.
   On a connection with no models, give `test_model` (a provider model name) with
   a new key so it is tested the same way.
 - Replacing a key writes the new file, tests it on a temporary
-  `keeplane-keycheck-*` model on the connection, checks that every gateway copy
-  reads it, points every model on the connection at it in one request, then
-  deletes the old file. If any step fails nothing changes.
+  `keeplane-keycheck-*` model on the connection, points every model on the
+  connection at it in one request, checks that every gateway copy reads it, then
+  deletes the old file. If a step fails, Keeplane puts everything back and says
+  "Nothing was changed." Any other message says what to check, for example "Some
+  models may need admin attention. Check Models." The message "New key saved, but
+  the previous key file needs cleanup" means the new key is in use and the old
+  key's file is still on the server. Withdraw the old key at the provider, so
+  that the file is of no use.
 
 **Removing.** A connection is refused (409) while any model uses it. Removing a
 model never deletes its connection's key.

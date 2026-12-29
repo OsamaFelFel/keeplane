@@ -13,7 +13,10 @@ from pathlib import Path, PurePosixPath
 CHECKED_GUIDES = {
     "docs/guide/audit-storage.md",
     "docs/guide/backup-and-restore.md",
+    "docs/guide/benchmark.md",
     "docs/guide/certificate-operations.md",
+    "docs/guide/cli-usage.md",
+    "docs/guide/cost-sources.md",
     "docs/guide/data-classes-local.md",
     "docs/guide/gateway-configuration.md",
     "docs/guide/gateway-database-secret.md",
@@ -21,6 +24,7 @@ CHECKED_GUIDES = {
     "docs/guide/gateway-recovery.md",
     "docs/guide/kubernetes-local.md",
     "docs/guide/kubernetes-namespace-permissions.md",
+    "docs/guide/outbound-connections.md",
     "docs/guide/postgres-accounts.md",
 }
 

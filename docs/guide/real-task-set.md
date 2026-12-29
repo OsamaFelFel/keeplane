@@ -51,6 +51,7 @@ tests, so the score counts only the model's code, not edits to the tests.
    folder, writing results outside the repository:
 
    ```sh
+   mkdir -p /tmp/real-task-home/bin
    ln -s "$(command -v opencode)" /tmp/real-task-home/bin/opencode   # once
    python3 -m tests.real_tasks.run --models claude-sonnet-5-5 \
      --developer-home /tmp/real-task-home --out /tmp/real-task-results
@@ -90,8 +91,8 @@ the preview says it started in real-provider mode, and an **always-run** last
 step removes the models, the key with them, and the developer.
 
 The tasks run in a container as root only for setup and for `keeplane benchmark
-run` itself. `keeplane code`, the coding runtime and the scoring run as uid and gid
-65534 with no extra groups, and see only the developer's home folder and the
+run` itself. `keeplane code` and the coding runtime run as uid and gid
+65534 and the scoring as 65533, both with no extra groups; the turn sees only the developer's home folder and the
 working copy of the task. The checkout (with the hidden tests, the reference
 solutions and the preview's credentials) is mounted read-only where that user
 cannot read it; the copy of the CLI that the turn runs from has the benchmark suite
@@ -129,7 +130,7 @@ other than the ones its scored files name scores that extra file as missing.
 
 ## Read the results
 
-The run writes three things to the output folder, none of them committed:
+The run writes these to the output folder, none of them committed:
 
 - `results.md`, a table with one row per task and model: tests passed out of
   the total, input and output tokens, Estimate, seconds and the exit
@@ -144,5 +145,5 @@ The run writes three things to the output folder, none of them committed:
 `n/a` tokens mean `keeplane usage` could not be read before or after the run.
 "no list price" means the model has no row in the price list, so no cost is
 claimed. In CI the same table is in the job summary and a notice, and
-`results.json`, `results.md` and the logs are the uploaded artifact. They are copied as root
+`results.json`, `results.md`, the model reports and the logs are the uploaded artifact. They are copied as root
 into a fresh folder with safe names first, so the uploader can read them.

@@ -67,8 +67,8 @@ unrecorded hours counts only the recorded ones.
 
 `cache_read_not_priced` is `true` for a period with cache reads whose model has
 no cache rate in the price list: those tokens are priced at the input rate, and
-no saving is worked out for them. This is in `--json` now; the table gains it
-in a later release.
+no saving is worked out for them. In the table, the Provider cache row
+under Savings then says **not priced**.
 
 ## Savings by layer, provider and model
 
@@ -164,7 +164,7 @@ Known limits:
   input at its input price, and its saving is **not priced** (never guessed).
   It is never a bill. Amounts under $1 show to the millionth of a
   dollar; from $1 they are rounded to the cent.
-- **—** is a model your admin added from a local runner. It has no cost.
+- **—** is a model your admin added from a local runner, or one on a connection with no key that has no rates of its own. It has no cost.
 - **no list price** is a cloud model Keeplane has no price for. Its tokens
   still show.
 
@@ -375,9 +375,11 @@ disk is full) the turn carries on and reports at its end, as before.
 
 The counts come from the gateway's own answers. For one turn, `keeplane code`
 starts a small relay on `127.0.0.1` and points the coding runtime at it. The
-relay sends each of the runtime's requests on to your gateway unchanged, adds
-no credential of its own, passes each answer straight back and reads only the
-token counts in it. So every model call is counted, including the turn's last
+relay sends the runtime's requests on to your gateway with your sign-in in place
+of the one-turn token. It may shorten old tool output and ask
+for the usage figures, as described above, and add cache marks for the provider.
+It passes each answer back and, for your usage, keeps only its token counts, the
+provider's charge and the status class. So every model call is counted, including the turn's last
 answer and calls made by subagents. See
 [Developers' computers](outbound-connections.md#developers-computers).
 

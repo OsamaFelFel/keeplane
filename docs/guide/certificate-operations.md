@@ -521,7 +521,7 @@ the next ones do.
 #### Replace the certificate authority
 
 Use these steps when the CA is close to expiry or has expired, or when its key
-may be known to someone else. No pod has to restart. Calls keep being answered; a few may be refused.
+may be known to someone else. No pod has to restart. Calls keep being answered; a few may be refused. An answer that has started is finished. A request that the gateway is trying again, because the model failed, can be one of the few refused; send it again.
 
 1. Make the new CA and a certificate under it away from the cluster: in a new
    folder, run the `openssl` commands [above](#kubernetes), with another name for
