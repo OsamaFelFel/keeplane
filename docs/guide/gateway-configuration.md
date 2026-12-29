@@ -437,7 +437,8 @@ SELECT value_json FROM agw_config_resources
   WHERE kind = 'frontend.policy' AND id = 'accessLog' AND deleted_at IS NULL;
 ```
 
-No row means there is nothing to do. Otherwise, copy what you want to keep into
+No row means there is nothing to do; that is what an upgrade from 0.1.2 or earlier
+normally finds. Otherwise, copy what you want to keep into
 your values file under `agentgateway-standalone.config.frontendPolicies.accessLog`,
 keeping `error` in its `remove` list. Then delete the row:
 

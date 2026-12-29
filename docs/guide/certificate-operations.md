@@ -600,8 +600,9 @@ wait for `kubectl -n keeplane rollout status statefulset/keeplane-gateway`.
 Only then remove `certificateSecret` and `ca`, or go to a chart without them.
 A single `helm rollback` over both steps takes the port away while gateway
 copies still call it, and protected calls are refused until they have been
-replaced. Do not go back to 0.1.2 or earlier: its gateway does not start on a
-database this release has used.
+replaced. Do not go back to 0.1.2 or earlier with `helm rollback` alone: its gateway does not
+start on a database this release has used. Follow
+[going back to 0.1.2](kubernetes-installation-reference.md#going-back-to-012).
 
 `helm rollback`, and the automatic rollback of a failed upgrade, run no check and
 can open port 3000 to the gateway again: look at **Gateway connection**
