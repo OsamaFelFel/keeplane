@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from components.cli import provider_charge
 from tests.real_tasks import run as task_run
 from tests.real_tasks.collect import slug
 
@@ -692,9 +693,11 @@ def report_text(
         lines += ["", "Tasks run: only " + ", ".join(tasks) + "."]
     lines += [
         "",
-        "Costs are the Estimate `keeplane usage` shows for each task, at the "
+        "Costs in the table are the Estimate `keeplane usage` shows for each task, at the "
         "rates registered on the connection or in the shipped price list (an "
-        "estimate, never a bill).",
+        "estimate, never a bill). The run's cost counted for the limit takes, for each "
+        "task, the larger of the Estimate and the provider's charge, and for each "
+        "model the larger of that and the key's movement.",
     ]
     note = too_easy(rows, suite, partial)
     if note:
@@ -752,6 +755,15 @@ def usable_limit(per_model, total, spent):
         return None
     limit = min(per_model, remaining).quantize(CENT, rounding=ROUND_DOWN)
     return limit if limit > 0 else None
+
+
+def counted_by_tasks(report):
+    """What the model's own limit counted: for each task, the larger of its two figures."""
+    counted = (
+        provider_charge.larger(t.get("cost_usd"), t.get("provider_charge_floor_usd"))
+        for t in report.get("tasks") or []
+    )
+    return sum((c for c in counted if c is not None), Decimal(0))
 
 
 def run_plan(plan, options, run_one=execute):
@@ -832,7 +844,10 @@ def run_plan(plan, options, run_one=execute):
         used_nothing = report.get("stop_kind") is not None and not any(
             totals.get(k) for k in ("input_tokens", "cache_write_tokens",
                                     "cache_read_tokens", "output_tokens"))
-        spent += Decimal(cost) if cost is not None else Decimal(0) if used_nothing else limit
+        estimate = Decimal(cost) if cost is not None else Decimal(0) if used_nothing else limit
+        # A provider's charge above the estimate counts, as in the model's own limit.
+        moved = provider_charge.amount((report.get("key_usage") or {}).get("movement_usd"))
+        spent += max(estimate, counted_by_tasks(report), moved or Decimal(0))
         rows.append(row)
         if row.get("stop_kind") == "sign_in":
             state["sign_in"] = True  # nothing more can be sent, to any connection

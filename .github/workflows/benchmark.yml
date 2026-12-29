@@ -13,8 +13,9 @@ name: Benchmark
 #
 # Spending: each model has max_usd_per_model (at most 5), the whole run has
 # max_total_usd (at most 15), and max_usd_per_task optionally caps one task. A model stops at
-# the real cost it was given, and no new model starts once the real costs add up to
-# the run's limit. Inside a task, the turn is also stopped at the smallest of what is left of
+# the limit it was given, and no new model starts once the costs counted for the limit (for each
+# task, the larger of the estimate and the provider's charge; for each model, the key's movement
+# where larger) add up to the run's limit. Inside a task, the turn is also stopped at the smallest of what is left of
 # the model's limit (itself at most what is left of the run's) and max_usd_per_task; requests
 # in flight when a cap is reached are finished and counted, so a limit can still be passed
 # by those. A model on a ":free" provider name has rates 0, so the whole workflow can be
@@ -87,7 +88,7 @@ on:
         default: "2"
         type: string
       max_total_usd:
-        description: Most the whole run may cost in US dollars (above 0, at most 15); no new model starts once the costs counted for the limit reach it
+        description: Most the whole run may cost in US dollars (above 0, at most 15); no new model starts once the costs counted for the limit (for each task, the larger of the estimate and the provider's charge; for each model, the key's movement where larger) reach it
         required: false
         default: "6"
         type: string
