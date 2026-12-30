@@ -136,6 +136,10 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.licenses=Apache-2.0" \
             -t keeplane-release:local .
+      - name: Check the licence record names the packages in this image
+        run: |
+          KEEPLANE_RUNTIME_POSTGRES_IMAGE=keeplane-release:local .venv/bin/python -m pytest -m live \
+            'tests/integration/test_runtime_image.py::test_system_packages_are_recorded[postgres]'
       - name: Start a kind cluster and a registry its node can pull from
         run: |
           kind create cluster --name keeplane --image "$KIND_NODE_IMAGE" \

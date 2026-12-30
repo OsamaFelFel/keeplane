@@ -51,6 +51,13 @@ are published together from one commit.
   so `helm rollback` alone is not what is tested then. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
+## Not yet released
+
+- **The app image's system packages are up to date.** Every image target now
+  brings the base image's Alpine packages to the revisions served when it is
+  built, so a build also needs to reach Alpine's package repository. No setting
+  or chart value changes.
+
 ## 0.2.0
 
 Version 0.2.0 is a minor version: it adds chart values, changes some defaults,

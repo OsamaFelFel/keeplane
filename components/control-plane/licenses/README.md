@@ -22,8 +22,11 @@ retain modification and relinking rights required by their licenses.
 The pure-Python requirement file remains available for environments where
 library discovery is configured. The minimal Alpine runtime uses the supported
 C extension because its pure driver cannot find the versioned libpq without
-additional build tools. The pinned libpq package adds only libpq to the selected
-base; its shared dependencies are the base's OpenSSL and musl.
+additional build tools. The pinned libpq package adds only libpq to the image;
+its shared dependencies are the image's OpenSSL and musl.
+
+Every image target brings the base image's system packages up to the revisions
+Alpine serves on the day of the build.
 
 The build records are not a complete license/source inventory or security
 clearance for the Python/Alpine base image. Native package source, Alpine patches
@@ -34,7 +37,13 @@ Community and Enterprise application licenses are unchanged.
 ## Collect pinned base sources
 
 `runtime-sources.json` pins the current Python base build recipe, Python source
-and 20 Alpine package recipes, including optional libpq. With Python 3.10 or
+and 20 Alpine package recipes, including optional libpq. Each recipe's commit is
+the one its installed package was built from (the `c:` line of
+`/lib/apk/db/installed` in the image).
+`test_system_packages_are_recorded` in `test_runtime_image.py` compares the two.
+The release runs it on the image it has built. When Alpine has published a new
+revision, the release stops before anything is published; the fix is to update
+the recipe's commit and hash. With Python 3.10 or
 newer and network access, collect them into a fresh directory outside Git:
 
 ```sh
