@@ -18,7 +18,7 @@ provider key; Keeplane doesn't hold, check or rotate it, and it isn't
 Keeplane's shared-key option.
 
 Run with Docker, `openssl`, the admin UI built, the PostgreSQL app image with
-CLI sign-in and the pinned coding runtime, OpenCode V2 2.0.27 (the musl build
+CLI sign-in and the pinned coding runtime, OpenCode V2 2.2.6 (the musl build
 the `coding-runtime` check downloads and hash-checks):
 
 ```sh

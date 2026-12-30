@@ -240,7 +240,7 @@ def runtime(tmp_path, monkeypatch):
     calls = []
 
     def version(*args, **kwargs):
-        return subprocess.CompletedProcess(args[0], 0, "2.0.27", "")
+        return subprocess.CompletedProcess(args[0], 0, "2.2.6", "")
 
     def turn(command, **options):
         calls.append((command, options))
@@ -430,7 +430,7 @@ def test_signed_in_coding_refuses_legacy_history_without_an_account_binding(
             "directory": str(directory),
             "gateway": "https://gateway.test/v1",
             "model": "coder",
-            "version": "2.0.27",
+            "version": "2.2.6",
         },
         None,
     ):

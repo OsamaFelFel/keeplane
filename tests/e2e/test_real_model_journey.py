@@ -2,7 +2,7 @@
 
 An admin adds a real model (Anthropic or OpenAI) on a shared key, a developer
 signs in from the CLI, lists the model, runs ``keeplane code`` on the sample
-repo with the pinned OpenCode 2.0.27 runtime, and reads their usage. The
+repo with the pinned OpenCode 2.2.6 runtime, and reads their usage. The
 preview must run with real providers (``KEEPLANE_REAL_PROVIDERS=1 python3
 deploy/local/up.py``). See real-model-journey-cases.md.
 
@@ -212,7 +212,7 @@ def write_report(key, provider, upstream, project_id, steps, observed, failures)
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "provider": provider,
         "model": upstream,
-        "runtime": "OpenCode 2.0.27 (pinned)",
+        "runtime": "OpenCode 2.2.6 (pinned)",
         "project_id": project_id,
         "cases": steps,
         "observed": observed,

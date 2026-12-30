@@ -11,7 +11,7 @@ same steps by hand, see
 [the local preview guide](../../docs/guide/local-preview.md#try-the-developer-half-by-hand).
 
 Run with host port 14424 free and the pinned coding runtime, OpenCode V2
-2.0.27 (the musl build the `coding-runtime` check downloads and hash-checks):
+2.2.6 (the musl build the `coding-runtime` check downloads and hash-checks):
 
 ```sh
 python3 deploy/local/up.py

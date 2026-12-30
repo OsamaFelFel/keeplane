@@ -229,7 +229,7 @@ def test_real_signed_in_coding_tools_resume_and_policy_withdrawal(signed_in_cli,
     binary = os.environ.get("KEEPLANE_OPENCODE_V2_BIN")
     if not binary:
         pytest.skip("Set the pinned native runtime for the complete coding journey")
-    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     from model_registry import runtime_callback
 
     journey = signed_in_cli

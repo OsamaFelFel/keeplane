@@ -1,7 +1,7 @@
 # Resident MCP readiness control
 
-This optional experiment uses unmodified OpenCode V2 2.0.27, with binary
-SHA-256 `a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d`.
+This optional experiment uses unmodified OpenCode V2 2.2.6, with binary
+SHA-256 `aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71`.
 It does not select a CLI foundation or change the coding adapter.
 
 Each resident process has a fresh private profile, loopback authentication and

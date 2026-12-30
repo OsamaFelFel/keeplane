@@ -57,7 +57,7 @@ class Provider(Handler):
 
 
 def native_resume(binary):
-    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     Provider.phase, Provider.sessions, Provider.continued, Provider.contacts = 1, set(), 0, 0
     original_grant = Handler.grant
     Handler.grant = "synthetic-initial-resume-grant"

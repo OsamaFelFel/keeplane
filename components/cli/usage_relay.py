@@ -1,8 +1,8 @@
 """Count the token usage in each gateway answer on its way to the coding runtime.
 
 ADR 029: the CLI reports the token counts it sees in the gateway's answers.
-The runtime doesn't print every model call (OpenCode 2.0.27 prints no step
-events for a turn's last call, nor any for a subagent's), so `keeplane code`
+The runtime's events don't cover every model call of a turn (OpenCode 2.2.6
+prints fewer step events than the calls it makes), so `keeplane code`
 puts this relay between the runtime and the gateway for one turn.
 
 The relay listens on 127.0.0.1 only, on a port the system picks. It sends each

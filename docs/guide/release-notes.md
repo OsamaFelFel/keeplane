@@ -51,6 +51,12 @@ are published together from one commit.
   so `helm rollback` alone is not what is tested then. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
+## Not yet released
+
+- `keeplane code` now needs OpenCode V2 2.2.6 and refuses any other version,
+  2.0.27 included. Each developer installs 2.2.6 before using this CLI. It
+  holds the fix for [GHSA-6rrh-crf8-pfvx](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx).
+
 ## 0.2.0
 
 Version 0.2.0 is a minor version: it adds chart values, changes some defaults,

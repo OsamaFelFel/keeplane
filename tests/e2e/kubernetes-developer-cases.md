@@ -7,7 +7,7 @@ DEV-10 in [developer-journey-cases.md](developer-journey-cases.md), which run on
 the Docker preview, here against a Helm release with the chart's own options.
 
 Run on the local kind cluster with the protected developer release, then the
-suite with the pinned coding runtime, OpenCode V2 2.0.27 (the musl build the
+suite with the pinned coding runtime, OpenCode V2 2.2.6 (the musl build the
 `coding-runtime` check downloads and hash-checks):
 
 ```sh

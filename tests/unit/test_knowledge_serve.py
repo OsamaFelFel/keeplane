@@ -708,7 +708,7 @@ def launch(
     seen = {}
 
     def version(command, **options):
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def turn(command, **options):
         seen["env"] = options["env"]

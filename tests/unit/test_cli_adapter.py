@@ -28,7 +28,7 @@ def test_disposable_profile_and_failure_propagation(tmp_path, monkeypatch, nativ
         profile = Path(environment["HOME"]).parent
         assert profile.stat().st_mode & 0o777 == 0o700
         if "--version" in command:
-            return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+            return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
         assert options["input"] == "Fix the file."
         assert "--standalone" in command
         assert "--auto" not in command
@@ -56,7 +56,7 @@ def test_timeout_removes_profile(tmp_path, monkeypatch):
     def invoke(command, **options):
         profiles.append(Path(options["env"]["HOME"]))
         if "--version" in command:
-            return subprocess.CompletedProcess(command, 0, "2.0.27", "")
+            return subprocess.CompletedProcess(command, 0, "2.2.6", "")
         raise subprocess.TimeoutExpired(command, 1, output=b"synthetic-grant")
 
     monkeypatch.setattr(subprocess, "run", invoke)
@@ -134,7 +134,7 @@ def test_escaped_token_alphabets_are_rejected_before_launch(tmp_path, grant):
 def test_actual_json_event_credential_redaction(tmp_path, monkeypatch):
     binary, grant = tmp_path / "opencode", "synthetic-grant_A.1~2"
     binary.touch()
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "2.0.27", ""))
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "2.2.6", ""))
     event = json.dumps({"type": "error", "error": {"message": "Refused Bearer " + grant}})
     monkeypatch.setattr(opencode_adapter, "coding_turn", lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, event, event))
     result = run(binary, tmp_path, "https://gateway.test/v1", "coder", "Fix.", grant)

@@ -3,7 +3,7 @@
 Spec 004 ST26 (ADR 030, task 009-12). Journey: none (Spec 004). Stand-in
 runtime and stand-in gateway, no network; run
 `python -m pytest tests/unit/test_cli_request_settings.py`. REQ-08, with the
-real OpenCode V2 2.0.27 binary, is in
+real OpenCode V2 2.2.6 binary, is in
 [`tests/e2e/cli-runtime-cases.md`](../e2e/cli-runtime-cases.md). The gateway's
 own pass-through of these settings to the provider is PROTO-01 in
 [`native-runtime-protocol-cases.md`](../integration/native-runtime-protocol-cases.md).

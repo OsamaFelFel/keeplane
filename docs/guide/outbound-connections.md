@@ -180,7 +180,7 @@ flowchart LR
 The CLI never uses a proxy from the developer's shell and never follows a
 redirect, so its requests and credentials go only to the server it was given.
 
-When `keeplane code` starts the coding runtime (OpenCode V2 2.0.27), it turns
+When `keeplane code` starts the coding runtime (OpenCode V2 2.2.6), it turns
 off everything the runtime would otherwise reach on its own:
 
 - `OPENCODE_DISABLE_MODELS_FETCH=1`: no download of the hosted model catalogue

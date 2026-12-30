@@ -72,7 +72,7 @@ def runtime(tmp_path):
     binary = tmp_path / "opencode"
     binary.write_text(
         "#!/bin/sh\n"
-        'if [ "$1" = "--version" ]; then echo 2.0.27; exit 0; fi\n'
+        'if [ "$1" = "--version" ]; then echo 2.2.6; exit 0; fi\n'
         f'echo turn >> "{started}"\n'
         'echo \'{"type": "text", "part": {"text": "Done."}}\'\n'
     )

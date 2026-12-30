@@ -1,6 +1,6 @@
 # Child-session request-hook control
 
-This optional experiment uses the unchanged, hash-verified OpenCode V2 2.0.27
+This optional experiment uses the unchanged, hash-verified OpenCode V2 2.2.6
 binary. It does not select a foundation or change the coding adapter.
 
 A synthetic parent request invokes the native foreground `subagent` tool. The

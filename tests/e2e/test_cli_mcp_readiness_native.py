@@ -21,7 +21,7 @@ if __name__ != "__main__":
 
     pytestmark = pytest.mark.optional
 
-BINARY_SHA256 = "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+BINARY_SHA256 = "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
 
 
 def mcp(root):

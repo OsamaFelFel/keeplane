@@ -19,7 +19,7 @@ proven yet.
 - The CLI is installed and `keeplane --help` works; see
   [Install the Keeplane CLI](cli-install.md). From a source checkout,
   `python3 components/cli/keeplane.py` works the same way.
-- OpenCode V2 2.0.27 is on your `PATH` as `opencode`. The CLI doesn't download
+- OpenCode V2 2.2.6 is on your `PATH` as `opencode`. The CLI doesn't download
   it. Use macOS or Linux.
 
 ## 1. Sign in

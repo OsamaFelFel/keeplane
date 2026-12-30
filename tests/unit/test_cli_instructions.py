@@ -27,7 +27,7 @@ def test_adapter_uses_immutable_reviewed_text_without_importing_project_settings
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "2.0.27", ""),
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "2.2.6", ""),
     )
 
     def coding(command, **options):
@@ -213,7 +213,7 @@ def test_sub_01_the_launched_settings_hold_none(tmp_path, monkeypatch):
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "2.0.27", ""),
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "2.2.6", ""),
     )
     seen = {}
 

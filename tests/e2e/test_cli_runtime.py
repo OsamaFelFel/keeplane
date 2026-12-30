@@ -42,7 +42,7 @@ def native_turn(binary, instructions=False):
         target.write_text("def add(a, b):\n    return a - b\n")
         selected, required = [], None
         if instructions:
-            assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+            assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
             rule = project / "AGENTS.md"
             rule.write_text("REVIEWED_ADAPTER_INSTRUCTION_62: use the repository's addition test.\n")
             (project / "nested").mkdir()
@@ -294,7 +294,7 @@ def native_api_keys_only(binary):
             assert Handler.stream_options and all(
                 row == {"include_usage": True} for row in Handler.stream_options)
             # Exact totals from every answer the gateway sent, the last step's
-            # included (the runtime prints no step events for it): each answer
+            # included: each answer
             # is 10 input tokens (4 cached) and 5 output tokens (2 reasoning),
             # so counting cached or reasoning tokens twice fails.
             steps = [row for row in Handler.served if row["tools"] and not row["child"]]

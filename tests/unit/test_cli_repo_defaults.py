@@ -227,7 +227,7 @@ def test_repo_07_no_runtime_found_says_how_to_install_it(sample, monkeypatch, ca
         run(monkeypatch, "code", "--gateway", "https://gateway.test/v1", "Fix it") == 1
     )
     error = capsys.readouterr().err
-    assert error.strip() == coding.NO_RUNTIME and "2.0.27" in error
+    assert error.strip() == coding.NO_RUNTIME and "2.2.6" in error
     assert sample.server.calls == []
 
 

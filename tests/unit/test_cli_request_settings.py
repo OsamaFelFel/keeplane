@@ -67,7 +67,7 @@ def turn(tmp_path, monkeypatch, gateway_url="https://gateway.test/v1", send=None
 
     def version(command, **options):
         seen["version"] = True
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def native(command, **options):
         seen["config"] = json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"])

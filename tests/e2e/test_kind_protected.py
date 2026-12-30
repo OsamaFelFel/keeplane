@@ -7,7 +7,7 @@ sign-in, the managed gateway with the model enroller on both copies, and one
 public HTTPS address, https://keeplane.kind.test, through an ingress
 controller. Two temporary developers sign in from the source-tree CLI with the
 device code, as on a machine with no browser, and run ``keeplane code`` with the
-real pinned OpenCode 2.0.27 runtime through the public address: on a cloud
+real pinned OpenCode 2.2.6 runtime through the public address: on a cloud
 model with the organization's shared key, on their own key, and on an own key
 the provider refuses (DEV-10 and DEV-09 of developer-journey-cases.md, on
 Kubernetes). The provider is the release's HTTPS fixture provider, which
@@ -787,7 +787,7 @@ def run_cases():
         "suite": "Protected developer path on the kind cluster, KDEV-01 to KDEV-05",
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "address": BASE,
-        "runtime": "OpenCode 2.0.27 (pinned)" if binary else None,
+        "runtime": "OpenCode 2.2.6 (pinned)" if binary else None,
         "cases": cases,
         "cleanup": cleanup,
         "passed": sum(case["verdict"] == "pass" for case in cases),

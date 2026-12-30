@@ -52,7 +52,7 @@
   with cached and reasoning tokens (10 input with 4 cached, 5 output with 2
   reasoning). The turn has 3 tool steps, and the relay's totals must be exactly
   10 input and 5 output tokens for every answer the gateway sent, the last
-  step's included (OpenCode 2.0.27 prints no step events for it), so counting
+  step's included, so counting
   either detail twice, or missing an answer, fails. In CLI-01 and CLI-04 the
   relay's totals likewise cover every answer, the subagent's included, and a
   refused request counts nothing.
@@ -76,10 +76,9 @@ For CLI-01, install the exact runtime separately and set
 `python -m pytest tests/e2e/test_cli_runtime.py -m optional`.
 The same file includes CLI-04. The fixture sends no outbound requests and uses only a synthetic credential.
 CI runs this file in the `coding-runtime` job of `checks.yml`. That job uses
-`@opencode/cli-linux-x64-baseline-musl` 2.0.27 from npm, with archive SHA-256
-`19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e` and binary
-SHA-256 `a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d`
-(the binary the ADR 007 trials recorded). It is a musl build, so it runs in
+`@opencode/cli-linux-x64-baseline-musl` 2.2.6 from npm, with archive SHA-256
+`66805f1d3cb93b6f28f8bd8f9a409ed91188400d336d01028d5f5e9728b1d6e9` and binary
+SHA-256 `aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71`. It is a musl build, so it runs in
 an Alpine container with `libstdc++` and `strace`.
 Use the same binary with `tests/e2e/test_cli_cancellation_native.py` for CLI-03.
 Its temporary PID recorder needs an executable temporary directory; a Docker

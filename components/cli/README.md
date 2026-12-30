@@ -34,7 +34,7 @@ needs a Keeplane server with CLI sign-in on: the
 [local preview](../../docs/guide/local-preview.md) turns it on, and
 [CLI sign-in on the server](../../docs/guide/cli-sign-in-server.md) covers other
 installations. Coding also needs the exact external
-OpenCode V2 **2.0.27** binary and the installation's protected gateway URL.
+OpenCode V2 **2.2.6** binary and the installation's protected gateway URL.
 The gateway checks current account, project and model policy on every request;
 provider keys stay on the server. The ordinary gateway listener is insufficient.
 
@@ -61,7 +61,7 @@ Use the standalone adapter below only for an operator-controlled integration
 experiment. It does not use the signed-in account profile or send the project
 context supplied by `keeplane code`.
 
-This experimental adapter connects OpenCode V2 **2.0.27** to an explicitly
+This experimental adapter connects OpenCode V2 **2.2.6** to an explicitly
 configured protected gateway. The standalone command below exercises the coding
 loop with an operator-supplied test credential. It does not select
 the runtime for the release. No runtime binary is bundled or downloaded.

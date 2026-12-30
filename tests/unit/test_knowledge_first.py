@@ -42,7 +42,7 @@ def turn(tmp_path, monkeypatch, prompt="Fix it.", **options):
     seen = {}
 
     def version(command, **kw):
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def run(command, **kw):
         seen["input"] = kw["input"]
@@ -202,7 +202,7 @@ def test_kf_07_time_limit_while_refused(tmp_path, monkeypatch, knowledge, requir
         raise subprocess.TimeoutExpired(command, 1)
 
     monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(
-        c, 0, "opencode v2.0.27\n", ""))
+        c, 0, "opencode v2.2.6\n", ""))
     monkeypatch.setattr(opencode_adapter, "coding_turn", refused_then_cut)
     binary = tmp_path / "runtime"
     binary.touch()
@@ -258,7 +258,7 @@ def test_kf_09_stops_each_raise_their_own_exception(tmp_path, monkeypatch, knowl
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(
-        c, 0, "opencode v2.0.27\n", ""))
+        c, 0, "opencode v2.2.6\n", ""))
     monkeypatch.setattr(opencode_adapter, "coding_turn", stand_in)
     binary = tmp_path / "runtime"
     binary.touch()
@@ -342,7 +342,7 @@ def test_kf_13_a_stopped_turn_carries_the_offered_names(tmp_path, monkeypatch, k
         raise subprocess.TimeoutExpired(command, 1)
 
     monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(
-        c, 0, "opencode v2.0.27\n", ""))
+        c, 0, "opencode v2.2.6\n", ""))
     monkeypatch.setattr(opencode_adapter, "coding_turn", stand_in)
     binary = tmp_path / "runtime"
     binary.touch()

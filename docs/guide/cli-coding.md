@@ -2,7 +2,7 @@
 
 Install the [CLI wheel](cli-install.md), then use your signed-in account for a
 local coding turn. This trial requires macOS or Linux, Python 3.9+, the external
-OpenCode V2 2.0.27 binary, and an operator-installed protected trial gateway.
+OpenCode V2 2.2.6 binary, and an operator-installed protected trial gateway.
 The ordinary gateway listener is insufficient: the protected listener rechecks
 Keeplane identity, project and model policy on every model request. The
 [installed journey](../../tests/e2e/installed-cli-cases.md) covers this flow with
@@ -249,13 +249,13 @@ flowchart LR
 
 ### The coding runtime
 
-`code` runs OpenCode V2 **2.0.27** and refuses any other version. It looks for
+`code` runs OpenCode V2 **2.2.6** and refuses any other version. It looks for
 it in `--runtime`, then in the settings file, then as `opencode` on your
 `PATH`. If it finds none, or finds another version, it starts nothing and says
 how to fix it:
 
 ```text
-Keeplane needs OpenCode V2 2.0.27, and /usr/local/bin/opencode is another version or doesn't run. Install 2.0.27, then put it on your PATH, pass --runtime PATH, or set "runtime" in your Keeplane settings file.
+Keeplane needs OpenCode V2 2.2.6, and /usr/local/bin/opencode is another version or doesn't run. Install 2.2.6, then put it on your PATH, pass --runtime PATH, or set "runtime" in your Keeplane settings file.
 ```
 
 ### Using a knowledge base
@@ -516,7 +516,7 @@ Your CLI settings live outside every repo, in
 To keep the runtime somewhere other than your `PATH`, save its full path there:
 
 ```json
-{"runtime": "/opt/opencode-2.0.27/bin/opencode"}
+{"runtime": "/opt/opencode-2.2.6/bin/opencode"}
 ```
 
 `keeplane use` saves your model choice in the same file, under `"projects"` and

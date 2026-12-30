@@ -213,7 +213,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("tests/e2e/test_developer_journey_release.py -m live", job)
         self.assertIn("--collect-only", job)
         self.assertIn("-e KEEPLANE_OPENCODE_V2_BIN=/opt/runtime/opencode", job)
-        self.assertIn("RUNTIME_BINARY_SHA256: a2dee30005064075", job)
+        self.assertIn("RUNTIME_BINARY_SHA256: aa31844e35bdf667", job)
         self.assertIn("--target postgres-cli-auth-trial", job)
         self.assertIn(
             "sys.exit(1 if expected - ran or skipped or not expected else 0)", job

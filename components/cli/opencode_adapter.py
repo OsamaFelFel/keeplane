@@ -36,7 +36,7 @@ else:
     from session_state import account_binding, managed
 
 
-VERSION = "2.0.27"
+VERSION = "2.2.6"
 # Built-in runtime plugins turned off by a "-" directive: the web fetch tool,
 # the web search tool and every hosted web search provider.
 DISABLED_BUILTINS = (
@@ -642,7 +642,7 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime", required=True, help="Path to OpenCode V2 2.0.27")
+    parser.add_argument("--runtime", required=True, help="Path to OpenCode V2 2.2.6")
     parser.add_argument("--gateway", required=True, help="Protected gateway API base, including /v1")
     parser.add_argument("--model", required=True, help="Model ID registered in that gateway")
     parser.add_argument("--directory", type=Path, default=Path.cwd())

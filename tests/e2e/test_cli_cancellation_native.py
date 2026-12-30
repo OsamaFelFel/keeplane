@@ -18,7 +18,7 @@ if __name__ != "__main__":
 
 
 def native_cancellation(binary, hard_kill=False):
-    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     started, release = Event(), Event()
     grant = "synthetic-cancellation-grant"
 

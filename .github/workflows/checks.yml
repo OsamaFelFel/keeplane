@@ -675,11 +675,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      # The binary the ADR 007 trials recorded: OpenCode V2 2.0.27, linux x64
-      # baseline musl build, from npm.
-      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
-      RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
-      RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
+      # OpenCode V2 2.2.6, linux x64 baseline musl build, from npm.
+      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.2.6.tgz
+      RUNTIME_ARCHIVE_SHA256: 66805f1d3cb93b6f28f8bd8f9a409ed91188400d336d01028d5f5e9728b1d6e9
+      RUNTIME_BINARY_SHA256: aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -748,9 +747,9 @@ jobs:
     env:
       RESULTS: ${{ github.workspace }}/test-results/release-journey
       # The coding runtime the coding-runtime job pins.
-      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.0.27.tgz
-      RUNTIME_ARCHIVE_SHA256: 19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e
-      RUNTIME_BINARY_SHA256: a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d
+      RUNTIME_ARCHIVE_URL: https://registry.npmjs.org/@opencode/cli-linux-x64-baseline-musl/-/cli-linux-x64-baseline-musl-2.2.6.tgz
+      RUNTIME_ARCHIVE_SHA256: 66805f1d3cb93b6f28f8bd8f9a409ed91188400d336d01028d5f5e9728b1d6e9
+      RUNTIME_BINARY_SHA256: aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

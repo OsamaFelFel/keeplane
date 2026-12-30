@@ -3,7 +3,7 @@
 Spec 009 ST30 (D185, ADR 030) and the runtime part of ST31 (ADR 029). Journey:
 DEV-03, feeding DEV-04. Stand-in runtime, no network; run
 `python -m pytest tests/unit/test_cli_runtime_settings.py`. KEY-09, with the
-real OpenCode V2 2.0.27 binary, is in
+real OpenCode V2 2.2.6 binary, is in
 [`tests/e2e/cli-runtime-cases.md`](../e2e/cli-runtime-cases.md).
 
 | Case | Expected result |

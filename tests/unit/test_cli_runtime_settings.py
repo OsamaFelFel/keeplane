@@ -31,7 +31,7 @@ def launch(tmp_path, monkeypatch, *, instructions=(), account_context=None):
     seen = {}
 
     def version(command, **options):
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def turn(command, **options):
         seen["command"], seen["env"] = command, options["env"]

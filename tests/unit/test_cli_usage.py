@@ -314,7 +314,7 @@ def test_use_05_turn_goes_through_the_relay(gateway, tmp_path, monkeypatch):
     seen = {}
 
     def version(command, **options):
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def turn(command, **options):
         config = json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"])
@@ -731,7 +731,7 @@ def coding(server, gateway, tmp_path, monkeypatch):
     state = SimpleNamespace(project=project, calls=0, ending=None)
 
     def version(command, **options):
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def turn(command, **options):
         config = json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"])
@@ -945,7 +945,7 @@ def test_use_15_the_adapter_keeps_usage_and_output_when_the_runtime_hangs(
     script.write_text(
         "import json, os, sys, time, http.client, urllib.parse\n"
         "if sys.argv[1] == '--version':\n"
-        "    print('opencode v2.0.27'); raise SystemExit\n"
+        "    print('opencode v2.2.6'); raise SystemExit\n"
         "base = json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])"
         "['providers']['keeplane']['settings']['baseURL']\n"
         "u = urllib.parse.urlsplit(base)\n"

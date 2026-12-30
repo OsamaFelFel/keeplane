@@ -1,6 +1,6 @@
 """Keep the coding runtime from expanding `{env:NAME}` and `{file:PATH}`.
 
-OpenCode 2.0.27 replaces these two sequences anywhere in the settings text it
+OpenCode 2.2.6 replaces these two sequences anywhere in the settings text it
 is given (checked with the pinned binary; only the lower-case forms expand).
 The runtime's environment holds the turn's credential and the developer's
 files are readable by it, so any text from a repository or a developer that

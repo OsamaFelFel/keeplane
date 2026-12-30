@@ -27,7 +27,7 @@ def test_installed_personal_keys_tools_refresh_resume_logout(tmp_path):
     binary = Path(configured("KEEPLANE_OPENCODE_V2_BIN")).resolve(strict=True)
     assert (
         hashlib.sha256(binary.read_bytes()).hexdigest()
-        == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+        == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     )
     with ZipFile(wheel) as package:
         for name in package.namelist():

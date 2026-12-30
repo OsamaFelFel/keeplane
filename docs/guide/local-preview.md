@@ -495,7 +495,7 @@ approved for their project; until you approve a model it serves nothing. See
 ### Try the developer half by hand
 
 This is what the [developer journey check](../../tests/e2e/developer-journey-cases.md)
-(DEV-01 to DEV-05, then DEV-06 to DEV-10) runs. You need OpenCode V2 2.0.27 on
+(DEV-01 to DEV-05, then DEV-06 to DEV-10) runs. You need OpenCode V2 2.2.6 on
 your `PATH` ([install the CLI](cli-install.md)) and a model approved for Public data, for
 example `demo-qwen` from [Try the application](#try-the-application). The small
 local Qwen often can't make the tool calls an edit needs, so expect an answer

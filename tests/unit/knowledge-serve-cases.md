@@ -4,7 +4,7 @@ Spec 013 K3 (ADR 031 section 3). Stand-in runtime, no network; run
 `python -m pytest tests/unit/test_knowledge_serve.py`. The index is the fixture index
 `tests/fixtures/knowledge/index-sample/`, the reviewed knowledge the sample in
 `tests/fixtures/knowledge/sample/`. The protocol was checked against the pinned
-OpenCode V2 2.0.27 binary: it sends protocol version `2025-11-25`, one JSON message
+OpenCode V2 2.2.6 binary: it sends protocol version `2025-11-25`, one JSON message
 per line, `initialize`, `notifications/initialized`, `tools/list`, `tools/call`, and
 names each tool `<server>_<tool>` (`keeplane_kb_uses`).
 
@@ -23,8 +23,8 @@ names each tool `<server>_<tool>` (`keeplane_kb_uses`).
 | KNS-11 Settings with one | The settings add only `mcp.servers.keeplane`: a local server whose command is `<python> <absolute path of keeplane.py> knowledge serve --knowledge <absolute folder> --index <absolute folder>`. The provider, relay, web off, provider sign-ins off and policy are unchanged, and the only address is still the relay's. The settings check accepts only an entry exactly equal to the one built for these folders and refuses anything else. |
 | KNS-12 The note | The note has its own label, "Knowledge base note". With the tools it holds only that the knowledge base is there, one line for each of the seven tools, that the overview and the conventions are given on request, and the ask-first text (KNS-20); no text of the repo (not the overview, the conventions, components, rules, sources or cases). It is added first, before any instruction file. Without the tools (no Git) it carries the overview from `README.md` and the conventions from `conventions.md`, each between its own start and end lines and cut at about 2,000 and 1,000 tokens, as before. |
 | KNS-13 No index yet | The server starts without an index; each question says to build one with `keeplane knowledge build --dry-run`; the first question after a build is answered. |
-| KNS-14 Real runtime starts the server | With the pinned OpenCode V2 2.0.27 (coding-runtime job, no model call), the runtime reports the knowledge server as `connected` when started through the exact entry `keeplane code` writes. |
-| KNS-15 The tool server gets the one-turn token | With the pinned OpenCode V2 2.0.27 (coding-runtime job, no model call), `run --standalone` starts the tool server with `KEEPLANE_RUNTIME_GRANT` set to the token the runtime was given. |
+| KNS-14 Real runtime starts the server | With the pinned OpenCode V2 2.2.6 (coding-runtime job, no model call), the runtime reports the knowledge server as `connected` when started through the exact entry `keeplane code` writes. |
+| KNS-15 The tool server gets the one-turn token | With the pinned OpenCode V2 2.2.6 (coding-runtime job, no model call), `run --standalone` starts the tool server with `KEEPLANE_RUNTIME_GRANT` set to the token the runtime was given. |
 | KNS-15 Safe text | The runtime replaces `{env:NAME}` and `{file:PATH}` anywhere in its settings text, so the note and every answer have them broken up (`{ env:`, any case), text that could pass for the note's start or end line is rewritten until none remains, a NUL refuses the note, and a knowledge or index path holding one is refused with a message naming it. |
 | KNS-16 Links and swaps | The knowledge folder is opened once; an index file is never read through a link. |
 | KNS-17 Damaged index | A manifest that is not JSON or in an unknown format is an error answer saying how to build the index; the server does not stop. |

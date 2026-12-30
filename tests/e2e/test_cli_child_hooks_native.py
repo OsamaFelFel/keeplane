@@ -191,7 +191,7 @@ def child_control(binary, provider, project_disabled, repository_provider=None):
 
 
 def native_child_hooks(binary):
-    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     provider = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     thread = Thread(target=provider.serve_forever, daemon=True)
     thread.start()
@@ -205,7 +205,7 @@ def native_child_hooks(binary):
 
 
 def native_explicit_instructions(binary):
-    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+    assert hashlib.sha256(Path(binary).read_bytes()).hexdigest() == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     RepositoryProvider.contacts = []
     provider = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     trap = ThreadingHTTPServer(("127.0.0.1", 0), RepositoryProvider)

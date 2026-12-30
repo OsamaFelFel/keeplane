@@ -426,7 +426,7 @@ def stand_in_runtime(tmp_path, requests=10):
         + '''
 import json, os, sys, urllib.request, urllib.error
 if "--version" in sys.argv:
-    print("2.0.27"); raise SystemExit(0)
+    print("2.2.6"); raise SystemExit(0)
 sys.stdin.read()
 def find(value):
     if isinstance(value, dict):
