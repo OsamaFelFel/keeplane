@@ -56,8 +56,9 @@ there, without restarting the gateway or the app:
 - A model you edit (or a shared key you replace) is refused at once. Its new
   setup is enrolled after about 3 minutes and 16 seconds, once every request
   that started under the old setup has finished its retries. While a change
-  waits, every protected model can be refused if the gateway's own state moved;
-  the enroller's log says "A model change is waiting". When the hold ends the
+  waits, the other protected models can be refused for a few seconds, until the
+  enroller has confirmed them again; a model added meanwhile waits for the end.
+  The enroller's log says "A model change is waiting". When the hold ends the
   log reports the settled state, for example `Protected access is ready: 1
   model is enrolled.` or `No model is enrolled for protected access.`, even
   when the hold only removed models left from before.

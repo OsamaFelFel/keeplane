@@ -11,7 +11,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from integrations.gateway.agentgateway import runtime_readback
+from integrations.gateway.agentgateway import runtime_config, runtime_readback
 from integrations.gateway.agentgateway.applied import applied_fingerprint
 from integrations.gateway.agentgateway.runtime_config import RuntimeInstallationUnavailable
 
@@ -57,6 +57,34 @@ def test_the_recorded_1_8_1_dump_passes_the_read_back():
     assert dump["version"]["version"] == "1.8.1"
     runtime_readback.require_applied_overlay(dump, generated, MODELS, TARGETS)
     assert len(applied_fingerprint(dump)) == 64
+
+
+@pytest.mark.parametrize("gone", [None, "cu-mock"])
+def test_some_of_the_guarded_models_read_back_beside_the_whole_guard(gone):
+    """A wait confirms the unchanged models against the guard in place."""
+    dump, generated = recorded()
+    if gone:
+        router = next(
+            row["backend"]["llmRouter"]
+            for row in dump["backends"]
+            if "llmRouter" in row["backend"]
+        )
+        rows = router["target"]["models"]
+        rows[:] = [row for row in rows if row["name"] != gone]
+    kept = ("oa-gpt4o", "an-haiku")
+    runtime_readback.require_applied_overlay(
+        dump,
+        generated,
+        {name: MODELS[name] for name in kept},
+        {name: TARGETS[name] for name in kept},
+    )
+
+
+def test_the_recorded_guard_names_what_it_protects():
+    _, generated = recorded()
+    assert runtime_config.checked_models(generated) == {
+        name: row["fingerprint"] for name, row in MODELS.items()
+    }
 
 
 def test_the_old_field_name_is_not_accepted():

@@ -248,6 +248,10 @@ class Gateway(ABC):
         """The gateway copies the config's checks name; ``{None}`` when they name none."""
 
     @abstractmethod
+    def checked_models(self, config):
+        """``{model ID: fingerprint}`` of the config's final checks; None if unreadable."""
+
+    @abstractmethod
     def app_tls_port(self):
         """The app's TLS port: where checks with ``app_tls`` go. No model may use it."""
 
@@ -473,6 +477,7 @@ ROWS = {
     "The entry check the gateway calls": (
         "entry_check",
         "checked_copies",
+        "checked_models",
         "app_tls_port",
     ),
     "The developer-key exchange the gateway calls": ("developer_key_exchange",),

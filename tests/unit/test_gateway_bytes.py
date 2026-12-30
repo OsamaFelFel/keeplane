@@ -9,6 +9,7 @@ import hashlib
 import json
 from copy import deepcopy
 
+from integrations.gateway.agentgateway import runtime_config
 from integrations.gateway.agentgateway.runtime_config import overlay
 from integrations.gateway.agentgateway.applied import applied_fingerprint
 from integrations.gateway.agentgateway.runtime_binding import digest as binding_digest
@@ -155,3 +156,19 @@ def test_gwf_01_the_facade_generates_the_same_bytes():
         deepcopy(BASE), MODELS, targets, **OPTIONS
     )
     assert sha256(json.dumps(config)) == CONFIG_ORDERED_BYTES
+
+
+def test_a_guard_with_every_option_names_each_model_it_protects():
+    targets = {model_id: "llm:model:" + model_id for model_id in MODELS}
+    guard = runtime_config.overlay(deepcopy(BASE), MODELS, targets, **OPTIONS)
+    expected = {model_id: row["fingerprint"] for model_id, row in MODELS.items()}
+    assert runtime_config.checked_models(guard) == expected
+    checks = [
+        row for row in guard["policies"]
+        if row["name"]["name"].startswith("keeplane-auth-")
+    ]
+    guard["policies"].append(checks[0])
+    assert runtime_config.checked_models(guard) is None
+    guard["policies"].pop()
+    checks[0]["policy"]["extAuthz"]["protocol"]["http"]["body"] = "null"
+    assert runtime_config.checked_models(guard) is None

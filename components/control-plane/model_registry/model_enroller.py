@@ -32,10 +32,13 @@ address: each attempt looks the address and key up again, then reads the
 model's guard, then runs the final check. So the old guard must stay in place
 until every request begun before a change has finished its retries. When the
 plan would change or remove the guard of a model that is being served, the
-enroller first waits that long (HOLD_SECONDS). Meanwhile the old guard and
-declaration stay as they are: the app refuses the changed or removed model, and
-every model if the gateway's own state moved. Adding a model changes no
-existing guard and is enrolled at once.
+enroller first waits that long (HOLD_SECONDS). Meanwhile the old guard stays
+as it is and the app refuses the changed or removed model. The other models do
+not wait: each pass of the wait that passes every check of the guard in place
+confirms that guard again for the unchanged models only (_confirm_unchanged).
+The guard file, not the declaration, says which models are guarded, so a
+declaration that lists fewer never ends or shortens a wait. Adding a model
+changes no existing guard and is enrolled at once.
 
 In Kubernetes the app cannot read the copy's private declaration, so the
 enroller also records it in the copy's guard-status row (see guard_status):
@@ -202,11 +205,15 @@ class DjangoModelEnroller:
         if declaration["models"] != planned:
             return None
         # Every protected check must name exactly this copy (none in Docker).
-        try:
-            config = json.loads((self.directory / "gateway.json").read_bytes())
-        except (OSError, ValueError, RecursionError):
+        config = self._guard_file()
+        if config is None:
             return None
         if self.facade.checked_copies(config) != {self.installation.gateway_copy}:
+            return None
+        # The guard in place must protect exactly these models: a declaration
+        # written during a wait lists fewer than the guard does.
+        wanted = {key: row["fingerprint"] for key, row in planned.items()}
+        if self.facade.checked_models(config) != wanted:
             return None
         gate = DjangoInstalledRuntimeGate(
             self.installation.gateway, str(active), self.installation.key_directory
@@ -217,6 +224,66 @@ class DjangoModelEnroller:
         except ModelPolicyUnavailable:
             return None
         return declaration
+
+    def _guard_file(self):
+        """The guard file as written, or None when it cannot be read."""
+        try:
+            return json.loads((self.directory / "gateway.json").read_bytes())
+        except (OSError, ValueError, RecursionError):
+            return None
+
+    def _confirm_unchanged(self, base, resources, planned):
+        """During a wait, confirm the guard in place for the unchanged models.
+
+        The guard file is not written. A model is unchanged when its whole
+        entry equals the one in the confirmation being replaced and the guard
+        has its final check. Nothing is written unless every check made after
+        a guard write passes; the next pass tries again.
+        """
+        if self.wake.wake is not None:
+            return  # The copy is still being woken.
+        active = self.directory / "manifest.json"
+        try:
+            previous = manifest(active)
+        except ModelPolicyUnavailable:
+            return
+        guard = self._guard_file()
+        if (
+            guard is None
+            or digest(guard) != previous["file_digest"]
+            or self.facade.checked_copies(guard) != {self.installation.gateway_copy}
+        ):
+            return
+        checked = self.facade.checked_models(guard) or {}
+        models = {
+            key: row
+            for key, row in planned.items()
+            if previous["models"].get(key) == row
+            and checked.get(key) == row["fingerprint"]
+        }
+        if not models:
+            return
+        try:
+            self.installation.require_admin_limit(base)
+            targets = self.facade.model_targets(
+                self.installation.read_applied(), list(models)
+            )
+            _, declaration = self.installation.read_back(
+                resources, models, guard, targets, wait=0
+            )
+        except (
+            RuntimeInstallationUnavailable,
+            ModelPolicyUnavailable,
+            KeyError,
+            TypeError,
+            ValueError,
+            StopIteration,
+        ):
+            return
+        # The row first: without it, nothing new is admitted in Kubernetes.
+        self._confirmed(declaration)
+        if declaration != previous:
+            atomic_private(active, declaration)
 
     def _withdrawn(self, base):
         """With nothing to enrol, serve only the trusted base: no protected port."""
@@ -337,7 +404,9 @@ class DjangoModelEnroller:
                 previous = manifest(active)
             except ModelPolicyUnavailable:
                 previous = None
-            served = self._served(record, previous)
+            guard = self._guard_file()
+            guarded = None if guard is None else self.facade.checked_models(guard)
+            served = self._served(record, previous, guarded)
             if served is None or any(
                 wanted.get(key) != value for key, value in served.items()
             ):
@@ -360,8 +429,12 @@ class DjangoModelEnroller:
                     if served is None:
                         value["unknown"] = True
                     self._save(record, value)
+                    if served is not None:
+                        self._confirm_unchanged(base, resources, planned)
                     return Enrolment("held", ())
                 if now - pending["since"] < HOLD_SECONDS:
+                    if served is not None:
+                        self._confirm_unchanged(base, resources, planned)
                     return Enrolment("held", ())
             if planned:
                 # A base that doesn't limit the admin interface is not
@@ -449,14 +522,18 @@ class DjangoModelEnroller:
         return value
 
     @staticmethod
-    def _served(record, previous):
-        """Models with a guard in place; None when that cannot be known."""
+    def _served(record, previous, guarded):
+        """Models with a guard in place; None when that cannot be known.
+
+        Without a record beside an enabled declaration they are those the
+        guard file protects (``guarded``), never those the declaration lists.
+        """
         if record is None or record.get("unknown"):
             return None
         if "served" in record:
             return dict(record["served"])
         if previous is not None:
-            return {key: row["fingerprint"] for key, row in previous["models"].items()}
+            return None if guarded is None else dict(guarded)
         return {}
 
     def _save(self, record, value):

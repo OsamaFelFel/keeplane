@@ -87,6 +87,7 @@ first.
 | Generated config | `retry_policy` | yes |
 | The entry check the gateway calls | `entry_check` | not yet |
 | The entry check the gateway calls | `checked_copies` | yes |
+| The entry check the gateway calls | `checked_models` | yes |
 | The entry check the gateway calls | `app_tls_port` | yes |
 | The developer-key exchange the gateway calls | `developer_key_exchange` | not yet |
 | Read-back of the applied config | `read_applied_config` | yes |

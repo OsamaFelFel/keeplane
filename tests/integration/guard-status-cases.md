@@ -11,7 +11,7 @@ gateway still matches it.
 
 - [`test_guard_status_names.py`](../unit/test_guard_status_names.py) (unit):
   GS-U01 to GS-U07.
-- [`test_guard_status.py`](test_guard_status.py): GS-01 to GS-26, on SQLite,
+- [`test_guard_status.py`](test_guard_status.py): GS-01 to GS-26, GS-28 and GS-29, on SQLite,
   with the fake gateway of `test_model_enroller.py` and the HTTP checks of
   `test_installed_runtime.py`.
 - [`test_guard_status_postgres.py`](test_guard_status_postgres.py): GS-PG-01
@@ -53,7 +53,9 @@ container, Helm values and a live run are separate work.
 | GS-05 Never read back | The gateway never loads the new guard | The pass fails; the row says nothing is confirmed, with no declaration or time. |
 | GS-06 Failed pass that changed nothing | After an enrolment, a pass fails because the gateway can't be read | The guard files and the row are unchanged: the last confirmation stands (ADR 027 "Failure"; associate product owner decision on #207). |
 | GS-07 Row can't be written | The status write fails before a change | The pass fails and the guard files are untouched; the next pass, with the database back, enrols. |
-| GS-08 Held change | A served model's destination changes | During the hold the row keeps the old confirmation; after it, the row has the new fingerprint. |
+| GS-08 Held change | A served model's destination changes | With no other model, the row keeps the old confirmation during the hold; after it, the row has the new fingerprint. With another model, the row lists only that one during the hold and the guard file does not change. |
+| GS-28 Row not writable during a hold | A model is removed while the row cannot be written | The row and the private declaration stay as they were; the next pass that can write lists the other model only. |
+| GS-29 Added back during a hold | A model is removed, the row is confirmed again, and the model is added back with another address | The row does not list it, and the guard file does not change, until a full hold after the add-back; then the row has its new fingerprint. |
 | GS-09 Everything withdrawn | The only model is removed | After the hold the row says nothing is confirmed. |
 | GS-10 The guard names this copy | A guard enrolled without a copy name meets the copy's enroller | It is re-enrolled naming the copy, then left unchanged. |
 | GS-11 Docker preview | The preview enroller enrols | No row is written and no check names a copy. |

@@ -622,8 +622,9 @@ Volumes are kept. Add `-v` only if you intend to delete their data.
   lists; see [the admin limit and recovery](gateway-recovery.md).
 - **Guarded gateway refuses every request:** run
   `docker compose -f compose.yaml -f deploy/local/runtime.yaml logs model-enroller`.
-  Right after a model is removed or edited it waits about 3 minutes before
-  enrolling again; see [guarded model access](guarded-runtime.md).
+  Right after a model is removed or edited, the other models are refused for a
+  few seconds and the edited one for about 3 minutes; see
+  [guarded model access](guarded-runtime.md).
 - **Build failure:** repeat the command with `--verbose` for the underlying error.
 - **Sign-in check refused:** check the address and credential directory; retain
   the original password file when restarting.

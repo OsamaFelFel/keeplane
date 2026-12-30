@@ -494,3 +494,27 @@ def callback_copies(config):
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
     return names
+
+
+def checked_models(config):
+    """The models the final checks in `config` guard, each with its fingerprint.
+
+    This says what a guard file protects, whatever the declaration lists.
+    Returns None when the configuration cannot be read.
+    """
+    found = {}
+    try:
+        for row in config.get("policies", []):
+            if not row["name"]["name"].startswith("keeplane-auth-"):
+                continue
+            body = row["policy"]["extAuthz"]["protocol"]["http"]["body"]
+            # The operator branch of the check's body is plain JSON.
+            named = json.loads(
+                body.split(f"{OPERATOR} ? ", 1)[1].removesuffix(" : null")
+            )
+            if named["model_id"] in found:
+                return None
+            found[named["model_id"]] = named["definition_fingerprint"]
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None
+    return found

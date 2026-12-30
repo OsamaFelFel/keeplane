@@ -10,7 +10,7 @@ changes through the other, and is then let back. In CW-01 to CW-04 the test
 writes the row through the other copy's admin interface, without an approval.
 No container of a gateway copy may restart, and no enroller may report a guard
 file it cannot rewrite. CW-08 runs after CW-05, and CW-09, which cuts the copy off with no
-change to any row, after CW-08.
+change to any row, after CW-08. CW-10 runs last, with both copies up to date.
 
 | Case | Given | Expected result |
 | --- | --- | --- |
@@ -23,3 +23,4 @@ change to any row, after CW-08.
 | CW-09 The view and Ask | Every copy is up to date; then one copy cannot reach the gateway database; then access returns. | The admin's gateway copies view names that copy as behind and Ask answers that the model is not ready on every copy; both clear after access returns. |
 | CW-06 Lost connections | Keeplane's database ends the enrollers' approvals and guard status connections | The connections come back and passes succeed again. |
 | CW-07 A database restart | Keeplane's database server stops and is started again on the same data | The same. |
+| CW-10 A removal and an add-back | A request to a model is held by the provider; the model is removed and added back with another upstream model while it waits | The request is refused on its retry, the model added back stays refused on both copies, and the other model is answered again on both within 150 seconds of the removal. |

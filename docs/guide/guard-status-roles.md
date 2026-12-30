@@ -287,10 +287,9 @@ renamed or recreated.
   before changing anything, for example while the gateway can't be read, keeps
   the copy's last confirmation.
 - An edited or removed model waits about 3 minutes 16 seconds before its new
-  check is in place, as in the Docker preview; the row keeps the old
-  confirmation meanwhile, and the app refuses the changed model. Until then every
-  other protected model can be refused too, and a further change starts the wait
-  again.
+  check is in place, as in the Docker preview, and the app refuses it meanwhile.
+  The other protected models can be refused for a few seconds, until the row
+  lists them again. A further change starts the wait again.
 - A stopped enroller leaves its copy's last confirmation in place until a model
   changes; after that, its copy refuses protected calls until it runs again.
 

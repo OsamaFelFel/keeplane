@@ -1,6 +1,6 @@
 """Each gateway copy's confirmed guard, recorded and checked per copy (ADR 027).
 
-Cases GS-01 to GS-27 in guard-status-cases.md. These run on SQLite with the
+Cases GS-01 to GS-29 in guard-status-cases.md. These run on SQLite with the
 fake gateway of test_model_enroller and the HTTP checks of
 test_installed_runtime. The PostgreSQL roles and row-level security are in
 test_guard_status_postgres.py.
@@ -24,7 +24,6 @@ from integrations.gateway.agentgateway.runtime_config import (
 )
 from model_registry import (
     guard_status,
-    installed_runtime,
     model_choice,
     model_enroller,
     personal_transport,
@@ -40,7 +39,16 @@ from model_registry.provider_keys import managed_key_digest
 from tests.integration.test_installed_personal_runtime import handoff
 from tests.integration.test_installed_runtime import send
 from tests.integration.test_model_choice import ask, chosen
-from tests.integration.test_model_enroller import approve, declaration, held, model
+from tests.integration.test_model_enroller import (
+    approve,
+    declaration,
+    finish_wake,
+    held,
+    held_passes,
+    model,
+    move,
+    remove,
+)
 
 pytest_plugins = (
     "tests.integration.test_model_choice",
@@ -226,6 +234,68 @@ def test_gs_08_a_held_change_keeps_the_old_confirmed_guard(copy):
     assert row()["declaration"]["models"]["demo"]["fingerprint"] == fingerprint(
         "demo", f.resources
     )
+
+
+def test_gs_08_a_held_change_confirms_the_unchanged_models_again(copy):
+    f = copy
+    f.resources.append(model("second"))
+    approve("second", f.resources)
+    f.enroller.reconcile()
+    finish_wake(f)
+    old, guard = row(), (f.directory / "gateway.json").read_bytes()
+    move(f, "second")
+    held_passes(f)
+    listed = row()["declaration"]
+    assert row()["confirmed"] is True and set(listed["models"]) == {"demo"}
+    assert listed["models"]["demo"] == old["declaration"]["models"]["demo"]
+    assert listed["file_digest"] == old["declaration"]["file_digest"]
+    assert listed["effective_digest"] != old["declaration"]["effective_digest"]
+    assert (f.directory / "gateway.json").read_bytes() == guard
+    assert callback_copies(f.file()) == {COPY}
+
+
+def test_gs_29_a_model_added_back_is_not_in_the_row_until_the_guard_has_it(copy):
+    f = copy
+    f.resources.append(model("second"))
+    approve("second", f.resources)
+    f.enroller.reconcile()
+    finish_wake(f)
+    old = row()["declaration"]["models"]["second"]["fingerprint"]
+    guard = (f.directory / "gateway.json").read_bytes()
+    remove(f, "second")
+    held_passes(f)
+    f.resources.append(model("second", 2, "https://moved.example"))
+    approve("second", f.resources)
+    changed = f.clock
+    held_passes(f)
+    f.clock = changed + model_enroller.HOLD_SECONDS - 1
+    assert f.enroller.reconcile().state == "held"
+    assert (f.directory / "gateway.json").read_bytes() == guard
+    assert set(row()["declaration"]["models"]) == {"demo"}
+    f.clock += 1
+    assert f.enroller.reconcile().state == "enrolled"
+    assert row()["declaration"]["models"]["second"]["fingerprint"] != old
+
+
+def test_gs_28_a_row_that_cannot_be_written_admits_nothing_new(copy):
+    f = copy
+    f.resources.append(model("second"))
+    approve("second", f.resources)
+    f.enroller.reconcile()
+    finish_wake(f)
+    old, private = row(), declaration(f)
+    remove(f, "second")
+    f.status.fail = True
+    with pytest.raises(StorageUnavailable):
+        for _ in range(4):
+            f.enroller.reconcile()
+            f.clock += 2
+    assert row() == old and declaration(f) == private
+    f.status.fail = False
+    f.clock += 2
+    assert f.enroller.reconcile().state == "held"
+    assert set(row()["declaration"]["models"]) == {"demo"}
+    assert set(declaration(f)["models"]) == {"demo"}
 
 
 def test_gs_09_withdrawing_every_model_records_nothing_confirmed(copy):

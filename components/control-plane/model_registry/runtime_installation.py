@@ -359,11 +359,38 @@ class DjangoRuntimeInstallation:
             },
             **self.tls,
         )
-        expected = deepcopy(generated)
-        expected["llm"]["models"].extend(deepcopy([row["value"] for row in resources]))
         keep_guard(self.directory, private_bytes(generated), base)
         atomic_private(config_file, generated)
-        deadline = time.monotonic() + 15
+        applied, declaration = self.read_back(
+            resources, models, generated, targets, wait=15
+        )
+        record_confirmed(self.directory, generated, gateway.applied_guard_digest(applied))
+        try:
+            atomic_private(active, declaration)
+        except OSError:
+            # replace() can succeed before fsync(directory) fails. Do not leave
+            # an unconfirmed enabled file without attempting to disable it.
+            try:
+                atomic_private(active, {"version": 2, "enabled": False})
+            except OSError:
+                pass
+            raise RuntimeInstallationUnavailable(
+                "Enrollment did not complete; access state could not be confirmed"
+            ) from None
+        return {"models": list(identifiers)}
+
+    def read_back(self, resources, models, generated, targets, *, wait):
+        """Every check of the guard `generated`, in place on the gateway.
+
+        Returns the applied state read and the declaration that guard allows
+        for `models`, all of which it must protect. Writes no confirmation:
+        the caller does that. Waits up to `wait` seconds for the gateway to
+        show the guard.
+        """
+        gateway = as_gateway(self.gateway)
+        expected = deepcopy(generated)
+        expected["llm"]["models"].extend(deepcopy([row["value"] for row in resources]))
+        deadline = time.monotonic() + wait
         while True:
             try:
                 applied = self.read_applied()
@@ -394,27 +421,15 @@ class DjangoRuntimeInstallation:
         }
         candidate = self.directory / "candidate.json"
         atomic_private(candidate, declaration)
-        final = DjangoInstalledRuntimeGate(
-            self.gateway, str(candidate), self.key_directory
-        )
-        for identifier in identifiers:
-            final.require_installed(identifier)
-        record_confirmed(self.directory, generated, gateway.applied_guard_digest(applied))
         try:
-            atomic_private(active, declaration)
-        except OSError:
-            # replace() can succeed before fsync(directory) fails. Do not leave
-            # an unconfirmed enabled file without attempting to disable it.
-            try:
-                atomic_private(active, {"version": 2, "enabled": False})
-            except OSError:
-                pass
-            raise RuntimeInstallationUnavailable(
-                "Enrollment did not complete; access state could not be confirmed"
-            ) from None
+            final = DjangoInstalledRuntimeGate(
+                self.gateway, str(candidate), self.key_directory
+            )
+            for identifier in models:
+                final.require_installed(identifier)
         finally:
             try:
                 candidate.unlink(missing_ok=True)
             except OSError:
                 pass  # An unused private candidate is not inference authority.
-        return {"models": list(identifiers)}
+        return applied, declaration
