@@ -13,6 +13,8 @@ VERSION = r"[0-9A-Za-z._~-]+"
 # apk's words for a version in the Dockerfile that it cannot install: `=` is an exact
 # pin, `~` a pin of the version without its revision.
 PIN = re.compile(rf"(?:breaks|required by): world\[({NAME})([=~])({VERSION})\]")
+# apk's words when it could not read a package list: then a missing package says nothing.
+UNREACHED = re.compile(r"WARNING: (?:fetching|updating|opening) ")
 # The assertion of test_system_packages_are_recorded.
 BEHIND = re.compile(r"Update runtime-sources\.json \(origin: version, commit\): \{(.*)\}")
 ENTRY = re.compile(rf"""'({NAME})': ["']({VERSION}|not installed): \[""")
@@ -39,7 +41,7 @@ def summary(folder):
     pins, behind = set(), {}
     for image in ("server", "preview"):
         build = read(folder / f"build-{image}.log")
-        if "unable to select packages" in build:
+        if "unable to select packages" in build and not UNREACHED.search(build):
             pins.update(PIN.findall(build))
         for found in BEHIND.findall(read(folder / f"record-{image}.log")):
             behind.update(ENTRY.findall(found))

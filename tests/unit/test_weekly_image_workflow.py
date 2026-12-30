@@ -38,6 +38,14 @@ def test_wi_02_it_reads_the_repository_only_and_holds_no_secret():
                       "docker login", "docker push", "git push", "gh api", "gh issue"):
         assert forbidden not in TEXT, forbidden
     assert "          ref: main\n          persist-credentials: false\n" in STEPS[0]
+    # No other expression, so no secret or token in any spelling.
+    assert set(re.findall(r"\$\{\{(.*?)\}\}", TEXT, re.DOTALL)) == {
+        " !cancelled() ",
+        " !cancelled() && steps.server.outcome == 'success' ",
+        " !cancelled() && steps.preview.outcome == 'success' "}
+    assert TEXT.count("permissions:") == 1
+    for forbidden in ("--push", "crane", "--output", "inputs:"):
+        assert forbidden not in TEXT, forbidden
 
 
 def test_wi_03_every_action_is_pinned_to_a_commit():
@@ -60,6 +68,7 @@ def test_wi_04_both_images_are_built_from_nothing_and_checked():
         if "| tee " in step:
             assert "        run: |\n          set -o pipefail\n" in step, step.splitlines()[0]
     assert "        if: failure()\n" in STEPS[-1]
+    assert "continue-on-error" not in TEXT and "||" not in TEXT
 
 
 def apk(*constraints):
@@ -87,6 +96,24 @@ def test_wi_05_a_pin_alpine_no_longer_serves_is_named_with_its_fix(tmp_path):
     assert "no longer served by Alpine: `gcc~15.2.0`, `libpq=18.7-r0`." in text
     assert "components/control-plane/Dockerfile" in text
     assert "licence record is behind" not in text and "Something else" not in text
+
+
+def test_wi_05_alpine_not_reachable_is_not_called_a_pin(tmp_path):
+    (tmp_path / "build-server.log").write_text(
+        "#9 0.8 WARNING: fetching https://dl-cdn.alpinelinux.org/x: DNS: transient error\n"
+        "#9 0.8 ERROR: unable to select packages:\n#9 0.8   gcc (no such package):\n"
+        "#9 0.8     required by: world[gcc~15.2.0]\n")
+    assert "Something else failed" in summary(tmp_path)
+
+
+def test_wi_07_hostile_words_are_not_printed(tmp_path):
+    (tmp_path / "build-server.log").write_text(
+        "unable to select packages\n breaks: world[a=<b>x</b>]\n breaks: world[a`b=1]\n")
+    (tmp_path / "record-server.log").write_text(
+        "Update runtime-sources.json (origin: version, commit): "
+        "{'a': \"<b>x</b>: ['c']\", 'b`c': \"1: ['c']\"}\n")
+    text = summary(tmp_path)
+    assert "<b>" not in text and "Something else failed" in text
 
 
 def test_wi_06_a_record_behind_the_image_names_the_packages(tmp_path, monkeypatch):
