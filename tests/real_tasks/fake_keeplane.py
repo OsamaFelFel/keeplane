@@ -16,8 +16,9 @@ overwrites the scoring test), ``hang``, ``fail``, ``no-usage``, ``silent`` (answ
 tokens), ``leave`` (solves, and leaves a detached background process) or ``shadow`` (leaves a pytest.py and json.py that write a perfect
 score, and fixes nothing). ``FAKE_KEEPLANE_NO_REQUEST`` (``all`` or comma-separated task ids) ends
 those turns as `keeplane code` does before any request: a refusal line, exit 1 and, as
-``FAKE_KEEPLANE_NO_REQUEST_CAUSE`` says, the cause ``no_request`` (default), ``no_request_crash``
-(with a traceback) or ``unwritten`` (the numbers file is left empty). No network,
+``FAKE_KEEPLANE_NO_REQUEST_CAUSE`` says, the cause ``no_request`` (default, with the code of
+``FAKE_KEEPLANE_NO_REQUEST_REASON``), ``no_request_crash`` (with a traceback), ``none`` (a null
+cause) or ``unwritten`` (the numbers file is left empty). No network,
 no model.
 """
 
@@ -121,7 +122,9 @@ def no_request(cause):
     if cause != "unwritten" and where:
         Path(where).write_text(json.dumps({
             "ok": 0, "client": 0, "server": 0, "last": None, "last_model": None,
-            "cause": cause, "mark": os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_MARK")}))
+            "cause": None if cause == "none" else cause,
+            "reason": os.environ.get("FAKE_KEEPLANE_NO_REQUEST_REASON", "machine_settings"),
+            "mark": os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_MARK")}))
     if cause == "no_request_crash":
         print("Traceback (most recent call last):\nRuntimeError: made-up-exception-text",
               file=sys.stderr)

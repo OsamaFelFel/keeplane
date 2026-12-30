@@ -74,7 +74,6 @@ STOP_CALLS = 5
 STOP_SHARE = 0.8
 TOOLS_FAIL = "the model's tool calls fail"
 NO_REQUEST = benchmark_answers.NO_REQUEST  # The kind of a task not run for want of a request.
-REASON_LIMIT = 240
 
 
 class Refused(Exception):
@@ -919,7 +918,7 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watc
                 # Nothing was sent or answered: it cost nothing (not "unknown").
                 record["cost_usd"], record["cost_note"] = "0", None
         elif no_request_made(record, answers):
-            record["not_run"] = no_request_reason(out, answers)
+            record["not_run"] = no_request_reason(answers)
             record["refusal"] = NO_REQUEST
             if delta is not None:
                 # Nothing was sent: it cost nothing (not "unknown").
@@ -950,16 +949,11 @@ def no_request_made(record, answers):
                                               "cache_read_tokens", "output_tokens")))
 
 
-def no_request_reason(out, answers):
-    """The line `keeplane code` printed when it refused, or a fixed note. After a crash the
-    output's last line is an exception's text, so none of it is kept."""
+def no_request_reason(answers):
+    """Fixed words for the code `keeplane code` wrote. Nothing it printed is ever used."""
     if answers["cause"] == benchmark_answers.NO_REQUEST_CRASH:
-        return "keeplane code failed before any request to the model"
-    for line in reversed(scrub(out, os.environ).splitlines()):
-        line = " ".join(line.split())
-        if line and not line.startswith("{"):
-            return line[:REASON_LIMIT]
-    return "keeplane code stopped before any request to the model"
+        return benchmark_answers.CRASHED
+    return benchmark_answers.NO_REQUEST_REASONS[answers["reason"]]
 
 
 def limit_stop(spent, limit, watch):
@@ -1041,7 +1035,7 @@ def run(options):
                       limit_usd=_text(figures["limit_usd"]),
                       token_limit=figures["token_limit"],
                       expected_cost_usd=_text(figures["expected_usd"]))
-    spent, tokens, quiet_first = Decimal(0), 0, []
+    spent, tokens, quiet_first, ran_first = Decimal(0), 0, [], []
     # The key's own usage counts against the total limit of a run that has one in dollars.
     watch = key_movement.Watch(options.key_start) if figures["limit_usd"] is not None else None
     asker = cli.asker() if watch is not None else None
@@ -1093,15 +1087,20 @@ def run(options):
         capped = bool(record.get("cost_capped_usd"))
         if not capped:
             quiet_first.append((successes, message, delta))
+        # A task that did not run says nothing about the model's tool calls.
+        ran = not capped and not record["not_run"]
+        if ran:
+            ran_first.append((successes, delta))
         if (not capped and record["tool_calls"] >= STOP_CALLS
                 and record["failed_tool_calls"] >= STOP_SHARE * record["tool_calls"]):
             stop = "Stopped early: %s." % TOOLS_FAIL
-        elif not capped and len(quiet_first) == 2 and all(s == 0 for s, _, _ in quiet_first):
-            if any(d for _, _, d in quiet_first):
-                stop = "Stopped early: %s." % TOOLS_FAIL
-            else:
-                stop = ("Stopped early: the first two tasks did not reach the model"
-                        + (" (%s)" % quiet_first[-1][1] if quiet_first[-1][1] else "") + ".")
+        elif (ran and len(ran_first) == 2 and all(s == 0 for s, _ in ran_first)
+                and any(d for _, d in ran_first)):
+            stop = "Stopped early: %s." % TOOLS_FAIL
+        elif (not capped and len(quiet_first) == 2
+                and all(s == 0 and not d for s, _, d in quiet_first)):
+            stop = ("Stopped early: the first two tasks did not reach the model"
+                    + (" (%s)" % quiet_first[-1][1] if quiet_first[-1][1] else "") + ".")
         elif figures["limit_usd"] is not None and (
                 delta is None or (delta and record["cost_usd"] is None)):
             stop = "Stopped: the cost could not be read, so the limit can't be kept."

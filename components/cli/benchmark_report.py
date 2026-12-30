@@ -443,7 +443,7 @@ def not_run_reasons(report):
     found = {}
     for row in [*report["tasks"], *(report.get("not_started") or [])]:
         if row.get("not_run"):
-            reason = plain(row["not_run"], 240).rstrip(".")
+            reason = plain(row["not_run"])
             found[reason] = found.get(reason, 0) + 1
     if len(found) == 1:
         return next(iter(found))

@@ -146,8 +146,8 @@ reached the model.
 
 ### Early stops
 
-The run stops, saying "the model's tool calls fail", when the first two tasks made
-no successful tool call, or when any task made at least 5 tool calls and at least
+The run stops, saying "the model's tool calls fail", when the first two tasks that
+ran made no successful tool call, or when any task made at least 5 tool calls and at least
 80% of them failed. If the first two tasks did not reach the model at all (nothing
 was sent), it stops saying so and shows the last message. It also stops at the cost
 or token limit. The tasks already run
@@ -158,8 +158,23 @@ are in the report, which says it stopped and why.
 `keeplane code` can end before it makes any request to the model, for example because
 it refuses to run beside machine-wide OpenCode settings. It then says so in the numbers
 file described below, and the task is reported as **not run**, not as "not finished".
-The reason is the line `keeplane code` printed; after a crash it is the fixed note
-"keeplane code failed before any request to the model".
+`keeplane code` writes a short code there, never a message, and the report says fixed words
+for it:
+
+| Code | The report says |
+| --- | --- |
+| `signed_out` | no usable Keeplane sign-in on this computer |
+| `machine_settings` | machine-wide OpenCode settings are on this computer |
+| `project_settings` | a Keeplane settings file could not be used |
+| `server_unreachable` | Keeplane or its gateway was not reachable |
+| `no_model` | Keeplane has no model for this project |
+| `no_runtime` | OpenCode was not found |
+| `other`, or a code the benchmark does not know | keeplane code stopped before any request to the model |
+
+After a crash the words are "keeplane code failed before any request to the model". The
+line `keeplane code` printed stays out of the report; run the command yourself to read it.
+A missing or wrong OpenCode version is found after the relay starts, so such a task still
+reads "not finished".
 
 Such a task is left out of the tasks that ran, so it does not count against the pass
 rate ("2 of 2 tasks that ran; 1 not run"), and the report names each reason. It cost
@@ -183,7 +198,7 @@ A refusal followed by an answer that worked is judged as usual, and so are serve
 (5xx) and a missing record. After a refusal the run stops and the tasks it did not start
 are listed apart. When several models are
 measured, the models on the same connection are not started either, with the same reason; models on another
-connection go on. A saved task log keeps a refusal's status but none of the provider's words: under any `error` key only a plain type or name and the status stay, and lines of plain runtime text are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event (otherwise "[N lines of runtime text not kept]"). The words of a stop message never come from the runtime's text after trouble: they say only "the gateway answered HTTP nnn" or "the runtime stopped with an error". The one other case is a task that never reached the model: its words are the line `keeplane code` itself printed, before any runtime or provider text existed.
+connection go on. A saved task log keeps a refusal's status but none of the provider's words: under any `error` key only a plain type or name and the status stay, and lines of plain runtime text are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event (otherwise "[N lines of runtime text not kept]"). The words of a stop message never come from the runtime's text after trouble: they say only "the gateway answered HTTP nnn" or "the runtime stopped with an error". A task that never reached the model has the fixed words above.
 
 Keeplane's own refusals are told apart. An expired Keeplane sign-in is "not run: the
 Keeplane sign-in expired" and stops the whole run, since nothing more can be sent. A model
