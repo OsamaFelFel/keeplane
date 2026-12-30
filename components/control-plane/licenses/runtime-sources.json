@@ -88,8 +88,8 @@
     },
     {
       "origin": "sqlite",
-      "url": "https://raw.githubusercontent.com/alpinelinux/aports/89bcb58d7a77890bb005e6d62cb20731fa2c0c02/main/sqlite/APKBUILD",
-      "sha256": "88e41afe3524312378e0c0b475a1a14df3d8ec5927a4abb8fd27752424dbaf88"
+      "url": "https://raw.githubusercontent.com/alpinelinux/aports/c8c8b7b2a136ace03f105eb46d0004b03bf2a18c/main/sqlite/APKBUILD",
+      "sha256": "4a65cf5bb5daaf443f723a70cef891949edc224b17def4f7385344ba221e0199"
     },
     {
       "origin": "tzdata",
