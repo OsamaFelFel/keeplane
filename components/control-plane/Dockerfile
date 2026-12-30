@@ -1,5 +1,9 @@
 FROM python@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a AS core
 
+# The system packages as Alpine serves them on the day of the build; every
+# shipped target starts from this stage.
+RUN apk upgrade --no-cache
+
 COPY components/control-plane/requirements-account-api.txt /tmp/requirements-account-api.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-account-api.txt
 # The reader of request records: pinned by hash, pure Python, nothing compiled.
@@ -20,7 +24,8 @@ FROM python@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d9
 USER 0
 COPY components/control-plane/licenses/ /usr/share/keeplane/licenses/
 COPY components/control-plane/package_postgres.py /tmp/package_postgres.py
-RUN apk add --no-cache libpq-dev=18.7-r0 gcc=15.2.0-r5 musl-dev=1.2.6-r5 \
+# The build tools keep their version and take Alpine's newest revision of it.
+RUN apk add --no-cache libpq-dev=18.7-r0 "gcc=~15.2.0" "musl-dev=~1.2.6" \
     && pip install --no-cache-dir setuptools==80.9.0 \
     && python /tmp/package_postgres.py build
 
@@ -33,6 +38,7 @@ RUN apk add --no-cache libpq=18.7-r0 \
     && pip install --no-index --no-deps --no-cache-dir /wheels/*.whl \
     && python /tmp/package_postgres.py inventory \
     && rm -r /wheels /tmp/package_postgres.py \
+    && rm -f /var/cache/apk/APKINDEX.* \
     && python /app/remove_runtime_installers.py
 ENV PYTHONDONTWRITEBYTECODE=1
 USER 65532:65532
