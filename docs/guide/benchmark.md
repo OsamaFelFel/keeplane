@@ -173,8 +173,7 @@ for it:
 
 After a crash the words are "keeplane code failed before any request to the model". The
 line `keeplane code` printed stays out of the report; run the command yourself to read it.
-A missing or wrong OpenCode version is found after the relay starts, so such a task still
-reads "not finished".
+A wrong OpenCode version, or a runtime path that does not start, is found after the relay starts, so such a task still reads "not finished".
 
 Such a task is left out of the tasks that ran, so it does not count against the pass
 rate ("2 of 2 tasks that ran; 1 not run"), and the report names each reason. It cost
