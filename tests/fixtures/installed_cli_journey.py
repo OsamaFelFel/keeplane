@@ -110,7 +110,7 @@ def journey(seed):
     binary = Path("/runtime/opencode")
     assert (
         hashlib.sha256(binary.read_bytes()).hexdigest()
-        == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+        == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     )
     wheel = Path("/package/keeplane.whl")
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == seed["wheel_sha256"]

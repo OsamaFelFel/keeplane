@@ -422,7 +422,7 @@ def test_egr_18_the_cli_reaches_only_its_server(tmp_path, monkeypatch, capsys):
     for name in ("HTTPS_PROXY", "OPENAI_API_KEY", "OPENCODE_MODELS_URL"):
         monkeypatch.setenv(name, "https://outside.example.invalid")
     monkeypatch.setattr(opencode_adapter.subprocess, "run", lambda command, **_: (
-        subprocess.CompletedProcess(command, 0, "2.0.27", "")))
+        subprocess.CompletedProcess(command, 0, "2.2.6", "")))
     monkeypatch.setattr(opencode_adapter, "coding_turn", turn)
     binary, directory = tmp_path / "runtime", tmp_path / "repository"
     binary.touch()

@@ -1,6 +1,6 @@
 """Spec 004 ST26: request settings set per model reach the gateway unchanged.
 
-Cases: tests/unit/cli-request-settings-cases.md (REQ-01 to REQ-07).
+Cases: tests/unit/cli-request-settings-cases.md (REQ-01 to REQ-07, REQ-09).
 """
 
 import json
@@ -67,7 +67,7 @@ def turn(tmp_path, monkeypatch, gateway_url="https://gateway.test/v1", send=None
 
     def version(command, **options):
         seen["version"] = True
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def native(command, **options):
         seen["config"] = json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"])
@@ -106,19 +106,19 @@ def test_req_01_saved_settings_become_the_model_options(tmp_path, monkeypatch):
     assert model_entry(config) == {
         "name": "coder",
         "compatibility": OWN_CAP,
-        "body": SETTINGS,
+        "body": {"store": False, **SETTINGS},
     }
     opencode_adapter.check_settings(
         config, config["providers"]["keeplane"]["settings"]["baseURL"]
     )
 
 
-# REQ-01 Each setting on its own, and none at all: Keeplane adds nothing.
+# REQ-01 Each setting on its own, and none at all: no request setting is added.
 @pytest.mark.parametrize("name", sorted(SETTINGS))
 def test_req_01_one_setting(tmp_path, monkeypatch, name):
     settings_file.set_request_settings("coder", {name: SETTINGS[name]})
     config = turn(tmp_path, monkeypatch)
-    assert model_entry(config)["body"] == {name: SETTINGS[name]}
+    assert model_entry(config)["body"] == {"store": False, name: SETTINGS[name]}
     # Only max_tokens moves the runtime's own cap onto the same field.
     assert model_entry(config)["compatibility"] == (
         OWN_CAP if name == "max_tokens" else USAGE_FLAG
@@ -133,7 +133,7 @@ def test_req_01_no_settings_add_nothing(tmp_path, monkeypatch, saved):
     if saved is not None:
         settings_file.set_request_settings("coder", saved)
     entry = model_entry(turn(tmp_path, monkeypatch))
-    assert "body" not in entry and entry["compatibility"] == USAGE_FLAG
+    assert entry["body"] == {"store": False} and entry["compatibility"] == USAGE_FLAG
 
 
 # REQ-02 Through the turn's usage relay, the gateway receives the request
@@ -361,6 +361,8 @@ def runtime_settings(body, compatibility=None):
     if compatibility is None:
         has_cap = isinstance(body, dict) and "max_tokens" in body
         compatibility = OWN_CAP if has_cap else USAGE_FLAG
+    if isinstance(body, dict):
+        body = {"store": False, **body}
     config = {
         "providers": {
             "keeplane": {
@@ -421,9 +423,6 @@ def test_req_06_check_refuses_a_cap_flag_out_of_place(body, compatibility):
 @pytest.mark.parametrize(
     "body",
     [
-        {},
-        [],
-        "temperature",
         {"baseURL": "https://api.openai.com/v1"},
         {"apiKey": "x"},
         {"seed": 1},
@@ -441,6 +440,37 @@ def test_req_06_check_refuses_any_other_body(body):
         opencode_adapter.check_settings(
             runtime_settings(body), "http://127.0.0.1:41234/v1"
         )
+
+
+# REQ-09 Every turn asks for no storage, and the check accepts nothing else.
+def test_req_09_every_turn_asks_for_no_storage(tmp_path, monkeypatch):
+    config = turn(tmp_path, monkeypatch)
+    assert model_entry(config)["body"] == {"store": False}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        {},
+        [],
+        "temperature",
+        {"temperature": 0.2},
+        {"store": True},
+        {"store": None},
+        {"store": 0},
+        {"store": "false"},
+    ],
+)
+def test_req_09_check_refuses_any_other_storage_setting(body):
+    config = runtime_settings({}, USAGE_FLAG)
+    entry = config["providers"]["keeplane"]["models"]["coder"]
+    if body is None:
+        del entry["body"]
+    else:
+        entry["body"] = body
+    with pytest.raises(ValueError, match="not to be stored"):
+        opencode_adapter.check_settings(config, "http://127.0.0.1:41234/v1")
 
 
 # REQ-07 `keeplane code` with a refused setting prints the message, exits 1
@@ -471,4 +501,4 @@ def test_req_07_keeplane_code_passes_the_settings(
     settings_file.set_request_settings("coder", SETTINGS)
     assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 0
     config = json.loads(runtime[1][0][1]["env"]["OPENCODE_CONFIG_CONTENT"])
-    assert model_entry(config)["body"] == SETTINGS
+    assert model_entry(config)["body"] == {"store": False, **SETTINGS}

@@ -1,6 +1,6 @@
 """A stand-in coding runtime for the sign-in restart and outage cases.
 
-It answers `--version` as OpenCode V2 2.0.27 and, for `run`, sends the turn's
+It answers `--version` as OpenCode V2 2.2.6 and, for `run`, sends the turn's
 model calls the way the runtime does: to the provider address and with the
 grant and headers that `keeplane code` gives it, so they pass through the
 CLI's usage relay to the gateway. It prints one JSON event per call, as the
@@ -111,6 +111,6 @@ def run(control):
 if __name__ == "__main__":
     control = Path(sys.argv[1])
     if sys.argv[2:] == ["--version"]:
-        print("2.0.27")
+        print("2.2.6")
         raise SystemExit(0)
     raise SystemExit(run(control))

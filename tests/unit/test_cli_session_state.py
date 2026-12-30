@@ -17,7 +17,7 @@ def state(tmp_path):
         "directory": str(project),
         "gateway": "https://gateway.test/v1",
         "model": "coder",
-        "version": "2.0.27",
+        "version": "2.2.6",
     }
     root = tmp_path / "session"
     with managed(root, binding, None):

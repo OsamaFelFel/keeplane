@@ -508,7 +508,7 @@ def adapter_launch(tmp_path, monkeypatch, instructions=()):
         # The disposable settings folder exists only while the runtime runs.
         folder = Path(options["env"]["XDG_CONFIG_HOME"]) / "opencode"
         seen["global"] = {path.name: path.read_text() for path in folder.iterdir()}
-        return subprocess.CompletedProcess(command, 0, "2.0.27", "")
+        return subprocess.CompletedProcess(command, 0, "2.2.6", "")
 
     def turn(command, **options):
         seen["command"], seen["env"] = command, options["env"]

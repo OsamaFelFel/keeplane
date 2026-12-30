@@ -21,6 +21,7 @@ class Handler(BaseHTTPRequestHandler):
     turn_scoped = False
     call_prefix = "call_"
     stream_options: ClassVar[list] = []
+    storage: ClassVar[list] = []
     served: ClassVar[list] = []
     # Per answer: 10 prompt tokens (4 of them cached) and 5 completion tokens
     # (2 of them reasoning), so a turn's totals show any double counting.
@@ -41,6 +42,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/v1/chat/completions" or body.get("model") != "fixture-coder":
             self.send_error(403)
             return
+        type(self).storage.append(body.get("store"))
         if body.get("stream"):
             type(self).stream_options.append(body.get("stream_options"))
         tools = {tool["function"]["name"] for tool in body.get("tools", [])}
@@ -125,5 +127,6 @@ def start(target, required_instruction=None, *, handler=Handler, turn_scoped=Fal
     Handler.turn_scoped = turn_scoped
     Handler.call_prefix = "call_"
     Handler.stream_options = []
+    Handler.storage = []
     Handler.served = []
     return ThreadingHTTPServer(("127.0.0.1", 0), handler)

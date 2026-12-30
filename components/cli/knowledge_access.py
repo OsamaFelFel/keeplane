@@ -65,7 +65,7 @@ END = knowledge_text.END
 OVERVIEW_LIMIT = knowledge_text.OVERVIEW_LIMIT
 CONVENTIONS_LIMIT = knowledge_text.CONVENTIONS_LIMIT
 neutral = knowledge_text.neutral
-# OpenCode 2.0.27 replaces {env:NAME} and {file:PATH} anywhere in the settings
+# OpenCode 2.2.6 replaces {env:NAME} and {file:PATH} anywhere in the settings
 # text it is given, the note and the server command included (checked with the
 # pinned binary). The knowledge text is repo text, so these are broken up, and a
 # path holding one is refused.

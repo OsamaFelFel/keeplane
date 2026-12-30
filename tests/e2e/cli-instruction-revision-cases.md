@@ -1,6 +1,6 @@
 # Current instructions and resumed sessions
 
-This optional pinned OpenCode V2 2.0.27 control observes the public request hook;
+This optional pinned OpenCode V2 2.2.6 control observes the public request hook;
 it does not choose how Keeplane should preserve or update instructions.
 
 One explicit owned file contains rule A, then B, then C. The fixture reads at

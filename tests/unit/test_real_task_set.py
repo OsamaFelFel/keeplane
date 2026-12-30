@@ -228,7 +228,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("--keep-privileges", self.TEXT)
         self.assertIn("KEEPLANE_REAL_PROVIDERS=1", self.TEXT)
         self.assertIn(
-            "19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e",
+            "66805f1d3cb93b6f28f8bd8f9a409ed91188400d336d01028d5f5e9728b1d6e9",
             self.TEXT,
         )
 

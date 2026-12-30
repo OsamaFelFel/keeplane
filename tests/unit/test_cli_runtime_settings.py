@@ -31,7 +31,7 @@ def launch(tmp_path, monkeypatch, *, instructions=(), account_context=None):
     seen = {}
 
     def version(command, **options):
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def turn(command, **options):
         seen["command"], seen["env"] = command, options["env"]
@@ -136,6 +136,7 @@ def test_key_03_usage_on_streamed_answers(tmp_path, monkeypatch):
     assert model == {
         "name": "coder",
         "compatibility": {"supportsUsageInStreaming": True},
+        "body": {"store": False},
     }
 
 
@@ -150,6 +151,7 @@ def good():
                     "coder": {
                         "name": "coder",
                         "compatibility": {"supportsUsageInStreaming": True},
+                        "body": {"store": False},
                     }
                 },
                 "headers": {"X-Keeplane-Project-ID": "p1"},

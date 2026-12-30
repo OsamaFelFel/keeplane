@@ -6,7 +6,7 @@ Runs DEV-01 to DEV-05 in order (task 009-13), then DEV-06 to DEV-08
 ``python3 deploy/local/up.py`` with no flags. A temporary developer signs in
 from the source-tree CLI through the browser flow, lists and chooses a model in
 a sample Git repo with a failing test, and runs ``keeplane code`` with the real
-pinned OpenCode 2.0.27 runtime through the guarded gateway. The model is a
+pinned OpenCode 2.2.6 runtime through the guarded gateway. The model is a
 deterministic, tool-capable fixture an admin adds and approves as a local
 model (``tests/fixtures/journey_coder.py``), so the runtime's read and edit
 really happen. Before the task, the developer saves a temperature and a
@@ -86,8 +86,8 @@ CASES = (
 )
 # Spec 004 ST26: what the developer saves for the model reaches it unchanged.
 REQUEST_SETTINGS = {"temperature": 0.37, "max_tokens": 777}
-# The binary the ADR 007 trials recorded and the coding-runtime check pins.
-RUNTIME_SHA256 = "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+# The binary the coding-runtime check pins.
+RUNTIME_SHA256 = "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
 # A priced row in the shipped list, served by the preview's cloud fixture.
 CLOUD_UPSTREAM = "gpt-5-mini"
 # DEV-09 and DEV-10: another fixture-served name, as each upstream is added once.
@@ -109,7 +109,7 @@ def runtime_binary():
     if not given or not Path(given).is_file():
         return None
     if hashlib.sha256(Path(given).read_bytes()).hexdigest() != RUNTIME_SHA256:
-        raise RuntimeError("KEEPLANE_OPENCODE_V2_BIN is not the pinned 2.0.27 binary")
+        raise RuntimeError("KEEPLANE_OPENCODE_V2_BIN is not the pinned 2.2.6 binary")
     return Path(given)
 
 
@@ -764,7 +764,7 @@ def run_cases(install=PREVIEW, expected=CASES, report_file=REPORT):
         "suite": f"Spec 009 developer journey {expected[0]} to {expected[-1]} on "
         + install.name,
         "time_utc": datetime.now(timezone.utc).isoformat(),
-        "runtime": "OpenCode 2.0.27 (pinned)" if binary else None,
+        "runtime": "OpenCode 2.2.6 (pinned)" if binary else None,
         "cases": cases,
         "cleanup": cleanup,
         "passed": sum(case["verdict"] == "pass" for case in cases),

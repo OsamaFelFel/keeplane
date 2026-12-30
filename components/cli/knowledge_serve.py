@@ -1,7 +1,7 @@
 """A read-only Model Context Protocol server for one repo's knowledge base and index.
 
 Spec 013 K3, ADR 031 section 3. It speaks JSON-RPC 2.0 over standard input and
-output, one message per line, which is how the coding runtime (OpenCode 2.0.27)
+output, one message per line, which is how the coding runtime (OpenCode 2.2.6)
 talks to a local MCP server: `initialize`, `notifications/initialized`,
 `tools/list`, `tools/call`. No sockets. Without the tools below it starts no
 process, and the only thing it writes is a short record of the questions asked,

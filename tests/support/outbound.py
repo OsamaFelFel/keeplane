@@ -518,7 +518,7 @@ CLI_ADDRESS_LITERALS = {
     "https://git.example.test/keeplane-benchmark/{suite}-{task}.git": None,
 }
 
-# What `keeplane code` sets so the coding runtime (OpenCode V2 2.0.27) makes
+# What `keeplane code` sets so the coding runtime (OpenCode V2 2.2.6) makes
 # no connection of its own. Read from the runtime's settings code: the model
 # catalogue download (models.opencode.ai), the update check and self-upgrade,
 # and settings from the repository (which could add servers or plugins).

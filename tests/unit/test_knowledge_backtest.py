@@ -2999,7 +2999,7 @@ class BaselineTests(unittest.TestCase):
             "price_list": str(self.root / "prices.json"),
             "cases": self.cases_file,
             "model": "claude-test",
-            "runtime_version": "2.0.27",
+            "runtime_version": "2.2.6",
             "runtime_sha256": "r" * 64,
             "harness_commit": self.first,
             "timeout": 300,
@@ -4242,7 +4242,7 @@ class CompareTests(unittest.TestCase):
             "cases_sha256": "a" * 64,
             "cutoff": "c" * 40,
             "sandbox": kb.SANDBOX,
-            "runtime_version": "2.0.27",
+            "runtime_version": "2.2.6",
             "runtime_settings_sha256": "1" * 64,
             "per_case_timeout": 300,
             **extra,
@@ -4646,7 +4646,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertRegex(action, r"^[\w./-]+@[0-9a-f]{40} # v")
         self.assertIn("gh run download", self.TEXT)
         self.assertIn(
-            "19883929aff7834d777af1618a811d4d1352a46c02df3ba11aad8cafc2faf93e",
+            "66805f1d3cb93b6f28f8bd8f9a409ed91188400d336d01028d5f5e9728b1d6e9",
             self.TEXT,
         )
 

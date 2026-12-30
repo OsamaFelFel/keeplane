@@ -36,7 +36,7 @@ def installed_trial(tmp_path, *, cancellation=False):
     native_digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     assert (
         native_digest
-        == "a2dee30005064075c216fdcc3fcaba7071c81b39d00b4286206faa50e461b61d"
+        == "aa31844e35bdf66711aba70b56f0d3dba007ac96753479d68355c30876c54b71"
     )
     assert (source / "tests/fixtures/installed_runtime.py").is_file()
     fixtures = [

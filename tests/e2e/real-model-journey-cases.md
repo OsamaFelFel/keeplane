@@ -34,7 +34,7 @@ socket or read the test process; the admin steps run in the test process.
 ## Fixtures
 
 - A temporary developer, created by the first admin, with a private home, the
-  source-tree CLI and the pinned runtime (OpenCode 2.0.27) on `PATH`. Its
+  source-tree CLI and the pinned runtime (OpenCode 2.2.6) on `PATH`. Its
   environment holds no key and no path to the key file.
 - The sample repo of the [developer journey](developer-journey-cases.md): a
   failing `test_calc.py` for `calc.py`.

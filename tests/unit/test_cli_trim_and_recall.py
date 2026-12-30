@@ -518,7 +518,7 @@ def launched(tmp_path, monkeypatch, **options):
     seen = {}
 
     def version(command, **kw):
-        return subprocess.CompletedProcess(command, 0, "opencode v2.0.27\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v2.2.6\n", "")
 
     def turn(command, **kw):
         seen["env"] = kw["env"]

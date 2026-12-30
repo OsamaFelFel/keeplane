@@ -29,7 +29,7 @@ command can instead use the installed `keeplane` executable from any directory.
 If you sign into the web UI as a developer, it shows the sign-in command with
 that server's address. Your operator must first provide the CLI and enable CLI
 sign-in. The command keeps the private account profile outside your repository.
-Coding still requires an independently installed OpenCode V2 2.0.27 binary and
+Coding still requires an independently installed OpenCode V2 2.2.6 binary and
 an operator-configured protected gateway. The wheel does not select or download
 a native runtime. The server side of sign-in is separate: the
 [local preview](local-preview.md) has CLI sign-in on, and other servers turn it
