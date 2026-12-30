@@ -334,6 +334,10 @@ jobs:
           old="$RUNNER_TEMP/before-limit"
           mkdir "$old"
           git archive "$PRELIMIT_COMMIT" | tar -x -C "$old"
+          # Alpine serves only the newest revision of musl-dev, so the old source
+          # builds with the revision this source pins.
+          pin=$(grep -oE 'musl-dev=[0-9.]+-r[0-9]+' components/control-plane/Dockerfile)
+          sed -i -E "s/musl-dev=[0-9.]+-r[0-9]+/$pin/" "$old/components/control-plane/Dockerfile"
           (cd "$old/components/admin-ui" && npm ci && npm run build)
           docker build -f "$old/components/control-plane/Dockerfile" --target "$IMAGE_TARGET" \
             -t "127.0.0.1:5001/$IMAGE_NAME:before-limit" "$old"
@@ -546,6 +550,10 @@ jobs:
           old="$RUNNER_TEMP/before-link"
           mkdir "$old"
           git archive "$BEFORE_LINK_COMMIT" | tar -x -C "$old"
+          # Alpine serves only the newest revision of musl-dev, so the old source
+          # builds with the revision this source pins.
+          pin=$(grep -oE 'musl-dev=[0-9.]+-r[0-9]+' components/control-plane/Dockerfile)
+          sed -i -E "s/musl-dev=[0-9.]+-r[0-9]+/$pin/" "$old/components/control-plane/Dockerfile"
           (cd "$old/components/admin-ui" && npm ci && npm run build)
           docker build -f "$old/components/control-plane/Dockerfile" --target "$IMAGE_TARGET" \
             -t "127.0.0.1:5001/$IMAGE_NAME:before-link" "$old"
