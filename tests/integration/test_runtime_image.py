@@ -51,11 +51,14 @@ def test_runtime_image(variant):
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    check_system_packages(image, variant)
 
 
-def check_system_packages(image, variant):
+@pytest.mark.parametrize("variant", ["preview", "postgres"])
+def test_system_packages_are_recorded(variant):
     """Each system package in the image is built from the recipe the record names."""
+    image = os.environ.get(f"KEEPLANE_RUNTIME_{variant.upper()}_IMAGE")
+    if not image:
+        pytest.skip(f"Set KEEPLANE_RUNTIME_{variant.upper()}_IMAGE to a packaged image")
     database = subprocess.run(
         ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
          image, "/lib/apk/db/installed"],

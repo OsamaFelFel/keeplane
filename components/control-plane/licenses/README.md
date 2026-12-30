@@ -39,9 +39,11 @@ Community and Enterprise application licenses are unchanged.
 `runtime-sources.json` pins the current Python base build recipe, Python source
 and 20 Alpine package recipes, including optional libpq. Each recipe's commit is
 the one its installed package was built from (the `c:` line of
-`/lib/apk/db/installed` in the image). `test_runtime_image.py` compares the two
-for the built preview and PostgreSQL images, so it fails when Alpine publishes a
-new revision until the recipe's commit and hash are updated. With Python 3.10 or
+`/lib/apk/db/installed` in the image).
+`test_system_packages_are_recorded` in `test_runtime_image.py` compares the two.
+The release runs it on the image it has built. When Alpine has published a new
+revision, the release stops before anything is published; the fix is to update
+the recipe's commit and hash. With Python 3.10 or
 newer and network access, collect them into a fresh directory outside Git:
 
 ```sh
