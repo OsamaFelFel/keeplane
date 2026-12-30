@@ -1,0 +1,73 @@
+# The values for a release tried in a codespace: PostgreSQL accounts with CLI
+# sign-in, the managed gateway and the model enroller, as
+# docs/guide/kubernetes-installation-reference.md describes them. keeplane.py
+# makes every Secret named here and adds app.postgres.publicOrigin, the
+# codespace's forwarded address. The images are the published chart's own.
+app:
+  replicaCount: 2
+  cliSignIn:
+    enabled: true
+  postgres:
+    enabled: true
+    host: db
+    database: keeplane
+    user: keeplane_app
+    credentialsSecret: keeplane-app-db
+    identitySecret: keeplane-identity
+    caSecret: keeplane-database-ca
+    providerKeysClaim: keeplane-provider-keys
+    # In case the codespace's forwarder hands the app the loopback address it
+    # forwards to as the request's Origin (not checked in a real codespace).
+    # Signing in still needs the page's CSRF token and SameSite cookies.
+    publicOriginAliases: "http://localhost:3000,https://localhost:3000"
+    migration:
+      user: keeplane_migrate
+      credentialsSecret: keeplane-migration-db
+  service:
+    type: NodePort
+    nodePort: 30080
+
+gateway:
+  mode: managed
+  install: true
+  keysSecret: keeplane-gateway-keys
+  copies: 2
+  extraVolumes:
+    - name: provider-keys
+      persistentVolumeClaim:
+        claimName: keeplane-provider-keys
+  extraVolumeMounts:
+    - name: provider-keys
+      mountPath: /provider-keys
+      readOnly: true
+  enroller:
+    enabled: true
+    approvalsUser: keeplane_enroller
+    approvalsSecret: keeplane-enroller-db
+    statusRoles:
+      - keeplane_status_0
+      - keeplane_status_1
+    statusSecret: keeplane-guard-status-db
+
+agentgateway-standalone:
+  extraEnv:
+    - name: KEEPLANE_DB_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: keeplane-gateway-db
+          key: password
+    - name: GATEWAY_RUNTIME_KEY_HASH
+      valueFrom:
+        secretKeyRef:
+          name: keeplane-gateway-keys
+          key: runtime-key-hash
+    - name: GATEWAY_ADMIN_KEY_HASH
+      valueFrom:
+        secretKeyRef:
+          name: keeplane-gateway-keys
+          key: admin-key-hash
+  podSecurityContext:
+    fsGroup: null
+  database:
+    postgres:
+      url: postgresql://keeplane:${KEEPLANE_DB_PASSWORD}@postgres:5432/keeplane

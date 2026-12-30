@@ -15,6 +15,7 @@
 | Find recorded events | [Audit](guide/audit-local.md), [keep and export records](guide/audit-storage.md), [Audit storage design](architecture/audit-storage.md) |
 | Use a managed or customer-run gateway | [Gateway configuration](guide/gateway-configuration.md) |
 | Try Kubernetes deployment | [Kubernetes](guide/kubernetes-local.md) |
+| Test a released version in your browser, on your own GitHub account | [GitHub Codespaces](guide/codespaces.md) |
 | Check Secrets, readiness, storage, ports and gateway modes for a Kubernetes install | [Kubernetes installation reference](guide/kubernetes-installation-reference.md) |
 | Install a published release, copy its images to a private registry, upgrade or roll back | [Install a published release](guide/kubernetes-installation-reference.md#install-a-published-release) |
 | See what each release contains and how versions work | [Release notes](guide/release-notes.md) |

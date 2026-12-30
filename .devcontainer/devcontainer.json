@@ -1,0 +1,15 @@
+{
+  "name": "Keeplane: test a release (not for development)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04@sha256:d94c97dd9cacf183d0a6fd12a8e87b526e9e928307674ae9c94139139c0c6eae",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker@sha256:c3202a8024b7ccf5248b65c5574b5217149c77a1bec458e463ddb832a55362eb": {}
+  },
+  "runArgs": ["--tmpfs", "/run"],
+  "hostRequirements": { "cpus": 4, "memory": "16gb" },
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "Keeplane", "onAutoForward": "notify" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "postCreateCommand": "bash .devcontainer/install-tools.sh"
+}
