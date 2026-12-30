@@ -96,7 +96,8 @@ def machine_settings_paths():
     """
     if sys.platform != "darwin":
         return (Path("/etc/opencode"),)
-    # The name from the user database, not from $USER, which anyone can set.
+    # The signed-in user's file, by the name in the user database (not $USER, which
+    # anyone can set), and the "unknown" one: the name the runtime gets without $USER.
     try:
         user = pwd.getpwuid(os.geteuid()).pw_name
     except KeyError:
@@ -104,6 +105,7 @@ def machine_settings_paths():
     managed = Path("/Library/Managed Preferences")
     return (Path("/Library/Application Support/opencode"),
             managed / user / "ai.opencode.managed.plist",
+            managed / "unknown" / "ai.opencode.managed.plist",
             managed / "ai.opencode.managed.plist")
 
 

@@ -42,6 +42,7 @@ def test_mach_01_paths(monkeypatch):
     assert opencode_adapter.machine_settings_paths() == (
         Path("/Library/Application Support/opencode"),
         Path("/Library/Managed Preferences/dev/ai.opencode.managed.plist"),
+        Path("/Library/Managed Preferences/unknown/ai.opencode.managed.plist"),
         Path("/Library/Managed Preferences/ai.opencode.managed.plist"),
     )
 
