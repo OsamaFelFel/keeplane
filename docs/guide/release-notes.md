@@ -56,6 +56,10 @@ are published together from one commit.
 - A released version can be tried in GitHub Codespaces, opened in the browser:
   [test a release in GitHub Codespaces](codespaces.md). The chart and the app
   are unchanged.
+- **The app image's system packages are up to date.** Every image target now
+  brings the base image's Alpine packages to the revisions served when it is
+  built, so a build also needs to reach Alpine's package repository. No setting
+  or chart value changes.
 
 ## 0.2.0
 
