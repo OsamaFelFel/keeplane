@@ -13,8 +13,10 @@ cannot be hidden by it.
 
 The object: ``ok``, ``client`` and ``server`` (answers of class 2xx, 4xx and 5xx), ``last``
 (the status of the last answer, or null), ``last_model`` (the model that answer was for) and
-``cause`` (null, ``sign_in`` when Keeplane's own sign-in expired, or ``not_allowed`` when
-Keeplane did not allow the model).
+``cause`` (null, ``sign_in`` when Keeplane's own sign-in expired, ``not_allowed`` when
+Keeplane did not allow the model, and otherwise, when the command ended without success
+before its relay to the gateway started, so that no request was made to the model,
+``no_request`` or, for a crash, ``no_request_crash``).
 """
 
 import json
@@ -23,7 +25,10 @@ import stat
 
 ENV = "KEEPLANE_BENCHMARK_ANSWERS_FILE"
 MARK_ENV = "KEEPLANE_BENCHMARK_ANSWERS_MARK"
-CAUSES = ("sign_in", "not_allowed")
+NO_REQUEST = "no_request"
+NO_REQUEST_CRASH = "no_request_crash"
+NO_REQUEST_CAUSES = (NO_REQUEST, NO_REQUEST_CRASH)
+CAUSES = ("sign_in", "not_allowed", *NO_REQUEST_CAUSES)
 # A provider refusing the request for a reason that is not the model's doing: the sign-in
 # or key, the account's spending, or a rate limit.
 REFUSED_STATUSES = (401, 402, 403, 429)
@@ -33,6 +38,8 @@ MAX_COUNT = 10**9
 # What this process knows, never read back from the file: a task can write to the file
 # while its turn runs, so only what this process itself recorded is ever written.
 _state = {"ok": 0, "client": 0, "server": 0, "last": None, "last_model": None, "cause": None}
+# Whether this command's relay, the only way to the model, has started. Not written.
+_relay = {"started": False}
 
 
 def _path():
@@ -67,6 +74,24 @@ def _save():
             os.truncate(path, 0)
         except OSError:
             pass
+
+
+def begin():
+    """A coding command starts: no relay yet."""
+    _relay["started"] = False
+
+
+def relay_started():
+    _relay["started"] = True
+
+
+def ended_without_success(crashed=False):
+    """Record that no request was made, when the command's relay never started.
+
+    A cause already recorded (the sign-in, a model not allowed) is kept.
+    """
+    if not _relay["started"] and _state["cause"] is None:
+        mark(NO_REQUEST_CRASH if crashed else NO_REQUEST)
 
 
 def write(by_class, last, last_model=None):

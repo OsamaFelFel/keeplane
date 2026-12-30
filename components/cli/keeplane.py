@@ -13,6 +13,7 @@ from pathlib import Path
 if __package__:
     from . import (
         account_session,
+        benchmark_answers,
         browser_login,
         coding,
         credential_refresh,
@@ -37,6 +38,7 @@ if __package__:
     from .server_connection import ConnectionError, SignInExpired, account, model_price, models
 else:
     import account_session
+    import benchmark_answers
     import browser_login
     import coding
     import credential_refresh
@@ -599,6 +601,21 @@ def main():
     args = parser.parse_args()
     if args.command == "use" and (args.model is None) == (not args.auto):
         parser.error("Name one MODEL, or pass --auto.")
+    if args.command != "code":
+        return dispatch(args, parser)
+    # A benchmark that asked is told when no request was made to the model.
+    benchmark_answers.begin()
+    status = None
+    try:
+        status = dispatch(args, parser)
+        return status
+    finally:
+        if status != 0:
+            benchmark_answers.ended_without_success(crashed=status is None)
+
+
+def dispatch(args, parser):
+    """Run the parsed command and give its exit status."""
     try:
         # What was typed, kept apart from the default: a benchmark's child commands
         # run as another user and must find their own default, not this one's.

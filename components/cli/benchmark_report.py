@@ -131,9 +131,11 @@ def charge_totals(rows):
             "charged_requests": e["charged"],
             "requests": e["requests"],
         }
-    found = [provider_charge.amount(r.get("provider_charge_usd")) for r in rows]
+    # A task that sent no request has no charge to wait for.
+    found = [provider_charge.amount(r.get("provider_charge_usd")) for r in rows
+             if r.get("refusal") != "no_request"]
     total = (sum(found, Decimal(0))
-             if rows and all(c is not None for c in found) else None)
+             if found and all(c is not None for c in found) else None)
     return total, by_model
 
 
@@ -354,7 +356,8 @@ def finish(report, stopped):
         "counted_requests": charge_summary(rows)[2],
         "by_model": by_model,
         "tasks": len(rows),
-        # Tasks the provider (or Keeplane) refused, and those never started after that.
+        # Tasks that did not run: refused by the provider or by Keeplane, or ended before any
+        # request to the model; and those never started after a refusal.
         "not_run": refused + len(report.get("not_started") or []),
         "cost_capped": sum(1 for r in rows if r.get("cost_capped_usd")),
         "ran": len(rows) - refused,
@@ -435,6 +438,27 @@ def lines_under_table(report):
     return lines
 
 
+def not_run_reasons(report):
+    """Why the tasks did not run: the one reason, or each with how many tasks it covers."""
+    found = {}
+    for row in [*report["tasks"], *(report.get("not_started") or [])]:
+        if row.get("not_run"):
+            reason = plain(row["not_run"], 240).rstrip(".")
+            found[reason] = found.get(reason, 0) + 1
+    if len(found) == 1:
+        return next(iter(found))
+    return "; ".join("%s (%d)" % item for item in found.items())
+
+
+def nothing_ran_line(report):
+    """The line for a run in which no task ran and nothing else stopped it, else None."""
+    rows = report["tasks"]
+    if not rows or report["totals"].get("ran") != 0 or report["stopped"]:
+        return None
+    return "Nothing ran: %s did not reach the model." % (
+        "the task" if len(rows) == 1 else "any task")
+
+
 def markdown(report):
     totals, suite = report["totals"], report["suite"]
     lines = ["# Benchmark: %s on %s" % (plain(suite["id"]), plain(report["model"])), ""]
@@ -479,10 +503,8 @@ def markdown(report):
              else "%d%% (%d of %d)" % (round(100 * totals["failed_share"]),
                                        totals["failed_tool_calls"], totals["tool_calls"]))
     if totals.get("not_run"):
-        reason = next((r["not_run"] for r in report["tasks"] if r.get("not_run")),
-                      (report.get("not_started") or [{}])[0].get("not_run", ""))
         finished_line = "Finished: %d of %d tasks that ran; %d not run: %s." % (
-            totals["finished"], totals["ran"], totals["not_run"], plain(reason, 80))
+            totals["finished"], totals["ran"], totals["not_run"], not_run_reasons(report))
     else:
         finished_line = "Finished: %d of %d tasks." % (totals["finished"], report["planned_tasks"])
     capped = [r for r in report["tasks"] if r.get("cost_capped_usd")]
@@ -496,6 +518,7 @@ def markdown(report):
               *key_movement.lines(report.get("key_usage"), key_comparison(report), dollars),
               "Total time: %s s." % totals["seconds"],
               "Failed tool calls: %s." % share]
-    if report["stopped"]:
-        lines += ["", plain(report["stopped"], 300)]
+    ending = report["stopped"] or nothing_ran_line(report)
+    if ending:
+        lines += ["", plain(ending, 400)]
     return "\n".join(lines) + "\n"

@@ -73,6 +73,8 @@ F1_PASS = 0.5
 STOP_CALLS = 5
 STOP_SHARE = 0.8
 TOOLS_FAIL = "the model's tool calls fail"
+NO_REQUEST = benchmark_answers.NO_REQUEST  # The kind of a task not run for want of a request.
+REASON_LIMIT = 240
 
 
 class Refused(Exception):
@@ -916,6 +918,12 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watc
                                         "cache_read_tokens", "output_tokens")):
                 # Nothing was sent or answered: it cost nothing (not "unknown").
                 record["cost_usd"], record["cost_note"] = "0", None
+        elif no_request_made(record, answers):
+            record["not_run"] = no_request_reason(out, answers)
+            record["refusal"] = NO_REQUEST
+            if delta is not None:
+                # Nothing was sent: it cost nothing (not "unknown").
+                record["cost_usd"], record["cost_note"] = "0", None
         if options.log_dir:
             Path(options.log_dir).mkdir(parents=True, exist_ok=True)
             name = re.sub(r"[^A-Za-z0-9._-]+", "_", "%s--%s.log" % (
@@ -925,8 +933,33 @@ def run_task(options, suite, task, cli, drop, python, cap=None, rates=None, watc
         # Words about a stopped task never come from the provider's text: plain runtime
         # text only when the turn had no trouble, else the status or a plain note.
         record["_message"] = (
-            log_scrub.stop_text(out, answers) if not record["tool_calls"] else "")
+            record["not_run"] if record.get("refusal") == NO_REQUEST
+            else log_scrub.stop_text(out, answers) if not record["tool_calls"] else "")
     return record
+
+
+def no_request_made(record, answers):
+    """True only on `keeplane code`'s own word that the turn ended before any request, and
+    with nothing that says otherwise. An unknown file is never "no request"."""
+    return bool(
+        answers and answers["cause"] in benchmark_answers.NO_REQUEST_CAUSES
+        and not record["finished"] and record["exit_status"] != 0
+        and not any(answers[name] for name in ("ok", "client", "server", "last"))
+        and not record["tool_calls"] and not record.get("sent_requests")
+        and not any(record[name] for name in ("input_tokens", "cache_write_tokens",
+                                              "cache_read_tokens", "output_tokens")))
+
+
+def no_request_reason(out, answers):
+    """The line `keeplane code` printed when it refused, or a fixed note. After a crash the
+    output's last line is an exception's text, so none of it is kept."""
+    if answers["cause"] == benchmark_answers.NO_REQUEST_CRASH:
+        return "keeplane code failed before any request to the model"
+    for line in reversed(scrub(out, os.environ).splitlines()):
+        line = " ".join(line.split())
+        if line and not line.startswith("{"):
+            return line[:REASON_LIMIT]
+    return "keeplane code stopped before any request to the model"
 
 
 def limit_stop(spent, limit, watch):
@@ -1038,7 +1071,7 @@ def run(options):
                 record["cost_capped_usd"]) if record.get("cost_capped_usd")
             else "not finished",
             record["seconds"], record["exit_status"]))
-        if record["not_run"]:
+        if record["not_run"] and record["refusal"] != NO_REQUEST:
             # Stop here: the rest of the unit would meet the same refusal.
             report["stop_kind"] = record["refusal"]
             if record["provider_status"] is not None:
@@ -1082,7 +1115,10 @@ def run(options):
         if stop:
             break
     benchmark_report.finish(report, stopped=stop)
-    return report, (2 if stop else 0)
+    nothing = benchmark_report.nothing_ran_line(report)
+    if nothing:
+        say(nothing)
+    return report, (2 if stop or nothing else 0)
 
 
 def _text(value):
