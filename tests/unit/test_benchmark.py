@@ -1,6 +1,6 @@
 """`keeplane benchmark`: the ready-made suite, format 1, scoring, cost, early stops.
 
-Cases: tests/unit/benchmark-cases.md (BM-01 to BM-69, BM-78 to BM-92). The turn is the fake `keeplane`
+Cases: tests/unit/benchmark-cases.md (BM-01 to BM-69, BM-78 to BM-92, BM-94 to BM-99, BM-104 to BM-108). The turn is the fake `keeplane`
 (tests/real_tasks/fake_keeplane.py); no model, key or network is used. The test-only
 extension is tests/support/sample_benchmark_ext/.
 """
@@ -839,6 +839,177 @@ def test_bm_68_a_refusal_with_no_tokens_cost_nothing(fake, answered, monkeypatch
 def test_bm_69_an_unreadable_or_missing_file_is_unknown_not_refused(fake):
     report, _ = drive(mode="nothing", tasks=["fix-chunk-bug"])
     assert report["tasks"][0]["not_run"] is None
+
+
+# ------------------------------------------- a task that never reached the model (BM-94 to BM-99)
+REFUSAL = "machine-wide OpenCode settings are on this computer"
+
+
+@pytest.fixture
+def unreached(fake, monkeypatch):
+    monkeypatch.delenv("FAKE_KEEPLANE_NO_REQUEST_CAUSE", raising=False)
+    monkeypatch.delenv("FAKE_KEEPLANE_NO_REQUEST_REASON", raising=False)
+    return lambda tasks: monkeypatch.setenv("FAKE_KEEPLANE_NO_REQUEST", tasks)
+
+
+# BM-94
+def test_bm_94_a_one_task_run_that_did_not_run_exits_non_zero_with_its_own_line(unreached, capsys):
+    unreached("all")
+    report, code = drive(tasks=["fix-chunk-bug"])
+    task = report["tasks"][0]
+    assert code == 2 and report["stopped"] is None
+    assert (task["finished"], task["not_run"], task["refusal"]) == (False, REFUSAL, "no_request")
+    assert task["cost_usd"] == "0" and task["cost_note"] is None
+    totals = report["totals"]
+    assert (totals["tasks"], totals["ran"], totals["not_run"], totals["finished"]) == (1, 0, 1, 0)
+    assert totals["cost_usd"] == "0" and totals["cost_per_finished_usd"] is None
+    assert totals["failed_share"] is None and report["planned_tasks"] == 1
+    assert "not_started" not in report and "stop_kind" not in report
+    line = "Nothing ran: the task did not reach the model."
+    assert line in capsys.readouterr().err
+    text = benchmark_report.markdown(report)
+    assert line in text and "| not run |" in text
+    assert "Finished: 0 of 0 tasks that ran; 1 not run: %s." % REFUSAL in text
+
+
+# BM-95
+def test_bm_95_a_mixed_run_goes_on_and_counts_only_the_tasks_that_ran(unreached, monkeypatch):
+    names = ["fix-chunk-bug", "roman-numerals", "leaderboard-top"]
+    alone, _ = drive(tasks=[names[0], names[2]])
+    Path(os.environ["FAKE_KEEPLANE_STATE"]).unlink()
+    unreached("roman-numerals")
+    report, code = drive(tasks=names)
+    assert code == 0 and report["stopped"] is None
+    assert {t["task"]: (t["finished"], bool(t["not_run"])) for t in report["tasks"]} == {
+        names[0]: (True, False), names[1]: (False, True), names[2]: (True, False)}
+    totals = report["totals"]
+    assert (totals["tasks"], totals["ran"], totals["not_run"], totals["finished"]) == (3, 2, 1, 2)
+    assert report["planned_tasks"] == 3
+    for name in ("finished", "cost_usd", "cost_per_finished_usd", "cost", "failed_share",
+                 "provider_charge_usd", "tool_calls", "failed_tool_calls"):
+        assert totals[name] == alone["totals"][name], name
+    text = benchmark_report.markdown(report)
+    assert "Finished: 2 of 2 tasks that ran; 1 not run:" in text and "Nothing ran" not in text
+
+
+# BM-96
+def test_bm_96_two_first_tasks_that_did_not_run_still_stop_the_run(unreached):
+    unreached("all")
+    report, code = drive()
+    assert code == 2 and len(report["tasks"]) == 2
+    assert report["stopped"] == (
+        "Stopped early: the first two tasks did not reach the model (%s)." % REFUSAL)
+    assert "stop_kind" not in report and "not_started" not in report
+    assert (report["totals"]["ran"], report["totals"]["not_run"]) == (0, 2)
+    assert "Nothing ran" not in benchmark_report.markdown(report)
+
+
+# BM-97
+def test_bm_97_after_a_crash_nothing_the_command_printed_is_kept_as_the_reason(
+        unreached, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_NO_REQUEST_CAUSE", "no_request_crash")
+    unreached("all")
+    report, code = drive(tasks=["fix-chunk-bug"])
+    assert code == 2
+    assert report["tasks"][0]["not_run"] == (
+        "keeplane code failed before any request to the model")
+    for text in (json.dumps(report), benchmark_report.markdown(report)):
+        assert "made-up-exception-text" not in text
+
+
+# BM-98
+def test_bm_98_without_the_command_s_word_the_task_stays_not_finished(unreached, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_NO_REQUEST_CAUSE", "unwritten")
+    unreached("all")
+    report, code = drive(tasks=["fix-chunk-bug"])
+    task = report["tasks"][0]
+    assert code == 0 and task["not_run"] is None and task["finished"] is False
+    assert report["totals"]["ran"] == 1 and report["totals"]["not_run"] == 0
+
+
+# BM-99
+def test_bm_99_several_reasons_are_each_named_with_their_count():
+    row = {"not_run": "first reason"}
+    report = {"tasks": [row, row, {"not_run": "second reason"}, {"not_run": None}]}
+    assert benchmark_report.not_run_reasons(report) == "first reason (2); second reason (1)"
+
+
+# BM-104
+def test_bm_104_a_task_that_sent_no_request_has_no_charge_to_wait_for():
+    charged = {"provider_charge_usd": "0.25"}
+    unsent = {"provider_charge_usd": None, "refusal": "no_request"}
+    assert benchmark_report.charge_totals([charged, unsent, charged])[0] == Decimal("0.50")
+    assert benchmark_report.charge_totals([unsent])[0] is None
+    assert benchmark_report.charge_totals([charged, {"provider_charge_usd": None}])[0] is None
+
+
+# BM-105
+@pytest.mark.parametrize("code", [
+    "sk-made-up-0000000000", "/home/someone/opencode.json", "", None, 7, ["other"],
+    "unknown key 'made-up'"])
+def test_bm_105_an_unknown_code_reads_as_other_and_is_never_echoed(unreached, tmp_path, code):
+    from components.cli import benchmark_answers as ba
+
+    target = tmp_path / "a.json"
+    target.write_text(json.dumps({"ok": 0, "client": 0, "server": 0, "last": None,
+                                  "cause": "no_request", "reason": code}))
+    target.chmod(0o600)
+    found = ba.read(str(target))
+    assert found["reason"] == "other"
+    assert benchmark_run.no_request_reason(found) == ba.NO_REQUEST_REASONS["other"]
+
+
+def test_bm_105_a_whole_report_holds_no_word_of_an_unknown_code(unreached, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_NO_REQUEST_REASON", "sk-made-up-0000000000")
+    unreached("all")
+    report, _ = drive()
+    for text in (json.dumps(report), benchmark_report.markdown(report)):
+        assert "sk-made-up" not in text and "made-up refusal" not in text
+    assert report["tasks"][0]["not_run"] == "keeplane code stopped before any request to the model"
+
+
+# BM-106
+def test_bm_106_a_null_cause_stays_not_finished(unreached, monkeypatch):
+    monkeypatch.setenv("FAKE_KEEPLANE_NO_REQUEST_CAUSE", "none")
+    unreached("all")
+    report, code = drive(tasks=["fix-chunk-bug"])
+    task = report["tasks"][0]
+    assert task["exit_status"] == 1 and task["not_run"] is None
+    assert code == 0 and report["totals"]["ran"] == 1
+
+
+def unsent():
+    record = {"finished": False, "exit_status": 1, "tool_calls": 0, "sent_requests": 0,
+              "input_tokens": 0, "cache_write_tokens": 0, "cache_read_tokens": 0,
+              "output_tokens": 0}
+    answers = {"ok": 0, "client": 0, "server": 0, "last": None, "cause": "no_request"}
+    return record, answers
+
+
+# BM-107: each guard of "no request made", alone.
+@pytest.mark.parametrize("where, name, value", [
+    (0, "tool_calls", 1), (0, "sent_requests", 1), (0, "exit_status", 0), (0, "finished", True),
+    (0, "input_tokens", 1), (0, "cache_write_tokens", 1), (0, "cache_read_tokens", 1),
+    (0, "output_tokens", 1), (1, "ok", 1), (1, "client", 1), (1, "server", 1), (1, "last", 200),
+    (1, "cause", None), (1, "cause", "sign_in")])
+def test_bm_107_one_sign_against_it_and_the_task_is_not_called_unsent(where, name, value):
+    assert benchmark_run.no_request_made(*unsent()) is True
+    found = unsent()
+    found[where][name] = value
+    assert benchmark_run.no_request_made(*found) is False
+
+
+# BM-108
+@pytest.mark.parametrize("unrun", ["fix-chunk-bug", "leaderboard-top"])
+def test_bm_108_one_task_that_ran_is_not_enough_to_say_the_tool_calls_fail(unreached, unrun):
+    unreached(unrun)
+    report, code = drive(mode="no-tools", tasks=["fix-chunk-bug", "leaderboard-top"])
+    assert code == 0 and report["stopped"] is None and len(report["tasks"]) == 2
+    # With a third task, the two that ran decide it.
+    report, code = drive(mode="no-tools",
+                         tasks=["fix-chunk-bug", "leaderboard-top", "roman-numerals"])
+    assert code == 2 and len(report["tasks"]) == 3
+    assert report["stopped"] == "Stopped early: %s." % benchmark_run.TOOLS_FAIL
 
 
 # BM-78 to 92: the spending limits hold inside a task (each turn gets a cost cap).

@@ -141,16 +141,49 @@ A failed tool call is a tool call that the runtime's event stream marks as an
 error.
 
 The command exits with 0 when the run completed, whatever the score, and 2 when it
-stopped early or was refused before a task started.
+stopped early, was refused before a task started, or ran no task because none
+reached the model.
 
 ### Early stops
 
-The run stops, saying "the model's tool calls fail", when the first two tasks made
-no successful tool call, or when any task made at least 5 tool calls and at least
+The run stops, saying "the model's tool calls fail", when the first two tasks that
+ran made no successful tool call, or when any task made at least 5 tool calls and at least
 80% of them failed. If the first two tasks did not reach the model at all (nothing
 was sent), it stops saying so and shows the last message. It also stops at the cost
 or token limit. The tasks already run
 are in the report, which says it stopped and why.
+
+### When a task never reaches the model
+
+`keeplane code` can end before it makes any request to the model, for example because
+it refuses to run beside machine-wide OpenCode settings. It then says so in the numbers
+file described below, and the task is reported as **not run**, not as "not finished".
+`keeplane code` writes a short code there, never a message, and the report says fixed words
+for it:
+
+| Code | The report says |
+| --- | --- |
+| `signed_out` | no usable Keeplane sign-in on this computer |
+| `machine_settings` | machine-wide OpenCode settings are on this computer |
+| `project_settings` | a Keeplane settings file could not be used |
+| `server_unreachable` | Keeplane or its gateway was not reachable |
+| `no_model` | Keeplane has no model for this project |
+| `no_runtime` | OpenCode was not found |
+| `other`, or a code the benchmark does not know | keeplane code stopped before any request to the model |
+
+After a crash the words are "keeplane code failed before any request to the model". The
+line `keeplane code` printed stays out of the report; run the command yourself to read it.
+A wrong OpenCode version, or a runtime path that does not start, is found after the relay starts, so such a task still reads "not finished".
+
+Such a task is left out of the tasks that ran, so it does not count against the pass
+rate ("2 of 2 tasks that ran; 1 not run"), and the report names each reason. It cost
+nothing and made no tool call, and it does not stop the run by itself: the other tasks
+go on. If the first two tasks did not reach the model, the run stops as above. A run
+in which no task ran exits with 2; when nothing else stopped it, as in a run of one
+task, its last line is "Nothing ran: the task did not reach the model."
+
+Without that word from `keeplane code`, for example when the numbers file could not be
+written, the task stays "not finished".
 
 ### When the provider refuses a task
 
@@ -164,7 +197,7 @@ A refusal followed by an answer that worked is judged as usual, and so are serve
 (5xx) and a missing record. After a refusal the run stops and the tasks it did not start
 are listed apart. When several models are
 measured, the models on the same connection are not started either, with the same reason; models on another
-connection go on. A saved task log keeps a refusal's status but none of the provider's words: under any `error` key only a plain type or name and the status stay, and lines of plain runtime text are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event (otherwise "[N lines of runtime text not kept]"). The words of a stop message never come from the runtime's text after trouble: they say only "the gateway answered HTTP nnn" or "the runtime stopped with an error".
+connection go on. A saved task log keeps a refusal's status but none of the provider's words: under any `error` key only a plain type or name and the status stay, and lines of plain runtime text are kept only when the gateway gave no 4xx or 5xx answer and the log has no error event (otherwise "[N lines of runtime text not kept]"). The words of a stop message never come from the runtime's text after trouble: they say only "the gateway answered HTTP nnn" or "the runtime stopped with an error". A task that never reached the model has the fixed words above.
 
 Keeplane's own refusals are told apart. An expired Keeplane sign-in is "not run: the
 Keeplane sign-in expired" and stops the whole run, since nothing more can be sent. A model
@@ -174,8 +207,10 @@ that model.
 Keeplane reads this from numbers only (answers by class, the status and model of the last
 one, and whether Keeplane itself stopped the turn). A benchmark names a file in
 `KEEPLANE_BENCHMARK_ANSWERS_FILE`, and `keeplane code` writes the numbers there when it ends,
-however it ends; nothing is printed, nothing new is sent to the server, and a missing or
-odd file means "unknown", never a refusal. A task's own code runs as the same user as the coding runtime, so it
+however it ends once it has started the relay that carries its requests to the model. A
+command that ends without success before that writes that no request was made. Nothing is
+printed, nothing new is sent to the server, and a missing or odd file means "unknown",
+never a refusal and never "not run". A task's own code runs as the same user as the coding runtime, so it
 could rewrite these numbers before the benchmark reads them: "not run" is a report, not proof,
 and scoring always comes first, so a task that finished cannot be hidden by it.
 
@@ -425,9 +460,11 @@ Both run in a fresh empty folder and without the caller's secret-like environmen
 variables, and what they print is not used.
 
 What a handler may rely on in the report: each task's `finished` stays true or false, and
-its `seconds` and `exit_status` stay numbers. A task refused as above has `finished: false`
-and a new text field `not_run` (null on every other task). `totals.tasks` still counts the
-tasks started; new beside it are `totals.not_run` (tasks refused plus tasks never started)
-and `totals.ran`. The new top-level `not_started` lists the tasks never started (task id
+its `seconds` and `exit_status` stay numbers. A task that did not run (refused, or never
+reached the model) has `finished: false` and a text field `not_run` (null on every other
+task); its `refusal` is the kind (`provider`, `sign_in`, `not_allowed` or `no_request`).
+`planned_tasks` counts the tasks of the run and `totals.tasks` the tasks started, ran or
+not. `totals.not_run` counts the tasks that did not run plus those never started after a
+refusal, and `totals.ran` the started tasks that did run. The new top-level `not_started` lists the tasks never started (task id
 and reason), and `stop_kind` (`provider`, `sign_in` or `not_allowed`) and `provider_refused`
 (the status number) appear only on a run that stopped for that reason.

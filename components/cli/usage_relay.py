@@ -904,6 +904,7 @@ class Relay:
         self.thread = None
 
     def __enter__(self):
+        benchmark_answers.relay_started()
         self.thread = threading.Thread(
             target=self.server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
         )

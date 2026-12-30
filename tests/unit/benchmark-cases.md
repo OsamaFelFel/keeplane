@@ -53,3 +53,17 @@ Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
 | BM-77 | A task the provider refused, with the refusal's event in the task log. | The saved log keeps the event's type, time, error type and status, and none of the provider's message, response or ids. |
 | BM-78 to 92 | A priced run's tasks, with a limit, with `--max-task-usd`, unpriced, and with cache rates. | Each turn gets a cap of the smaller of what is left of the limit and the task cap, with the model's rates; a task stopped at its cap has its cost counted and is finished only if its work passed, marked "(cost cap)" with its own line; an unpriced run has no cap; the task cap and the limit are finite, above 0 and at most 20 (NaN is refused); a capped task counts toward no early stop; less than a millionth left means the next task does not start; the price read carries the cache rates when sent. |
 | BM-93 | A kept report that names a model pair, a removed feature. | The line after the model says it is a past record of that pair and not the model's own result; a report that names none has no such line. |
+| BM-94 | A one-task run whose `keeplane code` ended before any request. | The task is not run with the fixed words of its code as reason, cost 0; `ran` 0, `not_run` 1, `stopped` null; the report and the screen say nothing ran; exit 2. |
+| BM-95 | One task of three ended before any request. | The run goes on and exits 0; the pass rate is over the 2 tasks that ran; finished, costs and tool figures equal those of a run without that task. |
+| BM-96 | The first two tasks ended before any request. | The run stops with "the first two tasks did not reach the model" and the code's fixed words; exit 2. |
+| BM-97 | `keeplane code` crashed before any request. | The reason is a fixed note; nothing of the exception is in the report. |
+| BM-98 | A task ended early and the numbers file was not written. | It stays not finished, and counts as run. |
+| BM-99 | Tasks not run for different reasons. | The report names each reason with its count. |
+| BM-104 | The provider's charge over tasks of which one sent no request. | That task has no charge to wait for; a run of only such tasks has no charge figure. |
+| BM-105 | The numbers file holds a code that is not in the list, such as a key-like string or a path. | It reads as `other`; no part of it is in the report. |
+| BM-106 | A readable numbers file with a null cause, zero counts and exit 1. | The task stays not finished and counts as run. |
+| BM-107 | `no_request` beside one sign against it: a tool call, a sent request, exit 0, a finished task, tokens, an answer number or another cause. | The task is not called "not run". |
+| BM-108 | One task did not run and one ran without a tool call, in either order. | No stop for tool calls; the first two tasks that ran decide it. |
+| BM-109 | The real `code` command refuses a repository's settings file that holds a key-like string. | The code is `project_settings`; neither the string nor a local path is in the numbers file or the report's words. |
+| BM-110 | Refusals of each kind. | The code comes from where the refusal was raised or its type, never its words. |
+| BM-100 to 103 | The real `code` command: a refusal before the relay, a crash before it, an end after it started, and a numbers file that can't be written. | The cause is `no_request`, `no_request_crash`, none, and unknown; no exception text is written. |
