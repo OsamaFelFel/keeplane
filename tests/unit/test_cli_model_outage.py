@@ -242,6 +242,56 @@ def test_a_successful_turn_asks_for_no_alternatives(
     assert capsys.readouterr().err == "Answered by coder.\n"
 
 
+NOT_INSTALLED = "This model is not installed for runtime access"
+
+
+@pytest.mark.parametrize(
+    "alternatives,expected",
+    [
+        (
+            ["general", "local"],
+            "coder isn't set up for use, so this task stopped. An admin may have just "
+            "changed or removed it. Wait a few minutes and try again, or run "
+            "`keeplane use <model>` with another model allowed for this project: "
+            "general, local.",
+        ),
+        (
+            [],
+            "coder isn't set up for use and no other model is allowed for this project. "
+            "An admin may have just changed or removed it. Wait a few minutes and try "
+            "again, or ask your admin to set up the model.",
+        ),
+        (
+            None,
+            "coder isn't set up for use, so this task stopped. An admin may have just "
+            "changed or removed it. Wait a few minutes and try again, or run "
+            "`keeplane use <model>` with another model allowed for this project; "
+            "`keeplane models` lists them.",
+        ),
+    ],
+    ids=["others", "none", "older-server"],
+)
+def test_a_model_not_installed_gets_advice(alternatives, expected):
+    for event in (
+        api_error(403, NOT_INSTALLED),
+        {"type": "error", "error": {"data": {
+            "message": "Forbidden", "statusCode": 403,
+            "responseBody": json.dumps({"error": NOT_INSTALLED})}}},
+    ):
+        problem = coding.model_problem(json.dumps(event))
+        assert problem == "not_installed"
+        assert coding.problem_message(problem, "coder", alternatives) == expected
+
+
+def test_a_task_that_meets_a_model_not_installed_lists_the_others(
+    connected, runtime, monkeypatch, tmp_path, capsys  # noqa: F811
+):
+    failed_turn(monkeypatch, runtime, api_error(403, NOT_INSTALLED))
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path)
+    assert "coder isn't set up for use" in capsys.readouterr().err
+    assert any("/model-alternatives" in row[1] for row in connected.calls)
+
+
 def test_classification_reads_only_error_events():
     assert coding.model_problem("not json\n" + json.dumps(api_error(503))) == "down"
     assert coding.model_problem(json.dumps(TOO_BIG)) == "too_big"

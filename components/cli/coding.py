@@ -97,12 +97,16 @@ UNAVAILABLE = ("{requested} is approved for this project but can't be used right
 # retried a model that is down; Keeplane never switches it, it tells the developer.
 STOPPED = {
     "down": "{model} is unavailable right now, so this task stopped. ",
+    "not_installed": ("{model} isn't set up for use, so this task stopped. An admin may "
+                      "have just changed or removed it. "),
     "too_big": "This task is too big for {model}'s context, so it stopped. ",
 }
 # Wording decided by the associate product owner for task 009-07.
 SWITCH = {
     "down": "Wait and try again, or run `keeplane use <model>` with another model "
             "allowed for this project",
+    "not_installed": "Wait a few minutes and try again, or run `keeplane use <model>` "
+                     "with another model allowed for this project",
     "too_big": "Make the task smaller, or run `keeplane use <model>` with another "
                "model allowed for this project",
 }
@@ -112,6 +116,9 @@ NO_OTHER_MODEL = {
     "down": ("{model} is unavailable right now and no other model is allowed for "
              "this project. Wait and try again, or ask your admin to set up "
              "another model."),
+    "not_installed": ("{model} isn't set up for use and no other model is allowed for "
+                      "this project. An admin may have just changed or removed it. Wait "
+                      "a few minutes and try again, or ask your admin to set up the model."),
     # Product decision on governance issue #57: same pattern as #52.
     "too_big": ("This task is too big for {model}'s context and no other model is "
                 "allowed for this project. Make the task smaller, or ask your admin "
@@ -188,6 +195,10 @@ SERVER_DOWN = ("Keeplane isn't available right now, so this task stopped and not
 # The reason Keeplane gives with its 503 when its gateway, not Keeplane itself,
 # is why it can't choose a model.
 GATEWAY_REASON = "Keeplane's gateway can't be reached"
+
+# Keeplane's reason with its 403 when the gateway's check for the model does not
+# match what is set up: after a change or removal, or with no setup at all.
+NOT_INSTALLED_REASON = "this model is not installed for runtime access"
 
 # What the gateway's refusal says when Keeplane's check couldn't run, so the
 # request never reached a model (D177): agentgateway's own text, then
@@ -596,7 +607,7 @@ def provider_refusal(stdout):
 
 
 def model_problem(stdout):
-    """Return "down", "too_big" or None for the runtime's error events.
+    """Return "down", "not_installed", "too_big" or None for the error events.
 
     The gateway has already retried a model that is down: a 429 or 5xx that
     remains is final. A context-length refusal is never retried.
@@ -604,17 +615,22 @@ def model_problem(stdout):
     for event in _events(stdout):
         if event.get("type") != "error":
             continue
-        statuses, text = set(), []
+        statuses, text, reasons = set(), [], []
         for key, value in _walk(event):
             if key in ("statusCode", "status") and type(value) is int:
                 statuses.add(value)
             elif isinstance(value, str):
                 text.append(value.lower())
+                if key in ("message", "responseBody"):
+                    reasons.append(_reason(value))
         text = " ".join(text).replace(" ", "")
         if any(sign.replace(" ", "") in text for sign in CONTEXT_SIGNS):
             return "too_big"
         if any(status == 429 or 500 <= status <= 599 for status in statuses):
             return "down"
+        if 403 in statuses and any(
+                reason.startswith(NOT_INSTALLED_REASON) for reason in reasons):
+            return "not_installed"
     return None
 
 

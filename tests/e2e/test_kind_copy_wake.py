@@ -512,28 +512,38 @@ def removed_and_added_back(session, name):
     def since():
         return round(time.monotonic() - changed, 1)
 
+    guard = guard_hash()
     status = session.admin.fetch(f"/api/models/{name}/setup", {}, method="DELETE")[0]
     assert status == 200, f"The model was not removed: {status}"
     add("kcw-after-" + name)
     added_back = since()
-    # Both copies answer the other model again, well inside the wait.
-    wait_until(lambda: all(answers(session.model)), 120, "The other stayed refused")
+    # Both copies answer the other model again within seconds, not after the wait.
+    wait_until(lambda: all(answers(session.model)), 30, "The other stayed refused")
     others = since()
     request.join(timeout=90)
-    refused = not any(answers(name))
-    # The wait is 196 seconds; a request that met the new setup would have been
-    # tried three times, 15 seconds each.
-    # A retry that met a new setup would be held by the provider again, for
-    # 15 seconds more each time. The wait itself is 196 seconds.
+    # The wait is 196 seconds from the add-back: until shortly before it ends, both
+    # copies refuse the model added back and the guard file is the same.
+    refused = same_guard = True
+    while since() < added_back + 170:
+        refused = refused and all(
+            status in (403, 503) for status, _ in session.copies(model=name)
+        )
+        same_guard = same_guard and guard_hash() == guard
+        time.sleep(5)
+    # The provider held the request once, under the old setup only. A retry that
+    # was let through would be held again.
+    held = protected.cloud_state()[0].get("held", {})
+    held = {key: count for key, count in held.items() if key.endswith(name)}
     passed = (
-        flight.get("status") not in (None, 200)
-        and flight["seconds"] < 40
-        and others < 150
+        flight.get("status") in (403, 503)
+        and 15 <= flight["seconds"] < 30
+        and held == {"kcw-before-" + name: 1}
         and refused
+        and same_guard
     )
     return passed, {"in_flight": flight, "added_back_after": added_back,
-                    "others_answered_after": others,
-                    "added_back_refused": refused}  # fmt: skip
+                    "others_answered_after": others, "held_by_provider": held,
+                    "added_back_refused": refused, "guard_unchanged": same_guard}  # fmt: skip
 
 
 def run_cases():

@@ -254,6 +254,34 @@ def test_gs_08_a_held_change_confirms_the_unchanged_models_again(copy):
     assert callback_copies(f.file()) == {COPY}
 
 
+def test_gs_08_a_held_change_of_the_only_model_keeps_the_row(copy):
+    f = copy
+    f.enroller.reconcile()
+    finish_wake(f)
+    before = row()
+    move(f, "demo")
+    held_passes(f, 6)
+    assert f.enroller.wake.wake is None and row() == before
+
+
+def test_a_wait_confirms_only_a_guard_that_names_this_copy(copy, monkeypatch):
+    f = copy
+    f.resources.append(model("second"))
+    approve("second", f.resources)
+    f.enroller.reconcile()
+    finish_wake(f)
+    before = row()
+    remove(f, "second")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            type(f.enroller.facade), "checked_copies", lambda self, config: {COPY, None}
+        )
+        held_passes(f, 6)
+        assert row() == before
+    held_passes(f)
+    assert set(row()["declaration"]["models"]) == {"demo"}
+
+
 def test_gs_29_a_model_added_back_is_not_in_the_row_until_the_guard_has_it(copy):
     f = copy
     f.resources.append(model("second"))

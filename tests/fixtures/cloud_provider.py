@@ -68,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
     count = 0
     # SHA-256 of each key sent -> {"accepted": n, "refused": n}; never a key.
     keys: ClassVar[dict] = {}
+    # Upstream model -> how many ``later`` requests asked for it.
+    held: ClassVar[dict] = {}
     lock = Lock()
 
     def reply(self, status, body):
@@ -104,6 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "count": type(self).count,
                         "keys": json.loads(json.dumps(type(self).keys)),
+                        "held": dict(type(self).held),
                     },
                 )
         return self.reply(404, {"error": "Not found"})
@@ -154,6 +157,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         asked = asked_reply(body)
         if asked:
+            if asked[0] == "later":
+                with self.lock:
+                    type(self).held[model] = type(self).held.get(model, 0) + 1
             return self.reply_as(*asked)
         if body.get("stream"):
             return self.stream(model, body)

@@ -693,6 +693,16 @@ for the project, `code` prints instead:
 coder is unavailable right now and no other model is allowed for this project. Wait and try again, or ask your admin to set up another model.
 ```
 
+If the model stops being set up while a task runs, for example because an admin
+has just changed or removed it, `code` prints:
+
+```text
+coder isn't set up for use, so this task stopped. An admin may have just changed or removed it. Wait a few minutes and try again, or run `keeplane use <model>` with another model allowed for this project: general, local.
+```
+
+With no other model allowed for the project, it says to wait and try again or
+to ask your admin to set up the model.
+
 When the model refuses a task as too big for its context, nothing is retried
 and `code` prints the following. This also covers a local model served by
 llama.cpp, which refuses a request bigger than its context size (its

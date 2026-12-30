@@ -57,6 +57,9 @@ are published together from one commit.
   removed or edited, the other protected models are answered again within a few
   seconds. The changed model still waits about 3 minutes 16 seconds, and so does
   a model added during that time. No setting or chart value changes.
+- **`keeplane code` says what to do when a model stops being set up mid-task.**
+  It says an admin may have just changed or removed the model, to wait and try
+  again, and lists the other allowed models.
 - `keeplane code` now needs OpenCode V2 2.2.6 and refuses any other version,
   2.0.27 included. Each developer installs 2.2.6 before using this CLI. It
   holds the fix for [GHSA-6rrh-crf8-pfvx](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx).

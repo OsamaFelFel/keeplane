@@ -1152,3 +1152,47 @@ def test_without_a_record_or_a_readable_guard_everything_waits(gateway, monkeypa
     held_passes(f)
     assert declaration(f) == before
     assert json.loads((f.directory / "served.json").read_text())["unknown"] is True
+
+
+@pytest.mark.parametrize("check", ["verify_applied_config", "verify_applied_models"])
+def test_a_wait_confirms_nothing_without_each_applied_check(gateway, monkeypatch, check):
+    f = gateway
+    serving(f, "second")
+    before = declaration(f)
+    remove(f, "second")
+
+    def refused(*args, **options):
+        raise RuntimeInstallationUnavailable("Not applied")
+
+    # The copy counts as woken, so only the wait's own read-back is tested.
+    monkeypatch.setattr(f.enroller.wake, "step", lambda *args: None)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(f.enroller.facade), check, refused)
+        held_passes(f)
+        assert declaration(f) == before
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+
+
+def test_a_wait_with_an_unknown_record_confirms_nothing(gateway, monkeypatch):
+    f = gateway
+    serving(f, "second")
+    before = declaration(f)
+    remove(f, "second")
+    monkeypatch.setattr(f.enroller.wake, "step", lambda *args: None)
+    (f.directory / "served.json").write_text("{")
+    # The pass that starts the wait, then the passes during it.
+    held_passes(f, 1)
+    assert declaration(f) == before
+    held_passes(f)
+    assert declaration(f) == before
+    assert json.loads((f.directory / "served.json").read_text())["unknown"] is True
+
+
+def test_a_wait_with_no_unchanged_model_keeps_the_declaration(gateway):
+    f = gateway
+    serving(f)
+    before = declaration(f)
+    move(f, "demo")
+    held_passes(f, 6)
+    assert f.enroller.wake.wake is None and declaration(f) == before
