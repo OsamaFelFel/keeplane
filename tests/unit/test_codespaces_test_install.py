@@ -1,6 +1,6 @@
 """The files that try a release in a codespace, read as text.
 
-Cases CSP-01 to CSP-05: codespaces-test-install-cases.md.
+Cases CSP-01 to CSP-06: codespaces-test-install-cases.md.
 """
 
 import importlib.util
@@ -45,12 +45,27 @@ def test_the_container_is_pinned():
 def test_only_one_private_port_is_forwarded():
     assert CONFIG["forwardPorts"] == [keeplane.PORT]
     assert list(CONFIG["portsAttributes"]) == [str(keeplane.PORT)]
-    assert CONFIG["portsAttributes"][str(keeplane.PORT)]["label"] == "Keeplane"
+    # Whole value: a visibility, or any other setting, is a change.
+    assert CONFIG["portsAttributes"] == {
+        "3000": {"label": "Keeplane", "onAutoForward": "notify"}
+    }
+    assert "visibility" not in json.dumps(CONFIG).lower()
     assert CONFIG["otherPortsAttributes"] == {"onAutoForward": "ignore"}
     assert "public" not in json.dumps(CONFIG).lower()
     cluster = (FOLDER / "cluster.yaml").read_text()
     assert re.findall(r"hostPort: (\d+)", cluster) == [str(keeplane.PORT)]
     assert re.findall(r"listenAddress: (\S+)", cluster) == ["127.0.0.1"]
+
+
+# CSP-06
+def test_nothing_else_runs_or_is_asked_for():
+    # No other create or start command, no Codespaces secret, no prebuild
+    # setting: each would need a key that is not listed here.
+    assert set(CONFIG) == {
+        "name", "image", "features", "runArgs", "hostRequirements", "forwardPorts",
+        "portsAttributes", "otherPortsAttributes", "postCreateCommand",
+    }
+    assert CONFIG["postCreateCommand"] == "bash .devcontainer/install-tools.sh"
 
 
 # CSP-03
