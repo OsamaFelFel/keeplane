@@ -261,6 +261,7 @@ class Installer:
     context = CONTEXT
     public_url = PUBLIC_URL
     values = ("deploy/local/protected-values.yaml",)
+    certificate_days = "30"
 
     def __init__(self, kubeconfig, runtime, helm):
         self.kubeconfig, self.runtime, self.helm = kubeconfig, Path(runtime), helm
@@ -362,7 +363,7 @@ class Installer:
             openssl(
                 "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256",
                 "-keyout", str(work / "ca.key"), "-out", str(work / "ca.pem"),
-                "-days", "30", "-config", str(work / "ca.cnf"), "-extensions", "ca",
+                "-days", self.certificate_days, "-config", str(work / "ca.cnf"), "-extensions", "ca",
             )  # fmt: skip
             for stem, names in CERTIFICATES.items():
                 config = work / f"{stem}.cnf"
@@ -378,7 +379,7 @@ class Installer:
                     "x509", "-req", "-in", str(work / f"{stem}.csr"),
                     "-CA", str(work / "ca.pem"), "-CAkey", str(work / "ca.key"),
                     "-CAcreateserial", "-out", str(work / f"{stem}.pem"),
-                    "-days", "30", "-sha256", "-extfile", str(config), "-extensions", "leaf",
+                    "-days", self.certificate_days, "-sha256", "-extfile", str(config), "-extensions", "leaf",
                 )  # fmt: skip
             self.tls = {
                 name: (work / name).read_bytes()

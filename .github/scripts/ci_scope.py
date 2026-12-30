@@ -16,6 +16,7 @@ CHECKED_GUIDES = {
     "docs/guide/benchmark.md",
     "docs/guide/certificate-operations.md",
     "docs/guide/cli-usage.md",
+    "docs/guide/codespaces.md",
     "docs/guide/cost-sources.md",
     "docs/guide/data-classes-local.md",
     "docs/guide/gateway-configuration.md",
