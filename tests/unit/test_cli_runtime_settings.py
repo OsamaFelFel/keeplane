@@ -136,6 +136,7 @@ def test_key_03_usage_on_streamed_answers(tmp_path, monkeypatch):
     assert model == {
         "name": "coder",
         "compatibility": {"supportsUsageInStreaming": True},
+        "body": {"store": False},
     }
 
 
@@ -150,6 +151,7 @@ def good():
                     "coder": {
                         "name": "coder",
                         "compatibility": {"supportsUsageInStreaming": True},
+                        "body": {"store": False},
                     }
                 },
                 "headers": {"X-Keeplane-Project-ID": "p1"},

@@ -694,9 +694,10 @@ def test_code_02_keeplane_sets_no_request_settings_of_its_own(
     assert set(provider) == {"package", "env", "settings", "models", "headers"}
     assert opencode_adapter.relay_address(provider["settings"]["baseURL"])
     # The only model entry besides its name asks for usage on streamed answers
-    # (ADR 029); it sets no temperature, top-p, token limit or effort.
+    # (ADR 029) and for no storage; it sets no temperature, top-p, token limit or effort.
     assert provider["models"] == {
-        "coder": {"name": "coder", "compatibility": {"supportsUsageInStreaming": True}}
+        "coder": {"name": "coder", "compatibility": {"supportsUsageInStreaming": True},
+                  "body": {"store": False}}
     }
     # "websearch" and "plugins" only turn the runtime's web tools and provider
     # sign-ins off (EGR-17); "experimental" holds only the gateway-only

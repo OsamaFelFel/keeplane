@@ -258,6 +258,11 @@ how to fix it:
 Keeplane needs OpenCode V2 2.2.6, and /usr/local/bin/opencode is another version or doesn't run. Install 2.2.6, then put it on your PATH, pass --runtime PATH, or set "runtime" in your Keeplane settings file.
 ```
 
+It also starts nothing where the computer has machine-wide OpenCode settings:
+`/etc/opencode` on Linux; `/Library/Application Support/opencode` or an
+`ai.opencode.managed.plist` under `/Library/Managed Preferences` on macOS. The
+message names the path. Whoever manages the computer removes it.
+
 ### Using a knowledge base
 
 If your repo has a knowledge base (`docs/knowledge/`, with a `README.md` and an
@@ -548,7 +553,8 @@ repository's own runtime configuration, and runtime environment variables, are
 not loaded, so they cannot send a task to a model outside the class.
 
 Settings your runtime sends with each request, such as temperature, reach the
-model unchanged. Keeplane adds no request settings of its own. The runtime does
+model unchanged. Keeplane adds one of its own: every request asks the provider
+not to store it (`store: false`). The runtime does
 set its own cap on output tokens (`max_completion_tokens`), unless you set
 `max_tokens` for the model, as below.
 

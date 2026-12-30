@@ -56,6 +56,8 @@ are published together from one commit.
 - `keeplane code` now needs OpenCode V2 2.2.6 and refuses any other version,
   2.0.27 included. Each developer installs 2.2.6 before using this CLI. It
   holds the fix for [GHSA-6rrh-crf8-pfvx](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx).
+- `keeplane code` refuses to start on a computer that has machine-wide OpenCode
+  settings ([which paths](cli-coding.md#the-coding-runtime)).
 
 ## 0.2.0
 

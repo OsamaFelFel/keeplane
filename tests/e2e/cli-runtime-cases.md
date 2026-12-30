@@ -48,7 +48,7 @@
   gateway fixture directly. The relay, in the CLI's own process, connects to the
   gateway fixture and nothing else. The trap is never contacted, no saved secret
   is printed, and every streamed request asks for usage
-  (`stream_options.include_usage`). The fixture sends usage only when asked,
+  (`stream_options.include_usage`), and every request carries `store: false`. The fixture sends usage only when asked,
   with cached and reasoning tokens (10 input with 4 cached, 5 output with 2
   reasoning). The turn has 3 tool steps, and the relay's totals must be exactly
   10 input and 5 output tokens for every answer the gateway sent, the last

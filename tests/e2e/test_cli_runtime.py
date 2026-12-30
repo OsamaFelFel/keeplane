@@ -293,6 +293,8 @@ def native_api_keys_only(binary):
             # Every streamed request asked for token usage.
             assert Handler.stream_options and all(
                 row == {"include_usage": True} for row in Handler.stream_options)
+            # REQ-09: every request of the turn asks for no storage.
+            assert len(Handler.storage) >= 3 and all(value is False for value in Handler.storage)
             # Exact totals from every answer the gateway sent, the last step's
             # included: each answer
             # is 10 input tokens (4 cached) and 5 output tokens (2 reasoning),

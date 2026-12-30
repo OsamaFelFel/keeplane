@@ -4,6 +4,7 @@ import argparse
 import getpass
 import json
 import os
+import pwd
 import re
 import secrets
 import signal
@@ -65,6 +66,9 @@ MODEL_COMPATIBILITY = {"supportsUsageInStreaming": True}
 # and the request body overlay then replaces that value with the developer's.
 # One cap reaches the gateway, by the developer's name and value.
 OWN_MAX_TOKENS = {"maxTokensField": "max_tokens"}
+# Every request asks the provider not to store it. The runtime adds this itself
+# only for some provider addresses, and the relay's is not one of them.
+OWN_BODY = {"store": False}
 SETTINGS_KEYS = frozenset({"providers", "model", "share", "snapshots", "websearch",
                            "plugins", "experimental"})
 # Words that name a sign-in, a stored credential or a key anywhere in the
@@ -72,6 +76,51 @@ SETTINGS_KEYS = frozenset({"providers", "model", "share", "snapshots", "websearc
 # KEEPLANE_RUNTIME_GRANT (a one-turn relay token), named in "env".
 SIGN_IN_WORDS = ("auth", "login", "apikey", "accesstoken", "refreshtoken", "bearer",
                  "credential", "subscription", "accountid", "secret", "password")
+
+
+class MachineSettings(ValueError):
+    """Machine-wide runtime settings exist; the message names the path."""
+
+
+MACHINE_SETTINGS_REFUSED = (
+    "Found {path}. Keeplane does not run beside machine-wide OpenCode settings, "
+    "because they would override its own, so nothing was sent. Ask whoever "
+    "manages this computer to remove it."
+)
+
+
+def machine_settings_paths():
+    """Where the runtime reads machine-wide settings on this computer.
+
+    Nothing a user, a repository or the environment sets changes these.
+    """
+    if sys.platform != "darwin":
+        return (Path("/etc/opencode"),)
+    # The name from the user database, not from $USER, which anyone can set.
+    try:
+        user = pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        user = "user"
+    managed = Path("/Library/Managed Preferences")
+    return (Path("/Library/Application Support/opencode"),
+            managed / user / "ai.opencode.managed.plist",
+            managed / "ai.opencode.managed.plist")
+
+
+def refuse_machine_settings():
+    """Raise ``MachineSettings`` if any of those paths is there.
+
+    Only asks whether it exists: nothing is followed or read. A path that
+    cannot be looked at counts as there.
+    """
+    for path in machine_settings_paths():
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            pass
+        raise MachineSettings(MACHINE_SETTINGS_REFUSED.format(path=path))
 
 
 # The error a turn that reaches its time limit raises (for callers that don't run processes).
@@ -272,9 +321,10 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
     through the built-in OpenAI-compatible package, with only the address of
     Keeplane's loopback usage relay (which sends everything on to the gateway
     and nowhere else), the relay token from KEEPLANE_RUNTIME_GRANT and at most the project
-    header; one model entry that is exactly its name and the streamed-usage
-    flag, plus at most the developer's reviewed request settings as its body
-    (Spec 004 ST26) and, only with their max_tokens, the flag that makes the
+    header; one model entry that is exactly its name, the streamed-usage
+    flag and a body that asks for no storage, plus at most the developer's
+    reviewed request settings in that body (Spec 004 ST26) and, only with their
+    max_tokens, the flag that makes the
     runtime's own output cap max_tokens too; sharing and snapshots off; web search off; the web-tool and provider
     plugin directives; at most Keeplane's own instruction plugin; and the
     gateway-only provider policy. With ``knowledge`` (Spec 013 K3), also one
@@ -354,12 +404,14 @@ def check_settings(config, relay, instruction_plugin=None, knowledge=None, index
             or {key: value for key, value in options.items() if key != "body"}
             != {"name": model, "compatibility": compatibility}):
         raise ValueError("The gateway model may only hold its name and the streamed-usage flag.")
-    if "body" in options and (
-            not isinstance(body, dict) or not body or set(body) - set(request_settings.ALLOWED)):
+    if not isinstance(body, dict) or body.get("store") is not False:
+        raise ValueError("The gateway model must ask for requests not to be stored.")
+    added = {name: value for name, value in body.items() if name != "store"}
+    if set(added) - set(request_settings.ALLOWED):
         raise ValueError("The gateway model may only add the reviewed request settings.")
-    if body:
+    if added:
         try:
-            request_settings.check(model, body)
+            request_settings.check(model, added)
         except settings_file.SettingsError:
             raise ValueError("The gateway model may only add the reviewed request settings.") from None
     if config["share"] != "disabled" or config["snapshots"] is not False:
@@ -424,6 +476,8 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
     """
     if os.name != "posix":
         raise ValueError("This prototype currently supports macOS and Linux.")
+    # Before anything starts: every way of starting the runtime comes through here.
+    refuse_machine_settings()
     url = urlsplit(gateway)
     if (
         url.scheme not in ("http", "https")
@@ -516,13 +570,12 @@ def run(binary, directory, gateway, model, prompt, grant, timeout=300, *, cancel
             "plugins": list(DISABLED_BUILTINS) + list(DISABLED_PROVIDERS),
             "experimental": {"policies": [dict(row) for row in PROVIDER_POLICIES]},
         }
-        if request_options:
-            # Spec 004 ST26: the runtime lays these over each request body, so
-            # the gateway gets them by the same names and values.
-            entry = config["providers"][PROVIDER]["models"][model]
-            entry["body"] = dict(request_options)
-            if "max_tokens" in request_options:
-                entry["compatibility"].update(OWN_MAX_TOKENS)
+        # The runtime lays the body over each request: the no-storage flag and,
+        # by the same names and values, the developer's settings (Spec 004 ST26).
+        entry = config["providers"][PROVIDER]["models"][model]
+        entry["body"] = {**OWN_BODY, **(request_options or {})}
+        if request_options and "max_tokens" in request_options:
+            entry["compatibility"].update(OWN_MAX_TOKENS)
         if account_context is not None:
             config["providers"][PROVIDER]["headers"] = {
                 "X-Keeplane-Project-ID": account_context["project_id"],

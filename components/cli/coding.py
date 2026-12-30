@@ -835,6 +835,11 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     route, and the runtime from the settings file or PATH; each given value
     overrides.
     """
+    # Before the server is asked anything: the adapter would refuse the turn later.
+    try:
+        opencode_adapter.refuse_machine_settings()
+    except opencode_adapter.MachineSettings as error:
+        raise ConnectionError(str(error)) from None
     if gateway is not None:
         gateway = gateway_endpoint(gateway)
     directory = Path(directory).expanduser().resolve(strict=True)
@@ -1038,7 +1043,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                     notes = notes.replace(secret, "[redacted]")
                 stopped.keeplane_notes = notes
             raise
-        except opencode_adapter.KnowledgeToolsNotOffered as error:
+        except (opencode_adapter.KnowledgeToolsNotOffered,
+                opencode_adapter.MachineSettings) as error:
             journal.close()
             raise ConnectionError(str(error)) from None
         except ValueError as error:

@@ -35,7 +35,7 @@ SERVICE = "order-service/src/main/java/com/acme/order/OrderService.java"
 BEFORE = (
     '{"providers": {"keeplane": {"package": "@opencode/ai/providers/openai-compatible", '
     '"env": ["KEEPLANE_RUNTIME_GRANT"], "settings": {"baseURL": "http://127.0.0.1:PORT/v1"}, '
-    '"models": {"coder": {"name": "coder", "compatibility": {"supportsUsageInStreaming": true}}}}}, '
+    '"models": {"coder": {"name": "coder", "compatibility": {"supportsUsageInStreaming": true}, "body": {"store": false}}}}}, '
     '"model": "keeplane/coder", "share": "disabled", "snapshots": false, "websearch": false, '
     '"plugins": ["-opencode.tool.webfetch", "-opencode.tool.websearch", "-opencode.websearch.*", '
     '"-opencode.provider.*"], "experimental": {"policies": [{"action": "provider.use", '
@@ -745,6 +745,7 @@ def settings(relay):
                     "coder": {
                         "name": "coder",
                         "compatibility": dict(opencode_adapter.MODEL_COMPATIBILITY),
+                        "body": {"store": False},
                     }
                 },
             }

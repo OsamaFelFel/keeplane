@@ -193,6 +193,9 @@ off everything the runtime would otherwise reach on its own:
 - The runtime gets a fresh, empty settings folder and only `PATH`, the language
   and the TLS certificate settings from the developer's shell. A proxy,
   provider keys and other runtime settings in the shell are not passed on.
+- Keeplane does not run beside machine-wide OpenCode settings, because they
+  would override its own: where there are any, `keeplane code` starts nothing
+  and sends nothing ([what to remove](cli-coding.md#the-coding-runtime)).
 - Its only provider is the Keeplane gateway, reached through the CLI's usage
   relay on `127.0.0.1` and a provider built into the runtime, so no package is
   downloaded. The settings check refuses any provider address but that relay. A provider policy removes every other
