@@ -2,7 +2,7 @@
 
 Two managed copies on one shared PostgreSQL database, each with its model
 enroller, in the protected release on kind. One copy falls behind, and each
-case checks that it catches up with no container restarted. Cases CW-01 to CW-09 in kubernetes-copy-wake-cases.md.
+case checks that it catches up with no container restarted. Cases CW-01 to CW-10 in kubernetes-copy-wake-cases.md.
 The provider is the fixture; no real provider is called.
 """
 
@@ -26,7 +26,7 @@ from tests.support.reporting import report_path
 pytestmark = [pytest.mark.live, pytest.mark.kubernetes]
 
 REPORT = report_path("kind-copy-wake.json")
-CASES = ("CW-01", "CW-02", "CW-03", "CW-04", "CW-05", "CW-08", "CW-09", "CW-06", "CW-07")
+CASES = ("CW-01", "CW-02", "CW-03", "CW-04", "CW-05", "CW-08", "CW-09", "CW-06", "CW-07", "CW-10")
 COPIES = protected.COPIES
 BEHIND = 1  # the copy that is cut off; rows are written through the other
 ENROLLER_ROLES = ("keeplane_enroller", "keeplane_status_0", "keeplane_status_1")
@@ -457,6 +457,95 @@ def database_restart():
     return passes_succeed(), {"restarted": True}
 
 
+def removed_and_added_back(session, name):
+    """A model is removed and added back while a request to it is in flight.
+
+    The other model is answered again long before the wait ends; the request and
+    the model added back are refused by the guard that is still in place.
+    """
+
+    def add(upstream):
+        payload = {
+            "name": name,
+            "model": upstream,
+            "source": "openai",
+            "key_choice": "shared",
+            "shared_key": (RUNTIME / "cloud-provider-key").read_text().strip(),
+            "approved_classes": ["Public"],
+        }
+        for _ in range(30):
+            if session.admin.fetch("/api/models", payload, method="POST")[0] == 200:
+                return
+            time.sleep(1)
+        raise AssertionError("The model was not added")
+
+    def answers(model):
+        return [row == release.ANSWER for row in session.copies(model=model)]
+
+    add("kcw-before-" + name)
+    session.state["models"].append(name)
+    wait_until(lambda: all(answers(name)), 420, "The model was not enrolled")
+    wait_until(lambda: all(answers(session.model)), 60, "The other is not answered")
+
+    flight = {}
+
+    def in_flight():
+        body = {
+            "model": name,
+            "messages": [{"role": "user", "content": "keeplane-fixture-reply later 15"}],
+            "max_tokens": 8,
+        }
+        began = time.monotonic()
+        try:
+            status = protected.post(
+                session.token, session.project, json.dumps(body).encode()
+            )[0]
+        except Exception:  # noqa: BLE001 - its report would print the sign-in.
+            status = None
+        flight.update(status=status, seconds=round(time.monotonic() - began, 1))
+
+    request = threading.Thread(target=in_flight)
+    request.start()
+    time.sleep(3)
+    changed = time.monotonic()
+
+    def since():
+        return round(time.monotonic() - changed, 1)
+
+    guard = guard_hash()
+    status = session.admin.fetch(f"/api/models/{name}/setup", {}, method="DELETE")[0]
+    assert status == 200, f"The model was not removed: {status}"
+    add("kcw-after-" + name)
+    added_back = since()
+    # Both copies answer the other model again within seconds, not after the wait.
+    wait_until(lambda: all(answers(session.model)), 30, "The other stayed refused")
+    others = since()
+    request.join(timeout=90)
+    # The wait is 196 seconds from the add-back: until shortly before it ends, both
+    # copies refuse the model added back and the guard file is the same.
+    refused = same_guard = True
+    while since() < added_back + 170:
+        refused = refused and all(
+            status in (403, 503) for status, _ in session.copies(model=name)
+        )
+        same_guard = same_guard and guard_hash() == guard
+        time.sleep(5)
+    # The provider held the request once, under the old setup only. A retry that
+    # was let through would be held again.
+    held = protected.cloud_state()[0].get("held", {})
+    held = {key: count for key, count in held.items() if key.endswith(name)}
+    passed = (
+        flight.get("status") in (403, 503)
+        and 15 <= flight["seconds"] < 30
+        and held == {"kcw-before-" + name: 1}
+        and refused
+        and same_guard
+    )
+    return passed, {"in_flight": flight, "added_back_after": added_back,
+                    "others_answered_after": others, "held_by_provider": held,
+                    "added_back_refused": refused, "guard_unchanged": same_guard}  # fmt: skip
+
+
 def run_cases():
     context = protected.kubectl("config", "current-context").stdout.strip()
     assert context == protected.CONTEXT, "Not the kind-keeplane context"
@@ -497,6 +586,7 @@ def run_cases():
             run("CW-09", view_and_ask, session)
             run("CW-06", reconnects)
             run("CW-07", database_restart)
+            run("CW-10", removed_and_added_back, session, "kcw-swap-" + suffix)
             if restarts() != first_restarts:
                 failures.append("a gateway copy's container restarted")
             if any(UNFIT in log_since(copy, began) for copy in range(len(COPIES))):
@@ -512,7 +602,7 @@ def run_cases():
                     failures.append("the enrollers did not drop the models")
     cleanup = "complete" if not failures else "; ".join(failures)
     report = {
-        "suite": "A gateway copy that fell behind catches up, CW-01 to CW-09",
+        "suite": "A gateway copy that fell behind catches up, CW-01 to CW-10",
         "time_utc": datetime.now(timezone.utc).isoformat(),
         "cases": cases,
         "cleanup": cleanup,

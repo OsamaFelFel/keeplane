@@ -7,7 +7,8 @@ refused there, as a provider revoking it would). It records call counts and a
 SHA-256 of each key it was sent, and never prints, stores or returns a key.
 
 A chat request whose last message starts with ``keeplane-fixture-reply`` gets
-the reply it names (``reply_as``). Live checks use it.
+the reply it names (``reply_as``). Live checks use it. ``later N`` answers 503
+after N seconds (at most 30), so that a request can be held in flight.
 
 With ``TLS_CERT_FILE`` and ``TLS_KEY_FILE`` it serves HTTPS on 18443, reading
 the certificate for each connection, so a renewed test certificate needs no
@@ -23,6 +24,7 @@ import hmac
 import json
 import os
 import ssl
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
@@ -66,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
     count = 0
     # SHA-256 of each key sent -> {"accepted": n, "refused": n}; never a key.
     keys: ClassVar[dict] = {}
+    # Upstream model -> how many ``later`` requests asked for it.
+    held: ClassVar[dict] = {}
     lock = Lock()
 
     def reply(self, status, body):
@@ -77,6 +81,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def reply_as(self, kind, text):
+        if kind == "later":
+            time.sleep(min(float(text), 30))
+            return self.reply(503, {"error": "Fixture unavailable"})
         status, content_type, payload = {
             "plain": (200, "application/json", "answer: " + text),
             "shape": (200, "application/json", json.dumps({"choices": text})),
@@ -99,6 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "count": type(self).count,
                         "keys": json.loads(json.dumps(type(self).keys)),
+                        "held": dict(type(self).held),
                     },
                 )
         return self.reply(404, {"error": "Not found"})
@@ -149,6 +157,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         asked = asked_reply(body)
         if asked:
+            if asked[0] == "later":
+                with self.lock:
+                    type(self).held[model] = type(self).held.get(model, 0) + 1
             return self.reply_as(*asked)
         if body.get("stream"):
             return self.stream(model, body)

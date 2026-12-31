@@ -19,8 +19,9 @@ The server reaches the gateway through one interface
 
 Not covered here:
 
-- Fifteen methods are in no conformance case: `guarded_config` (GWF-01 compares
-  its bytes), `entry_check`, `checked_copies`, `developer_key_exchange`,
+- Sixteen methods are in no conformance case: `guarded_config` (GWF-01 compares
+  its bytes), `entry_check`, `checked_copies`, `checked_models`,
+  `developer_key_exchange`,
   `read_applied_config`, `verify_applied_config`, `verify_applied_models`,
   `model_targets`, `applied_config_digest`, `applied_guard_digest`,
   `serves_protected`, `read_own_applied_config`,

@@ -199,6 +199,12 @@ class MemoryGateway(Gateway):
     def checked_copies(self, config):
         return {config.get("copy")}
 
+    def checked_models(self, config):
+        return {
+            model_id: row["fingerprint"]
+            for model_id, row in config.get("models", {}).items()
+        }
+
     def app_tls_port(self):
         return 9443
 

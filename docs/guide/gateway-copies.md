@@ -30,8 +30,8 @@ answered by a copy that is behind until it heals.
 **Ask** in Keeplane uses a model only when every copy shows it as set up.
 Otherwise it answers that the model is not ready on every gateway copy and sends
 no request. After a model that is set up is changed or removed, this can be so
-for every model set up in Keeplane for a few minutes; a further change, an add
-too, starts that wait again. An add on its own starts no such wait: models can
+for that model for a few minutes; a further change, an add too, starts that
+wait again. The other models are ready again within a few seconds. An add on its own starts no such wait: models can
 be not ready only for the moment it takes to write the new guard. A model that
 only the gateway's configuration file defines needs each copy to list it.
 

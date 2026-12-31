@@ -284,19 +284,34 @@ the journal SQLite keeps beside the file), not the signing secret or the rest of
 1. works out the models to enroll: every saved approval whose fingerprint
    matches the gateway's current definition and passes the installer's checks.
    A model that fails them is left out (refused) without blocking the others;
-2. does nothing when the enabled declaration already lists exactly those models
-   and still verifies against the gateway;
+2. does nothing when the enabled declaration already lists exactly those
+   models, the guard file protects exactly them, and it still verifies against
+   the gateway;
 3. holds the change for `HOLD_SECONDS` (196 seconds: three 60-second attempts,
    two 0.5-second backoffs and 15 seconds' margin) when it would change or
-   remove the guard of a model that is being served, leaving the old guard and
-   declaration in place. A request keeps the model's name through its retries,
+   remove the guard of a model that is being served, leaving the old guard in
+   place. A request keeps the model's name through its retries,
    not its address: each attempt looks the address and key up again, then reads
    the model's guard, then runs the final check. The hold keeps the old guard
    in place until every request begun before the change has finished its
    retries. The app refuses the changed model throughout, because its old
    guard's fingerprint no longer matches the saved approval. Adding a model
    changes no existing guard and is not held. If the record of served models
-   (`served.json`) is unreadable, every change is held once;
+   (`served.json`) is unreadable, every change is held once. If it is missing
+   beside an enabled declaration, the served models are those the guard file
+   protects.
+
+   During the hold the other models are not kept waiting. On each pass the
+   enroller confirms the guard in place again for the unchanged models only:
+   those whose whole entry equals the one last confirmed and whose final check
+   is in that guard. It does so only when the guard file is the one last
+   confirmed and names this copy only, the copy is not being woken, and every
+   check made after a guard write passes: the admin limit, the applied state,
+   the loaded and effective configuration and each listed model's final check.
+   The changed or removed model, and a model added during the hold, is not
+   listed and is refused. The guard file and the length of the hold do not
+   change, and a declaration that lists fewer models never ends a hold. If a
+   check fails, nothing is written and the next pass tries again;
 4. otherwise disables the declaration, writes the new guard, reads it back from
    the applied state, and enables the declaration for exactly those models, as
    the installer does. With nothing to enroll it restores the trusted base and
@@ -334,8 +349,10 @@ The enroller, configured with `KEEPLANE_GATEWAY_COPY` and a status connection
 3. only after the new guard reads back and the declaration is enabled, records
    the new declaration as confirmed. An unchanged guard is recorded once, for
    example on the first pass after the operator's enrollment;
-4. while a change is held, leaves the old confirmation in place: the app still
-   refuses the changed model, because its fingerprint no longer matches;
+4. while a change is held, records the confirmation of the unchanged models
+   (step 3 of the [model enroller](#model-enroller)) once it reads back. Until
+   then the old confirmation stays. The app refuses the changed model either
+   way. If the row can't be written, the next pass tries again;
 5. once no model is left, or when a pass fails after it disabled or changed
    the guard (for example a readback that never completes), leaves nothing
    confirmed. A pass that fails before touching the guard, such as an

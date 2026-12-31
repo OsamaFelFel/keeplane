@@ -177,6 +177,9 @@ class AgentgatewayFeatures(Gateway):
     def checked_copies(self, config):
         return runtime_config.callback_copies(config)
 
+    def checked_models(self, config):
+        return runtime_config.checked_models(config)
+
     def app_tls_port(self):
         return admin_limit.APP_TLS_PORT
 

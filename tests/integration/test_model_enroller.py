@@ -24,7 +24,7 @@ from integrations.gateway.agentgateway.runtime_config import (
 )
 from integrations.gateway.agentgateway.runtime_readback import require_applied_models
 from integrations.gateway.agentgateway import strategy
-from integrations.gateway.interface import AppTls
+from integrations.gateway.interface import AppliedStateUnavailable, AppTls
 from integrations.gateway.selection import configured_gateway
 from model_registry import installed_runtime, model_enroller, runtime_installation
 from model_registry.authorization import ModelAccessDenied
@@ -119,6 +119,8 @@ def gateway(db, tmp_path, monkeypatch):
         # file is replaced while it can read the store.
         missed=set(),
         refused=False,
+        # Only the reads of the running configuration are refused.
+        unreadable=False,
         seen=None,
     )
     f.file = lambda: json.loads((directory / "gateway.json").read_text())
@@ -178,7 +180,8 @@ def gateway(db, tmp_path, monkeypatch):
         if path == "/api/runtime":
             return 200, {"configReload": {"synchronized": True}}
         assert connection_retries == 0
-        if f.refused:
+        if f.refused or (f.unreadable and path.startswith("/api/config")
+                         and "resources" not in path):
             return 503, None
         if path == "/api/config":
             return 200, deepcopy(f.loaded)
@@ -191,11 +194,13 @@ def gateway(db, tmp_path, monkeypatch):
     def readback(applied, generated, models, targets):
         if applied["version"]["file"] != digest(generated):
             raise RuntimeInstallationUnavailable("Not applied yet")
+        enabled = json.loads((directory / "manifest.json").read_text())
+        if enabled["enabled"]:
+            # A wait confirms the guard in place again; it does not move.
+            assert enabled["file_digest"] == digest(generated)
+            return
         # Nothing may be served while the guard moves.
-        assert json.loads((directory / "manifest.json").read_text()) == {
-            "version": 2,
-            "enabled": False,
-        }
+        assert enabled == {"version": 2, "enabled": False}
         f.swaps.append(selected_fingerprints(generated))
         if f.during:
             f.during()
@@ -239,12 +244,16 @@ def declaration(f):
 
 
 def held(f):
-    """A change that alters a served guard waits; nothing else is written."""
-    guard = (f.directory / "gateway.json").read_bytes(), declaration(f)
+    """A change that alters a served guard waits and leaves the guard file.
+
+    The declaration may come to list fewer models, never another or a changed one.
+    """
+    guard, before = (f.directory / "gateway.json").read_bytes(), declaration(f)
     assert f.enroller.reconcile() == model_enroller.Enrolment("held", ())
     f.clock += model_enroller.HOLD_SECONDS - 1
     assert f.enroller.reconcile() == model_enroller.Enrolment("held", ())
-    assert ((f.directory / "gateway.json").read_bytes(), declaration(f)) == guard
+    assert (f.directory / "gateway.json").read_bytes() == guard
+    assert declaration(f)["models"].items() <= before["models"].items()
     f.clock += 1
 
 
@@ -917,3 +926,273 @@ def test_with_the_tls_settings_the_guard_and_its_read_back_are_tls(
     assert given == [app]
     guard = (f.directory / "gateway.json").read_text()
     assert "app:3443" in guard and "app:3000" not in guard
+
+
+# --- The unchanged models during a wait (ADR 027) ---------------------------
+
+
+def serving(f, *others):
+    """``demo`` and the named models enrolled, with the copy woken."""
+    for identifier in others:
+        f.resources.append(model(identifier))
+        approve(identifier, f.resources)
+    f.enroller.reconcile()
+    finish_wake(f)
+
+
+def remove(f, identifier):
+    ModelApproval.objects.filter(pk=identifier).delete()
+    f.resources[:] = [row for row in f.resources if row["id"] != identifier]
+
+
+def move(f, identifier):
+    """The model's address changes and is approved again."""
+    f.resources[:] = [row for row in f.resources if row["id"] != identifier]
+    f.resources.append(model(identifier, 2, "https://moved.example"))
+    approve(identifier, f.resources)
+
+
+def held_passes(f, count=4):
+    for _ in range(count):
+        assert f.enroller.reconcile() == model_enroller.Enrolment("held", ())
+        f.clock += 2
+
+
+def guard_bytes(f):
+    return (f.directory / "gateway.json").read_bytes()
+
+
+def refused_every_way(f, identifier, *fingerprints):
+    for selected in (None, *fingerprints):
+        with pytest.raises((ModelAccessDenied, ModelPolicyUnavailable)):
+            f.gate.require_installed(identifier, selected)
+
+
+@pytest.mark.parametrize("record_lost", [False, True])
+def test_a_model_added_back_waits_the_full_time_again(gateway, record_lost):
+    f = gateway
+    serving(f, "second")
+    old = fingerprint("second", f.resources)
+    guard = guard_bytes(f)
+    remove(f, "second")
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+    if record_lost:
+        (f.directory / "served.json").unlink()
+        held_passes(f)
+    f.resources.append(model("second", 2, "https://moved.example"))
+    approve("second", f.resources)
+    new = fingerprint("second", f.resources)
+    changed = f.clock
+    held_passes(f)
+    assert guard_bytes(f) == guard
+    assert selected_fingerprints(f.file())["second"] == old != new
+    refused_every_way(f, "second", old, new)
+    f.clock = changed + model_enroller.HOLD_SECONDS - 1
+    assert f.enroller.reconcile().state == "held"
+    assert guard_bytes(f) == guard
+    f.clock += 1
+    assert f.enroller.reconcile().state == "enrolled"
+    assert selected_fingerprints(f.file())["second"] == new
+
+
+def test_an_unchanged_model_is_answered_during_a_wait(gateway):
+    f = gateway
+    serving(f, "second")
+    kept = fingerprint("demo", f.resources)
+    old = fingerprint("second", f.resources)
+    move(f, "second")
+    new = fingerprint("second", f.resources)
+    # The gateway's state moved, so nothing matches the old confirmation.
+    refused_every_way(f, "demo", kept)
+    held_passes(f)
+    assert f.gate.require_installed("demo", kept)
+    refused_every_way(f, "second", old, new)
+
+
+def test_a_wait_keeps_its_guard_file_and_its_length(gateway):
+    f = gateway
+    serving(f, "second")
+    guard = guard_bytes(f)
+    remove(f, "second")
+    began = f.clock
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+    f.clock = began + model_enroller.HOLD_SECONDS - 1
+    assert f.enroller.reconcile().state == "held"
+    assert guard_bytes(f) == guard
+    f.clock += 1
+    assert f.enroller.reconcile() == model_enroller.Enrolment("enrolled", ("demo",))
+    assert guard_bytes(f) != guard
+
+
+def test_a_model_added_during_a_wait_is_not_listed(gateway):
+    f = gateway
+    serving(f, "second")
+    guard = guard_bytes(f)
+    remove(f, "second")
+    held_passes(f)
+    f.resources.append(model("third"))
+    approve("third", f.resources)
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+    assert f.gate.require_installed("demo")
+    refused_every_way(f, "third")
+    assert guard_bytes(f) == guard
+
+
+def test_a_model_whose_entry_changed_is_not_listed(gateway):
+    f = gateway
+    serving(f, "second", "third")
+    remove(f, "third")
+    # The same definition with another key choice: the fingerprint is the same.
+    approve("second", f.resources, "personal")
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+
+
+def test_a_second_change_drops_that_model_and_restarts_the_wait(gateway):
+    f = gateway
+    serving(f, "second", "third")
+    remove(f, "second")
+    began = f.clock
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo", "third"}
+    move(f, "third")
+    changed = f.clock
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+    assert f.gate.require_installed("demo")
+    refused_every_way(f, "third")
+    f.clock = began + model_enroller.HOLD_SECONDS
+    assert f.enroller.reconcile().state == "held"
+    f.clock = changed + model_enroller.HOLD_SECONDS
+    assert f.enroller.reconcile().state == "enrolled"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["guard file", "loaded file", "running state", "applied state", "admin limit"],
+)
+def test_a_wait_confirms_nothing_that_does_not_read_back(gateway, monkeypatch, fault):
+    f = gateway
+    serving(f, "second")
+    before, guard = declaration(f), guard_bytes(f)
+    loaded, source = deepcopy(f.loaded), f.enroller.wake.source
+    limit = f.enroller.installation.require_admin_limit
+    applied = f.enroller.installation.read_applied
+    if fault == "guard file":
+        # As if nothing had put the written bytes back before the pass.
+        monkeypatch.setattr(f.enroller.keeper, "step", lambda *a, **k: None)
+        edited = f.file()
+        edited["config"]["edited"] = True
+        content = json.dumps(edited).encode()
+        monkeypatch.setattr(f.enroller.wake, "source", lambda: content)
+        (f.directory / "gateway.json").write_bytes(content)
+    elif fault == "loaded file":
+        f.apply = False
+        f.loaded["config"]["edited"] = True
+    elif fault == "admin limit":
+
+        def missing(base):
+            raise runtime_installation.AdminLimitMissing("no limit")
+
+        monkeypatch.setattr(f.enroller.installation, "require_admin_limit", missing)
+    elif fault == "applied state":
+
+        def unreadable():
+            raise AppliedStateUnavailable("unreadable")
+
+        monkeypatch.setattr(f.enroller.installation, "read_applied", unreadable)
+    else:
+        f.unreadable = True
+    remove(f, "second")
+    held_passes(f)
+    assert declaration(f) == before
+    refused_every_way(f, "demo")
+    refused_every_way(f, "second")
+    # Once it reads back, a later pass confirms the unchanged model.
+    monkeypatch.setattr(f.enroller.wake, "source", source)
+    monkeypatch.setattr(f.enroller.installation, "require_admin_limit", limit)
+    monkeypatch.setattr(f.enroller.installation, "read_applied", applied)
+    (f.directory / "gateway.json").write_bytes(guard)
+    f.apply, f.loaded, f.unreadable = True, loaded, False
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+    assert f.gate.require_installed("demo")
+
+
+def test_a_wait_confirms_nothing_beside_a_disabled_declaration(gateway):
+    f = gateway
+    serving(f, "second")
+    (f.directory / "manifest.json").write_text('{"version":2,"enabled":false}')
+    remove(f, "second")
+    held_passes(f)
+    assert declaration(f) == {"version": 2, "enabled": False}
+
+
+def test_a_copy_still_being_woken_is_not_confirmed(gateway):
+    f = gateway
+    serving(f, "second")
+    before = declaration(f)
+    remove(f, "second")
+    held_passes(f, 1)
+    assert f.enroller.wake.wake is not None and declaration(f) == before
+
+
+def test_without_a_record_or_a_readable_guard_everything_waits(gateway, monkeypatch):
+    f = gateway
+    serving(f, "second")
+    before = declaration(f)
+    (f.directory / "served.json").unlink()
+    monkeypatch.setattr(
+        "integrations.gateway.agentgateway.runtime_config.checked_models",
+        lambda config: None,
+    )
+    held_passes(f)
+    assert declaration(f) == before
+    assert json.loads((f.directory / "served.json").read_text())["unknown"] is True
+
+
+@pytest.mark.parametrize("check", ["verify_applied_config", "verify_applied_models"])
+def test_a_wait_confirms_nothing_without_each_applied_check(gateway, monkeypatch, check):
+    f = gateway
+    serving(f, "second")
+    before = declaration(f)
+    remove(f, "second")
+
+    def refused(*args, **options):
+        raise RuntimeInstallationUnavailable("Not applied")
+
+    # The copy counts as woken, so only the wait's own read-back is tested.
+    monkeypatch.setattr(f.enroller.wake, "step", lambda *args: None)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(f.enroller.facade), check, refused)
+        held_passes(f)
+        assert declaration(f) == before
+    held_passes(f)
+    assert set(declaration(f)["models"]) == {"demo"}
+
+
+def test_a_wait_with_an_unknown_record_confirms_nothing(gateway, monkeypatch):
+    f = gateway
+    serving(f, "second")
+    before = declaration(f)
+    remove(f, "second")
+    monkeypatch.setattr(f.enroller.wake, "step", lambda *args: None)
+    (f.directory / "served.json").write_text("{")
+    # The pass that starts the wait, then the passes during it.
+    held_passes(f, 1)
+    assert declaration(f) == before
+    held_passes(f)
+    assert declaration(f) == before
+    assert json.loads((f.directory / "served.json").read_text())["unknown"] is True
+
+
+def test_a_wait_with_no_unchanged_model_keeps_the_declaration(gateway):
+    f = gateway
+    serving(f)
+    before = declaration(f)
+    move(f, "demo")
+    held_passes(f, 6)
+    assert f.enroller.wake.wake is None and declaration(f) == before
