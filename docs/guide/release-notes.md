@@ -51,30 +51,71 @@ are published together from one commit.
   so `helm rollback` alone is not what is tested then. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
-## Not yet released
+## 0.2.1
 
-- **Other models stay usable while a model change waits.** After a model is
-  removed or edited, the other protected models are answered again within a few
-  seconds. The changed model still waits about 3 minutes 16 seconds, and so does
-  a model added during that time. No setting or chart value changes.
+A patch release on the 0.2 line. Settings and chart values are kept: none was
+added, removed or renamed. No HTTP path and no database table changes, and the
+managed gateway stays at agentgateway 1.8.1.
+
+**Every developer who uses `keeplane code` installs OpenCode V2 2.2.6 with this
+CLI.** We recommend this upgrade to everyone who uses it.
+
+### Upgrade from 0.2.0
+
+1. Keep your own values file and [back up](backup-and-restore.md), as before any
+   upgrade.
+2. If you mirror images, copy the new app image by digest and set `app.image` to
+   your copy
+   ([copy the images](kubernetes-installation-reference.md#copy-the-images-into-a-private-registry)).
+   The gateway image is the one 0.2.0 uses.
+3. Run `helm upgrade` with the new chart and its app image together, with `-f`
+   your values file and `--wait`, not with `--reuse-values`
+   ([upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back)).
+   With the model enroller or an extra CA bundle, each gateway copy restarts. With
+   the enroller, check that every [gateway copy](gateway-copies.md) is confirmed
+   before you tell developers the upgrade is done.
+4. On each developer's computer, replace the [CLI wheel](cli-install.md) and
+   OpenCode at the same time. If your Keeplane settings file names a `"runtime"`,
+   point it to 2.2.6. If the computer has machine-wide OpenCode settings, whoever
+   manages it removes them first
+   ([the coding runtime](cli-coding.md#the-coding-runtime)).
+5. [Docker preview](local-preview.md): run `python3 deploy/local/up.py`.
+
+Going back to 0.2.0 is `helm rollback`: no database needs a restore. On the
+Docker preview, let the wait after a model change end first (about 3 minutes and
+16 seconds). A developer who goes back to the 0.2.0 CLI also puts back the
+OpenCode version it names.
+
+Coming from 0.1.2 or earlier, follow [how to upgrade](#how-to-upgrade) under
+0.2.0 with this release's chart and app image, and step 4 above.
+
+### What changed
+
+- **Other models stay usable while a model change waits.** With the managed
+  gateway and the model enroller, after a model is removed or edited the other
+  protected models are answered again within a few seconds. The changed model
+  still waits about 3 minutes 16 seconds, and so does a model added during that
+  time. Requests to it are refused meanwhile, with HTTP 403 once the other models
+  are answered again.
 - **`keeplane code` says what to do when a model stops being set up mid-task.**
   It says an admin may have just changed or removed the model, to wait and try
   again, and lists the other allowed models.
-- `keeplane code` now needs OpenCode V2 2.2.6 and refuses any other version,
-  2.0.27 included. Each developer installs 2.2.6 before using this CLI. It
-  holds the fix for [GHSA-6rrh-crf8-pfvx](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx).
-- `keeplane code` refuses to start on a computer that has machine-wide OpenCode
-  settings ([which paths](cli-coding.md#the-coding-runtime)).
-- A released version can be tried in GitHub Codespaces, opened in the browser:
-  [test a release in GitHub Codespaces](codespaces.md). The chart and the app
-  are unchanged.
-- `keeplane benchmark` reports a task that never reached the model as
-  [not run](benchmark.md#when-a-task-never-reaches-the-model), not as "not
-  finished", and exits with 2 when no task ran.
-- **The app image's system packages are up to date.** Every image target now
-  brings the base image's Alpine packages to the revisions served when it is
-  built, so a build also needs to reach Alpine's package repository. No setting
-  or chart value changes.
+- **`keeplane code` runs OpenCode V2 2.2.6** and refuses any other version.
+  It holds the fix for [GHSA-6rrh-crf8-pfvx](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx).
+- **`keeplane code` starts nothing on a computer with machine-wide OpenCode
+  settings**, because they would override Keeplane's own. The message names the
+  path ([which paths](cli-coding.md#the-coding-runtime)).
+- **`keeplane benchmark` reports a task that never reached the model as
+  [not run](benchmark.md#when-a-task-never-reaches-the-model)**, with the reason,
+  and leaves it out of the pass rate. The command exits with 2 when no task ran.
+- **The app image has the Alpine packages served on the day it was built.** If
+  you build the image yourself, the build needs to reach Alpine's package
+  repository.
+- **The release checks its package record.** A release stops before anything is
+  published when the record of Alpine build recipes in its notices does not match
+  the packages in the app image it built.
+- **A released version can be tried in GitHub Codespaces**, opened in the browser:
+  [test a release in GitHub Codespaces](codespaces.md). It is for testing only.
 
 ## 0.2.0
 
