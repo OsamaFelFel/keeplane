@@ -1,4 +1,9 @@
-"""Actual pinned runtime through the profile command; synthetic account server."""
+"""Actual pinned runtime through the profile command; synthetic account server.
+
+The coding-runtime job of checks.yml runs it, with no provider and no key. The
+account server answers each GET route it knows in the server's own shape, and
+any other GET with 404.
+"""
 
 import hashlib
 import io
@@ -11,6 +16,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.parse import parse_qs
 
 if __name__ != "__main__":
     import pytest
@@ -45,7 +51,15 @@ def native_signed_in(binary):
                 return self.answer({}, 401)
             if self.path == "/api/runtime/session":
                 return self.answer({"id": current["actor"], "username": "developer", "role": "developer"})
-            return self.answer({"project_id": self.path.split("/")[-2], "models": [{"id": "fixture-coder"}]})
+            route, _, query = self.path.partition("?")
+            *_, asked_project, leaf = route.split("/")
+            if leaf == "models":
+                return self.answer({"project_id": asked_project, "models": [{"id": "fixture-coder"}]})
+            if leaf == "model-choice":
+                requested = parse_qs(query)["model_id"][0]
+                return self.answer({"project_id": asked_project, "requested_model_id": requested,
+                                    "model_id": requested, "reason": None})
+            self.answer({}, 404)
 
         def do_POST(self):
             self.answer(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))

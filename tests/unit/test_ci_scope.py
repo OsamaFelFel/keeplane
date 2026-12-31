@@ -199,9 +199,10 @@ class WorkflowTests(unittest.TestCase):
         listed = job.split("SIGN_IN_TESTS: >-\n", 1)[1].split("    steps:", 1)[0]
         for name in listed.split():
             self.assertTrue((ROOT / name).is_file(), name)
-        # Every test the coding-runtime file defines must run.
-        self.assertIn("python3 - tests/e2e/test_cli_runtime.py", runtime)
-        self.assertIn("sys.exit(1 if defined - ran or not defined else 0)", runtime)
+        # Every test each coding-runtime file defines must run.
+        for name in ("test_cli_runtime.py", "test_cli_signed_in_coding_native.py"):
+            self.assertEqual(runtime.split("\n  release-journey:\n")[0].count(name), 2, name)
+        self.assertIn("sys.exit(1 if missing else 0)", runtime)
 
     def test_release_journey_runs_every_case_with_the_runtime(self):
         text = (ROOT / ".github/workflows/checks.yml").read_text()
