@@ -13,6 +13,7 @@ from pathlib import Path
 if __package__:
     from . import (
         account_session,
+        benchmark_answers,
         browser_login,
         coding,
         credential_refresh,
@@ -34,9 +35,12 @@ if __package__:
     )
     from .credential_profile import ProfileError, default_path, opened, saved_server
     from .project_registration import register
-    from .server_connection import ConnectionError, SignInExpired, account, model_price, models
+    from .server_connection import (
+        ConnectionError, KeeplaneUnavailable, SignInExpired, Unreachable, account, model_price,
+        models)
 else:
     import account_session
+    import benchmark_answers
     import browser_login
     import coding
     import credential_refresh
@@ -57,7 +61,9 @@ else:
     import usage
     from credential_profile import ProfileError, default_path, opened, saved_server
     from project_registration import register
-    from server_connection import ConnectionError, SignInExpired, account, model_price, models
+    from server_connection import (
+        ConnectionError, KeeplaneUnavailable, SignInExpired, Unreachable, account, model_price,
+        models)
 
 # Commands that send something with the saved sign-in (ST29 "Sign out").
 SIGNED_IN_COMMANDS = {"code", "keys", "whoami", "refresh", "logout",
@@ -599,6 +605,33 @@ def main():
     args = parser.parse_args()
     if args.command == "use" and (args.model is None) == (not args.auto):
         parser.error("Name one MODEL, or pass --auto.")
+    if args.command != "code":
+        return dispatch(args, parser)
+    # A benchmark that asked is told when no request was made to the model.
+    benchmark_answers.begin()
+    status = None
+    try:
+        status = dispatch(args, parser)
+        return status
+    finally:
+        if status != 0:
+            benchmark_answers.ended_without_success(crashed=status is None)
+
+
+def refusal_code(error):
+    """The code of a refusal (``benchmark_answers.NO_REQUEST_REASONS``), by where it was
+    raised or what kind it is, never by its words."""
+    if isinstance(error, ProfileError):
+        return "signed_out"
+    if isinstance(error, settings_file.SettingsError):
+        return "project_settings"
+    if isinstance(error, (Unreachable, KeeplaneUnavailable)):
+        return "server_unreachable"
+    return getattr(error, "no_request_reason", "other")
+
+
+def dispatch(args, parser):
+    """Run the parsed command and give its exit status."""
     try:
         # What was typed, kept apart from the default: a benchmark's child commands
         # run as another user and must find their own default, not this one's.
@@ -615,6 +648,7 @@ def main():
             if args.command == "logout":
                 print(sign_in_again.ALREADY_SIGNED_OUT)
                 return 0
+            benchmark_answers.refused_for("signed_out")
             print(SIGNED_OUT_USE if args.command == "use"
                   else sign_in_again.SIGNED_OUT_MESSAGES[args.command], file=sys.stderr)
             return 1
@@ -733,6 +767,7 @@ def main():
     except (ProfileError, ConnectionError, project_identity.ProjectIdentityError,
             settings_file.SettingsError, knowledge_map.MapError,
             knowledge_build.BuildError) as error:
+        benchmark_answers.refused_for(refusal_code(error))
         print(str(error), file=sys.stderr)
         return 1
     except opencode_adapter.CostCapped as capped:

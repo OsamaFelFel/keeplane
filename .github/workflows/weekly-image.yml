@@ -1,0 +1,88 @@
+name: Weekly image build
+
+# Builds the app image from nothing once a week, so a change in Alpine's
+# packages shows before a release day or before every pull request turns red.
+# It reads the repository only: no secret, nothing published, nothing pushed.
+# See components/control-plane/licenses/README.md for what to do when it fails.
+on:
+  schedule:
+    - cron: "37 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-image
+  cancel-in-progress: false
+
+env:
+  # A failed assertion shows its message and no values.
+  PYTEST_ADDOPTS: --tb=short --assert=plain
+
+jobs:
+  weekly-image:
+    name: Build the image without a cache
+    # A fork has nobody to tell.
+    if: github.repository == 'OsamaFelFel/keeplane'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: components/admin-ui/package-lock.json
+      - name: Build the admin UI the app image serves
+        working-directory: components/admin-ui
+        run: npm ci && npm run build
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet -r tests/requirements.txt
+          mkdir -p "$RUNNER_TEMP/weekly"
+      - name: Build the server image
+        id: server
+        run: |
+          set -o pipefail
+          docker build --no-cache --pull --progress plain -f components/control-plane/Dockerfile \
+            --target server -t keeplane-weekly:server . 2>&1 | tee "$RUNNER_TEMP/weekly/build-server.log"
+      # Each image is built and checked whatever happened to the other.
+      - name: Build the preview image
+        id: preview
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          docker build --no-cache --pull --progress plain -f components/control-plane/Dockerfile \
+            --target preview -t keeplane-weekly:preview . 2>&1 | tee "$RUNNER_TEMP/weekly/build-preview.log"
+      - name: Check the licence record names the packages in the server image
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          KEEPLANE_RUNTIME_POSTGRES_IMAGE=keeplane-weekly:server .venv/bin/python -m pytest -m live \
+            'tests/integration/test_runtime_image.py::test_system_packages_are_recorded[postgres]' \
+            2>&1 | tee "$RUNNER_TEMP/weekly/record-server.log"
+      - name: Check the licence record names the packages in the preview image
+        if: ${{ !cancelled() && steps.preview.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          KEEPLANE_RUNTIME_PREVIEW_IMAGE=keeplane-weekly:preview .venv/bin/python -m pytest -m live \
+            'tests/integration/test_runtime_image.py::test_system_packages_are_recorded[preview]' \
+            2>&1 | tee "$RUNNER_TEMP/weekly/record-preview.log"
+      - name: Check the server image runs
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: |
+          KEEPLANE_RUNTIME_POSTGRES_IMAGE=keeplane-weekly:server .venv/bin/python -m pytest -m live \
+            'tests/integration/test_runtime_image.py::test_runtime_image[postgres]'
+      - name: Check the preview image runs
+        if: ${{ !cancelled() && steps.preview.outcome == 'success' }}
+        run: |
+          KEEPLANE_RUNTIME_PREVIEW_IMAGE=keeplane-weekly:preview .venv/bin/python -m pytest -m live \
+            'tests/integration/test_runtime_image.py::test_runtime_image[preview]'
+      - name: Say what failed
+        if: failure()
+        run: python3 .github/scripts/weekly_image_summary.py "$RUNNER_TEMP/weekly" >> "$GITHUB_STEP_SUMMARY"

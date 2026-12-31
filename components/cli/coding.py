@@ -229,6 +229,14 @@ WRONG_RUNTIME = ("Keeplane needs OpenCode V2 " + opencode_adapter.VERSION + ", a
 NOT_ALLOWED = "This model is not currently allowed for the project."
 
 
+def unstarted(reason, message, *status):
+    """A refusal before the relay, tagged with its code for a benchmark
+    (``benchmark_answers.NO_REQUEST_REASONS``)."""
+    error = ConnectionError(message, *status)
+    error.no_request_reason = reason
+    return error
+
+
 def not_allowed(message):
     """Keeplane's own refusal of a model; a benchmark that asked is told it was not the provider's."""
     benchmark_answers.mark("not_allowed")
@@ -250,12 +258,12 @@ def find_runtime(given=None):
     try:
         saved = settings_file.runtime()
     except settings_file.SettingsError as error:
-        raise ConnectionError(str(error)) from None
+        raise unstarted("project_settings", str(error)) from None
     if saved:
         return saved
     found = shutil.which("opencode")
     if found is None:
-        raise ConnectionError(NO_RUNTIME)
+        raise unstarted("no_runtime", NO_RUNTIME)
     return found
 
 
@@ -348,7 +356,7 @@ def turn_caching_settings(issuer, project_id, credential, directory, use_case, r
                                          organisation=held["organisation"],
                                          requested=requested)
     except caching_settings.SettingsError as error:
-        raise ConnectionError(str(error)) from None
+        raise unstarted("project_settings", str(error)) from None
     if held.get("unreadable"):
         resolved.warnings.append(
             "The server's caching settings could not be read, so provider caching "
@@ -443,7 +451,7 @@ def saved_switch(project_id):
     try:
         return settings_file.project_model(project_id)
     except settings_file.SettingsError as error:
-        raise ConnectionError(str(error)) from None
+        raise unstarted("project_settings", str(error)) from None
 
 
 class SwitchNotAllowed(ConnectionError):
@@ -485,9 +493,9 @@ def routed_model(issuer, project_id, credential, allowed, notify):
     routed = _route(issuer, project_id, credential, switch)
     if switch is None:
         if routed is None:  # An older server: no task-model route.
-            raise ConnectionError(NO_ROUTED_MODEL, 404)
+            raise unstarted("no_model", NO_ROUTED_MODEL, 404)
         if routed["model_id"] is None:
-            raise ConnectionError(NO_ROUTED_MODEL)
+            raise unstarted("no_model", NO_ROUTED_MODEL)
         if routed["model_id"] not in allowed:
             raise not_allowed(NOT_ALLOWED)
         notify(USING_PICK.format(model=routed["model_id"]))
@@ -855,7 +863,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     try:
         opencode_adapter.refuse_machine_settings()
     except opencode_adapter.MachineSettings as error:
-        raise ConnectionError(str(error)) from None
+        raise unstarted("machine_settings", str(error)) from None
     if gateway is not None:
         gateway = gateway_endpoint(gateway)
     directory = Path(directory).expanduser().resolve(strict=True)
@@ -871,7 +879,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
     try:
         early = caching_settings.load(directory, use_case, requested=requested)
     except caching_settings.SettingsError as error:
-        raise ConnectionError(str(error)) from None
+        raise unstarted("project_settings", str(error)) from None
     # Spec 013 K3: the repo's knowledge base, if it has one; a path given with
     # --knowledge that holds none is refused before anything is sent.
     if require_knowledge_tools and not early.on("knowledge_layers"):
@@ -921,7 +929,7 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
             usage_journal.recover(profile_path, credential)
             catalog = models(credential.issuer, project_id, credential.access_token)
             if not catalog["models"]:
-                raise ConnectionError(NO_MODELS)
+                raise unstarted("no_model", NO_MODELS)
             allowed = {row["id"] for row in catalog["models"]}
             secrets = (credential.access_token, credential.refresh_token)
 
@@ -974,7 +982,8 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
         except (Unreachable, KeeplaneUnavailable) as error:
             # Keeplane's own answer; a model the server says can't be used
             # right now keeps its own message.
-            raise ConnectionError(
+            raise unstarted(
+                "server_unreachable",
                 start_outage(error, gateway, actor is not None)) from None
         if index_path is not None:
             knowledge_turn_record.clear(index_path)

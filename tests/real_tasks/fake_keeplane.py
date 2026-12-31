@@ -14,7 +14,11 @@ tokens of a turn, and a turn given ``--max-usd`` that would cost the cap or more
 (five tool calls, all errors), ``no-tools`` (answers with no tool call), ``nothing``, ``tamper`` (also
 overwrites the scoring test), ``hang``, ``fail``, ``no-usage``, ``silent`` (answers but records no
 tokens), ``leave`` (solves, and leaves a detached background process) or ``shadow`` (leaves a pytest.py and json.py that write a perfect
-score, and fixes nothing). No network,
+score, and fixes nothing). ``FAKE_KEEPLANE_NO_REQUEST`` (``all`` or comma-separated task ids) ends
+those turns as `keeplane code` does before any request: a refusal line, exit 1 and, as
+``FAKE_KEEPLANE_NO_REQUEST_CAUSE`` says, the cause ``no_request`` (default, with the code of
+``FAKE_KEEPLANE_NO_REQUEST_REASON``), ``no_request_crash`` (with a traceback), ``none`` (a null
+cause) or ``unwritten`` (the numbers file is left empty). No network,
 no model.
 """
 
@@ -102,6 +106,33 @@ def tool_event(identifier, status):
     )
 
 
+REFUSAL_LINE = "Keeplane made-up refusal, so nothing was sent."
+
+
+def task_id(prompt):
+    for folder in (*SUITE.iterdir(), *JAVA_SUITE.iterdir()):
+        task = folder / "task.json"
+        if task.is_file() and json.loads(task.read_text())["prompt"] == prompt:
+            return folder.name
+    return None
+
+
+def no_request(cause):
+    where = os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_FILE")
+    if cause != "unwritten" and where:
+        Path(where).write_text(json.dumps({
+            "ok": 0, "client": 0, "server": 0, "last": None, "last_model": None,
+            "cause": None if cause == "none" else cause,
+            "reason": os.environ.get("FAKE_KEEPLANE_NO_REQUEST_REASON", "machine_settings"),
+            "mark": os.environ.get("KEEPLANE_BENCHMARK_ANSWERS_MARK")}))
+    if cause == "no_request_crash":
+        print("Traceback (most recent call last):\nRuntimeError: made-up-exception-text",
+              file=sys.stderr)
+    else:
+        print(REFUSAL_LINE, file=sys.stderr)
+    return 1
+
+
 def reading(state_file, argv_seen):
     """``benchmark reading``: the next of ``FAKE_KEEPLANE_READINGS`` (``key_id=usd,...``, the
     key id being 16 hex characters; ``fail`` for a reading that fails, ``off`` for the
@@ -163,6 +194,9 @@ def main(argv):
     if os.environ.get("FAKE_KEEPLANE_ARGS"):
         with open(os.environ["FAKE_KEEPLANE_ARGS"], "a") as seen:
             seen.write(json.dumps(argv[:-1]) + "\n")
+    refused = os.environ.get("FAKE_KEEPLANE_NO_REQUEST", "")
+    if refused and (refused == "all" or task_id(prompt) in refused.split(",")):
+        return no_request(os.environ.get("FAKE_KEEPLANE_NO_REQUEST_CAUSE", "no_request"))
     scale = int(os.environ.get("FAKE_KEEPLANE_SCALE", "1"))
     turn_cost = scale * (RATES[0] * TOKENS[0] + RATES[1] * TOKENS[1]) / 1_000_000
     cap = float(argv[argv.index("--max-usd") + 1]) if "--max-usd" in argv else None

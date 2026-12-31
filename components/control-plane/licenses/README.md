@@ -34,6 +34,17 @@ and all required base-image notices still need to accompany the final release.
 The disposable integration fixture's binary wheels have a separate inventory.
 Community and Enterprise application licenses are unchanged.
 
+## When the weekly image build fails
+
+`.github/workflows/weekly-image.yml` builds the `server` and `preview` images
+from nothing once a week and runs the checks below on them. It changes nothing;
+its job summary says which of two things happened. A version pinned in
+`components/control-plane/Dockerfile` is no longer served by Alpine: change that
+pin to the version Alpine serves, then update the record. Or the record is
+behind for the packages it names: update each recipe's commit and hash in
+`runtime-sources.json` and run the collector, as below. If the summary says it
+was something else, read the log of the failed step.
+
 ## Collect pinned base sources
 
 `runtime-sources.json` pins the current Python base build recipe, Python source

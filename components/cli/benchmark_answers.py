@@ -13,8 +13,11 @@ cannot be hidden by it.
 
 The object: ``ok``, ``client`` and ``server`` (answers of class 2xx, 4xx and 5xx), ``last``
 (the status of the last answer, or null), ``last_model`` (the model that answer was for) and
-``cause`` (null, ``sign_in`` when Keeplane's own sign-in expired, or ``not_allowed`` when
-Keeplane did not allow the model).
+``cause`` (null, ``sign_in`` when Keeplane's own sign-in expired, ``not_allowed`` when
+Keeplane did not allow the model, and otherwise, when the command ended without success
+before its relay to the gateway started, so that no request was made to the model,
+``no_request`` or, for a crash, ``no_request_crash``). Beside ``no_request`` stands ``reason``,
+a code from the closed list ``NO_REQUEST_REASONS``; no message is ever written.
 """
 
 import json
@@ -23,7 +26,22 @@ import stat
 
 ENV = "KEEPLANE_BENCHMARK_ANSWERS_FILE"
 MARK_ENV = "KEEPLANE_BENCHMARK_ANSWERS_MARK"
-CAUSES = ("sign_in", "not_allowed")
+NO_REQUEST = "no_request"
+NO_REQUEST_CRASH = "no_request_crash"
+NO_REQUEST_CAUSES = (NO_REQUEST, NO_REQUEST_CRASH)
+CAUSES = ("sign_in", "not_allowed", *NO_REQUEST_CAUSES)
+# Why `keeplane code` refused before its relay started: a closed list of codes, and the
+# only words a report says for each.
+NO_REQUEST_REASONS = {
+    "signed_out": "no usable Keeplane sign-in on this computer",
+    "machine_settings": "machine-wide OpenCode settings are on this computer",
+    "project_settings": "a Keeplane settings file could not be used",
+    "server_unreachable": "Keeplane or its gateway was not reachable",
+    "no_model": "Keeplane has no model for this project",
+    "no_runtime": "OpenCode was not found",
+    "other": "keeplane code stopped before any request to the model",
+}
+CRASHED = "keeplane code failed before any request to the model"
 # A provider refusing the request for a reason that is not the model's doing: the sign-in
 # or key, the account's spending, or a rate limit.
 REFUSED_STATUSES = (401, 402, 403, 429)
@@ -33,6 +51,8 @@ MAX_COUNT = 10**9
 # What this process knows, never read back from the file: a task can write to the file
 # while its turn runs, so only what this process itself recorded is ever written.
 _state = {"ok": 0, "client": 0, "server": 0, "last": None, "last_model": None, "cause": None}
+# Whether this command's relay, the only way to the model, has started. Not written.
+_relay = {"started": False}
 
 
 def _path():
@@ -67,6 +87,32 @@ def _save():
             os.truncate(path, 0)
         except OSError:
             pass
+
+
+def begin():
+    """A coding command starts: no relay yet."""
+    _relay["started"] = False
+    _relay.pop("reason", None)
+
+
+def relay_started():
+    _relay["started"] = True
+
+
+def ended_without_success(crashed=False):
+    """Record that no request was made, when the command's relay never started.
+
+    A cause already recorded (the sign-in, a model not allowed) is kept.
+    """
+    if not _relay["started"] and _state["cause"] is None:
+        if not crashed:
+            _state["reason"] = _relay.get("reason", "other")
+        mark(NO_REQUEST_CRASH if crashed else NO_REQUEST)
+
+
+def refused_for(code):
+    """Keep why the command is refusing, as a code of ``NO_REQUEST_REASONS``."""
+    _relay["reason"] = code
 
 
 def write(by_class, last, last_model=None):
@@ -153,4 +199,9 @@ def read(path, models=(), *, folder_owner=None, file_owner=None, mark=None):
     if cause is not None and cause not in CAUSES:
         return None
     found["cause"] = cause
+    if cause == NO_REQUEST:
+        # A code of the list, or "other": what the file holds is never passed on.
+        code = data.get("reason")
+        found["reason"] = (code if isinstance(code, str) and code in NO_REQUEST_REASONS
+                           else "other")
     return found

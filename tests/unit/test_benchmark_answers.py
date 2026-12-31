@@ -1,6 +1,6 @@
 """The numbers a benchmark reads from `keeplane code`, on every way the command can end.
 
-Cases: tests/unit/benchmark-cases.md (BM-70 to BM-75). The turn is the fakes of
+Cases: tests/unit/benchmark-cases.md (BM-70 to BM-75, BM-100 to BM-103, BM-109 to BM-110). The turn is the fakes of
 test_cli_model_outage.py; the relay is the real one, told by the test how the gateway
 answered. Nothing is printed, nothing sleeps, and no provider text is kept.
 """
@@ -11,7 +11,16 @@ import uuid
 
 import pytest
 
-from components.cli import benchmark_answers, opencode_adapter, usage_relay
+from components.cli import (
+    benchmark_answers,
+    coding,
+    keeplane,
+    opencode_adapter,
+    server_connection,
+    settings_file,
+    usage_relay,
+)
+from components.cli.credential_profile import ProfileError
 from tests.unit.test_cli_model_outage import api_error, failed_turn
 from tests.unit.test_cli_project_profile import (  # noqa: F401
     code,
@@ -204,3 +213,110 @@ def test_bm_81_a_file_with_another_mode_reads_as_unknown(answers_file, mode):  #
     assert benchmark_answers.read(str(answers_file)) is not None
     answers_file.chmod(mode)
     assert benchmark_answers.read(str(answers_file)) is None
+
+
+NOTHING = {"ok": 0, "client": 0, "server": 0, "last": None, "last_model": None}
+
+
+def machine_settings(monkeypatch, tmp_path):
+    (tmp_path / "opencode.json").write_text("{}")
+    monkeypatch.setattr(opencode_adapter, "machine_settings_paths",
+                        lambda: [str(tmp_path / "opencode.json")])
+
+
+# BM-100
+def test_bm_100_a_refusal_before_the_relay_says_no_request_was_made(
+    connected, runtime, relays, monkeypatch, tmp_path, capsys, answers_file  # noqa: F811
+):
+    machine_settings(monkeypatch, tmp_path)
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    assert written(answers_file) == {**NOTHING, "cause": "no_request",
+                                     "reason": "machine_settings"}
+    assert str(tmp_path) not in answers_file.read_text()
+    assert relays == [] and runtime[1] == []
+    assert "Keeplane does not run beside" in capsys.readouterr().err
+
+
+# BM-101
+def test_bm_101_a_crash_before_the_relay_has_its_own_cause_and_keeps_no_words(
+    connected, runtime, relays, monkeypatch, tmp_path, answers_file  # noqa: F811
+):
+    def crash():
+        raise RuntimeError("made-up-exception-text")
+
+    monkeypatch.setattr(opencode_adapter, "refuse_machine_settings", crash)
+    with pytest.raises(RuntimeError):
+        code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path)
+    assert written(answers_file) == {**NOTHING, "cause": "no_request_crash"}
+    assert "made-up" not in answers_file.read_text()
+
+
+# BM-102
+def test_bm_102_once_the_relay_has_started_no_end_says_no_request(
+    connected, runtime, relays, monkeypatch, tmp_path, answers_file  # noqa: F811
+):
+    answered_with(monkeypatch, runtime, relays, 200, raises=RuntimeError("after the relay"))
+    with pytest.raises(RuntimeError):
+        code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path)
+    assert written(answers_file)["cause"] is None
+    # The next command in the same process starts with no relay again.
+    machine_settings(monkeypatch, tmp_path)
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    assert written(answers_file)["cause"] == "no_request"
+    assert written(answers_file)["reason"] == "machine_settings"
+
+
+# BM-103
+def test_bm_103_a_file_that_cannot_be_written_stays_unknown(
+    connected, runtime, relays, monkeypatch, tmp_path, answers_file  # noqa: F811
+):
+    machine_settings(monkeypatch, tmp_path)
+    real = benchmark_answers.os.open
+
+    def refused(path, flags, *args, **kwargs):
+        if str(path) == str(answers_file) and flags & benchmark_answers.os.O_WRONLY:
+            raise PermissionError("made up")
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(benchmark_answers.os, "open", refused)
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    assert written(answers_file) is None
+
+
+SECRET_LIKE = "sk-made-up-0000000000"
+
+
+# BM-109
+@pytest.mark.parametrize("content", [
+    {SECRET_LIKE: 1}, {"version": 1, SECRET_LIKE: True}, "not json " + SECRET_LIKE])
+def test_bm_109_a_repository_s_words_and_paths_reach_no_report(
+    connected, runtime, relays, monkeypatch, tmp_path, capsys, answers_file, content  # noqa: F811
+):
+    from components.cli import benchmark_report, benchmark_run
+
+    folder = tmp_path / "repo" / ".keeplane"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "caching.json").write_text(
+        content if isinstance(content, str) else json.dumps(content))
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path / "repo") == 1
+    printed = capsys.readouterr().err
+    found = written(answers_file)
+    assert (found["cause"], found["reason"]) == ("no_request", "project_settings")
+    words = benchmark_run.no_request_reason(found)
+    row = {"not_run": words}
+    for text in (answers_file.read_text(), words,
+                 benchmark_report.not_run_reasons({"tasks": [row]})):
+        assert SECRET_LIKE not in text and str(tmp_path) not in text
+    assert printed  # the developer's own screen still says what is wrong
+
+
+# BM-110
+@pytest.mark.parametrize("error, reason", [
+    (ProfileError("/a/path"), "signed_out"),
+    (settings_file.SettingsError("/a/path"), "project_settings"),
+    (server_connection.Unreachable("/a/path"), "server_unreachable"),
+    (coding.unstarted("no_model", "/a/path"), "no_model"),
+    (server_connection.ConnectionError("/a/path"), "other")])
+def test_bm_110_a_refusal_s_code_comes_from_its_kind_never_its_words(error, reason):
+    assert keeplane.refusal_code(error) == reason
+    assert reason in benchmark_answers.NO_REQUEST_REASONS
