@@ -21,6 +21,13 @@ only and `pytest --collect-only` to inspect the selected tests.
 Reports use a new directory under `test-results/pytest/` for each invocation.
 Set `KEEPLANE_TEST_REPORT_DIR` to choose another fresh directory.
 
+The workflows that read a provider key install from
+`tests/requirements-locked.txt` (and `tests/requirements-locked-pytest.txt` for
+the environment that scores a task), which list every package with the hashes of
+its wheels. After changing a version in `tests/requirements.txt` or a file it
+includes, regenerate both with `python3 tests/hash_requirements.py` (needs
+[uv](https://docs.astral.sh/uv/)).
+
 ## Frontend and browser
 
 In `components/admin-ui`, run `npm ci`, `npm run build`, `npm run lint` and

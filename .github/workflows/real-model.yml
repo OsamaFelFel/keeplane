@@ -100,7 +100,8 @@ jobs:
         if: ${{ steps.choose.outputs.provider != '' }}
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -r tests/requirements.txt
+          .venv/bin/pip install --require-hashes --only-binary=:all: --no-deps \
+            -r tests/requirements-locked.txt
       - name: List the case that must run
         if: ${{ steps.choose.outputs.provider != '' }}
         run: |
@@ -139,7 +140,8 @@ jobs:
             sh -euc '
               apk add --no-cache libstdc++ git docker-cli docker-cli-compose >/dev/null
               python -m venv /tmp/venv
-              /tmp/venv/bin/pip install --quiet -r tests/requirements.txt
+              /tmp/venv/bin/pip install --quiet --require-hashes --only-binary=:all: --no-deps \
+                -r tests/requirements-locked.txt
               /tmp/venv/bin/python -m pytest tests/e2e/test_real_model_journey.py -m live \
                 -p no:cacheprovider -rs --junitxml="$RESULTS/real-model-junit.xml"
             '
