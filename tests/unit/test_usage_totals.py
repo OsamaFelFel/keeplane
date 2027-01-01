@@ -1,6 +1,6 @@
 """Usage report caps, retention and time-zone periods (Spec 009 ST31, ADR 029).
 
-Cases DU-U1 to DU-U7 in usage-totals-cases.md.
+Cases DU-U1 to DU-U7 and DU-U10 in usage-totals-cases.md.
 """
 
 import zoneinfo
@@ -110,7 +110,7 @@ def test_du_u4_retention_keeps_this_and_the_previous_month_in_every_zone(now, cu
 
 
 @pytest.mark.parametrize("month", [1, 9])
-def test_du_u7_the_month_before_stays_until_utc_12_on_the_1st(month):
+def test_du_u10_the_month_before_stays_until_utc_12_on_the_1st(month):
     first = datetime(2027, month, 1, tzinfo=UTC)
     before_noon = totals.retention_cutoff(first.replace(hour=11, minute=59))
     after_noon = totals.retention_cutoff(first.replace(hour=12, minute=1))
