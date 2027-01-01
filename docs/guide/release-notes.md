@@ -51,6 +51,13 @@ are published together from one commit.
   so `helm rollback` alone is not what is tested then. See
   [upgrade and roll back](kubernetes-installation-reference.md#upgrade-and-roll-back).
 
+## Not yet released
+
+- `keeplane benchmark` reports a task that Keeplane refuses because the model is
+  not set up for use as
+  [not run for that reason](benchmark.md#when-the-provider-refuses-a-task), and
+  stops only that model.
+
 ## 0.2.1
 
 A patch release on the 0.2 line. Settings and chart values are kept: none was

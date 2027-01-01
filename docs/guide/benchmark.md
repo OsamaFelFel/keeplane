@@ -202,11 +202,9 @@ connection go on. A saved task log keeps a refusal's status but none of the prov
 Keeplane's own refusals are told apart. An expired Keeplane sign-in is "not run: the
 Keeplane sign-in expired" and stops the whole run, since nothing more can be sent. A model
 the project does not allow is "not run: the project does not allow this model" and stops only
-that model.
-
-One case is not told apart: if an admin changes or removes the model while a task runs, the
-report can say "provider refused the request (HTTP 403)". Check that the model is set up for
-use, then run the benchmark again.
+that model. A model Keeplane refuses as not set up for use (HTTP 403, for example just after
+an admin changed or removed it) is "not run: the model is not set up for use right now" and
+also stops only that model.
 
 Keeplane reads this from numbers only (answers by class, the status and model of the last
 one, and whether Keeplane itself stopped the turn). A benchmark names a file in

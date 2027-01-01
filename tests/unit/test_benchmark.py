@@ -825,6 +825,18 @@ def test_bm_67_keeplane_s_own_refusals_are_named_apart_from_the_provider_s(fake,
     assert report["stop_kind"] == "not_allowed" and "provider_refused" not in report
 
 
+# BM-114
+def test_bm_114_a_model_not_set_up_for_use_is_not_run_and_stops_only_its_unit(fake, answered):
+    answers("0,1,0,403,not_installed")
+    report, code = drive(mode="nothing")
+    reason = "the model is not set up for use right now"
+    assert [t["not_run"] for t in report["tasks"]] == [reason]
+    assert report["stop_kind"] == "not_installed" and "provider_refused" not in report
+    assert report["stopped"] == "Stopped: %s, so the remaining tasks were not run." % reason
+    assert {t["not_run"] for t in report["not_started"]} == {reason}
+    assert report["totals"]["ran"] == 0 and code == 2
+
+
 # BM-68
 def test_bm_68_a_refusal_with_no_tokens_cost_nothing(fake, answered, monkeypatch):
     answers("0,1,0,402")

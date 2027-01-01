@@ -1114,6 +1114,9 @@ def run(profile_path, project_id, name, model, binary, directory, gateway, promp
                    if result.returncode and not key_refused else None)
         problem = (model_problem(result.stdout)
                    if result.returncode and not key_refused and not stopped else None)
+        if problem == "not_installed":
+            # Keeplane's own refusal: a benchmark must not read it as the provider's.
+            benchmark_answers.mark("not_installed")
         if key_refused:
             result.stderr += KEY_REFUSED.format(model=model) + "\n"
         elif stopped:

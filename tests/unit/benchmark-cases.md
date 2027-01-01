@@ -66,4 +66,8 @@ Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
 | BM-108 | One task did not run and one ran without a tool call, in either order. | No stop for tool calls; the first two tasks that ran decide it. |
 | BM-109 | The real `code` command refuses a repository's settings file that holds a key-like string. | The code is `project_settings`; neither the string nor a local path is in the numbers file or the report's words. |
 | BM-110 | Refusals of each kind. | The code comes from where the refusal was raised or its type, never its words. |
+| BM-111 | A turn the gateway answered 403 because the model is not set up for use, with the words as the message or the body. | The numbers file's cause is `not_installed`; the task's reason is Keeplane's, with no status and no model. |
+| BM-112 | A turn that ended in a provider's 403. | No cause; "provider refused the request (HTTP 403)". |
+| BM-113 | A 403 whose message only quotes those words; the words in model output, a tool's result from a repository file, or plain runtime text. | No cause from the words. |
+| BM-114 | A task with the cause `not_installed`. | Not run with that reason; the unit's remaining tasks are not started; no provider refusal, so other models go on; exit 2 when no task ran. |
 | BM-100 to 103 | The real `code` command: a refusal before the relay, a crash before it, an end after it started, and a numbers file that can't be written. | The cause is `no_request`, `no_request_crash`, none, and unknown; no exception text is written. |
