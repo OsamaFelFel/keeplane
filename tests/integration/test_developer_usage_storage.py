@@ -200,7 +200,8 @@ def test_du_s5_no_prompt_or_path_is_stored(app):
 def test_du_s6_two_app_copies_add_to_one_hourly_total_and_old_totals_go(app):
     second = app.start()
     now = datetime.now(timezone.utc)
-    old = (now.replace(day=1) - timedelta(days=40)).replace(hour=0).isoformat()
+    # Before the cut-off at every moment: it is at most 62 days 14 hours before the 1st.
+    old = (now.replace(day=1) - timedelta(days=75)).replace(hour=0).isoformat()
     app.first.ask("old_total", user_id=app.other["id"], hour=old)
     one = report(
         app, input_tokens=10, output_tokens=1, requests=1, requests_without_usage=0
