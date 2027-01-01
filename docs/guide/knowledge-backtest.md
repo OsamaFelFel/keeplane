@@ -161,10 +161,11 @@ could rewrite, so scoring comes first. A case that gave a readable answer before
 refusal keeps its score. A case stopped on its time limit whose last answer was a refusal
 is reported as not run, not as a timeout. A server error (5xx) or a timeout with no
 refusal is still a scored failure. Keeplane's own stops are named as such and are never
-called a provider refusal: an expired Keeplane sign-in ("the Keeplane sign-in expired")
-and a model the project does not allow ("the project does not allow this model") also stop
-the run and leave the case unscored. A run holding a case that was not run is never reused
-as a kept run.
+called a provider refusal: an expired Keeplane sign-in ("the Keeplane sign-in expired"),
+a model the project does not allow ("the project does not allow this model") and a model
+not set up for use ("the model is not set up for use right now") also stop the run and
+leave the case unscored. A run holding a case that was not run is never reused as a kept
+run.
 
 The saved case logs keep a refusal's status and none of the provider's words. Under any
 `error` key only a plain type or name and the status stay. Lines of plain runtime text

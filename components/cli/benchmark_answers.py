@@ -14,7 +14,8 @@ cannot be hidden by it.
 The object: ``ok``, ``client`` and ``server`` (answers of class 2xx, 4xx and 5xx), ``last``
 (the status of the last answer, or null), ``last_model`` (the model that answer was for) and
 ``cause`` (null, ``sign_in`` when Keeplane's own sign-in expired, ``not_allowed`` when
-Keeplane did not allow the model, and otherwise, when the command ended without success
+Keeplane did not allow the model, ``not_installed`` when Keeplane refused the model as not set
+up for use, and otherwise, when the command ended without success
 before its relay to the gateway started, so that no request was made to the model,
 ``no_request`` or, for a crash, ``no_request_crash``). Beside ``no_request`` stands ``reason``,
 a code from the closed list ``NO_REQUEST_REASONS``; no message is ever written.
@@ -29,7 +30,7 @@ MARK_ENV = "KEEPLANE_BENCHMARK_ANSWERS_MARK"
 NO_REQUEST = "no_request"
 NO_REQUEST_CRASH = "no_request_crash"
 NO_REQUEST_CAUSES = (NO_REQUEST, NO_REQUEST_CRASH)
-CAUSES = ("sign_in", "not_allowed", *NO_REQUEST_CAUSES)
+CAUSES = ("sign_in", "not_allowed", "not_installed", *NO_REQUEST_CAUSES)
 # Why `keeplane code` refused before its relay started: a closed list of codes, and the
 # only words a report says for each.
 NO_REQUEST_REASONS = {
@@ -133,6 +134,7 @@ def mark(cause):
 STOP_CAUSES = {
     "sign_in": "the Keeplane sign-in expired",
     "not_allowed": "the project does not allow this model",
+    "not_installed": "the model is not set up for use right now",
 }
 
 
@@ -140,14 +142,18 @@ def refusal_of(answers):
     """``(reason text, kind, status, model)`` when the turn ended in a refusal, else None.
 
     ``answers`` are the checked numbers of the turn (``read``). Keeplane's own refusals
-    (the sign-in, a model the project does not allow) are named as such; otherwise a last
-    answer of 401, 402, 403 or 429 is the provider's. The reason has the status number
-    only, never the provider's words.
+    (the sign-in, a model the project does not allow or that is not set up for use) are named
+    as such; otherwise a last answer of 401, 402, 403 or 429 is the provider's. The reason has
+    the status number only, never the provider's words. ``not_installed`` counts only when the
+    gateway's last answer was 403.
     """
     if not answers:
         return None
-    if answers["cause"] in STOP_CAUSES:
-        return STOP_CAUSES[answers["cause"]], answers["cause"], None, None
+    cause = answers["cause"]
+    if cause == "not_installed" and answers["last"] != 403:
+        cause = None  # the relay's own count does not bear the cause out
+    if cause in STOP_CAUSES:
+        return STOP_CAUSES[cause], cause, None, None
     if answers["last"] in REFUSED_STATUSES:
         return (f"provider refused the request (HTTP {answers['last']})", "provider",
                 answers["last"], answers["last_model"])

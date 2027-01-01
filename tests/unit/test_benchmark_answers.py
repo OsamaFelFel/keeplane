@@ -1,6 +1,6 @@
 """The numbers a benchmark reads from `keeplane code`, on every way the command can end.
 
-Cases: tests/unit/benchmark-cases.md (BM-70 to BM-75, BM-100 to BM-103, BM-109 to BM-110). The turn is the fakes of
+Cases: tests/unit/benchmark-cases.md (BM-70 to BM-75, BM-100 to BM-103, BM-109 to BM-113, BM-115). The turn is the fakes of
 test_cli_model_outage.py; the relay is the real one, told by the test how the gateway
 answered. Nothing is printed, nothing sleeps, and no provider text is kept.
 """
@@ -21,7 +21,7 @@ from components.cli import (
     usage_relay,
 )
 from components.cli.credential_profile import ProfileError
-from tests.unit.test_cli_model_outage import api_error, failed_turn
+from tests.unit.test_cli_model_outage import NOT_INSTALLED, api_error, failed_turn
 from tests.unit.test_cli_project_profile import (  # noqa: F401
     code,
     connected,
@@ -141,6 +141,75 @@ def test_bm_75_a_model_keeplane_does_not_allow_is_named_apart_from_the_provider(
     found = written(answers_file)
     assert found["cause"] == "not_allowed" and runtime[1] == []
     assert benchmark_run_reason(found)[1] == "not_allowed"
+
+
+# BM-111
+@pytest.mark.parametrize("event", [
+    api_error(403, NOT_INSTALLED),
+    {"type": "error", "error": {"data": {
+        "message": "Forbidden", "statusCode": 403,
+        "responseBody": json.dumps({"error": NOT_INSTALLED})}}},
+], ids=["message", "body"])
+def test_bm_111_a_model_not_set_up_for_use_is_named_as_keeplanes_refusal(
+    connected, runtime, relays, monkeypatch, tmp_path, answers_file, event  # noqa: F811
+):
+    answered_with(monkeypatch, runtime, relays, 403, event=event)
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    found = written(answers_file)
+    assert (found["last"], found["cause"]) == (403, "not_installed")
+    assert benchmark_run_reason(found) == (
+        "the model is not set up for use right now", "not_installed", None, None)
+
+
+# BM-112
+def test_bm_112_a_providers_403_stays_the_providers(
+    connected, runtime, relays, monkeypatch, tmp_path, answers_file  # noqa: F811
+):
+    answered_with(monkeypatch, runtime, relays, 403, event=api_error(403, "Forbidden"))
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    found = written(answers_file)
+    assert found["cause"] is None
+    assert benchmark_run_reason(found) == (
+        "provider refused the request (HTTP 403)", "provider", 403, "coder")
+
+
+# BM-113
+@pytest.mark.parametrize("events", [
+    [api_error(403, "The request failed: " + NOT_INSTALLED)],
+    [{"type": "text", "part": {"type": "text", "text": NOT_INSTALLED, "statusCode": 403,
+                               "message": NOT_INSTALLED}},
+     api_error(403, "Forbidden")],
+    [{"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {
+        "status": "error", "statusCode": 403, "message": NOT_INSTALLED,
+        "output": json.dumps(api_error(403, NOT_INSTALLED))}}},
+     api_error(403, "Forbidden")],
+], ids=["quoted", "model-output", "repository-file"])
+def test_bm_113_the_words_alone_do_not_make_it_keeplanes_refusal(
+    connected, runtime, relays, monkeypatch, tmp_path, answers_file, events  # noqa: F811
+):
+    def turn(command, **options):
+        runtime[1].append((command, options))
+        relays[-1].note_answer(403, "coder")
+        stdout = "".join(json.dumps(event) + "\n" for event in events)
+        return subprocess.CompletedProcess(command, 1, stdout, NOT_INSTALLED)
+
+    monkeypatch.setattr(opencode_adapter, "coding_turn", turn)
+    assert code(monkeypatch, connected, runtime, str(uuid.uuid4()), tmp_path) == 1
+    found = written(answers_file)
+    assert found["cause"] is None
+    assert benchmark_run_reason(found)[1] == "provider"
+
+
+# BM-115
+@pytest.mark.parametrize("last,expected", [
+    (200, None),
+    (500, None),
+    (429, ("provider refused the request (HTTP 429)", "provider", 429, "coder")),
+    (403, ("the model is not set up for use right now", "not_installed", None, None)),
+])
+def test_bm_115_the_cause_counts_only_when_the_last_answer_was_403(last, expected):
+    found = {"cause": "not_installed", "last": last, "last_model": "coder"}
+    assert benchmark_run_reason(found) == expected
 
 
 # BM-77
