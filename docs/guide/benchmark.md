@@ -202,9 +202,9 @@ connection go on. A saved task log keeps a refusal's status but none of the prov
 Keeplane's own refusals are told apart. An expired Keeplane sign-in is "not run: the
 Keeplane sign-in expired" and stops the whole run, since nothing more can be sent. A model
 the project does not allow is "not run: the project does not allow this model" and stops only
-that model. A model Keeplane refuses as not set up for use (HTTP 403, for example just after
-an admin changed or removed it) is "not run: the model is not set up for use right now" and
-also stops only that model.
+that model. A task whose last answer was Keeplane's refusal of a model as not set up for use
+(HTTP 403, for example just after an admin changed or removed it) is "not run: the model is not
+set up for use right now" and also stops only that model.
 
 Keeplane reads this from numbers only (answers by class, the status and model of the last
 one, and whether Keeplane itself stopped the turn). A benchmark names a file in
@@ -464,9 +464,9 @@ variables, and what they print is not used.
 What a handler may rely on in the report: each task's `finished` stays true or false, and
 its `seconds` and `exit_status` stay numbers. A task that did not run (refused, or never
 reached the model) has `finished: false` and a text field `not_run` (null on every other
-task); its `refusal` is the kind (`provider`, `sign_in`, `not_allowed` or `no_request`).
+task); its `refusal` is the kind (`provider`, `sign_in`, `not_allowed`, `not_installed` or `no_request`).
 `planned_tasks` counts the tasks of the run and `totals.tasks` the tasks started, ran or
 not. `totals.not_run` counts the tasks that did not run plus those never started after a
 refusal, and `totals.ran` the started tasks that did run. The new top-level `not_started` lists the tasks never started (task id
-and reason), and `stop_kind` (`provider`, `sign_in` or `not_allowed`) and `provider_refused`
+and reason), and `stop_kind` (`provider`, `sign_in`, `not_allowed` or `not_installed`) and `provider_refused`
 (the status number) appear only on a run that stopped for that reason.

@@ -1,6 +1,6 @@
 """The numbers a benchmark reads from `keeplane code`, on every way the command can end.
 
-Cases: tests/unit/benchmark-cases.md (BM-70 to BM-75, BM-100 to BM-103, BM-109 to BM-113). The turn is the fakes of
+Cases: tests/unit/benchmark-cases.md (BM-70 to BM-75, BM-100 to BM-103, BM-109 to BM-113, BM-115). The turn is the fakes of
 test_cli_model_outage.py; the relay is the real one, told by the test how the gateway
 answered. Nothing is printed, nothing sleeps, and no provider text is kept.
 """
@@ -198,6 +198,18 @@ def test_bm_113_the_words_alone_do_not_make_it_keeplanes_refusal(
     found = written(answers_file)
     assert found["cause"] is None
     assert benchmark_run_reason(found)[1] == "provider"
+
+
+# BM-115
+@pytest.mark.parametrize("last,expected", [
+    (200, None),
+    (500, None),
+    (429, ("provider refused the request (HTTP 429)", "provider", 429, "coder")),
+    (403, ("the model is not set up for use right now", "not_installed", None, None)),
+])
+def test_bm_115_the_cause_counts_only_when_the_last_answer_was_403(last, expected):
+    found = {"cause": "not_installed", "last": last, "last_model": "coder"}
+    assert benchmark_run_reason(found) == expected
 
 
 # BM-77

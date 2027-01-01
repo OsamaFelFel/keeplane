@@ -70,4 +70,5 @@ Nothing here needs Docker, a key or a model: the turn is the fake `keeplane`
 | BM-112 | A turn that ended in a provider's 403. | No cause; "provider refused the request (HTTP 403)". |
 | BM-113 | A 403 whose message only quotes those words; the words in model output, a tool's result from a repository file, or plain runtime text. | No cause from the words. |
 | BM-114 | A task with the cause `not_installed`. | Not run with that reason; the unit's remaining tasks are not started; no provider refusal, so other models go on; exit 2 when no task ran. |
+| BM-115 | The cause `not_installed` with a last answer of 200, 500, 429 or 403. | 200 and 500: no refusal, judged as usual; 429: the provider's; 403: Keeplane's. |
 | BM-100 to 103 | The real `code` command: a refusal before the relay, a crash before it, an end after it started, and a numbers file that can't be written. | The cause is `no_request`, `no_request_crash`, none, and unknown; no exception text is written. |

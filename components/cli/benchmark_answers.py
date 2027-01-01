@@ -143,14 +143,17 @@ def refusal_of(answers):
 
     ``answers`` are the checked numbers of the turn (``read``). Keeplane's own refusals
     (the sign-in, a model the project does not allow or that is not set up for use) are named
-    as such; otherwise a last
-    answer of 401, 402, 403 or 429 is the provider's. The reason has the status number
-    only, never the provider's words.
+    as such; otherwise a last answer of 401, 402, 403 or 429 is the provider's. The reason has
+    the status number only, never the provider's words. ``not_installed`` counts only when the
+    gateway's last answer was 403.
     """
     if not answers:
         return None
-    if answers["cause"] in STOP_CAUSES:
-        return STOP_CAUSES[answers["cause"]], answers["cause"], None, None
+    cause = answers["cause"]
+    if cause == "not_installed" and answers["last"] != 403:
+        cause = None  # the relay's own count does not bear the cause out
+    if cause in STOP_CAUSES:
+        return STOP_CAUSES[cause], cause, None, None
     if answers["last"] in REFUSED_STATUSES:
         return (f"provider refused the request (HTTP {answers['last']})", "provider",
                 answers["last"], answers["last_model"])
