@@ -250,7 +250,8 @@ jobs:
         if: steps.keys.outputs.run == 'true'
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -r tests/requirements.txt
+          .venv/bin/pip install --require-hashes --only-binary=:all: --no-deps \
+            -r tests/requirements-locked.txt
       # Adds the connection and its models (each with its own rates) and the Anthropic
       # models, and signs a developer in. live_setup reads the key
       # files itself and records everything it creates in the state file, so the
@@ -329,7 +330,8 @@ jobs:
               chmod 0700 /root
               [ "$(stat -c %a /root)" = 700 ] && [ "$(stat -c %u /root)" = 0 ]
               python -m venv /opt/score-venv
-              /opt/score-venv/bin/pip install --quiet pytest
+              /opt/score-venv/bin/pip install --quiet --require-hashes --only-binary=:all: --no-deps \
+                -r tests/requirements-locked-pytest.txt
               mkdir /opt/cli
               cp -R /root/src/components/cli/. /opt/cli/
               rm -rf /opt/cli/benchmark_suites

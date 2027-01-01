@@ -701,7 +701,8 @@ jobs:
         if: steps.keys.outputs.run == 'true'
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -r tests/requirements.txt
+          .venv/bin/pip install --require-hashes --only-binary=:all: --no-deps \
+            -r tests/requirements-locked.txt
       - name: Add the model and sign a developer in
         if: steps.keys.outputs.run == 'true'
         env:
